@@ -1,0 +1,704 @@
+{
+  "runs": [
+    {
+      "original_run_meta": {
+        "run_id": "ggg041151",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg041151.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_041151.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,929,951",
+        "final_pop": "6,036,524",
+        "scale_factor": "1,382.8107"
+      },
+      "original_summary_sha256": "1ca68fd64836db0c232be9230259a1b24d9ea4088245e32901a368a07ae48eba",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg125421",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg125421.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_125421.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,930,162",
+        "final_pop": "6,036,691",
+        "scale_factor": "1,382.7616"
+      },
+      "original_summary_sha256": "6c4ebd85e2698e82f9ed50d8fd89f84ff2bc94e0090f8a9082ca86f692dadaa2",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg130814",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg130814.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_130814.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,920,608",
+        "final_pop": "6,025,582",
+        "scale_factor": "1,384.9928"
+      },
+      "original_summary_sha256": "8daef79dd1597f596c5c82a96e08f0b523197b431dff94a720e073c0ecd4aa2e",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg154433",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg154433.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_154433.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,931,782",
+        "final_pop": "6,038,161",
+        "scale_factor": "1,382.3840"
+      },
+      "original_summary_sha256": "daeb9acbfd787ef97a422052ebe4ed9bcd0c17abd3eb121f98ad401386e17fb1",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg183300",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg183300.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_183300.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,929,923",
+        "final_pop": "6,035,275",
+        "scale_factor": "1,382.8173"
+      },
+      "original_summary_sha256": "a194032b52a9fbedde26905f93b07e35e3749b9d5a8b05486b3f56eeb369a540",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg204355",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg204355.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_204355.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,917,414",
+        "final_pop": "6,023,418",
+        "scale_factor": "1,385.7406"
+      },
+      "original_summary_sha256": "5f0fbad6db2970c99b5cefdeee8fb47afe0035c1997ccf32b67488399b542ccf",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg235125",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg235125.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_235125.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,929,388",
+        "final_pop": "6,034,974",
+        "scale_factor": "1,382.9421"
+      },
+      "original_summary_sha256": "3b0d1e2e2fcfc6991a0ba9cbd691984577a6c4935921389cf0b8e09f4fc4793f",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg248319",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg248319.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_248319.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,935,894",
+        "final_pop": "6,042,200",
+        "scale_factor": "1,381.4263"
+      },
+      "original_summary_sha256": "05f2f94bc751cac2f693d1d9cf596fbb4846e255de34a251f4accb62b876b854",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg259924",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg259924.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_259924.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,934,021",
+        "final_pop": "6,040,492",
+        "scale_factor": "1,381.8623"
+      },
+      "original_summary_sha256": "80954cb1c1c9c9db3ec732309c6107b8ec48412c8263578c15460fa79e8b9708",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg286819",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg286819.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_286819.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,938,571",
+        "final_pop": "6,044,939",
+        "scale_factor": "1,380.8036"
+      },
+      "original_summary_sha256": "801ea59ae281b0371369b83323ade31d093aa97629d9feb13b23dd79e7b9c0e4",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg321065",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg321065.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_321065.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,916,779",
+        "final_pop": "6,022,409",
+        "scale_factor": "1,385.8891"
+      },
+      "original_summary_sha256": "38e28dd607978e8c22547b518f2622361b9615c4cc9e42d976ff4527bb944874",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg330262",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg330262.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_330262.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,935,043",
+        "final_pop": "6,041,194",
+        "scale_factor": "1,381.6243"
+      },
+      "original_summary_sha256": "6560ce576f869624d0d01a97fb099c65a28bd4989bfa65dfa9834424b9c137e3",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg411636",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg411636.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_411636.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,932,160",
+        "final_pop": "6,038,811",
+        "scale_factor": "1,382.2959"
+      },
+      "original_summary_sha256": "121c5268947daf073a8a54e1ca97d858eb7e5951648895d8ab91abce467388bc",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg418626",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg418626.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_418626.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,931,336",
+        "final_pop": "6,038,786",
+        "scale_factor": "1,382.4879"
+      },
+      "original_summary_sha256": "0031e322d82ac63d60dc046afeb6caad9e09a38e291c7711554fdebbf682203b",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg434868",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg434868.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_434868.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,941,446",
+        "final_pop": "6,047,648",
+        "scale_factor": "1,380.1355"
+      },
+      "original_summary_sha256": "de2feb98f8a45eb5ff57d76d782cab37622337fc898d04cffb4518d5659cb835",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg448126",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg448126.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_448126.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,928,173",
+        "final_pop": "6,034,176",
+        "scale_factor": "1,383.2255"
+      },
+      "original_summary_sha256": "cc186b8a23ee92bf779db1537f5b0f227369e1403aeb3c65b141e91296784608",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg461646",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg461646.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_461646.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,909,242",
+        "final_pop": "6,014,600",
+        "scale_factor": "1,387.6569"
+      },
+      "original_summary_sha256": "a37420de87f27fb9182869ba88582724fe8e152cfd89bd541c6f269a1a459e96",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg471154",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg471154.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_471154.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,931,360",
+        "final_pop": "6,036,270",
+        "scale_factor": "1,382.4823"
+      },
+      "original_summary_sha256": "455ead178021cb1c90758148e78347446d2651110ef43ad3dc9e2d438c5060cd",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg493825",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg493825.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_493825.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,926,466",
+        "final_pop": "6,032,141",
+        "scale_factor": "1,383.6238"
+      },
+      "original_summary_sha256": "e2c4ae38bdeaacbe257e943c58a619187c5be3eb65295e2ae717c9ca815f2ae1",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg540964",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg540964.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_540964.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,917,126",
+        "final_pop": "6,022,315",
+        "scale_factor": "1,385.8078"
+      },
+      "original_summary_sha256": "8d18b924abd215e52111af9ceeba923edeec2ea33817bb4a1fca78c7128e068c",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg551521",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg551521.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_551521.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,931,174",
+        "final_pop": "6,037,091",
+        "scale_factor": "1,382.5256"
+      },
+      "original_summary_sha256": "675ad5b115e01a0c6b0cd5ba1f70ef3bd59fab309164e2d6825cf0e5ae49f141",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg643583",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg643583.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_643583.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,937,473",
+        "final_pop": "6,043,925",
+        "scale_factor": "1,381.0590"
+      },
+      "original_summary_sha256": "ed1e4adad45103f2395a6838653a8de840533686b6a6754494452d4e76d89fd3",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg684667",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg684667.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_684667.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,929,868",
+        "final_pop": "6,035,415",
+        "scale_factor": "1,382.8302"
+      },
+      "original_summary_sha256": "e0b86a788e0f15abf6a338430253b258477930bb56fc47a54bf55224650a00cb",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg927861",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg927861.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_927861.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,934,219",
+        "final_pop": "6,039,598",
+        "scale_factor": "1,381.8162"
+      },
+      "original_summary_sha256": "e205c2e2d195652ba4de909a6e7eb1de155580d826ddd5c01aa10a11057bad18",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg941452",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg941452.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_941452.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,937,663",
+        "final_pop": "6,044,911",
+        "scale_factor": "1,381.0148"
+      },
+      "original_summary_sha256": "fb4016406c2c2e6aba57f9a91f17930040b8aba9ceb3426cab01486f6c00819f",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg944300",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg944300.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_944300.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,917,481",
+        "final_pop": "6,023,541",
+        "scale_factor": "1,385.7248"
+      },
+      "original_summary_sha256": "7b8bc0d9eb66c02009d31804769020917925d1b44b6090f724f6ffe808b70a87",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg951299",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg951299.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_951299.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,926,805",
+        "final_pop": "6,033,345",
+        "scale_factor": "1,383.5447"
+      },
+      "original_summary_sha256": "777e3bcd2f4929b2e99ccf1d891f9668eaf31cb0f88a240b002af5f0eca83821",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    },
+    {
+      "original_run_meta": {
+        "run_id": "ggg973633",
+        "source_file": "C:\\Users\\w3sth\\rust_amr_project\\output_graphs\\calibration_summary_ggg973633.txt",
+        "simulation_source_csv": "C:\\Users\\w3sth\\rust_amr_project\\amr_simulation_output_analysis_outputs\\simulation_summary_973633.csv",
+        "simulation_summary_schema": "6 (current)",
+        "target_year": "2025",
+        "comparison_resistance_target_set": "resistance_targets_v2",
+        "comparison_resistance_target_file": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "comparison_resistance_manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "window_duration": "4.00 simulated years (totals annualized to yearly equivalents)",
+        "mean_pop": "5,932,339",
+        "final_pop": "6,038,101",
+        "scale_factor": "1,382.2541"
+      },
+      "original_summary_sha256": "df794d368c4b8a98ae7580bf987fcdcf8a949625878dee4c6a24d84819732084",
+      "original_reference_version": "resistance_targets_v2",
+      "comparison_reference": {
+        "target_set_version": "resistance_targets_v2",
+        "target_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.csv",
+        "manifest_path": "C:\\Users\\w3sth\\rust_amr_project\\data\\resistance_targets_v2.manifest.json",
+        "manifest_sha256": "4272fe2f29acb8dff4302b73c9fca509f3e16b436f065b76fab789e7b70c3f96",
+        "target_sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+      }
+    }
+  ]
+}

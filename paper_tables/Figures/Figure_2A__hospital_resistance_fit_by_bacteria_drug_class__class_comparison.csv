@@ -1,0 +1,661 @@
+Bacteria,Class,sim,lo,hi,target,n_runs,reference_available,paired_drugs,simulation_only
+Acinetobacter baumannii,Aminoglycosides (J01G),65.54822806599812,62.81799373178717,68.27846240020907,46.666666666666664,28,True,amikacin;gentamicin;tobramycin,65.54822806599812
+Acinetobacter baumannii,Beta-lactamase combinations (J01CR),69.48541084143247,67.22421110614502,71.74661057671992,47.5,28,True,piperacillin_tazobactam;ticarcillin_clavulanate,69.48541084143247
+Acinetobacter baumannii,Carbapenems (J01DH),69.29881886938313,67.01268014461802,71.58495759414824,52.5,28,True,imipenem_c;meropenem,69.29881886938313
+Acinetobacter baumannii,Cephalosporins 3G,69.84980216420739,67.67875325317699,72.02085107523779,65.0,28,True,ceftazidime,69.84980216420739
+Acinetobacter baumannii,Cephalosporins 4G,69.84980216420739,67.67875325317699,72.02085107523779,55.0,28,True,cefepime,69.84980216420739
+Acinetobacter baumannii,Fluoroquinolones (J01M),75.70074406123392,74.53268819063933,76.8687999318285,68.25,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,75.70074406123392
+Acinetobacter baumannii,Novel BL/BLI,69.29357790971538,67.01819440913671,71.56896141029405,21.5,28,True,ceftazidime_avibactam;meropenem_vaborbactam,69.29357790971538
+Acinetobacter baumannii,Penicillins (J01C),69.80989340466122,67.64160336728092,71.97818344204153,67.5,28,True,piperacillin;ticarcillin,69.80989340466122
+Acinetobacter baumannii,Polymyxins (J01XB),40.52046363256745,34.0907195755893,46.9502076895456,12.0,28,True,colistin,40.52046363256745
+Acinetobacter baumannii,Siderophore Cephalosporins,0.011032038140569122,0.0029682178075833687,0.019095858473554876,5.0,28,True,cefiderocol,0.011032038140569122
+Acinetobacter baumannii,Tetracyclines (J01A),61.31865300385345,57.71231719477541,64.92498881293149,50.0,28,True,minocycline;tigecycline,61.31865300385345
+Bacteroides fragilis,Beta-lactamase combinations (J01CR),64.57143465219033,61.162113179637984,67.98075612474268,23.25,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,64.57143465219033
+Bacteroides fragilis,Carbapenems (J01DH),39.018765036660014,32.47395365433233,45.5635764189877,6.0,28,True,ertapenem;imipenem_c;meropenem,39.018765036660014
+Bacteroides fragilis,Cephalosporins 3G,82.73894765831558,81.65462502647003,83.82327029016113,75.0,28,True,ceftazidime;ceftriaxone,82.73894765831558
+Bacteroides fragilis,Cephalosporins 3G/BLI,64.25520316669886,60.80281667029253,67.7075896631052,4.0,28,True,ceftolozane_tazobactam,64.25520316669886
+Bacteroides fragilis,Cephalosporins 4G,82.73894765831558,81.65462502647003,83.82327029016113,70.0,28,True,cefepime,82.73894765831558
+Bacteroides fragilis,Chloramphenicol (J01BA),36.35333902486071,33.06010645531589,39.64657159440553,20.0,28,True,chloramphenicol,36.35333902486071
+Bacteroides fragilis,Fluoroquinolones (J01M),50.97716056970702,48.440662319424945,53.51365881998909,35.0,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,50.97716056970702
+Bacteroides fragilis,Lincosamides (J01FF),54.36322088831662,51.72672569437009,56.99971608226315,40.0,28,True,clindamycin,54.36322088831662
+Bacteroides fragilis,Macrolides (J01F),,,,,0,False,,52.37272797729717
+Bacteroides fragilis,Nitroimidazoles,1.3790231668401007,0.4337108188377693,2.3243355148424323,5.0,28,True,metronidazole,1.3790231668401007
+Bacteroides fragilis,Novel BL/BLI,45.960246362442604,40.264796635271246,51.65569608961396,12.5,28,True,ceftazidime_avibactam;meropenem_vaborbactam,45.960246362442604
+Bacteroides fragilis,Oxazolidinones (J01XX),,,,,0,False,,10.538819935537708
+Bacteroides fragilis,Penicillins (J01C),82.73894765831558,81.65462502647003,83.82327029016113,90.0,28,True,ampicillin,82.73894765831558
+Bacteroides fragilis,Streptogramins (J01FG),,,,,0,False,,0.0
+Bacteroides fragilis,Sulfonamides (J01E),15.859844836912638,11.542561238161605,20.17712843566367,30.0,28,True,trim_sulf,15.859844836912638
+Bacteroides fragilis,Tetracyclines (J01A),32.02997624444232,28.528970846837794,35.53098164204684,43.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,32.02997624444232
+Bordetella pertussis,Aminoglycosides (J01G),7.548413207362178,6.31816695041247,8.778659464311886,20.0,28,True,amikacin;gentamicin;tobramycin,7.548413207362178
+Bordetella pertussis,Beta-lactamase combinations (J01CR),,,,,0,False,,41.309883830482775
+Bordetella pertussis,Carbapenems (J01DH),,,,,0,False,,0.8257579810275602
+Bordetella pertussis,Cephalosporins 3G,,,,,0,False,,62.85855967083985
+Bordetella pertussis,Cephalosporins 3G/BLI,41.3074852937205,37.61677115536142,44.99819943207957,4.0,28,True,ceftolozane_tazobactam,41.3074852937205
+Bordetella pertussis,Chloramphenicol (J01BA),15.446849962431395,12.19517729343722,18.698522631425572,15.0,28,True,chloramphenicol,15.446849962431395
+Bordetella pertussis,Fluoroquinolones (J01M),3.9964110875907726,3.39755542633945,4.595266748842095,12.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,3.9964110875907726
+Bordetella pertussis,Lincosamides (J01FF),,,,,0,False,,3.181886413458056
+Bordetella pertussis,Macrolides (J01F),13.60398239181355,10.401971405202335,16.805993378424766,8.333333333333334,28,True,azithromycin;clarithromycin;erythromycin,13.60398239181355
+Bordetella pertussis,Novel BL/BLI,,,,,0,False,,0.8257579810275602
+Bordetella pertussis,Penicillins (J01C),,,,,0,False,,65.47178806780211
+Bordetella pertussis,Siderophore Cephalosporins,0.0,0.0,0.0,1.0,28,True,cefiderocol,0.0
+Bordetella pertussis,Sulfonamides (J01E),2.207008170576706,1.7579044294982191,2.6561119116551932,20.0,28,True,trim_sulf,2.207008170576706
+Bordetella pertussis,Tetracyclines (J01A),15.029698418107666,11.772845877448226,18.286550958767105,10.0,28,True,doxycycline;minocycline;tetracycline,15.029698418107666
+Burkholderia cepacia complex,Beta-lactamase combinations (J01CR),,,,,0,False,,21.788235174278764
+Burkholderia cepacia complex,Carbapenems (J01DH),14.425035976168184,6.562202097980239,22.287869854356128,10.0,28,True,meropenem,14.425035976168184
+Burkholderia cepacia complex,Cephalosporins 3G,22.956646131582335,14.103336466587999,31.809955796576673,15.0,28,True,ceftazidime,22.956646131582335
+Burkholderia cepacia complex,Cephalosporins 3G/BLI,,,,,0,False,,21.71080862193059
+Burkholderia cepacia complex,Cephalosporins 4G,,,,,0,False,,22.956646131582335
+Burkholderia cepacia complex,Chloramphenicol (J01BA),,,,,0,False,,25.583220736185982
+Burkholderia cepacia complex,Fluoroquinolones (J01M),33.8133252988388,23.45998239515954,44.16666820251805,20.0,28,True,levofloxacin,37.54806976953075
+Burkholderia cepacia complex,Novel BL/BLI,,,,,0,False,,11.066167070247603
+Burkholderia cepacia complex,Penicillins (J01C),,,,,0,False,,22.93834987865493
+Burkholderia cepacia complex,Siderophore Cephalosporins,,,,,0,False,,0.0
+Burkholderia cepacia complex,Sulfonamides (J01E),5.748282022431212,0.8016948532668309,10.694869191595593,10.0,28,True,trim_sulf,5.748282022431212
+Burkholderia cepacia complex,Tetracyclines (J01A),14.273015281059669,6.67613304579837,21.869897516320968,5.0,28,True,minocycline,15.172195947007904
+Campylobacter jejuni,Aminoglycosides (J01G),0.0,0.0,0.0,11.666666666666666,28,True,amikacin;gentamicin;tobramycin,0.0
+Campylobacter jejuni,Beta-lactamase combinations (J01CR),,,,,0,False,,0.0
+Campylobacter jejuni,Carbapenems (J01DH),,,,,0,False,,0.0
+Campylobacter jejuni,Cephalosporins 3G,,,,,0,False,,0.0
+Campylobacter jejuni,Cephalosporins 4G,,,,,0,False,,0.0
+Campylobacter jejuni,Chloramphenicol (J01BA),38.4025102273339,36.81722967152621,39.987790783141584,15.0,28,True,chloramphenicol,38.4025102273339
+Campylobacter jejuni,Fluoroquinolones (J01M),42.57124560790347,42.09000411323035,43.05248710257659,52.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,42.57124560790347
+Campylobacter jejuni,Fosfomycin (J01XX01),,,,,0,False,,0.0
+Campylobacter jejuni,Lincosamides (J01FF),8.414091911552076,7.6238910356337035,9.204292787470449,12.0,28,True,clindamycin,8.414091911552076
+Campylobacter jejuni,Macrolides (J01F),23.117000435143208,22.034112692693625,24.19988817759279,7.0,28,True,azithromycin;clarithromycin;erythromycin,23.117000435143208
+Campylobacter jejuni,Nitrofurans (J01XE),,,,,0,False,,0.0
+Campylobacter jejuni,Novel BL/BLI,,,,,0,False,,0.0
+Campylobacter jejuni,Penicillins (J01C),,,,,0,False,,0.0
+Campylobacter jejuni,Tetracyclines (J01A),55.97263963810945,54.769088711376575,57.17619056484232,38.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,55.97263963810945
+Chlamydia trachomatis,Beta-lactamase combinations (J01CR),,,,,0,False,,0.001959886043701857
+Chlamydia trachomatis,Chloramphenicol (J01BA),,,,,0,False,,27.702225988845246
+Chlamydia trachomatis,Fluoroquinolones (J01M),,,,,0,False,,11.983289002617209
+Chlamydia trachomatis,Lincosamides (J01FF),,,,,0,False,,26.397430555289326
+Chlamydia trachomatis,Macrolides (J01F),,,,,0,False,,21.214500604290652
+Chlamydia trachomatis,Penicillins (J01C),,,,,0,False,,0.003448662341585528
+Chlamydia trachomatis,Sulfonamides (J01E),,,,,0,False,,4.899335633353549
+Chlamydia trachomatis,Tetracyclines (J01A),,,,,0,False,,25.716826579187337
+Citrobacter spp.,Aminoglycosides (J01G),52.356541485358626,50.53565592979781,54.17742704091944,30.0,28,True,amikacin;gentamicin;tobramycin,52.356541485358626
+Citrobacter spp.,Anti-MRSA Cephalosporins (5G),,,,,0,False,,75.93381685277237
+Citrobacter spp.,Beta-lactamase combinations (J01CR),73.93360056904703,72.76520161890787,75.1019995191862,25.0,28,True,piperacillin_tazobactam;ticarcillin_clavulanate,73.93360056904703
+Citrobacter spp.,Carbapenems (J01DH),53.03270531201773,50.92533626291182,55.140074361123645,11.666666666666666,28,True,ertapenem;imipenem_c;meropenem,53.03270531201773
+Citrobacter spp.,Cephalosporins 1-2G,75.93381685277237,74.90634085456344,76.9612928509813,30.0,28,True,cefuroxime,75.93381685277237
+Citrobacter spp.,Cephalosporins 3G,75.93381685277237,74.90634085456344,76.9612928509813,28.333333333333332,28,True,cefixime;ceftazidime;ceftriaxone,75.93381685277237
+Citrobacter spp.,Cephalosporins 3G/BLI,73.9054160262627,72.74089619382286,75.06993585870254,4.0,28,True,ceftolozane_tazobactam,73.9054160262627
+Citrobacter spp.,Cephalosporins 4G,75.93381685277237,74.90634085456344,76.9612928509813,30.0,28,True,cefepime,75.93381685277237
+Citrobacter spp.,Chloramphenicol (J01BA),58.739597799699865,56.865055558302146,60.614140041097585,25.0,28,True,chloramphenicol,58.739597799699865
+Citrobacter spp.,Fluoroquinolones (J01M),73.87667286524136,72.69662318518395,75.05672254529877,33.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,73.87667286524136
+Citrobacter spp.,Fosfomycin (J01XX01),5.420697186134531,4.506701086297374,6.334693285971689,15.0,28,True,fosfomycin,5.420697186134531
+Citrobacter spp.,Monobactams,73.85925784521942,72.76709769785688,74.95141799258195,30.0,28,True,aztreonam,73.85925784521942
+Citrobacter spp.,Nitrofurans (J01XE),10.381367479200367,8.645171232180397,12.117563726220338,15.0,28,True,nitrofurantoin,10.381367479200367
+Citrobacter spp.,Novel BL/BLI,63.85460691403684,62.27340567088752,65.43580815718616,10.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,63.85460691403684
+Citrobacter spp.,Penicillins (J01C),76.0329456158727,75.01504141958749,77.05084981215792,30.0,28,True,piperacillin;ticarcillin,76.0329456158727
+Citrobacter spp.,Polymyxins (J01XB),13.747069386360414,11.497259811424822,15.996878961296005,20.0,28,True,colistin,13.747069386360414
+Citrobacter spp.,Siderophore Cephalosporins,0.0279193652633295,0.0,0.06067530989774686,1.0,28,True,cefiderocol,0.0279193652633295
+Citrobacter spp.,Sulfonamides (J01E),40.757337106657815,38.10922656474551,43.40544764857012,20.0,28,True,sulfanilamide;trim_sulf,40.757337106657815
+Citrobacter spp.,Tetracyclines (J01A),59.928377195817966,58.08892463083913,61.7678297607968,18.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,59.928377195817966
+Clostridioides difficile,Anti-MRSA Cephalosporins (5G),,,,,0,False,,73.36938237064318
+Clostridioides difficile,Beta-lactamase combinations (J01CR),,,,,0,False,,48.13912934339019
+Clostridioides difficile,Carbapenems (J01DH),,,,,0,False,,23.92045750029579
+Clostridioides difficile,Chloramphenicol (J01BA),,,,,0,False,,30.88391003769593
+Clostridioides difficile,Fidaxomicin,1.0611363271982994,0.4198897505207906,1.7023829038758083,5.0,28,True,fidaxomicin,1.0611363271982994
+Clostridioides difficile,Fluoroquinolones (J01M),,,,,0,False,,2.1253708083080958
+Clostridioides difficile,Fusidic acid (J01XC),,,,,0,False,,0.0
+Clostridioides difficile,Glycopeptides (J01XA),0.0,0.0,0.0,10.0,28,True,teicoplanin,0.0
+Clostridioides difficile,Lincosamides (J01FF),,,,,0,False,,24.49300472471581
+Clostridioides difficile,Lipoglycopeptides,0.0,0.0,0.0,10.0,28,True,dalbavancin,0.0
+Clostridioides difficile,Lipopeptides (J01XX09),,,,,0,False,,0.0
+Clostridioides difficile,Macrolides (J01F),,,,,0,False,,11.928441671218748
+Clostridioides difficile,Nitroimidazoles,1.1675741038849332,0.0,2.3871266271734735,5.0,28,True,metronidazole,1.1675741038849332
+Clostridioides difficile,Novel BL/BLI,,,,,0,False,,23.92045750029579
+Clostridioides difficile,Oxazolidinones (J01XX),14.117571624497737,9.54879509409282,18.686348154902653,10.0,28,True,linezolid;tedizolid,14.117571624497737
+Clostridioides difficile,Penicillins (J01C),,,,,0,False,,73.36938237064318
+Clostridioides difficile,Streptogramins (J01FG),,,,,0,False,,0.0
+Clostridioides difficile,Tetracyclines (J01A),0.5724557451495139,0.0,1.6942534671523934,10.0,28,True,doxycycline;minocycline;tetracycline,0.4293418088621354
+Enterobacter cloacae,Aminoglycosides (J01G),56.020910282105454,49.86291663331024,62.17890393090067,30.0,28,True,amikacin;gentamicin;tobramycin,56.020910282105454
+Enterobacter cloacae,Beta-lactamase combinations (J01CR),85.81922955879008,84.36886628949534,87.26959282808482,32.5,28,True,piperacillin_tazobactam;ticarcillin_clavulanate,85.81922955879008
+Enterobacter cloacae,Carbapenems (J01DH),85.47314716482886,83.96473110377718,86.98156322588054,16.666666666666668,28,True,ertapenem;imipenem_c;meropenem,85.47314716482886
+Enterobacter cloacae,Cephalosporins 1-2G,86.64610529003366,85.25601587571286,88.03619470435446,50.0,28,True,cefuroxime,86.64610529003366
+Enterobacter cloacae,Cephalosporins 3G,86.64610529003366,85.25601587571286,88.03619470435446,55.0,28,True,ceftazidime;ceftriaxone,86.64610529003366
+Enterobacter cloacae,Cephalosporins 3G/BLI,85.78746420079734,84.3381977159133,87.2367306856814,4.0,28,True,ceftolozane_tazobactam,85.78746420079734
+Enterobacter cloacae,Cephalosporins 4G,86.64610529003366,85.25601587571286,88.03619470435446,35.0,28,True,cefepime,86.64610529003366
+Enterobacter cloacae,Chloramphenicol (J01BA),58.8868383336962,52.60271272629462,65.17096394109777,30.0,28,True,chloramphenicol,58.8868383336962
+Enterobacter cloacae,Fluoroquinolones (J01M),59.06083772191759,52.73593311444526,65.38574232938993,33.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,59.06083772191759
+Enterobacter cloacae,Fosfomycin (J01XX01),16.306495522970227,12.892044971944102,19.720946073996352,25.0,28,True,fosfomycin,16.306495522970227
+Enterobacter cloacae,Monobactams,45.25552007558917,38.10105106648334,52.40998908469499,40.0,28,True,aztreonam,45.25552007558917
+Enterobacter cloacae,Nitrofurans (J01XE),26.492740473013733,19.980177333951588,33.00530361207588,25.0,28,True,nitrofurantoin,26.492740473013733
+Enterobacter cloacae,Novel BL/BLI,66.82161283283143,63.858967892917434,69.78425777274543,13.333333333333334,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,66.82161283283143
+Enterobacter cloacae,Penicillins (J01C),86.70185152584054,85.32503541566318,88.0786676360179,37.5,28,True,piperacillin;ticarcillin,86.70185152584054
+Enterobacter cloacae,Polymyxins (J01XB),42.85977106904505,36.172678713009944,49.54686342508016,20.0,28,True,colistin,42.85977106904505
+Enterobacter cloacae,Siderophore Cephalosporins,0.0020543107647117732,0.0,0.00529196562031144,1.0,28,True,cefiderocol,0.0020543107647117732
+Enterobacter cloacae,Sulfonamides (J01E),74.4700865696361,69.81184344505922,79.12832969421297,27.5,28,True,sulfanilamide;trim_sulf,74.4700865696361
+Enterobacter cloacae,Tetracyclines (J01A),41.96284867390683,34.00974478673295,49.9159525610807,18.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,41.96284867390683
+Enterobacter spp.,Aminoglycosides (J01G),65.3049785260065,60.65974097681316,69.95021607519983,30.0,28,True,amikacin;gentamicin;tobramycin,65.3049785260065
+Enterobacter spp.,Anti-MRSA Cephalosporins (5G),,,,,0,False,,83.21126621266623
+Enterobacter spp.,Beta-lactamase combinations (J01CR),82.2408439164183,81.11785212252094,83.36383571031566,32.5,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,82.2408439164183
+Enterobacter spp.,Carbapenems (J01DH),79.82442357732104,78.3320478718257,81.31679928281639,16.666666666666668,28,True,ertapenem;imipenem_c;meropenem,79.82442357732104
+Enterobacter spp.,Cephalosporins 1-2G,83.21126621266623,82.1598575283044,84.26267489702806,35.0,28,True,cefuroxime,83.21126621266623
+Enterobacter spp.,Cephalosporins 3G,83.21126621266623,82.1598575283044,84.26267489702806,45.0,28,True,cefixime;ceftazidime;ceftriaxone,83.21126621266623
+Enterobacter spp.,Cephalosporins 3G/BLI,82.22274233695248,81.09485654150653,83.35062813239843,4.0,28,True,ceftolozane_tazobactam,82.22274233695248
+Enterobacter spp.,Cephalosporins 4G,83.21126621266623,82.1598575283044,84.26267489702806,30.0,28,True,cefepime,83.21126621266623
+Enterobacter spp.,Chloramphenicol (J01BA),62.825003684484514,58.82193042599623,66.8280769429728,30.0,28,True,chloramphenicol,62.825003684484514
+Enterobacter spp.,Fluoroquinolones (J01M),77.00834052198515,75.51042203836067,78.50625900560962,33.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,77.00834052198515
+Enterobacter spp.,Fosfomycin (J01XX01),12.933872120925816,9.53229723253077,16.335447009320863,25.0,28,True,fosfomycin,12.933872120925816
+Enterobacter spp.,Monobactams,77.25529777142005,75.12918136834138,79.38141417449872,35.0,28,True,aztreonam,77.25529777142005
+Enterobacter spp.,Nitrofurans (J01XE),19.44467628352487,14.312876730721975,24.576475836327766,25.0,28,True,nitrofurantoin,19.44467628352487
+Enterobacter spp.,Novel BL/BLI,76.67928154028009,74.61981794575729,78.73874513480288,10.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,76.67928154028009
+Enterobacter spp.,Penicillins (J01C),83.24863824583262,82.20550076899049,84.29177572267476,32.5,28,True,piperacillin;ticarcillin,83.24863824583262
+Enterobacter spp.,Polymyxins (J01XB),28.772665645489436,21.974180469632078,35.57115082134679,20.0,28,True,colistin,28.772665645489436
+Enterobacter spp.,Siderophore Cephalosporins,0.03651749056827932,0.008263034883618944,0.0647719462529397,1.0,28,True,cefiderocol,0.03651749056827932
+Enterobacter spp.,Sulfonamides (J01E),36.91295295952993,29.67604308419791,44.14986283486195,22.5,28,True,sulfanilamide;trim_sulf,36.91295295952993
+Enterobacter spp.,Tetracyclines (J01A),62.085111500147825,57.94009166822033,66.23013133207532,18.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,62.085111500147825
+Enterococcus faecalis,Anti-MRSA Cephalosporins (5G),,,,,0,False,,14.336894620820685
+Enterococcus faecalis,Beta-lactamase combinations (J01CR),14.336894620820685,8.956067096124205,19.717722145517165,15.0,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,14.336894620820685
+Enterococcus faecalis,Carbapenems (J01DH),0.0,0.0,0.0,2.0,28,True,imipenem_c;meropenem,0.0
+Enterococcus faecalis,Chloramphenicol (J01BA),47.58494414216347,44.993013979736425,50.17687430459052,25.0,28,True,chloramphenicol,47.58494414216347
+Enterococcus faecalis,Fluoroquinolones (J01M),51.1202836408467,49.4874839409897,52.753083340703704,33.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,51.1202836408467
+Enterococcus faecalis,Fosfomycin (J01XX01),0.3328055711688477,0.2127518995933395,0.45285924274435585,10.0,28,True,fosfomycin,0.3328055711688477
+Enterococcus faecalis,Glycopeptides (J01XA),6.994390596982176,3.8067037003902806,10.18207749357407,7.5,28,True,teicoplanin;vancomycin,6.994390596982176
+Enterococcus faecalis,Lipoglycopeptides,6.239171306462798,3.0234335504801826,9.454909062445413,10.0,28,True,dalbavancin,6.239171306462798
+Enterococcus faecalis,Lipopeptides (J01XX09),2.6909402876413715,2.0485620830293243,3.3333184922534187,5.0,28,True,daptomycin,2.6909402876413715
+Enterococcus faecalis,Macrolides (J01F),61.1327389149941,59.31601217492242,62.94946565506578,38.333333333333336,28,True,azithromycin;clarithromycin;erythromycin,61.1327389149941
+Enterococcus faecalis,Nitrofurans (J01XE),5.621607854816027,4.622806647873365,6.620409061758688,10.0,28,True,nitrofurantoin,5.621607854816027
+Enterococcus faecalis,Novel BL/BLI,0.0,0.0,0.0,20.0,28,True,meropenem_vaborbactam,0.0
+Enterococcus faecalis,Oxazolidinones (J01XX),9.083855251950528,6.3838732651496635,11.783837238751392,5.0,28,True,linezolid;tedizolid,9.083855251950528
+Enterococcus faecalis,Penicillins (J01C),14.336894620820685,8.956067096124205,19.717722145517165,14.0,28,True,amoxicillin;ampicillin;penicillin_g;piperacillin;ticarcillin,14.336894620820685
+Enterococcus faecalis,Tetracyclines (J01A),50.5303830755746,48.26637840623565,52.79438774491354,13.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,50.5303830755746
+Enterococcus faecium,Anti-MRSA Cephalosporins (5G),,,,,0,False,,10.345694885665313
+Enterococcus faecium,Beta-lactamase combinations (J01CR),,,,,0,False,,10.345694885665313
+Enterococcus faecium,Chloramphenicol (J01BA),69.89283357432548,68.42760452060747,71.35806262804348,65.0,28,True,chloramphenicol,69.89283357432548
+Enterococcus faecium,Fidaxomicin,,,,,0,False,,0.7408306839993374
+Enterococcus faecium,Fluoroquinolones (J01M),47.707016166318326,46.103863364097315,49.31016896853934,68.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,47.707016166318326
+Enterococcus faecium,Fosfomycin (J01XX01),8.672581686519566,7.766235570801459,9.578927802237672,60.0,28,True,fosfomycin,8.672581686519566
+Enterococcus faecium,Glycopeptides (J01XA),73.458041767828,72.66023211990051,74.2558514157555,42.5,28,True,teicoplanin;vancomycin,73.458041767828
+Enterococcus faecium,Lincosamides (J01FF),68.60291194253968,67.56400816217035,69.641815722909,65.0,28,True,clindamycin,68.60291194253968
+Enterococcus faecium,Lipoglycopeptides,69.8296026430102,68.93909239657688,70.72011288944353,45.0,28,True,dalbavancin,69.8296026430102
+Enterococcus faecium,Lipopeptides (J01XX09),2.902705421299235,2.5888153064295123,3.216595536168958,10.0,28,True,daptomycin,2.902705421299235
+Enterococcus faecium,Macrolides (J01F),58.42807321096116,56.82187618097262,60.034270240949695,58.333333333333336,28,True,azithromycin;clarithromycin;erythromycin,58.42807321096116
+Enterococcus faecium,Nitrofurans (J01XE),27.09703408017873,24.96076276949534,29.23330539086212,60.0,28,True,nitrofurantoin,27.09703408017873
+Enterococcus faecium,Oxazolidinones (J01XX),44.03002906126226,42.992785571213226,45.0672725513113,10.0,28,True,tedizolid,44.03002906126226
+Enterococcus faecium,Penicillins (J01C),,,,,0,False,,10.345694885665313
+Enterococcus faecium,Streptogramins (J01FG),0.0,0.0,0.0,50.0,28,True,quinu_dalfo,0.0
+Enterococcus faecium,Tetracyclines (J01A),55.389543513469555,53.07988709079245,57.69919993614666,45.0,28,True,doxycycline;minocycline;tetracycline,53.22846280262565
+Escherichia coli,Aminoglycosides (J01G),44.24025076485321,42.77354287138313,45.70695865832329,10.666666666666666,28,True,amikacin;gentamicin;tobramycin,44.24025076485321
+Escherichia coli,Anti-MRSA Cephalosporins (5G),81.60525706688024,80.90537148153646,82.30514265222402,12.0,28,True,ceftaroline,81.60525706688024
+Escherichia coli,Beta-lactamase combinations (J01CR),70.07358133387166,69.03127363715681,71.1158890305865,15.5,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,70.07358133387166
+Escherichia coli,Carbapenems (J01DH),59.94112672619144,58.592846401200966,61.28940705118192,3.3333333333333335,28,True,ertapenem;imipenem_c;meropenem,59.94112672619144
+Escherichia coli,Cephalosporins 1-2G,81.60525706688024,80.90537148153646,82.30514265222402,41.666666666666664,28,True,cefazolin;cefuroxime;cephalexin,81.60525706688024
+Escherichia coli,Cephalosporins 3G,81.60525706688024,80.90537148153646,82.30514265222402,18.666666666666668,28,True,cefixime;ceftazidime;ceftriaxone,81.60525706688024
+Escherichia coli,Cephalosporins 3G/BLI,69.95057133282516,68.91510900724874,70.98603365840158,4.0,28,True,ceftolozane_tazobactam,69.95057133282516
+Escherichia coli,Cephalosporins 4G,81.60525706688024,80.90537148153646,82.30514265222402,15.0,28,True,cefepime,81.60525706688024
+Escherichia coli,Chloramphenicol (J01BA),44.80499208795881,43.69246851206442,45.917515663853194,12.0,28,True,chloramphenicol,44.80499208795881
+Escherichia coli,Fluoroquinolones (J01M),62.86588104599906,61.764276900367605,63.967485191630516,30.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,62.86588104599906
+Escherichia coli,Fosfomycin (J01XX01),13.003639264599016,11.860744775044784,14.146533754153248,8.0,28,True,fosfomycin,13.003639264599016
+Escherichia coli,Monobactams,65.51523327259791,63.89317543408723,67.13729111110858,18.0,28,True,aztreonam,65.51523327259791
+Escherichia coli,Nitrofurans (J01XE),16.047421995370062,14.52803612718171,17.566807863558413,8.0,28,True,nitrofurantoin,16.047421995370062
+Escherichia coli,Novel BL/BLI,45.96769846052412,44.4938391481935,47.441557772854736,2.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,45.96769846052412
+Escherichia coli,Penicillins (J01C),81.71359504147634,81.01494636645084,82.41224371650183,42.25,28,True,amoxicillin;ampicillin;piperacillin;ticarcillin,81.71359504147634
+Escherichia coli,Polymyxins (J01XB),3.4326459477842937,3.1986578572254976,3.6666340383430898,1.0,28,True,colistin,3.4326459477842937
+Escherichia coli,Siderophore Cephalosporins,0.023009003882443552,0.005814045898772335,0.040203961866114774,1.0,28,True,cefiderocol,0.023009003882443552
+Escherichia coli,Sulfonamides (J01E),59.7520792016892,58.06882352085482,61.43533488252358,38.5,28,True,sulfanilamide;trim_sulf,59.7520792016892
+Escherichia coli,Tetracyclines (J01A),67.61096929647866,66.90130319872786,68.32063539422946,38.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,67.61096929647866
+Haemophilus influenzae,Aminoglycosides (J01G),32.30536636250793,30.54313167305222,34.06760105196364,20.0,28,True,amikacin;gentamicin;tobramycin,32.30536636250793
+Haemophilus influenzae,Anti-MRSA Cephalosporins (5G),52.966939311472466,50.656722706770985,55.277155916173946,20.0,28,True,ceftaroline,52.966939311472466
+Haemophilus influenzae,Beta-lactamase combinations (J01CR),52.505127898599746,50.18974618771105,54.82050960948844,10.0,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,52.505127898599746
+Haemophilus influenzae,Carbapenems (J01DH),44.83555433473898,42.802929018586525,46.868179650891435,5.0,28,True,ertapenem;imipenem_c;meropenem,44.83555433473898
+Haemophilus influenzae,Cephalosporins 1-2G,52.96693931147246,50.65672270677098,55.27715591617394,38.333333333333336,28,True,cefazolin;cefuroxime;cephalexin,52.96693931147246
+Haemophilus influenzae,Cephalosporins 3G,52.96693931147246,50.65672270677098,55.27715591617394,11.666666666666666,28,True,cefixime;ceftazidime;ceftriaxone,52.96693931147246
+Haemophilus influenzae,Cephalosporins 3G/BLI,52.38767814512356,50.07023461933131,54.70512167091581,4.0,28,True,ceftolozane_tazobactam,52.38767814512356
+Haemophilus influenzae,Cephalosporins 4G,52.966939311472466,50.656722706770985,55.277155916173946,15.0,28,True,cefepime,52.966939311472466
+Haemophilus influenzae,Chloramphenicol (J01BA),26.90852286254409,25.072024609392876,28.7450211156953,15.0,28,True,chloramphenicol,26.90852286254409
+Haemophilus influenzae,Fluoroquinolones (J01M),40.423615799318824,38.492592200859555,42.354639397778094,12.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,40.423615799318824
+Haemophilus influenzae,Macrolides (J01F),46.670940447257024,44.83841679158449,48.503464102929556,28.333333333333332,28,True,azithromycin;clarithromycin;erythromycin,46.670940447257024
+Haemophilus influenzae,Monobactams,44.425574514458695,41.40785817008777,47.44329085882962,15.0,28,True,aztreonam,44.425574514458695
+Haemophilus influenzae,Novel BL/BLI,45.22139060222469,43.12914242555745,47.31363877889193,5.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,45.22139060222469
+Haemophilus influenzae,Penicillins (J01C),71.5926363039148,70.05875365474358,73.12651895308602,34.0,28,True,amoxicillin;ampicillin;penicillin_g;piperacillin;ticarcillin,71.5926363039148
+Haemophilus influenzae,Siderophore Cephalosporins,0.0,0.0,0.0,1.0,28,True,cefiderocol,0.0
+Haemophilus influenzae,Sulfonamides (J01E),19.23445852463495,17.622082019160704,20.846835030109194,20.0,28,True,trim_sulf,19.23445852463495
+Haemophilus influenzae,Tetracyclines (J01A),26.513123096959685,24.664414173112622,28.361832020806748,13.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,26.513123096959685
+Helicobacter pylori,Aminoglycosides (J01G),,,,,0,False,,0.0
+Helicobacter pylori,Beta-lactamase combinations (J01CR),40.49998277089245,39.575013378056966,41.42495216372794,10.0,28,True,amoxicillin_clavulanate;ampicillin_sulbactam,40.49998277089245
+Helicobacter pylori,Carbapenems (J01DH),,,,,0,False,,0.0
+Helicobacter pylori,Cephalosporins 1-2G,,,,,0,False,,40.49998277089245
+Helicobacter pylori,Cephalosporins 3G,,,,,0,False,,40.49998277089245
+Helicobacter pylori,Chloramphenicol (J01BA),19.946108959158515,18.47310732516793,21.4191105931491,20.0,28,True,chloramphenicol,19.946108959158515
+Helicobacter pylori,Fluoroquinolones (J01M),15.034540146517141,14.412459102036514,15.656621190997768,12.0,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,15.034540146517141
+Helicobacter pylori,Fosfomycin (J01XX01),,,,,0,False,,0.0
+Helicobacter pylori,Macrolides (J01F),15.63182774975638,14.387846863950363,16.875808635562393,7.0,28,True,azithromycin;clarithromycin;erythromycin,15.63182774975638
+Helicobacter pylori,Nitrofurans (J01XE),,,,,0,False,,4.227712603521284
+Helicobacter pylori,Nitroimidazoles,4.227712603521284,3.42768606985217,5.027739137190398,50.0,28,True,metronidazole,4.227712603521284
+Helicobacter pylori,Novel BL/BLI,,,,,0,False,,20.249991385446226
+Helicobacter pylori,Oxazolidinones (J01XX),,,,,0,False,,0.0
+Helicobacter pylori,Penicillins (J01C),40.49998277089245,39.575013378056966,41.42495216372794,4.0,28,True,amoxicillin;ampicillin,40.49998277089245
+Helicobacter pylori,Tetracyclines (J01A),23.05103806460375,21.25439108534123,24.847685043866267,8.0,28,True,doxycycline;minocycline;tetracycline,21.839287762387972
+Invasive non-typhoidal Salmonella spp.,Aminoglycosides (J01G),28.094359426239066,27.541883686458434,28.6468351660197,30.0,28,True,amikacin;gentamicin;tobramycin,28.094359426239066
+Invasive non-typhoidal Salmonella spp.,Beta-lactamase combinations (J01CR),21.784876349094098,21.12165431734467,22.448098380843525,22.5,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,21.784876349094098
+Invasive non-typhoidal Salmonella spp.,Carbapenems (J01DH),8.58070708384868,7.9485888735728185,9.21282529412454,10.0,28,True,ertapenem;imipenem_c;meropenem,8.58070708384868
+Invasive non-typhoidal Salmonella spp.,Cephalosporins 1-2G,78.33613090758308,78.00886240533292,78.66339940983325,38.333333333333336,28,True,cefazolin;cefuroxime;cephalexin,78.33613090758308
+Invasive non-typhoidal Salmonella spp.,Cephalosporins 3G,78.33613090758308,78.00886240533292,78.66339940983325,21.666666666666668,28,True,cefixime;ceftazidime;ceftriaxone,78.33613090758308
+Invasive non-typhoidal Salmonella spp.,Cephalosporins 3G/BLI,21.6561390099945,20.980176499141216,22.332101520847786,4.0,28,True,ceftolozane_tazobactam,21.6561390099945
+Invasive non-typhoidal Salmonella spp.,Cephalosporins 4G,78.33613090758308,78.00886240533292,78.66339940983325,30.0,28,True,cefepime,78.33613090758308
+Invasive non-typhoidal Salmonella spp.,Chloramphenicol (J01BA),25.295490260843234,24.789096826836957,25.80188369484951,35.0,28,True,chloramphenicol,25.295490260843234
+Invasive non-typhoidal Salmonella spp.,Fluoroquinolones (J01M),65.54775534166276,65.24837514087801,65.84713554244752,38.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,65.54775534166276
+Invasive non-typhoidal Salmonella spp.,Macrolides (J01F),,,,,0,False,,0.1990563620250533
+Invasive non-typhoidal Salmonella spp.,Monobactams,77.44394236114138,77.12315819779867,77.76472652448409,25.0,28,True,aztreonam,77.44394236114138
+Invasive non-typhoidal Salmonella spp.,Nitrofurans (J01XE),,,,,0,False,,0.009174688327344497
+Invasive non-typhoidal Salmonella spp.,Novel BL/BLI,6.577885586547081,6.039585311177748,7.1161858619164144,10.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,6.577885586547081
+Invasive non-typhoidal Salmonella spp.,Penicillins (J01C),78.57793126918477,78.24830635520185,78.9075561831677,43.75,28,True,amoxicillin;ampicillin;piperacillin;ticarcillin,78.57793126918477
+Invasive non-typhoidal Salmonella spp.,Polymyxins (J01XB),0.6702060771823942,0.5529321302960903,0.7874800240686981,20.0,28,True,colistin,0.6702060771823942
+Invasive non-typhoidal Salmonella spp.,Siderophore Cephalosporins,0.0,0.0,0.0,1.0,28,True,cefiderocol,0.0
+Invasive non-typhoidal Salmonella spp.,Sulfonamides (J01E),25.206719819280277,24.81939891372711,25.594040724833445,40.0,28,True,trim_sulf,25.206719819280277
+Invasive non-typhoidal Salmonella spp.,Tetracyclines (J01A),31.115129209144147,30.681004938384962,31.54925347990333,18.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,31.115129209144147
+Klebsiella pneumoniae,Aminoglycosides (J01G),63.883191308086964,57.454933434520676,70.31144918165324,16.0,28,True,amikacin;gentamicin;tobramycin,63.883191308086964
+Klebsiella pneumoniae,Anti-MRSA Cephalosporins (5G),94.73626072177998,94.4703777394729,95.00214370408708,25.0,28,True,ceftaroline,94.73626072177998
+Klebsiella pneumoniae,Beta-lactamase combinations (J01CR),94.53278569040017,94.24796109204787,94.81761028875248,29.0,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,94.53278569040017
+Klebsiella pneumoniae,Carbapenems (J01DH),94.35658532258742,94.06437833114228,94.64879231403256,13.0,28,True,ertapenem;imipenem_c;meropenem,94.35658532258742
+Klebsiella pneumoniae,Cephalosporins 1-2G,94.73626072177998,94.4703777394729,95.00214370408708,65.0,28,True,cefazolin;cefuroxime;cephalexin,94.73626072177998
+Klebsiella pneumoniae,Cephalosporins 3G,94.73626072177998,94.4703777394729,95.00214370408708,34.0,28,True,cefixime;ceftazidime;ceftriaxone,94.73626072177998
+Klebsiella pneumoniae,Cephalosporins 3G/BLI,94.51432455318438,94.22854536259572,94.80010374377304,4.0,28,True,ceftolozane_tazobactam,94.51432455318438
+Klebsiella pneumoniae,Cephalosporins 4G,94.73626072177998,94.4703777394729,95.00214370408708,28.0,28,True,cefepime,94.73626072177998
+Klebsiella pneumoniae,Chloramphenicol (J01BA),75.37914965374522,72.14534661237596,78.61295269511447,18.0,28,True,chloramphenicol,75.37914965374522
+Klebsiella pneumoniae,Fluoroquinolones (J01M),83.17184810110122,80.97556001821977,85.36813618398267,36.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,83.17184810110122
+Klebsiella pneumoniae,Fosfomycin (J01XX01),36.99251964311798,32.05289641504412,41.93214287119184,30.0,28,True,fosfomycin,36.99251964311798
+Klebsiella pneumoniae,Monobactams,72.33601864164189,67.0148786045352,77.65715867874857,32.0,28,True,aztreonam,72.33601864164189
+Klebsiella pneumoniae,Nitrofurans (J01XE),,,,,0,False,,69.36071023333375
+Klebsiella pneumoniae,Novel BL/BLI,78.84426781661196,75.45508881276224,82.23344682046168,7.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,78.84426781661196
+Klebsiella pneumoniae,Penicillins (J01C),94.75129141921673,94.4860926012232,95.01649023721025,35.0,28,True,piperacillin,94.75129141921673
+Klebsiella pneumoniae,Polymyxins (J01XB),38.00399639623852,30.464005572604904,45.543987219872136,8.0,28,True,colistin,38.00399639623852
+Klebsiella pneumoniae,Siderophore Cephalosporins,0.041428048041110596,0.015238553667017925,0.06761754241520326,1.0,28,True,cefiderocol,0.041428048041110596
+Klebsiella pneumoniae,Sulfonamides (J01E),71.77445556198806,67.4094669514364,76.13944417253973,47.5,28,True,sulfanilamide;trim_sulf,71.77445556198806
+Klebsiella pneumoniae,Tetracyclines (J01A),76.3634116539307,73.26657587755822,79.46024743030317,28.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,76.3634116539307
+Legionella pneumophila,Aminoglycosides (J01G),,,,,0,False,,0.26906871289400885
+Legionella pneumophila,Carbapenems (J01DH),,,,,0,False,,1.1538730241524482
+Legionella pneumophila,Cephalosporins 3G,,,,,0,False,,1.2361013621278878
+Legionella pneumophila,Chloramphenicol (J01BA),,,,,0,False,,0.04164770415239201
+Legionella pneumophila,Fluoroquinolones (J01M),0.13662206083339884,0.07776304085110398,0.1954810808156937,1.0,28,True,ciprofloxacin;levofloxacin;moxifloxacin,0.13652275517853765
+Legionella pneumophila,Fusidic acid (J01XC),,,,,0,False,,0.0
+Legionella pneumophila,Macrolides (J01F),0.5238605153607673,0.31541523229054513,0.7323057984309894,1.0,28,True,azithromycin;clarithromycin;erythromycin,0.5238605153607673
+Legionella pneumophila,Novel BL/BLI,,,,,0,False,,1.1538730241524482
+Legionella pneumophila,Sulfonamides (J01E),,,,,0,False,,0.06261146915867692
+Legionella pneumophila,Tetracyclines (J01A),,,,,0,False,,0.16147145609311372
+Listeria monocytogenes,Aminoglycosides (J01G),,,,,0,False,,0.0
+Listeria monocytogenes,Beta-lactamase combinations (J01CR),,,,,0,False,,0.0
+Listeria monocytogenes,Carbapenems (J01DH),,,,,0,False,,0.0
+Listeria monocytogenes,Chloramphenicol (J01BA),,,,,0,False,,23.987562765273392
+Listeria monocytogenes,Fluoroquinolones (J01M),,,,,0,False,,19.295943922212718
+Listeria monocytogenes,Fosfomycin (J01XX01),,,,,0,False,,0.0
+Listeria monocytogenes,Glycopeptides (J01XA),,,,,0,False,,60.126301848625516
+Listeria monocytogenes,Lincosamides (J01FF),,,,,0,False,,22.604609631338622
+Listeria monocytogenes,Lipoglycopeptides,,,,,0,False,,59.720436077325466
+Listeria monocytogenes,Macrolides (J01F),,,,,0,False,,19.71304055217981
+Listeria monocytogenes,Novel BL/BLI,,,,,0,False,,0.0
+Listeria monocytogenes,Oxazolidinones (J01XX),,,,,0,False,,8.902643941799818
+Listeria monocytogenes,Penicillins (J01C),,,,,0,False,,0.0
+Listeria monocytogenes,Streptogramins (J01FG),,,,,0,False,,0.0
+Listeria monocytogenes,Sulfonamides (J01E),,,,,0,False,,11.012266750809507
+Listeria monocytogenes,Tetracyclines (J01A),,,,,0,False,,17.444923057552916
+Moraxella catarrhalis,Aminoglycosides (J01G),,,,,0,False,,1.24011979624853
+Moraxella catarrhalis,Anti-MRSA Cephalosporins (5G),,,,,0,False,,49.3871724452957
+Moraxella catarrhalis,Beta-lactamase combinations (J01CR),48.913841985028014,44.177808345153274,53.649875624902755,10.0,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,48.913841985028014
+Moraxella catarrhalis,Carbapenems (J01DH),48.56132906646429,43.76553841237059,53.35711972055799,5.0,28,True,ertapenem;imipenem_c;meropenem,48.56132906646429
+Moraxella catarrhalis,Cephalosporins 1-2G,49.3871724452957,44.713114485806805,54.06123040478459,15.0,28,True,cefazolin;cefuroxime;cephalexin,49.3871724452957
+Moraxella catarrhalis,Cephalosporins 3G,49.3871724452957,44.713114485806805,54.06123040478459,5.0,28,True,cefixime;ceftazidime;ceftriaxone,49.3871724452957
+Moraxella catarrhalis,Cephalosporins 3G/BLI,48.883790561117564,44.130114176993814,53.637466945241314,4.0,28,True,ceftolozane_tazobactam,48.883790561117564
+Moraxella catarrhalis,Cephalosporins 4G,49.3871724452957,44.713114485806805,54.06123040478459,5.0,28,True,cefepime,49.3871724452957
+Moraxella catarrhalis,Chloramphenicol (J01BA),5.247913498879521,4.470790306015078,6.025036691743964,5.0,28,True,chloramphenicol,5.247913498879521
+Moraxella catarrhalis,Fluoroquinolones (J01M),7.306547062274703,5.550722606272386,9.06237151827702,5.0,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,7.306547062274703
+Moraxella catarrhalis,Fusidic acid (J01XC),,,,,0,False,,0.0
+Moraxella catarrhalis,Macrolides (J01F),30.801724822951382,28.582804173890825,33.02064547201194,18.333333333333332,28,True,azithromycin;clarithromycin;erythromycin,30.801724822951382
+Moraxella catarrhalis,Monobactams,12.490756353957725,8.466320293908355,16.515192414007096,5.0,28,True,aztreonam,12.490756353957725
+Moraxella catarrhalis,Novel BL/BLI,35.66025320772452,32.38608002832714,38.9344263871219,5.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,35.66025320772452
+Moraxella catarrhalis,Penicillins (J01C),77.0551088613959,74.91622556570033,79.19399215709146,59.0,28,True,amoxicillin;ampicillin;penicillin_g;piperacillin;ticarcillin,77.0551088613959
+Moraxella catarrhalis,Pleuromutilins,,,,,0,False,,0.13620152218905088
+Moraxella catarrhalis,Siderophore Cephalosporins,0.0,0.0,0.0,1.0,28,True,cefiderocol,0.0
+Moraxella catarrhalis,Sulfonamides (J01E),3.9218726381729074,2.899755645460772,4.943989630885043,10.0,28,True,trim_sulf,3.9218726381729074
+Moraxella catarrhalis,Tetracyclines (J01A),9.12354118548566,8.136564700101038,10.110517670870282,10.0,28,True,doxycycline;minocycline;tetracycline;tigecycline,9.12354118548566
+Morganella spp.,Aminoglycosides (J01G),76.4231471281533,73.24722907244598,79.59906518386063,30.0,28,True,amikacin;gentamicin;tobramycin,76.4231471281533
+Morganella spp.,Anti-MRSA Cephalosporins (5G),,,,,0,False,,80.19918130995738
+Morganella spp.,Beta-lactamase combinations (J01CR),79.01366192543055,76.69541962564907,81.33190422521204,30.0,28,True,piperacillin_tazobactam;ticarcillin_clavulanate,79.01366192543055
+Morganella spp.,Carbapenems (J01DH),77.85318141964333,75.42349946192397,80.2828633773627,11.666666666666666,28,True,ertapenem;imipenem_c;meropenem,77.85318141964333
+Morganella spp.,Cephalosporins 3G,80.19918130995738,77.999000444083,82.39936217583177,36.666666666666664,28,True,cefixime;ceftazidime;ceftriaxone,80.19918130995738
+Morganella spp.,Cephalosporins 3G/BLI,78.84893131363059,76.4931966226628,81.20466600459838,4.0,28,True,ceftolozane_tazobactam,78.84893131363059
+Morganella spp.,Cephalosporins 4G,80.19918130995738,77.999000444083,82.39936217583177,35.0,28,True,cefepime,80.19918130995738
+Morganella spp.,Chloramphenicol (J01BA),76.05652550969397,72.48457246029764,79.6284785590903,30.0,28,True,chloramphenicol,76.05652550969397
+Morganella spp.,Fluoroquinolones (J01M),85.35306451405428,83.870696143483,86.83543288462556,33.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,85.35306451405428
+Morganella spp.,Monobactams,69.56168630524456,63.66318058247558,75.46019202801355,30.0,28,True,aztreonam,69.56168630524456
+Morganella spp.,Novel BL/BLI,68.34774360469603,64.54050130948846,72.15498589990361,10.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,68.34774360469603
+Morganella spp.,Penicillins (J01C),80.26132950266891,78.07535034190761,82.44730866343022,37.5,28,True,piperacillin;ticarcillin,80.26132950266891
+Morganella spp.,Siderophore Cephalosporins,0.12448243465896953,0.0,0.3144966950262645,1.0,28,True,cefiderocol,0.12448243465896953
+Morganella spp.,Sulfonamides (J01E),58.37602717174382,51.01419346275705,65.7378608807306,35.0,28,True,trim_sulf,58.37602717174382
+Mycoplasma genitalium,Chloramphenicol (J01BA),,,,,0,False,,49.641674898872154
+Mycoplasma genitalium,Fluoroquinolones (J01M),68.81907441664647,67.36083684719625,70.27731198609669,45.0,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,68.81907441664647
+Mycoplasma genitalium,Fusidic acid (J01XC),,,,,0,False,,0.0
+Mycoplasma genitalium,Macrolides (J01F),61.91753797061189,60.35398543123396,63.48109050998982,55.0,28,True,azithromycin;clarithromycin;erythromycin,61.91753797061189
+Mycoplasma genitalium,Nitroimidazoles,,,,,0,False,,11.656679018672548
+Mycoplasma genitalium,Tetracyclines (J01A),56.249990169225285,53.708509081991096,58.791471256459474,32.5,28,True,doxycycline;minocycline;tetracycline;tigecycline,56.249990169225285
+Mycoplasma pneumoniae,Chloramphenicol (J01BA),,,,,0,False,,0.6883540246128433
+Mycoplasma pneumoniae,Fluoroquinolones (J01M),0.4780458175732463,0.0,0.9626762089937285,2.0,28,True,ciprofloxacin;levofloxacin;moxifloxacin,0.47797872434950606
+Mycoplasma pneumoniae,Macrolides (J01F),34.04815754240183,31.098416669051467,36.997898415752196,20.0,28,True,azithromycin;clarithromycin;erythromycin,34.04815754240183
+Mycoplasma pneumoniae,Streptogramins (J01FG),,,,,0,False,,0.0
+Mycoplasma pneumoniae,Tetracyclines (J01A),10.894819165938435,8.553794503992119,13.23584382788475,1.0,28,True,doxycycline;tetracycline,8.17131565412505
+Neisseria gonorrhoeae,Aminoglycosides (J01G),9.35112171619814,7.493419616131134,11.208823816265145,5.0,28,True,amikacin;gentamicin;tobramycin,9.35112171619814
+Neisseria gonorrhoeae,Anti-MRSA Cephalosporins (5G),,,,,0,False,,38.71563540778014
+Neisseria gonorrhoeae,Beta-lactamase combinations (J01CR),38.71471094818224,28.2132875171775,49.216134379186975,45.0,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,38.71471094818224
+Neisseria gonorrhoeae,Carbapenems (J01DH),,,,,0,False,,0.3555437472373271
+Neisseria gonorrhoeae,Cephalosporins 1-2G,38.71563540778014,28.214344337020783,49.2169264785395,53.333333333333336,28,True,cefazolin;cefuroxime;cephalexin,38.71563540778014
+Neisseria gonorrhoeae,Cephalosporins 3G,38.71563540778014,28.214344337020783,49.2169264785395,9.666666666666666,28,True,cefixime;ceftazidime;ceftriaxone,38.71563540778014
+Neisseria gonorrhoeae,Cephalosporins 3G/BLI,38.71450335526365,28.21299323077598,49.216013479751325,4.0,28,True,ceftolozane_tazobactam,38.71450335526365
+Neisseria gonorrhoeae,Cephalosporins 4G,38.71563540778014,28.214344337020783,49.2169264785395,20.0,28,True,cefepime,38.71563540778014
+Neisseria gonorrhoeae,Chloramphenicol (J01BA),86.20585526471697,81.88209766650495,90.529612862929,60.0,28,True,chloramphenicol,86.20585526471697
+Neisseria gonorrhoeae,Fluoroquinolones (J01M),86.92938072043502,84.535304022118,89.32345741875204,80.0,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,86.92938072043502
+Neisseria gonorrhoeae,Macrolides (J01F),40.529781554175486,29.536411048352555,51.52315205999842,31.666666666666668,28,True,azithromycin;clarithromycin;erythromycin,40.529781554175486
+Neisseria gonorrhoeae,Monobactams,38.71413718195901,28.212583328092258,49.21569103582576,25.0,28,True,aztreonam,38.71413718195901
+Neisseria gonorrhoeae,Novel BL/BLI,25.9277384765313,18.9429400017586,32.912536951304,30.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,25.9277384765313
+Neisseria gonorrhoeae,Penicillins (J01C),62.59442605571734,52.60173256538282,72.58711954605187,46.0,28,True,amoxicillin;ampicillin;penicillin_g;piperacillin;ticarcillin,58.61462761439448
+Neisseria gonorrhoeae,Siderophore Cephalosporins,0.0,0.0,0.0,1.0,28,True,cefiderocol,0.0
+Neisseria gonorrhoeae,Sulfonamides (J01E),60.130310237635946,45.23280962846152,75.02781084681037,70.0,28,True,trim_sulf,60.130310237635946
+Neisseria gonorrhoeae,Tetracyclines (J01A),86.54469562809443,82.32812998666324,90.76126126952562,65.0,28,True,doxycycline;minocycline;tetracycline,85.96159996870894
+Neisseria meningitidis,Aminoglycosides (J01G),0.184509871995106,0.11990931924585428,0.24911042474435768,4.333333333333333,28,True,amikacin;gentamicin;tobramycin,0.184509871995106
+Neisseria meningitidis,Anti-MRSA Cephalosporins (5G),,,,,0,False,,3.3063415783079115
+Neisseria meningitidis,Beta-lactamase combinations (J01CR),3.201013261649513,0.0,6.90972449260749,12.0,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,3.201013261649513
+Neisseria meningitidis,Carbapenems (J01DH),0.6399248629392578,0.498353469909978,0.7814962559685376,0.10000000000000002,28,True,ertapenem;imipenem_c;meropenem,0.6399248629392578
+Neisseria meningitidis,Cephalosporins 1-2G,3.3063415783079115,0.0,7.004889999090229,11.333333333333334,28,True,cefazolin;cefuroxime;cephalexin,3.3063415783079115
+Neisseria meningitidis,Cephalosporins 3G,3.3063415783079115,0.0,7.004889999090229,2.0,28,True,cefixime;ceftazidime;ceftriaxone,3.3063415783079115
+Neisseria meningitidis,Cephalosporins 3G/BLI,3.184149598539645,0.0,6.894186502190224,4.0,28,True,ceftolozane_tazobactam,3.184149598539645
+Neisseria meningitidis,Cephalosporins 4G,3.3063415783079115,0.0,7.004889999090229,2.0,28,True,cefepime,3.3063415783079115
+Neisseria meningitidis,Chloramphenicol (J01BA),0.031134155951250735,0.012737574208396565,0.049530737694104904,8.0,28,True,chloramphenicol,0.031134155951250735
+Neisseria meningitidis,Fluoroquinolones (J01M),4.368030933409853,3.0307702133311105,5.705291653488595,4.0,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,4.368030933409853
+Neisseria meningitidis,Fosfomycin (J01XX01),,,,,0,False,,0.0
+Neisseria meningitidis,Macrolides (J01F),0.8062613601019173,0.048902943557546874,1.5636197766462878,7.333333333333333,28,True,azithromycin;clarithromycin;erythromycin,0.8062613601019173
+Neisseria meningitidis,Monobactams,2.8183149296038583,0.0,6.511811870969325,2.0,28,True,aztreonam,2.8183149296038583
+Neisseria meningitidis,Nitrofurans (J01XE),,,,,0,False,,0.0
+Neisseria meningitidis,Novel BL/BLI,2.11924851784929,0.0,4.599035860876984,0.10000000000000002,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,2.11924851784929
+Neisseria meningitidis,Penicillins (J01C),3.306341578307911,0.0,7.004889999090229,16.8,28,True,amoxicillin;ampicillin;penicillin_g;piperacillin;ticarcillin,3.3063415783079115
+Neisseria meningitidis,Siderophore Cephalosporins,0.0,0.0,0.0,1.0,28,True,cefiderocol,0.0
+Neisseria meningitidis,Sulfonamides (J01E),24.991640522984802,20.643414399757567,29.339866646212037,10.0,28,True,trim_sulf,24.991640522984802
+Neisseria meningitidis,Tetracyclines (J01A),0.1081295688505859,0.05737285961762321,0.1588862780835486,6.333333333333333,28,True,doxycycline;minocycline;tetracycline,0.08222209468127446
+Proteus spp.,Aminoglycosides (J01G),78.56834196518795,77.17131575532294,79.96536817505297,30.0,28,True,amikacin;gentamicin;tobramycin,78.56834196518795
+Proteus spp.,Anti-MRSA Cephalosporins (5G),,,,,0,False,,86.1608049584465
+Proteus spp.,Beta-lactamase combinations (J01CR),85.00197450907505,84.30043565239794,85.70351336575217,21.25,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,85.00197450907505
+Proteus spp.,Carbapenems (J01DH),83.23534222777585,82.09784083054275,84.37284362500894,10.0,28,True,ertapenem;imipenem_c;meropenem,83.23534222777585
+Proteus spp.,Cephalosporins 1-2G,86.16080495844646,85.64200332030045,86.67960659659248,28.333333333333332,28,True,cefazolin;cefuroxime;cephalexin,86.16080495844646
+Proteus spp.,Cephalosporins 3G,86.16080495844646,85.64200332030045,86.67960659659248,21.666666666666668,28,True,cefixime;ceftazidime;ceftriaxone,86.16080495844646
+Proteus spp.,Cephalosporins 3G/BLI,84.98406076253077,84.28599842561414,85.68212309944741,4.0,28,True,ceftolozane_tazobactam,84.98406076253077
+Proteus spp.,Cephalosporins 4G,86.1608049584465,85.64200332030049,86.67960659659252,20.0,28,True,cefepime,86.1608049584465
+Proteus spp.,Chloramphenicol (J01BA),77.22704736926038,75.62319937003814,78.83089536848262,25.0,28,True,chloramphenicol,77.22704736926038
+Proteus spp.,Fluoroquinolones (J01M),84.52414830376053,83.82782199374067,85.22047461378038,28.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,84.52414830376053
+Proteus spp.,Fosfomycin (J01XX01),41.5757990079227,37.2979677911532,45.853630224692196,10.0,28,True,fosfomycin,41.5757990079227
+Proteus spp.,Monobactams,79.34702849194134,77.7167258841404,80.97733109974229,25.0,28,True,aztreonam,79.34702849194134
+Proteus spp.,Novel BL/BLI,67.57261419843174,65.04851826451058,70.0967101323529,10.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,67.57261419843174
+Proteus spp.,Penicillins (J01C),87.40130913743906,86.93617438720375,87.86644388767436,28.75,28,True,amoxicillin;ampicillin;piperacillin;ticarcillin,87.40130913743906
+Proteus spp.,Siderophore Cephalosporins,0.06158894435978914,0.016363071954456868,0.10681481676512142,1.0,28,True,cefiderocol,0.06158894435978914
+Proteus spp.,Sulfonamides (J01E),61.49594528365754,56.68627004909458,66.30562051822051,25.0,28,True,sulfanilamide;trim_sulf,61.49594528365754
+Providencia stuartii,Aminoglycosides (J01G),85.79416554600682,82.4502136721872,89.13811741982644,45.0,28,True,amikacin,85.79416554600682
+Providencia stuartii,Beta-lactamase combinations (J01CR),89.93137028293312,87.75719486349941,92.10554570236683,40.0,28,True,piperacillin_tazobactam;ticarcillin_clavulanate,89.93137028293312
+Providencia stuartii,Carbapenems (J01DH),55.071860203880384,44.40897231104404,65.73474809671673,21.666666666666668,28,True,ertapenem;imipenem_c;meropenem,55.071860203880384
+Providencia stuartii,Cephalosporins 1-2G,94.24706868356388,93.69472290515773,94.79941446197003,55.0,28,True,cefuroxime,94.24706868356388
+Providencia stuartii,Cephalosporins 3G,94.24706868356391,93.69472290515776,94.79941446197006,51.666666666666664,28,True,cefixime;ceftazidime;ceftriaxone,94.24706868356391
+Providencia stuartii,Cephalosporins 3G/BLI,89.79368315430203,87.60919786032787,91.9781684482762,4.0,28,True,ceftolozane_tazobactam,89.79368315430203
+Providencia stuartii,Cephalosporins 4G,94.24706868356388,93.69472290515773,94.79941446197003,50.0,28,True,cefepime,94.24706868356388
+Providencia stuartii,Chloramphenicol (J01BA),49.32350423581703,41.54493343738153,57.102075034252536,45.0,28,True,chloramphenicol,49.32350423581703
+Providencia stuartii,Fluoroquinolones (J01M),91.29185461358709,90.36284963227169,92.22085959490249,52.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,91.29185461358709
+Providencia stuartii,Monobactams,94.13188734360516,93.57557552245981,94.6881991647505,50.0,28,True,aztreonam,94.13188734360516
+Providencia stuartii,Novel BL/BLI,40.82585527392054,33.17164966421107,48.48006088363001,18.333333333333332,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,40.82585527392054
+Providencia stuartii,Penicillins (J01C),94.24941214063176,93.69663641311917,94.80218786814436,55.0,28,True,piperacillin;ticarcillin,94.24941214063176
+Providencia stuartii,Siderophore Cephalosporins,0.011671239662374756,0.0,0.024369969945023513,1.0,28,True,cefiderocol,0.011671239662374756
+Providencia stuartii,Sulfonamides (J01E),85.08283545817419,82.04189697270674,88.12377394364164,55.0,28,True,trim_sulf,85.08283545817419
+Pseudomonas aeruginosa,Aminoglycosides (J01G),38.28094027256545,36.16501170329402,40.396868841836884,13.666666666666666,28,True,amikacin;gentamicin;tobramycin,38.28094027256545
+Pseudomonas aeruginosa,Beta-lactamase combinations (J01CR),32.11487115516859,29.66599235542417,34.56374995491302,18.5,28,True,piperacillin_tazobactam;ticarcillin_clavulanate,32.11487115516859
+Pseudomonas aeruginosa,Carbapenems (J01DH),31.538510384624402,29.115163334034342,33.96185743521446,26.5,28,True,imipenem_c;meropenem,31.538510384624402
+Pseudomonas aeruginosa,Cephalosporins 3G,32.45432805395408,30.01401188938273,34.89464421852543,22.0,28,True,ceftazidime,32.45432805395408
+Pseudomonas aeruginosa,Cephalosporins 3G/BLI,31.841148281499905,29.37913879258252,34.30315777041729,8.0,28,True,ceftolozane_tazobactam,31.841148281499905
+Pseudomonas aeruginosa,Cephalosporins 4G,32.45432805395408,30.01401188938273,34.89464421852543,18.0,28,True,cefepime,32.45432805395408
+Pseudomonas aeruginosa,Fluoroquinolones (J01M),37.86004794927019,36.11599710541416,39.60409879312622,26.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,37.86004794927019
+Pseudomonas aeruginosa,Fosfomycin (J01XX01),,,,,0,False,,1.2122379573463213
+Pseudomonas aeruginosa,Monobactams,12.83050927392115,10.473020379399168,15.187998168443132,22.0,28,True,aztreonam,12.83050927392115
+Pseudomonas aeruginosa,Novel BL/BLI,23.89065536940476,21.911488235399496,25.869822503410028,8.666666666666666,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,23.89065536940476
+Pseudomonas aeruginosa,Penicillins (J01C),32.45217676726286,30.011673738855613,34.89267979567011,27.5,28,True,piperacillin;ticarcillin,32.45217676726286
+Pseudomonas aeruginosa,Polymyxins (J01XB),2.4889233044479084,1.1816122246999476,3.796234384195869,3.0,28,True,colistin,2.4889233044479084
+Pseudomonas aeruginosa,Siderophore Cephalosporins,0.006053825733241138,0.0016804532948754966,0.01042719817160678,5.0,28,True,cefiderocol,0.006053825733241138
+Salmonella enterica serovar paratyphi a,Aminoglycosides (J01G),56.537995400934975,54.40609342457527,58.66989737729468,30.0,28,True,amikacin;gentamicin;tobramycin,56.537995400934975
+Salmonella enterica serovar paratyphi a,Beta-lactamase combinations (J01CR),34.65877661057751,30.96094021105817,38.35661301009685,22.5,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,34.65877661057751
+Salmonella enterica serovar paratyphi a,Carbapenems (J01DH),14.809924334682885,13.158779959357004,16.461068710008767,10.0,28,True,ertapenem;imipenem_c;meropenem,14.809924334682885
+Salmonella enterica serovar paratyphi a,Cephalosporins 1-2G,69.14713089063488,67.04955227194034,71.24470950932943,38.333333333333336,28,True,cefazolin;cefuroxime;cephalexin,69.14713089063488
+Salmonella enterica serovar paratyphi a,Cephalosporins 3G,69.14713089063488,67.04955227194034,71.24470950932943,16.666666666666668,28,True,cefixime;ceftazidime;ceftriaxone,69.14713089063488
+Salmonella enterica serovar paratyphi a,Cephalosporins 3G/BLI,33.90741886555314,30.191285982152603,37.62355174895367,4.0,28,True,ceftolozane_tazobactam,33.90741886555314
+Salmonella enterica serovar paratyphi a,Cephalosporins 4G,69.14713089063488,67.04955227194034,71.24470950932943,25.0,28,True,cefepime,69.14713089063488
+Salmonella enterica serovar paratyphi a,Chloramphenicol (J01BA),36.94260879851426,34.53227963558722,39.35293796144129,35.0,28,True,chloramphenicol,36.94260879851426
+Salmonella enterica serovar paratyphi a,Fluoroquinolones (J01M),52.85547089301256,51.844105795197834,53.86683599082728,33.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,52.85547089301256
+Salmonella enterica serovar paratyphi a,Macrolides (J01F),,,,,0,False,,0.05389598751397523
+Salmonella enterica serovar paratyphi a,Monobactams,66.71733275498077,64.34946241298505,69.0852030969765,25.0,28,True,aztreonam,66.71733275498077
+Salmonella enterica serovar paratyphi a,Nitrofurans (J01XE),,,,,0,False,,0.0
+Salmonella enterica serovar paratyphi a,Novel BL/BLI,12.307442237317769,10.750125918749607,13.864758555885931,10.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,12.307442237317769
+Salmonella enterica serovar paratyphi a,Penicillins (J01C),69.2294666973452,67.13167295499396,71.32726043969645,40.0,28,True,amoxicillin;ampicillin;piperacillin;ticarcillin,69.2294666973452
+Salmonella enterica serovar paratyphi a,Polymyxins (J01XB),0.5835598482613086,0.4590973627633335,0.7080223337592837,20.0,28,True,colistin,0.5835598482613086
+Salmonella enterica serovar paratyphi a,Siderophore Cephalosporins,0.0,0.0,0.0,1.0,28,True,cefiderocol,0.0
+Salmonella enterica serovar paratyphi a,Sulfonamides (J01E),3.152300780605418,2.76989582058746,3.5347057406233757,40.0,28,True,trim_sulf,3.152300780605418
+Salmonella enterica serovar paratyphi a,Tetracyclines (J01A),43.88464235633559,40.79153180459864,46.97775290807254,18.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,43.88464235633559
+Salmonella enterica serovar typhi,Aminoglycosides (J01G),26.03200866616178,23.352831826092963,28.711185506230596,30.0,28,True,amikacin;gentamicin;tobramycin,26.03200866616178
+Salmonella enterica serovar typhi,Beta-lactamase combinations (J01CR),37.019973066943024,30.65279870191064,43.38714743197541,22.5,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,37.019973066943024
+Salmonella enterica serovar typhi,Carbapenems (J01DH),21.604466557325207,16.611270633122775,26.59766248152764,10.0,28,True,ertapenem;imipenem_c;meropenem,21.604466557325207
+Salmonella enterica serovar typhi,Cephalosporins 1-2G,52.761981561767136,47.73187033284921,57.79209279068506,38.333333333333336,28,True,cefazolin;cefuroxime;cephalexin,52.761981561767136
+Salmonella enterica serovar typhi,Cephalosporins 3G,52.761981561767136,47.73187033284921,57.79209279068506,16.666666666666668,28,True,cefixime;ceftazidime;ceftriaxone,52.761981561767136
+Salmonella enterica serovar typhi,Cephalosporins 3G/BLI,36.896347472629145,30.524609581223643,43.26808536403465,4.0,28,True,ceftolozane_tazobactam,36.896347472629145
+Salmonella enterica serovar typhi,Cephalosporins 4G,52.76198156176714,47.73187033284922,57.79209279068507,25.0,28,True,cefepime,52.76198156176714
+Salmonella enterica serovar typhi,Chloramphenicol (J01BA),44.21317324010696,40.610716793255264,47.81562968695866,35.0,28,True,chloramphenicol,44.21317324010696
+Salmonella enterica serovar typhi,Fluoroquinolones (J01M),57.743207961680824,55.987245863907056,59.49917005945459,33.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,57.743207961680824
+Salmonella enterica serovar typhi,Macrolides (J01F),,,,,0,False,,0.21979851483905222
+Salmonella enterica serovar typhi,Monobactams,42.37261190456648,36.056078735605475,48.68914507352749,25.0,28,True,aztreonam,42.37261190456648
+Salmonella enterica serovar typhi,Nitrofurans (J01XE),,,,,0,False,,0.0
+Salmonella enterica serovar typhi,Novel BL/BLI,17.216173561377445,12.791140868339298,21.641206254415593,10.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,17.216173561377445
+Salmonella enterica serovar typhi,Penicillins (J01C),53.02523311403223,48.00317765473686,58.047288573327606,40.0,28,True,amoxicillin;ampicillin;piperacillin;ticarcillin,53.02523311403223
+Salmonella enterica serovar typhi,Polymyxins (J01XB),0.5805780755617348,0.474131502661962,0.6870246484615076,20.0,28,True,colistin,0.5805780755617348
+Salmonella enterica serovar typhi,Siderophore Cephalosporins,0.0,0.0,0.0,1.0,28,True,cefiderocol,0.0
+Salmonella enterica serovar typhi,Sulfonamides (J01E),2.9969121647930854,2.7119678159649165,3.2818565136212543,40.0,28,True,trim_sulf,2.9969121647930854
+Salmonella enterica serovar typhi,Tetracyclines (J01A),50.00624287238536,46.268668568674656,53.74381717609606,18.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,50.00624287238536
+Serratia spp.,Aminoglycosides (J01G),28.855274957383987,23.65843180688982,34.05211810787815,35.0,28,True,amikacin;gentamicin;tobramycin,28.855274957383987
+Serratia spp.,Beta-lactamase combinations (J01CR),40.101953955339425,35.08484828079548,45.119059629883374,30.0,28,True,piperacillin_tazobactam;ticarcillin_clavulanate,40.101953955339425
+Serratia spp.,Carbapenems (J01DH),36.92073866834822,31.707752141249316,42.13372519544713,11.666666666666666,28,True,ertapenem;imipenem_c;meropenem,36.92073866834822
+Serratia spp.,Cephalosporins 3G,42.47467898173468,37.619222618050614,47.33013534541874,33.333333333333336,28,True,cefixime;ceftazidime;ceftriaxone,42.47467898173468
+Serratia spp.,Cephalosporins 3G/BLI,40.034243380870635,35.010515731893655,45.057971029847614,4.0,28,True,ceftolozane_tazobactam,40.034243380870635
+Serratia spp.,Cephalosporins 4G,42.47467898173468,37.619222618050614,47.33013534541874,35.0,28,True,cefepime,42.47467898173468
+Serratia spp.,Chloramphenicol (J01BA),29.980946269882985,25.601047529762393,34.36084501000357,30.0,28,True,chloramphenicol,29.980946269882985
+Serratia spp.,Fluoroquinolones (J01M),41.80321626968347,37.594945467441704,46.01148707192523,28.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,41.80321626968347
+Serratia spp.,Fosfomycin (J01XX01),12.714799039198807,9.197537551159657,16.232060527237955,20.0,28,True,fosfomycin,12.714799039198807
+Serratia spp.,Monobactams,31.5195606475136,26.210364086594804,36.82875720843239,30.0,28,True,aztreonam,31.5195606475136
+Serratia spp.,Novel BL/BLI,32.95103601339185,27.994787026850844,37.907284999932855,10.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,32.95103601339185
+Serratia spp.,Penicillins (J01C),42.69417737503428,37.868704549762775,47.51965020030578,42.5,28,True,piperacillin;ticarcillin,42.69417737503428
+Serratia spp.,Siderophore Cephalosporins,0.010024886361848432,0.0,0.021686556906251382,1.0,28,True,cefiderocol,0.010024886361848432
+Serratia spp.,Sulfonamides (J01E),25.064412035564974,20.69207352818095,29.436750542949,27.5,28,True,sulfanilamide;trim_sulf,25.064412035564974
+Serratia spp.,Tetracyclines (J01A),29.736046874794262,25.27699297926033,34.195100770328196,10.0,28,True,minocycline,29.309641621625385
+Shigella spp.,Aminoglycosides (J01G),32.403617455787035,30.67334511496849,34.13388979660558,28.333333333333332,28,True,amikacin;gentamicin;tobramycin,32.403617455787035
+Shigella spp.,Anti-MRSA Cephalosporins (5G),,,,,0,False,,73.35251984567445
+Shigella spp.,Beta-lactamase combinations (J01CR),62.80894916587727,56.69871428336572,68.91918404838883,33.75,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,62.80894916587727
+Shigella spp.,Carbapenems (J01DH),33.23441699200489,25.213255474600786,41.25557850940899,15.0,28,True,ertapenem;imipenem_c;meropenem,33.23441699200489
+Shigella spp.,Cephalosporins 1-2G,73.35251984567445,68.50600750349442,78.19903218785448,43.333333333333336,28,True,cefazolin;cefuroxime;cephalexin,73.35251984567445
+Shigella spp.,Cephalosporins 3G,73.35251984567445,68.50600750349442,78.19903218785448,31.666666666666668,28,True,cefixime;ceftazidime;ceftriaxone,73.35251984567445
+Shigella spp.,Cephalosporins 3G/BLI,62.49390819455849,56.3703265432112,68.6174898459058,4.0,28,True,ceftolozane_tazobactam,62.49390819455849
+Shigella spp.,Cephalosporins 4G,73.35251984567445,68.50600750349442,78.19903218785448,30.0,28,True,cefepime,73.35251984567445
+Shigella spp.,Chloramphenicol (J01BA),54.64972273655583,52.31359016281104,56.98585531030062,35.0,28,True,chloramphenicol,54.64972273655583
+Shigella spp.,Fluoroquinolones (J01M),80.63565165976502,79.54379611596941,81.72750720356062,58.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,80.63565165976502
+Shigella spp.,Fosfomycin (J01XX01),,,,,0,False,,1.0459341259738453
+Shigella spp.,Macrolides (J01F),82.48067660403602,81.53444752241734,83.4269056856547,25.0,28,True,azithromycin,82.48067660403602
+Shigella spp.,Monobactams,64.0811747807257,57.61574511095332,70.5466044504981,35.0,28,True,aztreonam,64.0811747807257
+Shigella spp.,Nitrofurans (J01XE),,,,,0,False,,5.083892667827174
+Shigella spp.,Novel BL/BLI,28.853900994182226,20.91053499732208,36.79726699104237,10.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,28.853900994182226
+Shigella spp.,Penicillins (J01C),93.21475859622797,91.96153446997884,94.46798272247709,50.0,28,True,amoxicillin;ampicillin;piperacillin;ticarcillin,93.21475859622797
+Shigella spp.,Polymyxins (J01XB),10.341568790448344,8.870047186191695,11.813090394704993,20.0,28,True,colistin,10.341568790448344
+Shigella spp.,Siderophore Cephalosporins,0.0028592054451822353,0.0019431869149156159,0.003775223975448855,1.0,28,True,cefiderocol,0.0028592054451822353
+Shigella spp.,Sulfonamides (J01E),52.019622107628955,48.71575285383496,55.32349136142295,30.0,28,True,sulfanilamide;trim_sulf,52.019622107628955
+Shigella spp.,Tetracyclines (J01A),54.37523514612625,51.94374609977873,56.80672419247377,28.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,54.37523514612625
+Staphylococcus aureus,Aminoglycosides (J01G),83.96859389728527,81.96988205065392,85.96730574391663,40.0,28,True,amikacin;gentamicin;tobramycin,83.96859389728527
+Staphylococcus aureus,Anti-MRSA Cephalosporins (5G),0.0,0.0,0.0,2.0,28,True,ceftaroline,0.0
+Staphylococcus aureus,Beta-lactamase combinations (J01CR),91.84004761803273,91.57343014711633,92.10666508894913,37.5,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,91.84004761803273
+Staphylococcus aureus,Carbapenems (J01DH),91.84004761803273,91.57343014711633,92.10666508894913,40.0,28,True,ertapenem;imipenem_c;meropenem,91.84004761803273
+Staphylococcus aureus,Cephalosporins 1-2G,91.84004761803273,91.57343014711633,92.10666508894913,40.0,28,True,cefazolin;cefuroxime;cephalexin,91.84004761803273
+Staphylococcus aureus,Cephalosporins 3G,91.84004761803273,91.57343014711633,92.10666508894913,45.0,28,True,ceftriaxone,91.84004761803273
+Staphylococcus aureus,Cephalosporins 4G,91.84004761803273,91.57343014711633,92.10666508894913,40.0,28,True,cefepime,91.84004761803273
+Staphylococcus aureus,Chloramphenicol (J01BA),86.06516118650605,84.43112909867796,87.69919327433414,30.0,28,True,chloramphenicol,86.06516118650605
+Staphylococcus aureus,Fluoroquinolones (J01M),75.75062630627633,73.7188799305,77.78237268205267,38.75,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,75.75062630627633
+Staphylococcus aureus,Fosfomycin (J01XX01),,,,,0,False,,0.2113554154934985
+Staphylococcus aureus,Fusidic acid (J01XC),41.16175339620511,37.78803541592912,44.53547137648109,20.0,28,True,fusidic_a,41.16175339620511
+Staphylococcus aureus,Glycopeptides (J01XA),85.76681640700166,83.7293252089244,87.80430760507892,5.0,28,True,teicoplanin;vancomycin,85.76681640700166
+Staphylococcus aureus,Lincosamides (J01FF),87.3008288375233,85.8461059906119,88.75555168443469,45.0,28,True,clindamycin,87.3008288375233
+Staphylococcus aureus,Lipoglycopeptides,84.45908727237351,81.55087476234384,87.36729978240318,10.0,28,True,dalbavancin,84.45908727237351
+Staphylococcus aureus,Lipopeptides (J01XX09),0.7925839811318884,0.4938371399015,1.0913308223622769,1.0,28,True,daptomycin,0.7925839811318884
+Staphylococcus aureus,Macrolides (J01F),81.3286771111016,79.64549532208724,83.01185890011595,38.333333333333336,28,True,azithromycin;clarithromycin;erythromycin,81.3286771111016
+Staphylococcus aureus,Nitrofurans (J01XE),,,,,0,False,,0.3541778473835177
+Staphylococcus aureus,Novel BL/BLI,91.84004761803273,91.57343014711633,92.10666508894913,40.0,28,True,meropenem_vaborbactam,91.84004761803273
+Staphylococcus aureus,Oxazolidinones (J01XX),77.03142653243287,75.4469097840164,78.61594328084935,1.0,28,True,linezolid;tedizolid,77.03142653243287
+Staphylococcus aureus,Penicillins (J01C),95.44284425192753,95.32487449331386,95.5608140105412,61.25,28,True,flucloxacillin;penicillin_g;piperacillin;ticarcillin,95.84315498902694
+Staphylococcus aureus,Pleuromutilins,76.91062760938779,75.32350497960029,78.49775023917529,15.0,28,True,retapamulin,76.91062760938779
+Staphylococcus aureus,Streptogramins (J01FG),0.0,0.0,0.0,10.0,28,True,quinu_dalfo,0.0
+Staphylococcus aureus,Sulfonamides (J01E),57.08425778773836,53.309504611794054,60.859010963682664,35.0,28,True,trim_sulf,57.08425778773836
+Staphylococcus aureus,Tetracyclines (J01A),73.1675504363102,70.2216583714807,76.11344250113969,23.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,73.1675504363102
+Staphylococcus epidermidis,Aminoglycosides (J01G),15.029905888516309,11.621449373559935,18.43836240347268,31.666666666666668,28,True,amikacin;gentamicin;tobramycin,15.029905888516309
+Staphylococcus epidermidis,Anti-MRSA Cephalosporins (5G),0.0,0.0,0.0,5.0,28,True,ceftaroline,0.0
+Staphylococcus epidermidis,Beta-lactamase combinations (J01CR),96.99639327888133,96.75080078631652,97.24198577144614,43.75,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,96.99639327888133
+Staphylococcus epidermidis,Carbapenems (J01DH),96.99639327888133,96.75080078631652,97.24198577144614,60.0,28,True,ertapenem;imipenem_c;meropenem,96.99639327888133
+Staphylococcus epidermidis,Cephalosporins 1-2G,96.99639327888133,96.75080078631652,97.24198577144614,71.66666666666667,28,True,cefazolin;cefuroxime;cephalexin,96.99639327888133
+Staphylococcus epidermidis,Cephalosporins 3G,,,,,0,False,,96.99639327888133
+Staphylococcus epidermidis,Cephalosporins 4G,96.99639327888133,96.75080078631652,97.24198577144614,60.0,28,True,cefepime,96.99639327888133
+Staphylococcus epidermidis,Chloramphenicol (J01BA),5.299913206897908,2.9664761710673404,7.633350242728476,20.0,28,True,chloramphenicol,5.299913206897908
+Staphylococcus epidermidis,Fluoroquinolones (J01M),44.785374664782616,41.0199050023691,48.55084432719613,47.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,44.785374664782616
+Staphylococcus epidermidis,Fosfomycin (J01XX01),0.0031371155692286783,0.0,0.009144711643090206,15.0,28,True,fosfomycin,0.0031371155692286783
+Staphylococcus epidermidis,Fusidic acid (J01XC),1.6695642461694542,0.9646631852099743,2.374465307128934,20.0,28,True,fusidic_a,1.6695642461694542
+Staphylococcus epidermidis,Glycopeptides (J01XA),45.35921461280118,37.76407318254854,52.95435604305382,0.5,28,True,teicoplanin;vancomycin,45.35921461280118
+Staphylococcus epidermidis,Lincosamides (J01FF),26.38294455690565,19.886601368046556,32.87928774576474,55.0,28,True,clindamycin,26.38294455690565
+Staphylococcus epidermidis,Lipoglycopeptides,45.179911375892814,37.55213009189498,52.80769265989065,1.0,28,True,dalbavancin,45.179911375892814
+Staphylococcus epidermidis,Lipopeptides (J01XX09),0.0,0.0,0.0,1.0,28,True,daptomycin,0.0
+Staphylococcus epidermidis,Macrolides (J01F),25.50513531205229,18.901260050901342,32.109010573203236,58.333333333333336,28,True,azithromycin;clarithromycin;erythromycin,25.50513531205229
+Staphylococcus epidermidis,Nitrofurans (J01XE),,,,,0,False,,0.0
+Staphylococcus epidermidis,Novel BL/BLI,96.99639327888133,96.75080078631652,97.24198577144614,45.0,28,True,meropenem_vaborbactam,96.99639327888133
+Staphylococcus epidermidis,Oxazolidinones (J01XX),1.1802608950873503,0.669442489504627,1.6910793006700735,1.0,28,True,linezolid;tedizolid,1.1802608950873503
+Staphylococcus epidermidis,Penicillins (J01C),97.55348823878826,97.36232915509278,97.74464732248374,75.0,28,True,flucloxacillin;piperacillin;ticarcillin,97.69276197876499
+Staphylococcus epidermidis,Pleuromutilins,1.1775840737618026,0.6665417711465196,1.6886263763770857,10.0,28,True,retapamulin,1.1775840737618026
+Staphylococcus epidermidis,Streptogramins (J01FG),0.0,0.0,0.0,5.0,28,True,quinu_dalfo,0.0
+Staphylococcus epidermidis,Sulfonamides (J01E),36.0361213870526,31.433510857135165,40.638731916970045,35.0,28,True,trim_sulf,36.0361213870526
+Staphylococcus epidermidis,Tetracyclines (J01A),7.872809316332111,4.84909390810232,10.896524724561901,21.666666666666668,28,True,doxycycline;minocycline;tetracycline,6.7659513750265186
+Stenotrophomonas maltophilia,Beta-lactamase combinations (J01CR),,,,,0,False,,26.76562438173375
+Stenotrophomonas maltophilia,Chloramphenicol (J01BA),51.190332171671834,44.74538293971302,57.63528140363065,50.0,28,True,chloramphenicol,51.190332171671834
+Stenotrophomonas maltophilia,Fluoroquinolones (J01M),36.62826808476745,29.81559910486395,43.44093706467095,47.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,36.62826808476745
+Stenotrophomonas maltophilia,Novel BL/BLI,,,,,0,False,,17.15655473653249
+Stenotrophomonas maltophilia,Siderophore Cephalosporins,0.00117057639181533,0.0,0.003572599147820387,5.0,28,True,cefiderocol,0.00117057639181533
+Stenotrophomonas maltophilia,Sulfonamides (J01E),21.54230732086853,12.192199343877054,30.89241529786001,15.0,28,True,trim_sulf,21.54230732086853
+Stenotrophomonas maltophilia,Tetracyclines (J01A),67.1505778422161,61.196892897009555,73.10426278742263,41.666666666666664,28,True,doxycycline;minocycline;tetracycline,57.43975559910433
+Streptococcus agalactiae,Anti-MRSA Cephalosporins (5G),0.3561130158431303,0.23298871842031088,0.47923731326594976,0.1,28,True,ceftaroline,0.3561130158431303
+Streptococcus agalactiae,Beta-lactamase combinations (J01CR),0.3561130158431303,0.23298871842031088,0.47923731326594976,0.1,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,0.3561130158431303
+Streptococcus agalactiae,Carbapenems (J01DH),0.0,0.0,0.0,0.10000000000000002,28,True,ertapenem;imipenem_c;meropenem,0.0
+Streptococcus agalactiae,Cephalosporins 1-2G,0.3561130158431303,0.23298871842031088,0.47923731326594976,0.10000000000000002,28,True,cefazolin;cefuroxime;cephalexin,0.3561130158431303
+Streptococcus agalactiae,Cephalosporins 3G,0.3561130158431303,0.23298871842031088,0.47923731326594976,0.10000000000000002,28,True,cefixime;ceftazidime;ceftriaxone,0.3561130158431303
+Streptococcus agalactiae,Cephalosporins 3G/BLI,,,,,0,False,,0.3561130158431303
+Streptococcus agalactiae,Cephalosporins 4G,0.3561130158431303,0.23298871842031088,0.47923731326594976,0.1,28,True,cefepime,0.3561130158431303
+Streptococcus agalactiae,Chloramphenicol (J01BA),31.463524948559154,30.788834986194047,32.13821491092426,5.0,28,True,chloramphenicol,31.463524948559154
+Streptococcus agalactiae,Fluoroquinolones (J01M),19.487320837492067,19.161191453464443,19.81345022151969,2.0,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,19.487320837492067
+Streptococcus agalactiae,Fosfomycin (J01XX01),,,,,0,False,,0.0002711996788995802
+Streptococcus agalactiae,Glycopeptides (J01XA),9.699905976438426,9.439446763040108,9.960365189836745,0.1,28,True,teicoplanin;vancomycin,9.699905976438426
+Streptococcus agalactiae,Lincosamides (J01FF),29.558600705098122,28.948412243713523,30.16878916648272,32.0,28,True,clindamycin,29.558600705098122
+Streptococcus agalactiae,Lipoglycopeptides,7.314300031117621,7.070162681480509,7.558437380754732,0.1,28,True,dalbavancin,7.314300031117621
+Streptococcus agalactiae,Lipopeptides (J01XX09),0.0,0.0,0.0,0.1,28,True,daptomycin,0.0
+Streptococcus agalactiae,Macrolides (J01F),28.857341880468592,28.3764565302382,29.338227230698983,23.333333333333332,28,True,azithromycin;clarithromycin;erythromycin,28.857341880468592
+Streptococcus agalactiae,Nitrofurans (J01XE),,,,,0,False,,0.0
+Streptococcus agalactiae,Novel BL/BLI,0.17805650792156516,0.11649435921015544,0.23961865663297488,0.1,28,True,ceftazidime_avibactam;meropenem_vaborbactam,0.17805650792156516
+Streptococcus agalactiae,Oxazolidinones (J01XX),6.703643545431043,6.129104991600839,7.278182099261247,0.1,28,True,linezolid;tedizolid,6.703643545431043
+Streptococcus agalactiae,Penicillins (J01C),0.3561130158431303,0.23298871842031088,0.47923731326594976,0.10000000000000002,28,True,amoxicillin;ampicillin;flucloxacillin;penicillin_g;piperacillin;ticarcillin,0.3561130158431303
+Streptococcus agalactiae,Pleuromutilins,,,,,0,False,,6.703643545431043
+Streptococcus agalactiae,Streptogramins (J01FG),0.0,0.0,0.0,2.0,28,True,quinu_dalfo,0.0
+Streptococcus agalactiae,Sulfonamides (J01E),7.535896376227721,7.24954781222155,7.822244940233892,12.0,28,True,trim_sulf,7.535896376227721
+Streptococcus agalactiae,Tetracyclines (J01A),28.415036377130196,27.996387465604816,28.833685288655577,28.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,28.415036377130196
+Streptococcus pneumoniae,Anti-MRSA Cephalosporins (5G),39.804495321348554,23.249737303215014,56.359253339482095,2.0,28,True,ceftaroline,39.804495321348554
+Streptococcus pneumoniae,Beta-lactamase combinations (J01CR),39.804495321348554,23.249737303215014,56.359253339482095,25.0,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,39.804495321348554
+Streptococcus pneumoniae,Carbapenems (J01DH),0.0,0.0,0.0,5.0,28,True,ertapenem;imipenem_c;meropenem,0.0
+Streptococcus pneumoniae,Cephalosporins 1-2G,39.804495321348554,23.249737303215014,56.359253339482095,25.0,28,True,cefazolin;cefuroxime;cephalexin,39.804495321348554
+Streptococcus pneumoniae,Cephalosporins 3G,39.804495321348554,23.249737303215014,56.359253339482095,16.666666666666668,28,True,cefixime;ceftazidime;ceftriaxone,39.804495321348554
+Streptococcus pneumoniae,Cephalosporins 3G/BLI,,,,,0,False,,39.804495321348554
+Streptococcus pneumoniae,Cephalosporins 4G,39.804495321348554,23.249737303215014,56.359253339482095,25.0,28,True,cefepime,39.804495321348554
+Streptococcus pneumoniae,Chloramphenicol (J01BA),35.2020454274401,28.516057690841365,41.88803316403883,25.0,28,True,chloramphenicol,35.2020454274401
+Streptococcus pneumoniae,Fluoroquinolones (J01M),14.02076720725282,11.835931104843873,16.205603309661768,12.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,14.02076720725282
+Streptococcus pneumoniae,Fosfomycin (J01XX01),,,,,0,False,,0.0
+Streptococcus pneumoniae,Glycopeptides (J01XA),0.15021487071713463,0.028552759734681812,0.27187698169958746,2.5,28,True,teicoplanin;vancomycin,0.15021487071713463
+Streptococcus pneumoniae,Lincosamides (J01FF),31.327381327820127,24.841830686125164,37.81293196951509,45.0,28,True,clindamycin,31.327381327820127
+Streptococcus pneumoniae,Lipoglycopeptides,0.1317713100381373,0.014607755888385143,0.24893486418788946,5.0,28,True,dalbavancin,0.1317713100381373
+Streptococcus pneumoniae,Lipopeptides (J01XX09),0.0,0.0,0.0,0.0,28,True,daptomycin,0.0
+Streptococcus pneumoniae,Macrolides (J01F),35.86663383318119,29.247124855795178,42.4861428105672,38.333333333333336,28,True,azithromycin;clarithromycin;erythromycin,35.86663383318119
+Streptococcus pneumoniae,Novel BL/BLI,19.902247660674277,11.624868651607507,28.179626669741047,5.0,28,True,ceftazidime_avibactam;meropenem_vaborbactam,19.902247660674277
+Streptococcus pneumoniae,Oxazolidinones (J01XX),0.11338736165660049,0.0,0.28032652886570014,2.5,28,True,linezolid;tedizolid,0.11338736165660049
+Streptococcus pneumoniae,Penicillins (J01C),39.804495321348554,23.249737303215014,56.359253339482095,27.5,28,True,amoxicillin;ampicillin;flucloxacillin;penicillin_g;piperacillin;ticarcillin,39.804495321348554
+Streptococcus pneumoniae,Streptogramins (J01FG),0.0,0.0,0.0,10.0,28,True,quinu_dalfo,0.0
+Streptococcus pneumoniae,Sulfonamides (J01E),54.05409901055821,51.0563043347321,57.051893686384325,35.0,28,True,trim_sulf,54.05409901055821
+Streptococcus pneumoniae,Tetracyclines (J01A),42.91583930988164,35.3189912553445,50.51268736441878,13.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,42.91583930988164
+Streptococcus pyogenes,Anti-MRSA Cephalosporins (5G),0.0,0.0,0.0,0.1,28,True,ceftaroline,0.0
+Streptococcus pyogenes,Beta-lactamase combinations (J01CR),0.0,0.0,0.0,0.1,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,0.0
+Streptococcus pyogenes,Carbapenems (J01DH),0.0,0.0,0.0,0.10000000000000002,28,True,ertapenem;imipenem_c;meropenem,0.0
+Streptococcus pyogenes,Cephalosporins 1-2G,0.0,0.0,0.0,0.10000000000000002,28,True,cefazolin;cefuroxime;cephalexin,0.0
+Streptococcus pyogenes,Cephalosporins 3G,0.0,0.0,0.0,0.10000000000000002,28,True,cefixime;ceftazidime;ceftriaxone,0.0
+Streptococcus pyogenes,Cephalosporins 3G/BLI,,,,,0,False,,0.0
+Streptococcus pyogenes,Cephalosporins 4G,0.0,0.0,0.0,0.1,28,True,cefepime,0.0
+Streptococcus pyogenes,Chloramphenicol (J01BA),11.682080564615962,10.903293252896413,12.460867876335511,8.0,28,True,chloramphenicol,11.682080564615962
+Streptococcus pyogenes,Fluoroquinolones (J01M),7.120472364289177,6.701374785854412,7.539569942723942,2.0,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,7.120472364289177
+Streptococcus pyogenes,Fosfomycin (J01XX01),,,,,0,False,,0.0019505031976645257
+Streptococcus pyogenes,Glycopeptides (J01XA),0.30506705741265744,0.11803820619941205,0.4920959086259028,0.1,28,True,teicoplanin;vancomycin,0.30506705741265744
+Streptococcus pyogenes,Lincosamides (J01FF),18.328663253398197,17.68718727419006,18.970139232606336,20.0,28,True,clindamycin,18.328663253398197
+Streptococcus pyogenes,Lipoglycopeptides,0.27624983058773317,0.08946606952999908,0.46303359164546726,0.1,28,True,dalbavancin,0.27624983058773317
+Streptococcus pyogenes,Lipopeptides (J01XX09),0.0,0.0,0.0,0.1,28,True,daptomycin,0.0
+Streptococcus pyogenes,Macrolides (J01F),17.662545208203547,16.885155855170336,18.439934561236758,14.0,28,True,azithromycin;clarithromycin;erythromycin,17.662545208203547
+Streptococcus pyogenes,Novel BL/BLI,0.0,0.0,0.0,0.1,28,True,ceftazidime_avibactam;meropenem_vaborbactam,0.0
+Streptococcus pyogenes,Oxazolidinones (J01XX),5.481824421341139,5.128916197509435,5.834732645172844,0.1,28,True,linezolid;tedizolid,5.481824421341139
+Streptococcus pyogenes,Penicillins (J01C),0.0,0.0,0.0,0.10000000000000002,28,True,amoxicillin;ampicillin;flucloxacillin;penicillin_g;piperacillin;ticarcillin,0.0
+Streptococcus pyogenes,Pleuromutilins,,,,,0,False,,5.481824421341139
+Streptococcus pyogenes,Streptogramins (J01FG),0.0,0.0,0.0,2.0,28,True,quinu_dalfo,0.0
+Streptococcus pyogenes,Sulfonamides (J01E),64.12300124093974,63.34668732664703,64.89931515523246,15.0,28,True,trim_sulf,64.12300124093974
+Streptococcus pyogenes,Tetracyclines (J01A),7.798416288406821,7.000445567821256,8.596387008992386,11.75,28,True,doxycycline;minocycline;tetracycline;tigecycline,7.798416288406821
+Treponema pallidum,Anti-MRSA Cephalosporins (5G),0.0,0.0,0.0,0.1,28,True,ceftaroline,0.0
+Treponema pallidum,Beta-lactamase combinations (J01CR),0.0,0.0,0.0,0.1,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,0.0
+Treponema pallidum,Carbapenems (J01DH),0.0,0.0,0.0,0.10000000000000002,28,True,ertapenem;imipenem_c;meropenem,0.0
+Treponema pallidum,Cephalosporins 1-2G,0.0,0.0,0.0,0.10000000000000002,28,True,cefazolin;cefuroxime;cephalexin,0.0
+Treponema pallidum,Cephalosporins 3G,0.0,0.0,0.0,0.1,28,True,ceftazidime;ceftriaxone,0.0
+Treponema pallidum,Cephalosporins 4G,0.0,0.0,0.0,0.1,28,True,cefepime,0.0
+Treponema pallidum,Chloramphenicol (J01BA),13.534616464098418,11.91490960792801,15.154323320268826,5.0,28,True,chloramphenicol,13.534616464098418
+Treponema pallidum,Lipoglycopeptides,,,,,0,False,,0.0
+Treponema pallidum,Macrolides (J01F),0.0,0.0,0.0,19.333333333333332,28,True,azithromycin;clarithromycin;erythromycin,0.0
+Treponema pallidum,Monobactams,0.0,0.0,0.0,0.1,28,True,aztreonam,0.0
+Treponema pallidum,Novel BL/BLI,0.0,0.0,0.0,0.10000000000000002,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,0.0
+Treponema pallidum,Oxazolidinones (J01XX),,,,,0,False,,0.0
+Treponema pallidum,Penicillins (J01C),0.0,0.0,0.0,0.1,28,True,amoxicillin;ampicillin;penicillin_g;piperacillin;ticarcillin,0.0
+Treponema pallidum,Tetracyclines (J01A),19.807747175380406,17.88821974220919,21.72727460855162,0.0,28,True,doxycycline;minocycline;tetracycline,19.807747175380406
+Vibrio cholerae,Aminoglycosides (J01G),34.76806577051307,33.88540528857123,35.65072625245491,10.0,28,True,amikacin;gentamicin;tobramycin,34.76806577051307
+Vibrio cholerae,Beta-lactamase combinations (J01CR),45.60670004183511,44.3964923423322,46.81690774133802,12.5,28,True,amoxicillin_clavulanate;ampicillin_sulbactam;piperacillin_tazobactam;ticarcillin_clavulanate,45.60670004183511
+Vibrio cholerae,Carbapenems (J01DH),30.66760787954534,29.636337971059415,31.698877788031265,5.0,28,True,ertapenem;imipenem_c;meropenem,30.66760787954534
+Vibrio cholerae,Cephalosporins 1-2G,57.967457586699695,56.90118776651252,59.03372740688687,18.333333333333332,28,True,cefazolin;cefuroxime;cephalexin,57.967457586699695
+Vibrio cholerae,Cephalosporins 3G,57.967457586699695,56.90118776651252,59.03372740688687,10.0,28,True,cefixime;ceftazidime;ceftriaxone,57.967457586699695
+Vibrio cholerae,Cephalosporins 3G/BLI,43.24666541438171,42.0300981457308,44.46323268303262,4.0,28,True,ceftolozane_tazobactam,43.24666541438171
+Vibrio cholerae,Cephalosporins 4G,57.967457586699695,56.90118776651252,59.03372740688687,10.0,28,True,cefepime,57.967457586699695
+Vibrio cholerae,Chloramphenicol (J01BA),34.4444339681879,33.53457696716017,35.35429096921563,10.0,28,True,chloramphenicol,34.4444339681879
+Vibrio cholerae,Fluoroquinolones (J01M),41.040734799752805,40.13245846900436,41.94901113050125,12.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,41.040734799752805
+Vibrio cholerae,Macrolides (J01F),35.05875901141351,34.29127913339051,35.8262388894365,18.333333333333332,28,True,azithromycin;clarithromycin;erythromycin,35.05875901141351
+Vibrio cholerae,Monobactams,44.23121878431596,43.191976566588295,45.27046100204363,10.0,28,True,aztreonam,44.23121878431596
+Vibrio cholerae,Nitrofurans (J01XE),,,,,0,False,,1.0551875348857127
+Vibrio cholerae,Novel BL/BLI,24.747493011271477,23.849576768212447,25.645409254330506,5.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,24.747493011271477
+Vibrio cholerae,Penicillins (J01C),58.049002082216134,56.97878941578779,59.11921474864448,16.0,28,True,amoxicillin;ampicillin;penicillin_g;piperacillin;ticarcillin,58.049002082216134
+Vibrio cholerae,Polymyxins (J01XB),0.11621346272890025,0.02997265669328697,0.20245426876451353,10.0,28,True,colistin,0.11621346272890025
+Vibrio cholerae,Siderophore Cephalosporins,0.0,0.0,0.0,1.0,28,True,cefiderocol,0.0
+Vibrio cholerae,Sulfonamides (J01E),22.603395895942814,20.48605187719472,24.72073991469091,10.0,28,True,sulfanilamide;trim_sulf,22.603395895942814
+Vibrio cholerae,Tetracyclines (J01A),29.546173535703527,28.77246032148976,30.319886749917295,5.0,28,True,doxycycline;minocycline;tetracycline;tigecycline,29.546173535703527
+Yersinia enterocolitica,Aminoglycosides (J01G),21.225439586559247,20.476966331916792,21.973912841201702,10.0,28,True,amikacin;gentamicin;tobramycin,21.225439586559247
+Yersinia enterocolitica,Beta-lactamase combinations (J01CR),73.07633888233939,72.39347123261952,73.75920653205925,7.5,28,True,piperacillin_tazobactam;ticarcillin_clavulanate,73.07633888233939
+Yersinia enterocolitica,Carbapenems (J01DH),7.077355834983401,6.496655729472308,7.658055940494495,5.0,28,True,ertapenem;imipenem_c;meropenem,7.077355834983401
+Yersinia enterocolitica,Cephalosporins 1-2G,76.52665013540174,75.80671037492317,77.2465898958803,30.0,28,True,cefuroxime,76.52665013540174
+Yersinia enterocolitica,Cephalosporins 3G,76.52665013540174,75.80671037492317,77.2465898958803,11.666666666666666,28,True,cefixime;ceftazidime;ceftriaxone,76.52665013540174
+Yersinia enterocolitica,Cephalosporins 3G/BLI,73.04658005603389,72.3613011726411,73.73185893942667,4.0,28,True,ceftolozane_tazobactam,73.04658005603389
+Yersinia enterocolitica,Cephalosporins 4G,76.52665013540174,75.80671037492317,77.2465898958803,10.0,28,True,cefepime,76.52665013540174
+Yersinia enterocolitica,Chloramphenicol (J01BA),55.04455682831284,54.21659292960329,55.8725207270224,10.0,28,True,chloramphenicol,55.04455682831284
+Yersinia enterocolitica,Fluoroquinolones (J01M),53.85758096460618,53.31541583054268,54.399746098669674,7.5,28,True,ciprofloxacin;levofloxacin;moxifloxacin;ofloxacin,53.85758096460618
+Yersinia enterocolitica,Fosfomycin (J01XX01),,,,,0,False,,0.7050411961508394
+Yersinia enterocolitica,Macrolides (J01F),,,,,0,False,,0.03557289252071131
+Yersinia enterocolitica,Monobactams,76.04603708804352,75.2796867950421,76.81238738104494,15.0,28,True,aztreonam,76.04603708804352
+Yersinia enterocolitica,Nitrofurans (J01XE),,,,,0,False,,0.012887092052323006
+Yersinia enterocolitica,Novel BL/BLI,5.457619767979132,4.966248540694997,5.948990995263267,5.0,28,True,aztreonam_avibactam;ceftazidime_avibactam;meropenem_vaborbactam,5.457619767979132
+Yersinia enterocolitica,Penicillins (J01C),76.60136365675564,75.89160035977683,77.31112695373444,25.0,28,True,piperacillin,76.60136365675564
+Yersinia enterocolitica,Polymyxins (J01XB),0.5804630086588306,0.4514956838407812,0.70943033347688,10.0,28,True,colistin,0.5804630086588306
+Yersinia enterocolitica,Siderophore Cephalosporins,0.0011185181871057224,0.0,0.0034137175070466643,1.0,28,True,cefiderocol,0.0011185181871057224
+Yersinia enterocolitica,Sulfonamides (J01E),20.659205782365824,18.083698979107922,23.234712585623726,12.5,28,True,sulfanilamide;trim_sulf,20.659205782365824
+Yersinia enterocolitica,Tetracyclines (J01A),56.132174866042355,55.32148504646394,56.94286468562077,6.25,28,True,doxycycline;minocycline;tetracycline;tigecycline,56.132174866042355
