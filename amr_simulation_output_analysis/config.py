@@ -1,75 +1,38 @@
 #!/usr/bin/env python3
-"""
-Configuration for AMR simulation output analysis.
+"""Settings for standalone plots and Job Runner analysis.
 
-The loader selects columns according to enabled grouped and detail plots. Exact
-column counts vary with the Rust output schema, selected policies, and plot
-toggles, so the categories below describe relative rather than fixed memory
-costs.
+The v3 Full CSV has 64,704 columns. The loader selects columns for grouped
+figures, calibration and the requested detail plots. Memory use depends on
+the chosen plots, row count and data types. A plot can be unavailable even
+when its compatibility columns exist in the CSV.
 
-MEMORY USAGE GUIDE:
-==================
-
-GROUPED PLOTS (grouped_plots=True):
-- Load the fields required by the enabled grouped figures.
-- Can usually be combined with several lightweight detail plots.
-
-DETAIL PLOT MEMORY CATEGORIES:
-------------------------------
-LIGHTWEIGHT (small regional or bacterium-level matrices):
-  Can enable multiple together with grouped_plots:
-  - death_rate_by_bacteria_region
-  - population_mortality_by_bacteria_region
-  - incidence_of_infection
-  - drug_failure_rate_by_bacteria_region
-  - death_rate_by_region
-  - age_distribution_by_region
-  - infection_resolution_by_bacteria
-
-MODERATE (larger bacterium, region, or microbiome groups):
-  Can usually enable one or two with grouped_plots:
-  - incidence_of_infection_hospital
-  - proportion_of_people_infected_with_each_bacteria
-  - proportion_of_people_taking_each_drug
-  - mean_activity_r_by_bacteria
-  - microbiome plots
-
-HEAVY (bacterium x drug or mechanism matrices):
-  Enable ONE at a time, or disable grouped_plots:
-  - mean_mic_by_drug_for_each_bacteria (legacy reciprocal-activity proxy)
-  - for_each_bacteria_and_each_drug_proportion_of_infected_people_with_mic_lt_2
-  - drug_score_analysis_by_bacteria
-  - drug_score_summary
-  - mean_any_r_by_drug_for_each_bacteria
-  - resistance_mechanism_by_bacteria
-  - source_of_new_resistance_by_drug_bacteria
-
-EXAMPLE SAFE CONFIGURATIONS:
-  1. Grouped + multiple lightweight: grouped_plots=True + death_rate_by_bacteria_region + incidence_of_infection
-  2. Grouped + one heavy: grouped_plots=True + mean_mic_by_drug_for_each_bacteria (but not others)
-  3. Heavy only: grouped_plots=False + mean_mic_by_drug_for_each_bacteria + drug_score_analysis_by_bacteria
+Job Runner passes its own paths and selection through PlotConfig.for_node.
+The standalone CLI takes --simulation-csv and adds STANDALONE_DETAIL_PLOTS
+to the enabled defaults below. See docs/V3_REPORTS.md for interpretation.
 """
 
 from dataclasses import dataclass, field
 from typing import Dict, List, Tuple, Optional
 from pathlib import Path
 
-@dataclass 
+STANDALONE_DETAIL_PLOTS = (
+    "carrier_infection_share",
+    "carriage_duration_distribution",
+    "microbiome_resistance_microbiome_vs_infection",
+)
+
+
+@dataclass
 class PlotConfig:
     """Configuration for individual plot types and categories."""
     
     # Main plot category controls
-    grouped_plots: bool = True    # Enable or disable the grouped-figure suite.
+    grouped_plots: bool = True    # Grouped figures 1–12
     grouped_microbiome_acquisition_panel: bool = False  # Toggle grouped Figure 3 microbiome acquisition panel
     
-    # =========================================================================
-    # DETAIL PLOTS - Individual plot type controls
-    # See module docstring above for memory impact of each category
-    # =========================================================================
-    
-    # --- LIGHTWEIGHT PLOTS (safe to enable multiple) ---
+    # Regional and infection detail plots
     drug_failure_rate_by_bacteria_region: bool = False
-    incidence_of_infection: bool = False
+    incidence_of_infection: bool = True
     death_rate_by_bacteria_region: bool = False
     population_mortality_by_bacteria_region: bool = False
     death_rate_by_region: bool = True 
@@ -78,7 +41,7 @@ class PlotConfig:
     infection_resolution_by_bacteria: bool = False  # Uses existing columns
     death_rate_by_bacteria: bool = False 
     
-    # --- MODERATE PLOTS (enable 1-2 with grouped_plots) ---
+    # Additional detailed plots
     incidence_of_infection_hospital: bool = False
     proportion_of_people_taking_each_drug: bool = False  # Uses existing columns
     proportion_of_people_infected_with_each_bacteria: bool = False  # Uses existing
@@ -96,13 +59,11 @@ class PlotConfig:
     syndrome_distribution_by_bacteria: bool = False
     age_specific_death_rate_by_region: bool = False
     
-    # --- HEAVY PLOTS (enable ONE at a time, or disable grouped_plots) ---
-    # The two `mic` names are retained output-contract names for a unitless
-    # reciprocal-activity proxy; the model does not simulate laboratory MICs.
+    # Organism-by-drug and mechanism plots can require many extra columns.
     mean_mic_by_drug_for_each_bacteria: bool = False
     for_each_bacteria_and_each_drug_proportion_of_infected_people_with_mic_lt_2: bool = False
     drug_score_analysis_by_bacteria: bool = False
-    drug_score_summary: bool = False  # Individual drug-score time series.
+    drug_score_summary: bool = False
     mean_any_r_by_drug_for_each_bacteria: bool = False
     mean_any_r_by_drug_for_each_bacteria_hospital: bool = False
     resistance_mechanism_by_bacteria: bool = False
@@ -115,51 +76,44 @@ class PlotConfig:
     resistance_benchmark_bar_charts: bool = False
 
     # Empirical data display options
-    # Diagnostic opt-in only: these retained values are best-guess placeholders,
-    # not verified observed comparisons and not calibration-score inputs.
-    show_best_guess_placeholder_overlays: bool = False
-    show_comparison_overlay_source_attribution: bool = True
+    show_synthetic_fallback_data: bool = False  # Compatibility field. V3 does not generate overlays.
+    show_empirical_source_attribution: bool = True  # Whether to show data source info boxes
     
-    # Detail equivalents of outputs already represented in grouped figures.
+    # Individual plot controls - DISABLED since they're included in grouped figures
     basic_plots: bool = False  # Proportion, duration, sepsis plots (redundant with grouped figures)
     infection_duration: bool = False  # Included in grouped figures
     sepsis_among_infected: bool = False  # Included in grouped figures
     death_causes: bool = False  # Included in grouped figures  
     resistance_among_infected: bool = False  # Included in grouped figures
 
-    # Per-entity filters for bacteria/drug detail plots. Use canonical Rust
-    # identifiers, for example `escherichia_coli` and `ciprofloxacin`.
-    include_bacteria: Optional[List[str]] = None  # Only render requested bacteria when provided
+    # Use organism and drug identifiers as written in the source columns.
+    include_bacteria: Optional[List[str]] = None
     include_drugs: Optional[List[str]] = None
 
-    # Policy comparison controls
-    # None => plot all policies that exist in the dataset (default behavior)
-    # Provide a list like [0] to restrict plots to baseline only.
+    # Policy 0 is the v3 baseline. Set None to show all policies in an older CSV.
     policies_to_plot: Optional[List[int]] = field(default_factory=lambda: [0, 1, 2, 3, 4])
 
     # Output settings
     output_dir: Path = field(default_factory=lambda: Path("output_graphs"))
     figure_format: str = "png"
-    dpi: int = 150
+    dpi: int = 150  # Reduced from 300 to lower memory usage (use 300 for publication quality)
     show_plots: bool = False  # Whether to display plots interactively
-    empirical_overlay: bool = True  # Whether to show provenance-controlled comparison overlays
+    empirical_overlay: bool = True  # Whether to show empirical data overlays
     simulation_run_id: Optional[str] = None  # Derived from simulation CSV filename
     
-    # Memory management
-    # These three compatibility fields are not currently read by the loader or
-    # plot dispatchers. Active memory controls are column selection,
-    # drop_raw_data_after_preprocess, and the parquet cache.
+    # Retained for callers that construct configurations from older settings.
+    # The loader selects columns and converts float64 fields independently.
     low_memory_mode: bool = True
     gc_after_each_figure: bool = True
     max_figures_before_gc: int = 1
     drop_raw_data_after_preprocess: bool = True  # Free raw CSV data after preprocessing
-    use_float32: bool = True  # Compatibility field; float downcasting is currently unconditional.
+    use_float32: bool = True  # Compatibility field
     
     # Smoothing and styling
     smoothing_window_days: int = 365  
     smoothing_window: int = 365  # Alias for smoothing_window_days
     drug_score_smoothing_window_days: int = 180  # Shorter window just for drug score plots
-    plot_style: str = 'seaborn-v0_8'  # Compatibility field; current plot modules set their styles directly.
+    plot_style: str = 'seaborn-v0_8'
     bbox_inches: str = 'tight'
     
     # Figure size parameters
@@ -171,7 +125,7 @@ class PlotConfig:
     calibration_window_years_before: int = 3  # Years before target year to include in calibration window
     calibration_window_years_after: int = 0  # Years after target year to include in calibration window
     
-    # Per-figure grouped-output toggles.
+    # Figure selection within the grouped workflow
     create_grouped_figure_1: bool = True
     create_grouped_figure_2: bool = True
     create_grouped_figure_3: bool = True
@@ -184,6 +138,25 @@ class PlotConfig:
     create_grouped_figure_10: bool = True
     create_grouped_figure_11: bool = True
     create_grouped_figure_12: bool = True
+
+    # Input override for plots and the calibration snapshot
+    simulation_csv: Optional[Path] = None
+    legacy_v1: bool = False  # Explicit source choice for standalone plots only.
+
+    @classmethod
+    def for_node(
+        cls, simulation_csv: Path, output_dir: Path, selection: dict, detail_flags: Tuple[str, ...],
+    ) -> "PlotConfig":
+        """Apply the runner's profile and explicit additions to supported plot controls."""
+        config = cls(
+            simulation_csv=simulation_csv, output_dir=output_dir,
+            grouped_plots=selection["grouped"],
+        )
+        requested = set(selection["detail"]) | set(STANDALONE_DETAIL_PLOTS)
+        for flag in detail_flags:
+            enabled = selection["profile"] == "all" or flag in requested or getattr(config, flag)
+            setattr(config, flag, enabled)
+        return config
 
     # Convenience properties
     @property
@@ -214,7 +187,7 @@ class PlotConfig:
     
     @property 
     def output_dirs(self) -> Dict[str, Path]:
-        """Map detail-plot categories to their shared output root."""
+        """Get organized output directories by category."""
         return {
             'basic': self.output_dir,
             'mortality': self.output_dir,
@@ -229,13 +202,9 @@ class PlotConfig:
 
 @dataclass
 class EmpiricalConfig:
-    """Reserved comparison-data configuration.
-
-    The current loaders use their own explicit paths and do not consume this
-    dataclass directly.
-    """
+    """Historical overlay settings. V3 uses its verified data/v3 reference set."""
     
-    enable_empirical_overlays: bool = True  # Observed comparisons by default; placeholders need separate opt-in.
+    enable_empirical_overlays: bool = True
     ecdc_data_path: Path = field(default_factory=lambda: Path("data/ecdc"))
     who_data_path: Path = field(default_factory=lambda: Path("data/who"))
     cdc_data_path: Path = field(default_factory=lambda: Path("data"))
@@ -257,19 +226,17 @@ class EmpiricalConfig:
 class DataConfig:
     """Configuration for data loading and processing."""
     
-    simulation_file: Path = field(
-        default_factory=lambda: Path("amr_simulation_output_analysis_outputs/simulation_summary_562471"
-        ".csv")
-    )
-    cache_data: bool = True  # Compatibility field; in-memory caching is currently always enabled.
-    validate_data: bool = True  # Compatibility field; schema validation is currently always enabled.
-    enable_parquet_cache: bool = True  # Persist a columnar cache of the simulation CSV.
+    simulation_file: Optional[Path] = None
+    # The in-memory cache and input checks are automatic.
+    cache_data: bool = True  # Compatibility field
+    validate_data: bool = True  # Compatibility field
+    enable_parquet_cache: bool = True  # Persist a columnar cache beside the CSV
     parquet_cache_path: Optional[Path] = None  # Custom path or directory for the cache (defaults beside CSV)
     parquet_cache_compression: str = "snappy"  # Compression codec used when writing parquet caches
     
-    # Reserved compatibility fields; the current loader does not read them.
+    # Data processing settings
     float_precision: str = '%.6f'
-    missing_data_strategy: str = 'skip'
+    missing_data_strategy: str = 'skip'  # 'skip', 'interpolate', 'zero'
 
 @dataclass
 class AnalysisConfig:
@@ -281,11 +248,11 @@ class AnalysisConfig:
     
     # Convenience properties from data_config
     @property
-    def simulation_file(self) -> Path:
+    def simulation_file(self) -> Optional[Path]:
         return self.data_config.simulation_file
     
     @simulation_file.setter
-    def simulation_file(self, value: Path):
+    def simulation_file(self, value: Optional[Path]):
         self.data_config.simulation_file = value
     
     # Logging configuration

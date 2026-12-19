@@ -1,0 +1,31 @@
+{
+  "tip_commit": "ba6e48c225ff25314a205315f77aa2a36901b204",
+  "direct_parent_commit": "c2e3122816321a9147434d1400e11896f3c4252a",
+  "bundle_sha256": "ca6e534df42e069a6cfdfb905675a1363045e55b3732e6c17f3eacf7d06f59d9",
+  "canonical_overlay_sha256": "e522e55fdbdd9442b278b393aa598dcef47cb078e23312e5cc361c8028aeec5e",
+  "counts": {
+    "changed_cells": 80,
+    "groups": {
+      "bacteroides_fragilis": 12,
+      "enterococcus_faecalis": 14,
+      "enterococcus_faecium": 13,
+      "haemophilus_influenzae": 16,
+      "invasive_non-typhoidal_salmonella_spp.": 14,
+      "moraxella_catarrhalis": 11
+    },
+    "q32_changed": 77,
+    "q32_saturated_unchanged": 3,
+    "q32_zero_to_positive": 7,
+    "status_transitions": 1
+  },
+  "status_transition": {
+    "bacteria_index": 34,
+    "bacteria": "moraxella_catarrhalis",
+    "mechanism_index": 36,
+    "mechanism": "enzyme_narrow_spectrum_gram_negative_penicillinase",
+    "old_status": "HgtOnly",
+    "new_status": "DeNovo",
+    "old_de_novo_mask_hex16": "00000c028e8ff0c7",
+    "new_de_novo_mask_hex16": "00000c128e8ff0c7"
+  }
+}

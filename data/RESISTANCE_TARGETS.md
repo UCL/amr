@@ -1,18 +1,19 @@
 # Resistance target data
 
-The active reference set is now **`resistance_targets_v2`**. Its reviewed corrections,
-row-level before/after table, source access record, and reproduction instructions are in
-[RESISTANCE_TARGETS_V2_REVIEW.md](RESISTANCE_TARGETS_V2_REVIEW.md). The default loader and
-transactional refresh command use v2. The unchanged legacy wide matrices no longer supply
-active references or fallback values for v2.
+> **Historical V1 workflow.** The reference versions below belong to the V1
+> model. V3 uses a [separate reference set](../docs/V3_REPORTS.md#reference-sets-and-reporting-windows).
+
+The V1 analysis adopted **`resistance_targets_v2`**. See the
+[review](RESISTANCE_TARGETS_V2_REVIEW.md) for corrections, the before/after table,
+source access records and reproduction instructions. The V1 loader and refresh
+command used v2 without falling back to the legacy wide matrices.
 
 V2 starts with the byte-preserved inputs in `resistance_targets_v1_snapshot/` and explicit
 decisions in `resistance_targets_v2.review.json`. Its manifest binds those versioned inputs,
-the v2 schema, target/source/audit outputs, and current Rust eligibility projections.
-The historical v1 description below records the earlier workflow; refresh now publishes
-v2 under `data/.resistance_targets_v2.update.lock`, validates parsed rows and sources before
-publication, and writes the v2 manifest last. Existing live v1 files are preserved, and the
-snapshot remains independently reproducible even after later projection refreshes.
+the v2 schema, target/source/audit outputs and Rust eligibility projections of that release.
+The v2 refresh held `data/.resistance_targets_v2.update.lock`, validated parsed rows and
+sources before publication, and wrote the manifest last. The original v1 files and
+the snapshot remained intact.
 
 ## Historical version 1 baseline
 
@@ -77,7 +78,8 @@ a potency of `0.15` or greater removes that exclusion. Missing benchmarks and th
 component-specific exclusions still apply. Crossing the cutoff does not change the benchmark
 values in the wide matrices.
 
-Run this command from the repository root (with the project's Python environment active):
+The original v1 target workflow used this command in its own checkout.
+The [V1 replay guide](../README.md#replay-an-earlier-run) explains how to select the matching revision.
 
 ```powershell
 python -m amr_simulation_output_analysis.refresh_resistance_targets

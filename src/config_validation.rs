@@ -1,7 +1,13 @@
+//! Checks on the numeric input table. The committed V3 reader rejects every
+//! validation error. Callers inspecting a report can also render warnings.
+
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 const CONFIG_RS: &str = include_str!("config.rs");
+
+/// Literal lookup keys that may be absent. The invariant tests pin their fallback values.
+const REVIEWED_LITERAL_FALLBACK_KEYS: &[&str] = &["default_clearance_delay_days"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigValidationMode {
@@ -10,17 +16,13 @@ pub enum ConfigValidationMode {
 }
 
 impl ConfigValidationMode {
-    pub fn from_env() -> Result<Self, String> {
-        Self::from_value(std::env::var("AMR_CONFIG_VALIDATION").ok().as_deref())
-    }
-
     pub fn from_value(value: Option<&str>) -> Result<Self, String> {
         match value.map(str::trim).filter(|value| !value.is_empty()) {
             None => Ok(Self::Strict),
             Some("strict") => Ok(Self::Strict),
             Some("warn") => Ok(Self::Warn),
             Some(value) => Err(format!(
-                "AMR_CONFIG_VALIDATION must be 'strict' or 'warn', got '{value}'"
+                "validation mode must be 'strict' or 'warn', got '{value}'"
             )),
         }
     }
@@ -141,7 +143,7 @@ impl ConfigValidationReport {
 
         if self.has_errors() && !mode.blocks_on_errors() {
             output.push_str(
-                "[config-validation] WARNING: validation errors are not blocking because AMR_CONFIG_VALIDATION=warn\n",
+                "[config-validation] WARNING: diagnostic mode reports errors without blocking\n",
             );
         }
 
@@ -170,6 +172,7 @@ pub fn validate_parameter_map(parameters: &HashMap<String, f64>) -> ConfigValida
 
     validate_literal_config_contracts(parameters, &mut report);
     validate_numeric_values(parameters, &mut report);
+    validate_derived_numeric_values(parameters, &mut report);
 
     report.issues.sort_by(|left, right| {
         let severity_order = |severity| match severity {
@@ -209,6 +212,10 @@ fn validate_literal_config_contracts(
     }
 
     for key in sorted_missing_keys(parameters, &literal_fallback_keys) {
+        if REVIEWED_LITERAL_FALLBACK_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+
         report.issues.push(ConfigValidationIssue::error(
             key,
             "literal get_or_default key is missing from PARAMETERS; make the default explicit or use an intentional dynamic fallback",
@@ -233,6 +240,8 @@ fn validate_numeric_values(parameters: &HashMap<String, f64>, report: &mut Confi
             ));
         }
 
+        // EQ-01 P2: the original team's bounded-modifier and strictly-positive
+        // rules (upstream 775ab76 src/config_validation.rs).
         if is_unit_interval_modifier_key(key) && !(0.0..=1.0).contains(value) {
             report.issues.push(ConfigValidationIssue::error(
                 key,
@@ -263,6 +272,49 @@ fn validate_numeric_values(parameters: &HashMap<String, f64>, report: &mut Confi
     }
 }
 
+fn validate_derived_numeric_values(
+    parameters: &HashMap<String, f64>,
+    report: &mut ConfigValidationReport,
+) {
+    validate_probability_sum(
+        parameters,
+        report,
+        "combined_immunosuppression_onset_rate_per_day",
+        &[
+            "temporary_immunosuppression_onset_rate_per_day",
+            "chronic_immunosuppression_onset_rate_per_day",
+        ],
+    );
+}
+
+fn validate_probability_sum(
+    parameters: &HashMap<String, f64>,
+    report: &mut ConfigValidationReport,
+    derived_key: &str,
+    component_keys: &[&str],
+) {
+    let mut total = 0.0;
+    for component_key in component_keys {
+        let Some(value) = parameters.get(*component_key) else {
+            return;
+        };
+        if !value.is_finite() {
+            return;
+        }
+        total += value;
+    }
+
+    if !(0.0..=1.0).contains(&total) {
+        report.issues.push(ConfigValidationIssue::error(
+            derived_key,
+            format!(
+                "derived probability-style parameter must be in [0, 1], got {total} from {}",
+                component_keys.join(" + ")
+            ),
+        ));
+    }
+}
+
 fn sorted_missing_keys(
     parameters: &HashMap<String, f64>,
     required_keys: &HashSet<String>,
@@ -278,8 +330,10 @@ fn sorted_missing_keys(
 
 fn is_probability_key(key: &str) -> bool {
     key.starts_with("hgt_prob_")
+        || key.contains("_rate_per_day")
         || key.ends_with("_probability")
         || key.ends_with("_probability_per_day")
+        || key.ends_with("_initial_adoption_rate")
         || key.ends_with("_coverage")
         || key.ends_with("_coverage_target")
         || key.ends_with("_fraction")

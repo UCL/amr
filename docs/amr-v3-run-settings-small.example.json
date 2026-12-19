@@ -1,0 +1,5 @@
+{
+  "population_size": 1024,
+  "time_steps": 2,
+  "fixed_seed_value": 17
+}

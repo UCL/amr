@@ -1,0 +1,559 @@
+"""Runner-facing selected-CSV protocol for the existing analysis workflows."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+import hashlib
+from importlib import metadata
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import stat
+import sys
+import tempfile
+
+from .cache_provenance import assert_source_unchanged, source_fingerprint
+from .report_inputs import ReportInputError
+
+
+CSV_NAME = re.compile(r"simulation_summary_([0-9]{6,}(?:_repeat_[1-9][0-9]*)?)\.csv")
+NATIVE_SCHEMA = "amr.v3-run-manifest.v1"
+STATUS_SCHEMA = "amr.v3-analysis-status.v2"
+CORE_PACKAGES = ("matplotlib", "numpy", "pandas", "polars", "pyarrow")
+
+
+@dataclass(frozen=True)
+class VerifiedPlotSource:
+    """Keep the CSV and the scientific inputs bound to one verified manifest."""
+
+    fingerprint: dict
+    run_id: int
+    resolved_identity_sha256: str | None
+
+
+# Only the plot callback may reuse the verified CSV and model identities.
+verified_plot_source: ContextVar[VerifiedPlotSource | None] = ContextVar("verified_plot_source", default=None)
+
+
+# Summary callbacks need the verified numeric run ID even without plots.
+# Keep the wider plot projection and digest scope confined to the plot callback.
+verified_summary_run_id: ContextVar[int | None] = ContextVar("verified_summary_run_id", default=None)
+
+
+class NodeProtocolError(ValueError):
+    """A required, job-owned analysis input or output failed verification."""
+
+
+def _regular_file(path: Path) -> None:
+    if path.resolve() != path or not stat.S_ISREG(path.lstat().st_mode):
+        raise NodeProtocolError(f"Expected a regular nonsymlink file at {path.name}")
+
+
+def _digest(path: Path) -> str:
+    _regular_file(path)
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _json_object(data: bytes) -> dict:
+    document = json.loads(data)
+    if not isinstance(document, dict):
+        raise NodeProtocolError("Expected a JSON object")
+    return document
+
+
+def _read_json(path: Path) -> dict:
+    _regular_file(path)
+    return _json_object(path.read_bytes())
+
+
+def _same_json(left, right) -> bool:
+    # JSON comparison distinguishes true, 1 and 1.0.
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
+@dataclass(frozen=True)
+class NodePaths:
+    given_csv: str
+    csv: Path
+    outputs: Path
+    cache: Path
+    artifact: str
+    job: Path
+
+    @classmethod
+    def from_cli(cls, given_csv: str, outputs: Path, cache: Path, invocation_dir: Path):
+        csv, outputs, cache = (
+            invocation_dir / path for path in (given_csv, outputs, cache)
+        )
+        match = CSV_NAME.fullmatch(csv.name)
+        if match is None:
+            raise NodeProtocolError("The selected CSV needs the native simulation summary filename")
+        artifact = match[1]
+        parents = outputs.parents
+        if len(parents) < 3:
+            raise NodeProtocolError("Analysis requires the runner's job-owned output directory")
+        job = parents[2]
+        run_root = job / "run"
+        if (
+            outputs != job / "analysis" / artifact / "outputs"
+            or cache != outputs.with_name("cache")
+            or (csv.parent != run_root and csv.parent.parent != run_root)
+        ):
+            raise NodeProtocolError("CSV, output and cache paths differ from the job layout")
+        for directory in (outputs, cache):
+            if directory.resolve() != directory or not directory.is_dir():
+                raise NodeProtocolError("Analysis output and cache roots must be regular job directories")
+        _regular_file(csv)
+        return cls(given_csv, csv.resolve(), outputs, cache, artifact, job)
+
+    @property
+    def binary(self) -> Path:
+        # Verified native runs use run/ directly. Legacy jobs mirror one subdirectory in build/.
+        subdirectory = self.csv.parent.relative_to(self.job / "run")
+        return self.job / "build" / subdirectory / "target/release/v3_full_horizon"
+
+    @property
+    def native_manifest(self) -> Path:
+        return self.csv.with_name(f"run_manifest_{self.artifact}.json")
+
+    @property
+    def receipt(self) -> Path:
+        return self.job / "manifest" / f"adapter-execute-receipt-{self.artifact}.json"
+
+    @property
+    def status(self) -> Path:
+        return self.outputs / f"analysis_status_{self.artifact}.json"
+
+
+def _require_absent(path: Path) -> None:
+    if os.path.lexists(path):
+        raise NodeProtocolError(f"Undeclared native companion: {path.name}")
+
+
+def _verify_native_files(paths: NodePaths, manifest: dict, receipt: dict) -> dict[Path, dict | None]:
+    """Recheck bytes after runner validation, including siblings found by filename."""
+    flat = paths.csv.parent == paths.job / "run"
+    if flat or "native_run_summary" in receipt:
+        summary = {key: manifest.get(key) for key in ("run", "identity", "outputs", "outcome")}
+        if not _same_json(receipt.get("native_run_summary"), summary):
+            raise NodeProtocolError("Native run summary differs from the runner's receipt")
+
+    outputs = manifest.get("outputs")
+    if not isinstance(outputs, dict) or not isinstance(outputs.get("full"), dict):
+        raise NodeProtocolError("Native manifest lacks a full CSV descriptor")
+    descriptors = {paths.csv: outputs["full"]}
+    for kind in ("regional_resistance", "scoped_deaths"):
+        descriptors[paths.csv.with_name(f"{kind}_{paths.artifact}.csv")] = outputs.get(kind)
+    planned = [path.name for path, descriptor in descriptors.items() if descriptor is not None]
+    if receipt["config_check"].get("planned_outputs") != [*planned, paths.native_manifest.name]:
+        raise NodeProtocolError("Native output selection differs from the runner's config check")
+
+    effective_path = paths.csv.with_name(f"amr-v3-effective-config_{paths.artifact}.json")
+    if flat or "effective_config" in manifest or "native_effective_config" in receipt:
+        effective = manifest.get("effective_config")
+        if not isinstance(effective, dict) or (
+            (flat or "native_effective_config" in receipt)
+            and not _same_json(effective, receipt.get("native_effective_config"))
+        ):
+            raise NodeProtocolError("Native effective config differs from the runner's receipt")
+        descriptors[effective_path] = effective
+
+    verified = {}
+    for path, descriptor in descriptors.items():
+        if descriptor is None:
+            _require_absent(path)
+            verified[path] = None
+            continue
+        if not isinstance(descriptor, dict) or descriptor.get("name") != path.name:
+            raise NodeProtocolError(f"Unexpected native filename for {path.name}")
+        identity = descriptor.get("file") if path == effective_path else descriptor
+        if not isinstance(identity, dict) or type(identity.get("bytes")) is not int:
+            raise NodeProtocolError(f"Missing native file identity for {path.name}")
+        _regular_file(path)
+        fingerprint = source_fingerprint(path)
+        digest = _digest(path)
+        assert_source_unchanged(path, fingerprint)
+        if identity["bytes"] != fingerprint["st_size"] or identity.get("sha256") != digest:
+            raise NodeProtocolError(f"Native descriptor differs from the selected bytes for {path.name}")
+        verified[path] = {**fingerprint, "sha256": digest}
+    return verified
+
+
+def matches_native_artifact(identity: dict, artifact: str) -> bool:
+    """The repeat suffix is part of the artifact ID, never the CSV row run ID."""
+    if (
+        not isinstance(identity, dict)
+        or type(identity.get("run_id")) is not int
+        or type(identity.get("repeat_id")) is not int
+        or not 1 <= identity["run_id"] <= 1_000_000
+        or not 0 <= identity["repeat_id"] <= 0xFFFF_FFFF
+    ):
+        return False
+    actual = f"{identity['run_id']:06d}"
+    if identity["repeat_id"]:
+        actual += f"_repeat_{identity['repeat_id']}"
+    return identity.get("artifact_id") == actual == artifact
+
+
+def _verify_native(paths: NodePaths) -> tuple[dict, dict, dict]:
+    """Bind the original CSV and native manifest to the runner's verified handoff."""
+    _regular_file(paths.native_manifest)
+    raw_manifest = paths.native_manifest.read_bytes()
+    manifest = _json_object(raw_manifest)
+    if manifest.get("schema") != NATIVE_SCHEMA or "schema_version" in manifest or "producer" in manifest:
+        raise NodeProtocolError("The sibling manifest must be native run evidence")
+    manifest_digest = hashlib.sha256(raw_manifest).hexdigest()
+    receipt = _read_json(paths.receipt)
+    if (
+        receipt.get("schema_version") != "job-platform-amr-v3-execute-receipt/v1"
+        or receipt.get("mode") != "execute"
+        or receipt.get("execution_mode") != "v3_config"
+        or receipt.get("phase") != "analysis"
+        or receipt.get("status") != "completed"
+        or receipt.get("run_root") != str(paths.csv.parent)
+        or receipt.get("analysis_status") != "running"
+        or receipt.get("native_config_check_required") is False
+        or receipt.get("job_root") != str(paths.job)
+        or receipt.get("artifact_id") != paths.artifact
+        or receipt.get("native_manifest_path") != str(paths.native_manifest)
+        or receipt.get("native_manifest_sha256") != manifest_digest
+    ):
+        raise NodeProtocolError("The runner has not attested this native manifest for analysis")
+    if receipt.get("model_started") is not True or any(
+        type(receipt.get(key)) is not int or receipt[key] != 0
+        for key in ("model_exit_code", "exit_code")
+    ):
+        raise NodeProtocolError("The runner has not recorded successful model completion")
+    check = receipt.get("config_check")
+    if not isinstance(check, dict) or check.get("schema") != "amr.v3-run-config-check.v1":
+        raise NodeProtocolError("The runner's native config-check evidence is missing")
+    original = {key: value for key, value in manifest.items() if key not in {"schema", "outputs", "outcome"}}
+    admitted = {key: value for key, value in check.items() if key not in {"schema", "planned_outputs"}}
+    if not _same_json(original, admitted):
+        raise NodeProtocolError("Native manifest provenance differs from the runner's config check")
+
+    try:
+        config = manifest["config"]
+        binary_sha256 = manifest["binary_sha256"]
+        source_commit = manifest["source_commit"]
+        run = manifest["run"]
+        identity = manifest["identity"]
+        model_inputs = manifest["model_inputs"]
+        passes = run["passes"]
+        completed_passes = manifest["outcome"]["completed_passes"]
+        inputs = {key: model_inputs[key] for key in (
+            "base_identity_sha256", "resolved_identity_sha256", "compiled_program_root_sha256",
+        )}
+        config_sha256 = config["sha256"]
+        config_bytes = config["bytes"]
+    except (KeyError, TypeError, ValueError):
+        raise NodeProtocolError("Native manifest provenance is incomplete") from None
+    digests = (config_sha256, binary_sha256, *inputs.values())
+    if any(not isinstance(value, str) or re.fullmatch("[0-9a-f]{64}", value) is None for value in digests):
+        raise NodeProtocolError("Native config, binary or model identity digest is invalid")
+    if not isinstance(source_commit, str) or re.fullmatch("[0-9a-f]{40}", source_commit) is None:
+        raise NodeProtocolError("Native analysis requires a recorded source commit")
+    if (
+        not matches_native_artifact(identity, paths.artifact)
+        or type(completed_passes) is not int
+        or completed_passes < 1
+        or not _same_json(passes, completed_passes)
+    ):
+        raise NodeProtocolError("Native artifact identity or completed run evidence differs")
+    config_path = paths.receipt.with_name("amr-v3-run-config.json")
+    if (
+        config_sha256 != receipt.get("config_sha256")
+        or config_sha256 != _digest(config_path)
+        or type(config_bytes) is not int
+        or config_bytes != config_path.stat().st_size
+    ):
+        raise NodeProtocolError("Native config bytes differ from the runner's recorded config")
+    if binary_sha256 != receipt.get("binary_sha256") or binary_sha256 != _digest(paths.binary):
+        raise NodeProtocolError("Native binary digest differs from the runner's recorded binary")
+
+    verified = _verify_native_files(paths, manifest, receipt)
+    attestation = {
+        "sha256": manifest_digest, "config_sha256": config_sha256,
+        "binary_sha256": binary_sha256, "source_commit": source_commit,
+        "run": run, "identity": identity, **inputs,
+    }
+    return verified, attestation, receipt
+
+
+def _analysis_source(project_root: Path, paths: NodePaths, receipt: dict, selection: dict) -> dict:
+    """Report actual versions after checking the runner's closed environment evidence."""
+    if (
+        not project_root.is_relative_to(paths.job)
+        or project_root.resolve() != project_root
+        or (paths.csv.parent == paths.job / "run" and project_root != paths.job / "payload/verified-source")
+    ):
+        raise NodeProtocolError("Analysis source differs from the job layout")
+    plan = receipt.get("analysis_plan")
+    if not isinstance(plan, dict) or any(
+        plan.get(key) != str(path) for key, path in (
+            ("source_root", project_root), ("input_csv", paths.csv),
+            ("outputs_root", paths.outputs), ("cache_root", paths.cache),
+        )
+    ):
+        raise NodeProtocolError("The runner's selected CSV analysis plan is missing or differs")
+    if not _same_json(plan.get("selectors"), selection):
+        raise NodeProtocolError("Analysis options differ from the runner's registered selection")
+    lock = project_root / "requirements-analysis.lock"
+    required = [lock]
+    if selection["profile"] == "all" or "global_antibiotic_activity" in selection["detail"]:
+        required.extend((
+            project_root / "compute_global_antibiotic_activity.py",
+            project_root / "inputs/amr-config.toml",
+            project_root / "src/simulation/population.rs",
+        ))
+    missing = [path.name for path in required if not path.is_file() or path.is_symlink()]
+    if missing:
+        raise NodeProtocolError("Required node analysis source artifacts are missing: " + ", ".join(missing))
+    evidence = receipt.get("analysis_environment_evidence")
+    if (
+        not isinstance(evidence, dict)
+        or evidence.get("schema") != "amr.analysis-environment-evidence.v1"
+        or any(evidence.get(key) is not True for key in ("ready", "offline", "freeze_exact", "pip_check_passed"))
+    ):
+        raise NodeProtocolError("Verified offline analysis environment evidence is missing")
+    raw_lock = lock.read_bytes()
+    if hashlib.sha256(raw_lock).hexdigest() != plan.get("source_lock_sha256"):
+        raise NodeProtocolError("The source analysis lock differs from the runner's plan")
+    normalized_lock = raw_lock.replace(b"\r\n", b"\n")
+    if hashlib.sha256(normalized_lock).hexdigest() != evidence.get("lock_sha256"):
+        raise NodeProtocolError("The source analysis lock and verified offline environment differ")
+    expected = dict(line.split("==") for line in normalized_lock.decode("utf-8").splitlines())
+    packages = evidence.get("packages")
+    if not isinstance(packages, dict) or any(not isinstance(name, str) for name in packages):
+        raise NodeProtocolError("Analysis environment package evidence is malformed")
+    # Match the runner's closed package map, including dependencies outside the reported core.
+    actual = {
+        re.sub(r"[-_.]+", "-", name).lower(): value.get("version") if isinstance(value, dict) else value
+        for name, value in packages.items()
+    }
+    if actual != expected:
+        raise NodeProtocolError("Analysis environment packages differ from the whole lock")
+    versions = {package: metadata.version(package) for package in CORE_PACKAGES}
+    python = platform.python_version()
+    runtime = evidence.get("python")
+    if (
+        any(version != expected.get(package) for package, version in versions.items())
+        or not isinstance(runtime, dict)
+        or str(runtime.get("version_stdout", "")).strip() != f"Python {python}"
+    ):
+        raise NodeProtocolError("Installed analysis versions differ from the verified offline environment")
+    return {"python": python, "packages": versions}
+
+
+@contextmanager
+def _claim_outputs(paths: NodePaths):
+    """Keep retries and concurrent analysis from overwriting one job's results."""
+    claim = paths.outputs / ".analysis-in-progress"
+    with claim.open("xb"):
+        pass
+    try:
+        if any(path != claim for path in paths.outputs.iterdir()):
+            raise NodeProtocolError("Analysis output directory must be fresh")
+        yield claim
+    finally:
+        claim.unlink()
+
+
+def _output_files(paths: NodePaths, claim: Path) -> dict[str, dict]:
+    result = {}
+    for path in sorted(paths.outputs.rglob("*")):
+        if path == claim:
+            continue
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode) and path.resolve() == path:
+            continue
+        _regular_file(path)
+        fingerprint = source_fingerprint(path)
+        relative = path.relative_to(paths.outputs)
+        if path.stat().st_nlink != 1 or any(":" in part or "\\" in part for part in relative.parts):
+            raise NodeProtocolError("Analysis output cannot be indexed safely")
+        digest = _digest(path)
+        assert_source_unchanged(path, fingerprint)
+        result[relative.as_posix()] = {
+            "relative_path": relative.as_posix(), "path": str(path),
+            "bytes": fingerprint["st_size"], "sha256": digest,
+        }
+    return result
+
+
+def _workflow(
+    identity: str, files=(), *, failure: str | None = None, unavailable: str | None = None,
+) -> dict:
+    files = list(files)
+    state = "failed" if failure else "rendered" if files else "unavailable"
+    reason = failure or unavailable
+    if state == "unavailable" and not reason:
+        reason = "The selected analysis produced no files for this workflow."
+    return {"id": identity, "status": state, "reason": reason, "files": files}
+
+
+def _detail_workflow(selected, results, files, failure) -> dict:
+    """Keep the v2 file index unique while exposing coverage of every selector.
+
+    Aliases may reference the same files. A mixed selection still supplies usable
+    charts to existing clients, but its omissions must be visible in the reason.
+    """
+    rows = []
+    delivered = set()
+    for flag in selected:
+        row = results.get(flag)
+        if row is None:
+            row = {
+                "status": "failed", "relative_paths": [],
+                "reason": "The plot workflow ended before this renderer ran.",
+            }
+        elif any(path not in files for path in row["relative_paths"]):
+            row = {
+                "status": "failed", "relative_paths": [],
+                "reason": "The renderer's files were missing from the verified output index.",
+            }
+        rows.append({"id": flag, **row})
+        delivered.update(row["relative_paths"])
+
+    rendered = sum(row["status"] == "rendered" for row in rows)
+    omitted = [row["id"] for row in rows if row["status"] == "unavailable"]
+    failed = [row["id"] for row in rows if row["status"] == "failed"]
+    reasons = [failure] if failure else []
+    if failed:
+        reasons.append("Failed or interrupted detail plots: " + ", ".join(failed) + ".")
+    if omitted:
+        reasons.append("Unavailable detail plots: " + ", ".join(omitted) + ".")
+    if failure or failed:
+        status = coverage = "failed"
+    elif rendered:
+        status = "rendered"
+        coverage = "partial" if omitted else "complete"
+    else:
+        status = coverage = "unavailable"
+    return {
+        "id": "detail", "status": status, "coverage": coverage,
+        "reason": " ".join(reasons) or None, "plots": rows,
+        "files": [entry for path, entry in files.items() if path in delivered],
+    }
+
+
+def _write_status(path: Path, status: dict) -> None:
+    """Expose one complete status file without replacing any existing result."""
+    descriptor, temporary = tempfile.mkstemp(prefix=".analysis-status-", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(status, stream, indent=2, allow_nan=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, path)
+    finally:
+        Path(temporary).unlink()
+
+
+def run_node_analysis(
+    paths: NodePaths, project_root: Path, config, plot, summarize,
+    *, selection: dict, unavailable_summary: type[Exception],
+) -> int:
+    """Invoke the existing selected-CSV workflows and attest their observed files."""
+    from .data_loader import node_cache_directory
+
+    try:
+        verified, attestation, receipt = _verify_native(paths)
+        source = _analysis_source(project_root, paths, receipt, selection)
+    except (OSError, ValueError, RuntimeError, metadata.PackageNotFoundError) as error:
+        print(f"Node analysis did not start: {error}", file=sys.stderr)
+        return 2
+
+    from .plotting.detail_plots import capture_detail_results, enabled_detail_plot_names
+
+    grouped = selection["grouped"]
+    details = enabled_detail_plot_names(config)
+    workflows = []
+    try:
+        with _claim_outputs(paths) as claim, node_cache_directory(paths.cache):
+            plot_failure = None
+            detail_results = {}
+            if grouped or details:
+                token = verified_plot_source.set(VerifiedPlotSource(
+                    verified[paths.csv], attestation["identity"]["run_id"], attestation["resolved_identity_sha256"],
+                ))
+                try:
+                    with capture_detail_results() as detail_results:
+                        plot(config)
+                except Exception as error:
+                    plot_failure = str(error) if isinstance(error, ReportInputError) else (
+                        f"Plot workflow raised {type(error).__name__}."
+                    )
+                finally:
+                    verified_plot_source.reset(token)
+            plot_files = _output_files(paths, claim)
+            if grouped:
+                # Detail dispatch starts only after all grouped rendering has returned.
+                grouped_failure = None if detail_results else plot_failure
+                grouped_files = [
+                    entry for path, entry in plot_files.items()
+                    if Path(path).name.startswith("grouped_figure_")
+                ]
+                workflows.append(_workflow(
+                    "grouped", [] if grouped_failure else grouped_files, failure=grouped_failure,
+                ))
+            if details:
+                workflows.append(_detail_workflow(details, detail_results, plot_files, plot_failure))
+
+            if selection["summary"]:
+                summary_failure = summary_unavailable = None
+                try:
+                    token = verified_summary_run_id.set(attestation["identity"]["run_id"])
+                    try:
+                        report = summarize(config)
+                    finally:
+                        verified_summary_run_id.reset(token)
+                except unavailable_summary:
+                    report = None
+                    summary_unavailable = "The run ended before the requested observation window was complete."
+                except Exception as error:
+                    report = None
+                    summary_failure = str(error) if isinstance(error, ReportInputError) else (
+                        f"Summary workflow raised {type(error).__name__}."
+                    )
+                outputs = _output_files(paths, claim)
+                files = [file for name, file in outputs.items() if name not in plot_files]
+                if report is not None and str(report) not in {file["path"] for file in files}:
+                    summary_failure = "Summary workflow did not publish its reported file."
+                if report is None or summary_failure:
+                    files = []
+                workflows.append(_workflow(
+                    "summary", files, failure=summary_failure, unavailable=summary_unavailable,
+                ))
+                if any(outputs.get(name) != file for name, file in plot_files.items()):
+                    raise NodeProtocolError("Summary workflow changed files written by the plot workflow")
+
+            for path, fingerprint in verified.items():
+                if fingerprint is None:
+                    _require_absent(path)
+                else:
+                    _regular_file(path)
+                    assert_source_unchanged(path, {k: v for k, v in fingerprint.items() if k != "sha256"})
+            if _digest(paths.native_manifest) != attestation["sha256"]:
+                raise NodeProtocolError("Native run manifest changed during analysis")
+            status = {
+                "schema": STATUS_SCHEMA, "layout": "amr.v3-analysis-layout.v2",
+                "csv_path": str(paths.csv),
+                "input": {
+                    "given_path": paths.given_csv, "resolved_path": str(paths.csv),
+                    "manifest_check": f"loaded: {paths.native_manifest.name}",
+                },
+                "source_fingerprint": verified[paths.csv], "run_manifest": attestation,
+                "analysis_source": source, "workflows": workflows,
+            }
+            _write_status(paths.status, status)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"Node analysis could not publish status: {error}", file=sys.stderr)
+        return 1
+    return int(any(workflow["status"] != "rendered" for workflow in workflows))

@@ -107,29 +107,6 @@ fn mdr_tb_all_62_targets_survive_loading_and_typed_cache_construction() {
 }
 
 #[test]
-fn mdr_tb_target_definitions_are_unique_and_match_the_authoritative_values() {
-    // Ignore whitespace so both single-line and formatted map.insert calls are checked.
-    let source: String = include_str!("../src/config.rs")
-        .split_whitespace()
-        .collect();
-    for (drug, expected) in TARGET_POTENCIES {
-        let key = format!("drug_{drug}_for_bacteria_{MDR_TB}_potency_when_no_r");
-        let prefix = format!("map.insert(\"{key}\".to_string(),");
-        let entries: Vec<_> = source.match_indices(&prefix).collect();
-        assert_eq!(entries.len(), 1, "expected one definition of {key}");
-        let remainder = &source[entries[0].0 + prefix.len()..];
-        let value: f64 = remainder
-            .split_once(')')
-            .expect("potency insertion should close")
-            .0
-            .trim_end_matches(',')
-            .parse()
-            .expect("potency should be a numeric literal");
-        assert_eq!(value, expected, "source {key}");
-    }
-}
-
-#[test]
 fn mdr_tb_bonus_magnitudes_and_resistance_configuration_are_preserved() {
     let cache = ParameterKeyCache::new();
     assert_eq!(cache.tb_synergy_threshold, 2);

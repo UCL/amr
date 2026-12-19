@@ -1,115 +1,62 @@
-#!/usr/bin/env python3
-"""Load provenance-controlled optional model-comparison overlays."""
+"""Observation-only overlays for V3 reporting.
+
+The seven historical overlay tables and four source-shaped files are
+generated or lack row-level provenance. See data/empirical/overlay_provenance_v1.csv
+in the original model distribution. V3 has no approved file-based observations.
+"""
+
+from __future__ import annotations
 
 import pandas as pd
-from pathlib import Path
+
 from .normalizers import normalize_name_for_empirical_matching
-from .provenance import (
-    annotate_overlay_provenance,
-    filter_overlay_rows,
+
+OVERLAY_KEYS = (
+    "drug_usage", "resistance", "incidence", "deaths",
+    "drug_failure", "mic_values", "hospital_incidence",
+)
+OBSERVATION_FIELDS = (
+    "overlay_provenance_class", "generated", "generation_method", "source_id",
+    "source_url_or_doi", "reference_year", "uncertainty", "rationale", "last_reviewed",
 )
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+def load_empirical_calibration_data() -> dict[str, None]:
+    """Keep the plot API stable without loading placeholders or generating data.
 
-
-def _canonicalize_bacteria_column(df: pd.DataFrame, context: str) -> pd.DataFrame:
-    """Ensure bacteria values use the canonical slug vocabulary."""
-    if 'bacteria' not in df.columns:
-        return df
-
-    def _convert(value):
-        if pd.isna(value):
-            return value
-        return str(value).strip()
-
-    df['bacteria'] = df['bacteria'].apply(_convert)
-    return df
-
-def load_empirical_calibration_data(
-    include_best_guess_placeholders: bool = False,
-):
+    Adding a file in the working directory or naming a surveillance source
+    cannot enable an overlay. A future observed dataset needs explicit review
+    and registration before this loader can expose it.
     """
-    Load optional model-comparison overlays under the provenance contract.
+    return dict.fromkeys(OVERLAY_KEYS)
 
-    The retained legacy files contain generated or source-informed best-guess
-    placeholders, not verified observations. They are excluded unless the
-    caller explicitly opts in. Future observed rows must carry complete
-    row-level provenance metadata before this loader will expose them by
-    default.
-    """
 
-    overlay_data = {
-        'drug_usage': None,
-        'resistance': None, 
-        'incidence': None,
-        'deaths': None,
-        'drug_failure': None,
-        'mic_values': None,
-        'hospital_incidence': None
-    }
+def observed_rows(frame: pd.DataFrame | None) -> pd.DataFrame | None:
+    """Filter caller-supplied observations before grouping, averaging or plotting."""
+    if frame is None or frame.empty or not frame.columns.is_unique:
+        return None
+    if not set(OBSERVATION_FIELDS).issubset(frame.columns):
+        return None
 
-    overlay_files = {
-        'drug_usage': 'data/empirical/calibration_drug_usage_empirical.csv',
-        'resistance': 'data/empirical/calibration_resistance_empirical.csv',
-        'incidence': 'data/empirical/calibration_infection_incidence_empirical.csv', 
-        'deaths': 'data/empirical/calibration_deaths_empirical.csv',
-        'drug_failure': 'data/empirical/calibration_drug_failure_empirical.csv',
-        'mic_values': 'data/empirical/calibration_mic_empirical.csv',
-        'hospital_incidence': 'data/empirical/calibration_hospital_incidence_empirical.csv'
-    }
-
-    display_mode = (
-        "observed comparisons plus best-guess placeholders"
-        if include_best_guess_placeholders
-        else "verified observed comparisons only"
+    fields = frame.loc[:, list(OBSERVATION_FIELDS)].astype("string").fillna("")
+    fields = fields.apply(lambda column: column.str.strip())
+    eligible = (
+        fields.ne("").all(axis=1)
+        & fields["overlay_provenance_class"].eq("observed_comparison")
+        & fields["generated"].str.lower().eq("false")
+        & fields["generation_method"].eq("not_generated")
+        & fields["source_url_or_doi"].str.fullmatch(
+            r"(?i)(?:https?://[^\s/]+(?:/\S*)?|(?:doi:)?10\.\d{4,9}/\S+)"
+        )
+        & fields["reference_year"].str.fullmatch(r"\d{4}")
+        & pd.to_datetime(fields["last_reviewed"], format="%Y-%m-%d", errors="coerce").notna()
     )
-    print(f"\nLoading optional model-comparison overlays ({display_mode})...")
+    if "eligible_as_observed_comparison" in frame:
+        eligible &= frame["eligible_as_observed_comparison"].eq(True).fillna(False)
+    return frame.loc[eligible].copy() if eligible.any() else None
 
-    for data_type, relative_filename in overlay_files.items():
-        filename = PROJECT_ROOT / relative_filename
-        try:
-            if filename.exists():
-                df = pd.read_csv(filename, keep_default_na=False, na_values=[""])
 
-                # Normalize known malformed drug-failure files when entity
-                # values reveal that the two columns are swapped.
-                if data_type == 'drug_failure' and 'bacteria' in df.columns and 'drug' in df.columns:
-                    sample_bacteria = df['bacteria'].iloc[0] if len(df) > 0 else ""
-                    if any(drug_name in sample_bacteria for drug_name in ['amoxicillin', 'ciprofloxacin', 'vancomycin']):
-                        print(f"   Fixing swapped bacteria/drug columns in {filename}")
-                        df['bacteria'], df['drug'] = df['drug'], df['bacteria']
-
-                df = _canonicalize_bacteria_column(df, str(filename))
-                annotated = annotate_overlay_provenance(df, source_path=filename)
-                observed_count = int(annotated['eligible_as_observed_comparison'].sum())
-                placeholder_count = len(annotated) - observed_count
-                overlay_data[data_type] = filter_overlay_rows(
-                    annotated,
-                    include_best_guess_placeholders=include_best_guess_placeholders,
-                )
-
-                print(
-                    f"   {data_type}: {observed_count:,} observed; "
-                    f"{placeholder_count:,} best-guess placeholders "
-                    f"({'shown' if include_best_guess_placeholders else 'hidden'})"
-                )
-            else:
-                print(f"   WARNING: {filename} not found, skipping comparison overlay for {data_type}")
-        except Exception as e:
-            print(f"   ERROR loading {filename}: {e}")
-
-    return overlay_data
-
-def get_empirical_data_for_plot(
-    empirical_df,
-    drug=None,
-    bacteria=None,
-    region=None,
-    metric_type=None,
-    data_source=None,
-    include_best_guess_placeholders=False,
-):
+def get_empirical_data_for_plot(empirical_df, drug=None, bacteria=None, region=None, metric_type=None, data_source=None):
     """
     Extract empirical data points for a specific drug/bacteria/region combination.
     If region=None, averages across all regions for global plots.
@@ -123,15 +70,10 @@ def get_empirical_data_for_plot(
         metric_type: Metric type to filter by
         data_source: Source of empirical data ('drug_failure', 'mic_values', etc.) for context-aware name normalization
     """
-    if empirical_df is None:
+    filtered_df = observed_rows(empirical_df)
+    if filtered_df is None:
         return None, None, None, None
 
-    # Filter data based on parameters
-    filtered_df = filter_overlay_rows(
-        empirical_df,
-        include_best_guess_placeholders=include_best_guess_placeholders,
-    )
-    
     if drug is not None:
         # Normalize drug name for matching
         normalized_drug = normalize_name_for_empirical_matching(drug, entity_type='drug', data_source=data_source)

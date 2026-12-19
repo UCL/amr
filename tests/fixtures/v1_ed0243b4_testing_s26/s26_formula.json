@@ -1,0 +1,15 @@
+{
+  "bacterial_adoption_years": 40.0,
+  "bacterial_base_rate": 0.15,
+  "bacterial_hospital_multiplier": 8.0,
+  "bacterial_initial_adoption": 0.1,
+  "bacterial_max_temporal_multiplier": 1.0,
+  "immunosuppressed_multiplier": 2.5,
+  "resistance_adoption_years": 50.0,
+  "resistance_base_rate": 0.95,
+  "resistance_hospital_multiplier": 5.0,
+  "resistance_initial_adoption": 0.05,
+  "resistance_max_temporal_multiplier": 1.0,
+  "schema": "amr.sci01-ed0243-d17-formula.v1",
+  "sepsis_multiplier": 4.0
+}

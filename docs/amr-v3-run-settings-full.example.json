@@ -1,0 +1,5 @@
+{
+  "population_size": 10000000,
+  "time_steps": 35040,
+  "fixed_seed_value": 20261023001
+}

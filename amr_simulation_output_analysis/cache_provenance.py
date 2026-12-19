@@ -1,4 +1,4 @@
-"""Bind optional Parquet caches to their source file and transformation options."""
+"""Bind optional Parquet caches to their source and transformation options."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import logging
 import os
 from pathlib import Path
 import tempfile
-from typing import BinaryIO
+from typing import BinaryIO, Optional
 
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ class SourceChangedError(RuntimeError):
 
 
 def source_fingerprint(path: Path) -> dict:
-    """Identify a source without rereading a potentially very large CSV."""
+    """Return a stable identity for one source filesystem object."""
     resolved = Path(path).resolve(strict=True)
     stat = resolved.stat()
     return {
@@ -35,7 +35,7 @@ def source_fingerprint(path: Path) -> dict:
 
 
 def assert_source_unchanged(path: Path, expected: dict) -> None:
-    """Reject a load whose source no longer matches the initial fingerprint."""
+    """Reject a load whose source no longer matches its initial fingerprint."""
     try:
         actual = source_fingerprint(path)
     except OSError as error:
@@ -50,28 +50,27 @@ def _encode_context(context: dict) -> bytes:
     ).encode("utf-8")
 
 
-def cache_context(source: dict, kind: str, options: dict | None = None) -> dict:
-    """Return an independent, JSON-safe description of the cached transformation."""
+def cache_context(source: dict, kind: str, options: Optional[dict] = None) -> dict:
+    """Return a detached, canonical JSON-safe cache description."""
     context = {
         "cache_format_version": CACHE_FORMAT_VERSION,
         "source": source,
         "kind": kind,
         "options": {} if options is None else options,
     }
-    # Normalize JSON-compatible sequences and detach mutable caller-owned options.
     return json.loads(_encode_context(context))
 
 
-def cache_matches(parquet_path: Path | BinaryIO, context: dict) -> bool:
-    """Check embedded provenance; readers pass their already-open file handle."""
+def cache_matches(parquet_file: BinaryIO, context: dict) -> bool:
+    """Validate embedded provenance using an already-open cache handle."""
     try:
         import pyarrow.parquet as parquet
     except Exception as error:
-        logger.warning("Cannot inspect optional Parquet cache %s: %s", parquet_path, error)
+        logger.warning("Cannot inspect optional Parquet cache: %s", error)
         return False
 
     try:
-        metadata = parquet.read_metadata(parquet_path).metadata or {}
+        metadata = parquet.read_metadata(parquet_file).metadata or {}
         encoded = metadata.get(CACHE_METADATA_KEY)
         if encoded is None:
             return False
@@ -82,26 +81,28 @@ def cache_matches(parquet_path: Path | BinaryIO, context: dict) -> bool:
             or stored["cache_format_version"] != CACHE_FORMAT_VERSION
         ):
             return False
-        # Comparing canonical JSON also distinguishes bools from integers and rejects
-        # non-finite values accepted by Python's permissive JSON decoder.
         return _encode_context(stored) == _encode_context(context)
     except Exception as error:
-        logger.debug("Ignoring unavailable or invalid cache %s: %s", parquet_path, error)
+        logger.debug("Ignoring unavailable or invalid cache provenance: %s", error)
         return False
 
 
-def write_cache(df, path: Path, context: dict, compression: str = "snappy") -> bool:
-    """Publish one complete cache atomically; cache failures never fail a data load."""
+def write_cache(
+    dataframe,
+    path: Path,
+    context: dict,
+    compression: Optional[str] = "snappy",
+) -> bool:
+    """Atomically publish a complete optional cache with embedded provenance."""
     temporary_path = None
     try:
         import pyarrow as arrow
         import pyarrow.parquet as parquet
 
         path = Path(path)
-        encoded_context = _encode_context(context)
-        table = arrow.Table.from_pandas(df, preserve_index=False)
+        table = arrow.Table.from_pandas(dataframe, preserve_index=False)
         metadata = dict(table.schema.metadata or {})
-        metadata[CACHE_METADATA_KEY] = encoded_context
+        metadata[CACHE_METADATA_KEY] = _encode_context(context)
         table = table.replace_schema_metadata(metadata)
 
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -121,4 +122,8 @@ def write_cache(df, path: Path, context: dict, compression: str = "snappy") -> b
             try:
                 temporary_path.unlink(missing_ok=True)
             except OSError as error:
-                logger.warning("Unable to remove cache temporary file %s: %s", temporary_path, error)
+                logger.warning(
+                    "Unable to remove cache temporary file %s: %s",
+                    temporary_path,
+                    error,
+                )

@@ -1,0 +1,4 @@
+commit:775ab76dd86b0d9331a922f98ee532a0e49605e6
+tree:3e9d137e7de09221c51944449ebe3e5720b169ab
+k3_049_artifact_sha256:3fdd0d4b1418236f8cea7c079b4ce7f250c9f72c8db2664e15f0c6ab136c2385
+note:upstream 775ab76 input identity proven byte-identical to the adopted v3 map by the K3-049 probe; surfaces computed from that map by the v3 typed store and an independent Python port, byte-identical

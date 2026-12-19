@@ -1,4 +1,7 @@
-"""Regression contract for the narrowly reviewed resistance reference revision."""
+"""Audit the archived v2 revision against its frozen v1 baseline.
+
+The V3 report definition and loader are tested separately.
+"""
 
 import csv
 import hashlib
@@ -9,12 +12,9 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import pandas as pd
-
 from amr_simulation_output_analysis.build_resistance_targets_v1 import (
     PREVALENCE_COMPONENT as PREVALENCE,
     SEVERITY_COMPONENT as SEVERITY,
-    build_resistance_targets_v1,
 )
 from amr_simulation_output_analysis.build_resistance_targets_v2 import (
     GENERATED_FILENAMES,
@@ -23,10 +23,6 @@ from amr_simulation_output_analysis.build_resistance_targets_v2 import (
     MANIFEST_FILENAME,
     SNAPSHOT_DIRECTORY,
     build_resistance_targets_v2,
-)
-from amr_simulation_output_analysis.calibration_summary import (
-    _load_resistance_target_set,
-    _verify_resistance_target_manifest,
 )
 
 
@@ -64,7 +60,7 @@ def copy_inputs(temp_root):
     return data
 
 
-class ResistanceTargetsV2Tests(unittest.TestCase):
+class ArchivedResistanceTargetsV2Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.rows = read_rows(DATA / "resistance_targets_v2.csv")
@@ -72,7 +68,7 @@ class ResistanceTargetsV2Tests(unittest.TestCase):
         cls.baseline_rows = read_rows(DATA / SNAPSHOT_DIRECTORY / "resistance_targets_v1.csv")
         cls.baseline = keyed(cls.baseline_rows)
         cls.audit = read_rows(DATA / "resistance_targets_v2.revisions.csv")
-        cls.review = json.loads((DATA / "resistance_targets_v2.review.json").read_text())
+        cls.review = json.loads((DATA / "resistance_targets_v2.review.json").read_text(encoding="utf-8"))
 
     def test_three_zero_prevalence_priors_are_assigned_and_severity_is_unchanged(self):
         for drug, original in TP_DRUGS.items():
@@ -140,7 +136,7 @@ class ResistanceTargetsV2Tests(unittest.TestCase):
         self.assertIn("tedizolid", self.review["unresolved"])
 
     def test_schema_units_unique_keys_and_source_consistency(self):
-        schema = json.loads((DATA / "resistance_targets_v2.schema.json").read_text())
+        schema = json.loads((DATA / "resistance_targets_v2.schema.json").read_text(encoding="utf-8"))
         sources = {r["source_id"]: r for r in read_rows(DATA / "resistance_target_sources_v2.csv")}
         self.assertEqual(len(self.targets), len(self.rows))
         self.assertEqual(set(self.targets), set(self.baseline))
@@ -166,58 +162,48 @@ class ResistanceTargetsV2Tests(unittest.TestCase):
         self.assertEqual(Counter(r["component"] for r in self.rows if r["include_in_score"] == "true"),
                          {PREVALENCE: 1161, SEVERITY: 1043})
 
-    def test_loader_preserves_explicit_zero_and_unassigned(self):
-        prevalence, severity = _load_resistance_target_set(DATA / "resistance_targets_v2.csv")
-        prevalence = prevalence.set_index(["Bacteria", "drug"])
-        severity = severity.set_index(["Bacteria", "drug"])
-        for drug in TP_DRUGS:
-            self.assertEqual(prevalence.loc[("Treponema pallidum", drug), "target"], 0.0)
-        for pair in WITHDRAWN | {("Enterococcus faecium", "ampicillin"), ("Enterococcus faecium", "amoxicillin")}:
-            self.assertTrue(pd.isna(prevalence.loc[pair, "target"]))
-            self.assertFalse(prevalence.loc[pair, "include_in_score"])
-        for pair in WITHDRAWN:
-            self.assertFalse(severity.loc[pair, "include_in_score"])
-            self.assertEqual(severity.loc[pair, "target"], float(self.baseline[(SEVERITY, *pair)]["value"]))
-
-    def test_manifest_covers_all_version_bound_inputs_and_detects_corruption(self):
-        manifest = json.loads((DATA / MANIFEST_FILENAME).read_text())
+    def test_manifest_binds_the_review_and_all_archived_artifacts(self):
+        manifest = json.loads((DATA / MANIFEST_FILENAME).read_text(encoding="utf-8"))
         self.assertEqual(set(manifest["artifacts"]), set(MANIFEST_ARTIFACTS))
-        _verify_resistance_target_manifest(DATA / "resistance_targets_v2.csv")
+        self.assertEqual(manifest["hash_algorithm"], "sha256")
+        self.assertEqual(manifest["target_set_version"], "resistance_targets_v2")
+        self.assertEqual(manifest["baseline_target_set_version"], "resistance_targets_v1")
+        self.assertEqual(manifest["review_date"], self.review["review_date"])
+        baseline = manifest["artifacts"][f"{SNAPSHOT_DIRECTORY}/resistance_targets_v1.manifest.json"]
+        self.assertEqual(baseline["sha256"], self.review["baseline_manifest_sha256"])
         for name, recorded in manifest["artifacts"].items():
             payload = (DATA / name).read_bytes()
             self.assertEqual(recorded["bytes"], len(payload))
             self.assertEqual(recorded["sha256"], hashlib.sha256(payload).hexdigest())
+
+    def test_builder_rejects_an_unreviewed_snapshot_manifest(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             data = copy_inputs(root)
-            build_resistance_targets_v2(root)
-            with (data / "resistance_targets_v2.review.json").open("a") as handle:
-                handle.write("\n")
-            with self.assertRaisesRegex(ValueError, "mismatch"):
-                _verify_resistance_target_manifest(data / "resistance_targets_v2.csv")
+            baseline = data / SNAPSHOT_DIRECTORY / "resistance_targets_v1.manifest.json"
+            baseline.write_bytes(baseline.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "snapshot manifest differs"):
+                build_resistance_targets_v2(root)
 
-    def test_generation_is_reproducible_and_live_legacy_matrices_cannot_restore_targets(self):
+    def test_v2_rebuild_uses_the_snapshot_and_ignores_loose_matrices(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             data = copy_inputs(root)
             for name in ("resistance_prevalence_values.csv", "resistance_average_resistant_values.csv"):
                 (data / name).write_text("INVALID: live legacy inputs must not be read")
             build_resistance_targets_v2(root)
-            for name in GENERATED_FILENAMES[2:]:
+            for name in GENERATED_FILENAMES[2:-1]:
                 self.assertEqual((data / name).read_bytes(), (DATA / name).read_bytes(), name)
+            # Only the generated JSON wrapper uses platform-specific newlines.
+            self.assertEqual(
+                (data / MANIFEST_FILENAME).read_text(encoding="utf-8"),
+                (DATA / MANIFEST_FILENAME).read_text(encoding="utf-8"),
+            )
             baseline_path = data / SNAPSHOT_DIRECTORY / "resistance_targets_v1.csv"
             with baseline_path.open("a") as handle:
                 handle.write("\n")
             with self.assertRaisesRegex(ValueError, "snapshot is not intact"):
                 build_resistance_targets_v2(root)
-
-    def test_preserved_v1_snapshot_remains_independently_reproducible(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            shutil.copytree(DATA / SNAPSHOT_DIRECTORY, root / "data")
-            build_resistance_targets_v1(root)
-            for name in ("resistance_targets_v1.csv", "resistance_target_sources_v1.csv", "resistance_targets_v1.manifest.json"):
-                self.assertEqual((root / "data" / name).read_bytes(), (DATA / SNAPSHOT_DIRECTORY / name).read_bytes(), name)
 
 
 if __name__ == "__main__":

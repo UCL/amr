@@ -1,12 +1,17 @@
+"""Reproduce the archived v1 reference tables used for the v2 review.
+
+These tests cover the frozen inputs and historical eligibility flags.
+The V3 report uses its independent definition under data/v3.
+"""
+
 import csv
+import hashlib
 import json
 import shutil
 import unittest
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
-
-import pandas as pd
 
 from amr_simulation_output_analysis.build_resistance_targets_v1 import (
     PREVALENCE_COMPONENT,
@@ -20,14 +25,9 @@ from amr_simulation_output_analysis.build_resistance_targets_v1 import (
     MANIFEST_FILENAME,
     build_resistance_targets_v1,
 )
-from amr_simulation_output_analysis.calibration_summary import (
-    _load_resistance_target_set,
-    _verify_resistance_target_manifest,
-)
 
 
-ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "data"
+DATA = Path(__file__).resolve().parents[1] / "data" / "resistance_targets_v1_snapshot"
 TARGET_PATH = DATA / "resistance_targets_v1.csv"
 SOURCE_PATH = DATA / "resistance_target_sources_v1.csv"
 MANIFEST_PATH = DATA / MANIFEST_FILENAME
@@ -53,27 +53,29 @@ def _row_key(row):
     return row["component"], row["bacteria"], row["drug"]
 
 
-class ResistanceTargetSchemaTests(unittest.TestCase):
+class ArchivedResistanceTargetSchemaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.rows = _read_csv(TARGET_PATH)
         cls.sources = _read_csv(SOURCE_PATH)
 
-    def test_generated_files_are_reproducible(self) -> None:
+    def test_snapshot_is_reproducible_from_inputs_only(self) -> None:
         with TemporaryDirectory() as temp_dir:
-            target_output = Path(temp_dir) / TARGET_PATH.name
-            source_output = Path(temp_dir) / SOURCE_PATH.name
-            manifest_output = Path(temp_dir) / MANIFEST_PATH.name
-            build_resistance_targets_v1(
-                ROOT,
-                target_output=target_output,
-                source_output=source_output,
-                manifest_output=manifest_output,
+            root = Path(temp_dir)
+            data = root / "data"
+            shutil.copytree(
+                DATA, data,
+                ignore=shutil.ignore_patterns(TARGET_PATH.name, SOURCE_PATH.name, MANIFEST_FILENAME),
             )
-
-            self.assertEqual(target_output.read_bytes(), TARGET_PATH.read_bytes())
-            self.assertEqual(source_output.read_bytes(), SOURCE_PATH.read_bytes())
-            self.assertEqual(manifest_output.read_bytes(), MANIFEST_PATH.read_bytes())
+            build_resistance_targets_v1(root)
+            for expected in (TARGET_PATH, SOURCE_PATH):
+                self.assertEqual((data / expected.name).read_bytes(), expected.read_bytes())
+            # The JSON writer uses the host newline. All recorded artifact
+            # lengths and digests below are checked on the exact stored bytes.
+            self.assertEqual(
+                (data / MANIFEST_FILENAME).read_text(encoding="utf-8"),
+                MANIFEST_PATH.read_text(encoding="utf-8"),
+            )
 
     def test_long_form_values_exactly_match_wide_matrices(self) -> None:
         prevalence_drugs, prevalence = _read_wide_values(
@@ -188,7 +190,6 @@ class ResistanceTargetSchemaTests(unittest.TestCase):
         )
 
     def test_hash_manifest_covers_and_verifies_every_dependency(self) -> None:
-        _verify_resistance_target_manifest(TARGET_PATH)
         manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
         self.assertEqual(manifest["target_set_version"], TARGET_SET_VERSION)
         self.assertEqual(manifest["hash_algorithm"], "sha256")
@@ -205,47 +206,11 @@ class ResistanceTargetSchemaTests(unittest.TestCase):
             },
         )
 
-        with TemporaryDirectory() as temp_dir:
-            temp_data = Path(temp_dir)
-            shutil.copy2(MANIFEST_PATH, temp_data / MANIFEST_PATH.name)
-            for name in manifest["artifacts"]:
-                shutil.copy2(DATA / name, temp_data / name)
-            with (temp_data / TARGET_PATH.name).open("ab") as handle:
-                handle.write(b"\n")
-            with self.assertRaisesRegex(ValueError, "size mismatch"):
-                _verify_resistance_target_manifest(temp_data / TARGET_PATH.name)
-
-    def test_loader_rejects_malformed_provenance_rows(self) -> None:
-        cases = {
-            "unknown provenance class": lambda rows: rows[0].__setitem__(
-                "provenance_class", "unsupported_claim"
-            ),
-            "numeric row without source": lambda rows: next(
-                row for row in rows if row["value"]
-            ).__setitem__("source_id", ""),
-            "invented evidence weight": lambda rows: next(
-                row for row in rows if row["value"]
-            ).__setitem__("evidence_weight", "1.0"),
-            "source provenance mismatch": lambda rows: next(
-                row for row in rows if row["value"]
-            ).__setitem__("provenance_class", PROVENANCE_STRUCTURAL_PRIOR),
-        }
-        for label, mutate in cases.items():
-            with self.subTest(label=label), TemporaryDirectory() as temp_dir:
-                temp_data = Path(temp_dir)
-                rows = [dict(row) for row in self.rows]
-                mutate(rows)
-                malformed_path = temp_data / TARGET_PATH.name
-                with malformed_path.open("w", encoding="utf-8", newline="") as handle:
-                    writer = csv.DictWriter(handle, fieldnames=TARGET_COLUMNS)
-                    writer.writeheader()
-                    writer.writerows(rows)
-                shutil.copy2(SOURCE_PATH, temp_data / SOURCE_PATH.name)
-                with self.assertRaises(ValueError):
-                    _load_resistance_target_set(
-                        malformed_path,
-                        verify_manifest=False,
-                    )
+        for name, recorded in manifest["artifacts"].items():
+            with self.subTest(artifact=name):
+                payload = (DATA / name).read_bytes()
+                self.assertEqual(recorded["bytes"], len(payload))
+                self.assertEqual(recorded["sha256"], hashlib.sha256(payload).hexdigest())
 
     def test_cell_statuses_make_legacy_missingness_explicit(self) -> None:
         counts = Counter((row["component"], row["cell_status"]) for row in self.rows)
@@ -309,85 +274,6 @@ class ResistanceTargetSchemaTests(unittest.TestCase):
                 if reason
             }
             self.assertTrue(reasons.issubset(allowed_reasons))
-
-    def test_production_loader_preserves_component_values_and_inclusion(self) -> None:
-        prevalence, severity = _load_resistance_target_set(TARGET_PATH)
-
-        self.assertEqual(len(prevalence), 42 * 61)
-        self.assertEqual(len(severity), 42 * 61)
-        self.assertEqual(int(prevalence["include_in_score"].sum()), 1176)
-        self.assertEqual(int(severity["include_in_score"].sum()), 1056)
-
-        structural_gap = prevalence.loc[
-            prevalence["Bacteria"].eq("Enterococcus faecium")
-            & prevalence["drug"].eq("quinu_dalfo")
-        ].iloc[0]
-        self.assertEqual(structural_gap["target"], 0.5)
-        self.assertTrue(structural_gap["include_in_score"])
-        self.assertIn(
-            "resistance phenotype not represented by model mechanisms",
-            structural_gap["reason"],
-        )
-
-        excluded = prevalence.loc[
-            prevalence["Bacteria"].eq("Providencia stuartii")
-            & prevalence["drug"].eq("ampicillin")
-        ].iloc[0]
-        self.assertEqual(excluded["target"], 0.65)
-        self.assertFalse(excluded["include_in_score"])
-        self.assertIn("negligible potency", excluded["reason"])
-
-        missing_with_potency = prevalence.loc[
-            prevalence["Bacteria"].eq("Acinetobacter baumannii")
-            & prevalence["drug"].eq("ampicillin_sulbactam")
-        ].iloc[0]
-        self.assertTrue(pd.isna(missing_with_potency["target"]))
-        self.assertFalse(missing_with_potency["include_in_score"])
-        self.assertIn("benchmark not assigned", missing_with_potency["reason"])
-        self.assertNotIn("negligible potency", missing_with_potency["reason"])
-
-        missing_with_low_potency = prevalence.loc[
-            prevalence["Bacteria"].eq("Acinetobacter baumannii")
-            & prevalence["drug"].eq("ampicillin")
-        ].iloc[0]
-        self.assertIn("benchmark not assigned", missing_with_low_potency["reason"])
-        self.assertIn("negligible potency", missing_with_low_potency["reason"])
-
-        included = prevalence.loc[
-            prevalence["Bacteria"].eq("Escherichia coli")
-            & prevalence["drug"].eq("ampicillin")
-        ].iloc[0]
-        self.assertEqual(included["target"], 0.58)
-        self.assertTrue(included["include_in_score"])
-        self.assertEqual(
-            included["provenance_class"], PROVENANCE_EVIDENCE_UNRESOLVED
-        )
-        self.assertEqual(
-            included["source_id"], "legacy_prevalence_note__escherichia_coli"
-        )
-        self.assertEqual(included["rationale"], "legacy_bacterium_level_note")
-
-        represented = prevalence.loc[
-            prevalence["Bacteria"].eq("Acinetobacter baumannii")
-            & prevalence["drug"].eq("cefiderocol")
-        ].iloc[0]
-        self.assertEqual(represented["target"], 0.05)
-        self.assertTrue(represented["include_in_score"])
-
-        unrepresentable = prevalence.loc[
-            prevalence["Bacteria"].eq("Neisseria gonorrhoeae")
-            & prevalence["drug"].eq("cefiderocol")
-        ].iloc[0]
-        self.assertEqual(unrepresentable["target"], 0.01)
-        self.assertTrue(unrepresentable["include_in_score"])
-        self.assertIn("phenotype not represented", unrepresentable["reason"])
-
-        unpaired = severity.loc[
-            severity["Bacteria"].eq("Helicobacter pylori")
-            & severity["drug"].eq("cefiderocol")
-        ].iloc[0]
-        self.assertFalse(unpaired["include_in_score"])
-        self.assertIn("paired prevalence benchmark not assigned", unpaired["reason"])
 
     def test_expert_severity_placeholder_provenance_is_explicit(self) -> None:
         severity = [

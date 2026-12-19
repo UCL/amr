@@ -1,0 +1,6 @@
+const_name	key	neutral_default	read_site_file	read_site_line	read_site_text
+RUN_PATHWAY_INFECTION_DE_NOVO_MULTIPLIER_KEY	run_pathway_infection_de_novo_multiplier	1.0	src/rules/mod.rs	2369	get_global_param(RUN_PATHWAY_INFECTION_DE_NOVO_MULTIPLIER_KEY).unwrap_or(1.0);
+RUN_PATHWAY_REVERSION_RATE_MULTIPLIER_KEY	run_pathway_reversion_rate_multiplier	1.0	src/rules/mod.rs	2372	get_global_param(RUN_PATHWAY_REVERSION_RATE_MULTIPLIER_KEY).unwrap_or(1.0);
+RUN_PATHWAY_HGT_MULTIPLIER_KEY	run_pathway_hgt_multiplier	1.0	src/rules/mod.rs	2370	let hgt_multiplier = get_global_param(RUN_PATHWAY_HGT_MULTIPLIER_KEY).unwrap_or(1.0);
+RUN_PATHWAY_MICROBIOME_ACQUISITION_MULTIPLIER_KEY	run_pathway_microbiome_acquisition_multiplier	1.0	src/rules/mod.rs	2374	get_global_param(RUN_PATHWAY_MICROBIOME_ACQUISITION_MULTIPLIER_KEY).unwrap_or(1.0);
+RUN_PATHWAY_RATCHET_ENABLED_KEY	run_pathway_ratchet_enabled	1.0	src/rules/mod.rs	2375	let ratchet_enabled = get_global_param(RUN_PATHWAY_RATCHET_ENABLED_KEY).unwrap_or(1.0) > 0.5;

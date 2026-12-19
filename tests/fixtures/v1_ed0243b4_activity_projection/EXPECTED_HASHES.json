@@ -1,0 +1,27 @@
+{
+  "commit": "ed0243b479699a7dec29477997980653acd98de4",
+  "tree": "5ea2967350b9c89c4bd2e705e7cae15c7b4ca7d6",
+  "blobs": {
+    "src/config.rs": "f1a49d303617372f3306869abbf1e93dbd7b4634",
+    "src/rules/mod.rs": "0e65e7d7577125596a5f03405f2f94fa7b47706b",
+    "src/simulation/population.rs": "5438be066ba20626e2a9e54a1614d7e9289c834f",
+    "src/bin/dump_parameter_appendix.rs": "7a2e0dad3b02356d6da6dd311b330a87eaa98661"
+  },
+  "dimensions": {
+    "syndromes": 11,
+    "drugs": 62,
+    "cells": 682
+  },
+  "drug_roster_sha256": "287069b230a77efbc7bfb08f345c88626d3a9d3fde9737c8b44c4d5a8dccab20",
+  "syndrome_roster_sha256": "9e4185d96787ab5097741e09e9504070d03563dad0be3c42e1f88c7e885634d5",
+  "penetration_table_canonical_sha256": "468ac0b453fdf0d2cb502c0f7d8af7017ea92a8f5ac95daaa646b4e2c27abfd8",
+  "stored_formula_normalized_sha256": "eea13c42c99b90742224ab0c68391f039750e65891c6f2fdf9e5a47f1a6b7a73",
+  "observation_formula_normalized_sha256": "2434d4221bd807db97f589879777750934ddbebc67044cce6cccbdd9dfed62cc",
+  "stored_formula_ops_sha256": "6be0320a6d4d3d48d4f34af9419a23284016fa2cd7b58732e64996e100af7a86",
+  "observation_formula_ops_sha256": "c0a7e60f42ab4147a54d542e0c2714486a11dc8ea00badac6ef461cd3bec062b",
+  "override_key_count": 0,
+  "override_template_count": 1,
+  "override_concrete_key_count": 0,
+  "override_consumer_count": 1,
+  "defaults_statement_count": 205
+}

@@ -1,0 +1,203 @@
+# V3 Full output reporting reference
+
+This is the current native Full CSV contract. It describes output shape and
+meaning, not equality of biological trajectories with another model. The
+scientific model, input configuration, command, requested horizon, run identity,
+source/build and binary must be recorded separately for each result.
+
+## Exact layout and source of truth
+
+The production layout matches the V1 schema fixture recorded at commit
+`775ab76dd86b0d9331a922f98ee532a0e49605e6`: schema **6**, **64,704 columns**,
+header-line SHA-256
+`556c93e52435fa5e31122998c3d03a983fe1d1edd87d8e8d7144bdb71b60c09d`.
+The [canonical header](../inputs/full-output-header.csv) gives every name in order.
+The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
+observation boundary, classification and availability of each family.
+Each row covers zero-based positions `first_index + block * block_stride + offset * step`,
+where `block` ranges from zero to `blocks - 1` and `offset` from zero to `width - 1`.
+The example accessor refers to the first column in the family. The writer uses
+the corresponding dimension indices for the remaining fields. The regional
+columns interleave counts and sums. Never infer measurement status from a zero.
+
+The 89 base columns include `diagnostic_cascade_collection_enabled` at
+zero-based index 34. Families S02-S98 follow in their existing exact order.
+`regional_resistance_collected` is at index 33,203, followed by 6 regions ×
+42 bacteria × 125 cells: infected count, then a positive count and any-R sum
+for each of 62 drugs. The regional address is
+`33204 + (region * 42 + bacterium) * 125`; the two drug offsets are
+`1 + 2 * drug` and `2 + 2 * drug`. Both collection flags are 1 in every
+production Full row. Required collection failure is an error, not a flag-0
+placeholder row.
+
+Thirty-two cells contain semicolon-delimited vectors of 42 bacteria.
+Expanding these gives **66,016 numeric elements**. Column, expanded-element,
+mapping-family and timepoint counts are different denominators.
+Integer cells use integer display, other ordinary numbers use Rust Display,
+elapsed years use three decimal places, S89 uses six, and rows end with LF.
+Regional sums in the main file use the same formatting as their global peers.
+
+The July schema-1 fixture, mapping and validator remain unchanged as historical
+evidence. They do not define or select the current production format. A schema
+version describes a reporting interface; it does not identify the underlying
+biological model or guarantee matching numeric values.
+
+## Rows, units and retention
+
+`time_step` is the zero-based model epoch. `time_in_years` is elapsed model
+time `time_step / 365.0`, not a calendar date. Policy option is 0 on this native
+route; the run identifier is in `1..=1,000,000` and does not establish provenance
+by itself. With explicit flags, Full mode requires `--output`. The
+`--settings` and `--config` routes derive filenames from the run identity.
+See the [standalone commands](../README.md#standalone-v3).
+
+The native runner retains the exact requested contiguous epoch range. It does
+not discard earlier requested rows to imitate upstream Full's [2022, 2026)
+retention window. For a 1930-start run, that window is epochs 33,580–35,039.
+Selecting it from a longer native file preserves the trailing-year totals
+already formed from the preceding retained rows. Missing days are never
+manufactured as zero rows.
+
+A value may count people, person-bacterium memberships, person-bacterium-drug
+memberships, records, events, courses, infection-days or person-days. These
+units are not interchangeable. Daily flows are not cumulative totals.
+Activity, resistance and MIC `*_sum` fields are sums, not means. Deriving a
+rate or mean requires the correct corresponding denominator and a declared
+zero-denominator rule. S89 alone contains ratios: region-age living counts
+divided by the region's total living population; an empty region is
+`0.000000`. `*_past_year` sums the retained row and at most 364 preceding
+retained rows, so early windows may contain fewer than 365 days.
+
+## Observation boundary and classification
+
+The row combines start-of-day stocks, within-day flows and end-of-day stocks;
+one row per day does not mean a single universal observation instant.
+
+| Output | Boundary and membership |
+| --- | --- |
+| S24/S25 acquisition at-risk person-days | Start of day. Subtract every owned person-bacterium record with level > 0, including lingering episodes at or below INFECTION_EPS. Carrier and non-carrier parts are disjoint. |
+| S26-S29 carriage context; S61 microbiome summaries | Keep their start-of-day observation. The model-driving resistance-profile journal also stays pre-rule. |
+| S50/S51 identification and AST-ready stocks | End-of-day active infection records of living, born persons. S51 requires a result-ready panel, not just a test order. |
+| S59, S62-S67, S69/S70 | End-of-day active infection records; activity means level strictly above INFECTION_EPS (0.001). |
+| B06 hospital count; S44-S47, S64/S65/S67, S85 | Published membership is classified with the person's start-of-day hospital tag. This does not change live care state used by rules. |
+| S68, S84/S85/S89, S90/S91/S93/S94 | Use the start-of-day effective-region tag; deaths retain their appropriate death-age boundary. Births use birth region and non-hospital status. |
+| Regional resistance block | End-of-day active infection records, classified by home region, not current travel region. |
+| S52/S57, S86, diagnostic entry setting | Retain their own declared tags; S86 uses acquisition region and the cascade keeps its entry setting. |
+
+Post-rule stocks include same-day acquisitions and exclude same-day clearances,
+fading inactive records and deaths as their definition requires. A blanket
+one-day shift of an older pre-rule series does not reproduce these boundaries.
+The current writer does not shift rows. Death context is captured before record
+retirement; episode flows can be attributed back to their retained entry row.
+
+## Resistance and MIC reporting
+
+Reporting uses the stored-grid projection
+`q = round(clamp(r, 0, 1) * 65535)` for the applicable infection or carriage
+resistance lane `r` (S61 remains the D01 carriage snapshot). Positive means
+`q > 0`; a sum is the exact sum of integer q numerators divided once by 65535.
+Global, care-setting and regional resistance fields therefore use the same
+reporting estimator. The native model keeps its original f64 resistance state,
+predicates, model-read flags and feedback. No reporting conversion is written
+back into that state.
+
+S59's below-2 MIC proxy and S66's MIC sum also use `r = q / 65535` and the
+native compiled pair potency `p`. S59 tests `r < 1 - 0.5/p`; none qualify for
+`p <= 0.5`. S66 contributes `1 / (clamp(1-r, 1e-6, 1) * p)` when
+`p > 1e-9`, otherwise `1e12`. These are model proxies, not measured laboratory
+MIC concentrations. An absent or empty membership sums to zero; this does not
+imply an unmeasured or unavailable value.
+
+The regional writer uses bounded temporary storage and checked row merging,
+not a dense full-horizon in-memory regional history. Epoch/length/hash errors,
+truncation and non-finite data fail before publication. Optional regional
+companions must read the same observations; they are not alternate definitions.
+
+## Diagnostic cascade events (B20)
+
+Every stage counts once per episode and is attributed to the episode's entry
+day and entry care setting. This is separate from the current S50/S51 stock.
+
+| Stage | Rule |
+| --- | --- |
+| 0 eligible | Open a qualifying symptomatic, active, testing-available episode after the identification delay. |
+| 1 identification | Record the identified bacterium while that episode is open. |
+| 2 AST | Require a result-ready panel and identification recorded in this episode. On a positive fading day (`0 < level <= INFECTION_EPS`), retain a panel that became ready at D17 before closing. Do not record stage 2 if the infection record physically retires that day. |
+| 3 targeted start | Require an open episode with identification recorded in that episode, plus a genuinely new Targeted course and a selection-time event for this bacterium, identified and active when selected. A refresh or later same-day identification is not a new start. A valid selection event is not erased by later fade; no active-now observation gate is added. |
+| 4 effective targeted | Keep the declared identified/start episode prerequisites and applied-activity criterion; no stage back-fill. |
+
+The death-day observation uses the same event rules before episode closure.
+These are output events, not changes to testing, prescribing or treatment rules.
+
+## Death scope and toxicity stops
+
+Global broad cause totals remain mutually exclusive person flows. For S90/S91,
+the sepsis and non-sepsis infection cells include only deaths with a qualifying
+headline model-scope contributor, as in schema 6. Their regional sums reconcile
+with the corresponding S98 scalars; age cells reconcile with their regional
+cells. Background and toxicity cells retain their broad cause definitions.
+Other organism and syndrome attribution planes may contain several qualifying
+records per dead person and must not be summed as distinct people.
+
+`toxicity_drug_course_stop_events` counts courses stopped by the toxicity check
+when the stop executes, including a stop followed by death later that day. It
+is neither survivor-only nor cumulative and excludes ordinary cessation,
+replacement and retirement after death. The pinned V1 reference has the same
+event timing; the older survivor-only note is historical, not a current gap.
+
+## Zeros, missingness and deliberate differences
+
+Every row has exactly 64,704 cells. Blank, NA, null and sentinel cells are not
+supported. Non-finite or missing required observations fail the write.
+Exactly **4,285 specified columns** are fixed compatibility placeholders:
+B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not
+observations. Other observed cells may legitimately be zero. There are 60,419
+populated or derived columns; an observed zero and S89's empty-denominator
+zero have separate meanings from a compatibility placeholder.
+
+The following differences from the historical reference above are intentional.
+
+- Keep every requested native row. The V1 Full retention filter and V1
+  launcher naming rules do not apply to v3.
+- Populate S03 and S35-S38 (210 columns) with real native prevention,
+  microbiome acquisition and clearance event counts; upstream Full suppresses
+  those counters. Their units remain per-event, not distinct people.
+
+The B17 serious-resistance definition matches the audited V1 reference. MDR-TB is
+excluded from marker eligibility because rifampicin resistance is part of
+the definition of MDR-TB (upstream `95c9a51`; DR-08, aligned 19 October
+2026).
+
+Sepsis timing is aligned with the pinned original: B06 `number_with_sepsis`
+and S09 count end-of-step flags, including a same-day fading septic record
+until the next onset stage. The next hospital evaluation sees the carried
+flag; the early clear precedes onset, treatment and mortality. Other active
+clinical memberships and physical-retirement rules are unchanged.
+
+S35/S36 split applied microbiome-acquisition events using the above-0.1
+treatment-activity snapshot. S37/S38 split actual clearance events using the
+current-treatment membership snapshot after the activity rebuild and before
+acquisition/clearance work. These are different declared predicates; neither
+is replaced with a generic 'on antibiotics' label.
+
+These are not permissions to change model dynamics, suppress true outputs,
+invent zeros, or claim matching biological values. Differing trajectories or
+parameters do not by themselves establish a column-definition defect.
+
+## Verification and historical results
+
+For a Job Runner archive, follow [Reports from a Job Runner Raw ZIP](../README.md#reports-from-a-job-runner-raw-zip).
+The reader checks the recorded commit and the names, sizes and SHA-256
+digests of declared files. The status of a plot or table also depends on
+which observations the run supplies.
+
+When checking the structure, compare the header with the
+[reference CSV](../inputs/full-output-header.csv), verify
+that the retained days are contiguous, and compare the run ID, row counts
+and filenames with the matching manifest. These checks alone do not prove
+scientific equivalence. In particular, ownership at the start of a step
+for S24 and S25 cannot be recovered from post-rule observations alone.
+
+The older schema-1 validation material describes a different exporter.
+Retain its original definitions and use matching source and tools when
+reviewing those results.

@@ -24,6 +24,20 @@ Thumbs.db
 /src/*.bak
 /calibration_configs/
 
+# V3 run files created directly in the checkout root
+/simulation_summary_*.csv
+/regional_resistance_*.csv
+/scoped_deaths_*.csv
+/run_manifest_*.json
+/amr-config_*.toml
+/amr-v3-run-config_*.json
+/amr-v3-effective-config_*.json
+/amr-run-settings_*.json
+/amr_progress.json
+/calibration_summary_*.txt
+/all_cause_death_associations_by_bacterium_home_region_*.csv
+/infection_incidence_by_region_*.csv
+
 # Simulation and analysis outputs
 /amr_simulation_output_analysis_outputs/
 /output_graphs/
@@ -51,6 +65,7 @@ Thumbs.db
 # Ignore new data drops by default, but keep the curated calibration inputs tracked.
 /data/**
 !/data/
+!/data/README.md
 !/data/resistance_prevalence_values.csv
 !/data/resistance_average_resistant_values.csv
 !/data/resistance_targets_v1.csv
@@ -88,3 +103,12 @@ Thumbs.db
 !/data/empirical/calibration_hospital_incidence_empirical.csv
 !/data/empirical/overlay_provenance_v1.csv
 !/data/empirical/OVERLAY_PROVENANCE.md
+
+# V3 uses a separate, immutable set of summary references.
+!/data/v3/
+!/data/v3/*.csv
+!/data/v3/*.json
+/paper_tables_v3/
+/.venv-docs/
+/model_description/MODEL_DESCRIPTION.rebuilt.html
+/model_description/v3/MODEL_DESCRIPTION.html

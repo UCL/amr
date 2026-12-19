@@ -1,0 +1,42 @@
+{
+  "id": "amr.v3.summary.wide.v1",
+  "description": "V3 calibration summary using the wide reference tables. These benchmarks differ from the long-form resistance references and headline targets on model main at c437b672. Compare scores only within the same report definition.",
+  "files": {
+    "calibration_targets.json": {
+      "bytes": 9377,
+      "sha256": "df210a1d3d48f63e0ad0c00e49a2fb1ffe1523b85692710c9110c96e9a7de892"
+    },
+    "deaths_by_bacteria.csv": {
+      "bytes": 3700,
+      "sha256": "a00f19a9984d3bc706cb9cd21dafc207bbbb4dc598a02f9d374396a5abce6310"
+    },
+    "drug_class_share_history_targets.csv": {
+      "bytes": 1215,
+      "sha256": "3713624752dc7f67089b6481d552b5b6b37985d8df7fc74db9e3a2af3284f693"
+    },
+    "infection_incidence_by_bacteria.csv": {
+      "bytes": 4033,
+      "sha256": "b87e71f1c80c49faef312fea4d10c0dc7d264a35a8931a0d6c97e827b31cf73f"
+    },
+    "microbiome_carriage_by_bacteria.csv": {
+      "bytes": 4166,
+      "sha256": "40ef2f76b2e13a2802bbf63f453d13e23e5d1fb532a0d94a297319cba845d276"
+    },
+    "microbiome_resistance_resident_values.csv": {
+      "bytes": 10870,
+      "sha256": "a4f84c44b1530eaf8a3236d30e48205560032d10706aebbe8e6f8911207269db"
+    },
+    "number_on_drug_by_class.csv": {
+      "bytes": 588,
+      "sha256": "636080ed2b33fc933901365c67daa79c41fdc70606c6e7f4d16b7cbad60f8c7b"
+    },
+    "resistance_average_resistant_values.csv": {
+      "bytes": 11093,
+      "sha256": "d69cc67a16ec4c21752b22cceed7bcea45e3c02c1c7fd5f51dcc96cb7c54a15b"
+    },
+    "resistance_prevalence_values.csv": {
+      "bytes": 19234,
+      "sha256": "59facc940bcad9796c7835386cc840e161c0ee5ccea57ffaf4c5a586e0970b6a"
+    }
+  }
+}

@@ -2,8 +2,13 @@
 name = "amr_project"
 version = "0.1.0"
 edition = "2021"
-default-run = "executable_amr"
+autobins = false
+default-run = "v3_full_horizon"
 
+[package.metadata.amr]
+source_layout = 2
+
+# Preserve a useful error for scripts using the previous binary name.
 [[bin]]
 name = "executable_amr"
 path = "src/main.rs"
@@ -12,23 +17,41 @@ path = "src/main.rs"
 name = "dump_parameter_appendix"
 path = "src/bin/dump_parameter_appendix.rs"
 
+[[bin]]
+name = "v3_full_horizon"
+path = "src/bin/v3_full_horizon.rs"
+required-features = ["engine-v3"]
+
 [features]
-default = []
-# Optional Rust plotting helpers; the Python package provides the main analysis workflow.
-plots = ["dep:plotters"]
+default = ["engine-v3"]
+engine-v3 = []
+r8-05-formulary-telemetry = ["engine-v3"]
+r8-23-eligibility-telemetry = ["engine-v3"]
+prophylaxis-pool-telemetry = ["engine-v3"]
+native-c-kernels = ["engine-v3", "v3-native-full-acquisition-evaluation"]
+v3-b17-mode-observer = ["engine-v3"]
+v3-compact-pair-state = ["engine-v3"]
+v3-versioned-pair-events = ["engine-v3"]
+v3-native-full-acquisition-evaluation = ["engine-v3"]
 
 [dependencies]
-rand = { version = "0.8", features = ["small_rng"] }
-rand_chacha = "0.3"
-rayon = "1.7"
 lazy_static = "1.4"
-chrono = "0.4" 
-plotters = { version = "0.3", optional = true, default-features = false }
-csv = "1.3"
 serde = { version = "1.0", features = ["derive"] }
-bincode = "1.3"
-log = "0.4"
-env_logger = "0.11"
 fast-math = "0.1.1"
 sha2 = "0.10"
 half = { version = "2.4", features = ["serde"] }
+
+[dev-dependencies]
+csv = "1.3"
+rand = { version = "0.8", features = ["small_rng"] }
+rand_chacha = "0.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

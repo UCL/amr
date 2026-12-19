@@ -1,8 +1,12 @@
 # Local population-3,000 comparison
 
+> **Historical V1 benchmark.** These Windows executables measure an earlier
+> implementation. See the [current instructions](../README.md#run-from-job-runner)
+> to run V3.
+
 This folder contains two optimized Windows executables built from the same workspace state:
 
-- `bin/pre_refactor_pop3000.exe`: current committed baseline (`a3e463d`).
+- `bin/pre_refactor_pop3000.exe`: comparison baseline (`a3e463d`).
 - `bin/post_refactor_pop3000.exe`: same baseline with only the two
   pre-acquisition `Vec<bool>` values replaced by `u64` bitmasks.
 

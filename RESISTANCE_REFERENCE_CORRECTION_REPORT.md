@@ -1,4 +1,10 @@
-Active reference set: **resistance_targets_v2**, reviewed 28 September 2026.
+# V1 resistance reference correction
+
+> **Historical report.** The files, commands and test results below describe
+> the V1 analysis. See [V3 report definitions](docs/V3_REPORTS.md#interpreting-the-resistance-score)
+> for the current comparison.
+
+The V1 analysis used **resistance_targets_v2**, reviewed 28 September 2026.
 
 The correction changes 18 prevalence references and the provenance or pairing status of
 18 corresponding severity rows. All conditional-severity numbers are preserved. The

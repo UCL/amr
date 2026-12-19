@@ -11,6 +11,11 @@ APPENDIX_C_HEADING = "## Appendix C — Output Specification"
 
 
 def generate_appendix_markdown() -> str:
+    if (REPO_ROOT.parent / "inputs" / "amr-config.toml").exists():
+        raise SystemExit(
+            "The V1 appendix requires its original checkout. "
+            "For V3 use model_description/v3/update_parameter_appendix.py."
+        )
     result = subprocess.run(
         ["cargo", "run", "--quiet", "--bin", "dump_parameter_appendix"],
         cwd=REPO_ROOT,

@@ -90,22 +90,21 @@ _SECTION_PATTERNS: list[tuple[str, str]] = [
     ("Overall Infection Incidence by Region",      "infection_incidence_by_region"),
     ("Per-Bacteria Mean",                         "resistance_per_bacteria"),
     ("Per-Drug Mean",                             "resistance_per_drug"),
-    ("Resistance Benchmark Provenance",            "resistance_provenance"),
     ("Resistance Benchmarks",                     "resistance_benchmarks"),
     ("Headline Metrics",                          "headline_metrics"),
     ("Testing Summary",                           "testing_summary"),
     ("Syndrome Incidence Breakdown",              "syndrome_incidence"),
+    ("Infection Death Counts by Age Group",       "infection_deaths_by_age"),
+    ("Infection Death Counts by Region",          "infection_deaths_by_region"),
     ("Infection Death Rates by Age Group and Region", "age_region_death_rates"),
-    ("Infection Death Counts by Age Group",        "infection_deaths_by_age"),
-    ("Infection Death Counts by Region",           "infection_deaths_by_region"),
     ("Infection Incidence Fit Summary",           "fit_infection_incidence"),
     ("Microbiome Carriage Fit Summary",           "fit_carriage"),
     ("Infection Deaths Fit Summary",              "fit_infection_deaths"),
     ("Calibration Score",                         "calibration_score"),
+    ("Acceptance Gates",                          "acceptance_gates"),
     ("Block Scores",                              "block_scores"),
     ("Largest Contributors",                      "largest_contributors"),
-    ("Drug Class Share (",                        "drug_class_share"),
-    ("Drug Class Share History",                  "drug_class_share_history"),
+    ("Drug Class Share History",                  "drug_class_share"),
     ("Overall Infection Resistance",              "overall_resistance_header"),
     ("Microbiome Resistance",                     "microbiome_resistance"),
     ("Footnotes",                                 "footnotes"),
@@ -139,13 +138,7 @@ def _split_row(line: str) -> list[str]:
 
 
 def _fixed_width_boundaries(header: str, rows: list[str]) -> list[int] | None:
-    """Locate column separators without discarding blank cells or header padding.
-
-    Headers and values can have different alignments, so header token starts are
-    not cell boundaries. A separator must remain blank in every row. Require one
-    unambiguous separator in each header gap; compact legacy tables need not have
-    consistent character positions and are handled separately.
-    """
+    """Find unambiguous fixed-width separators without dropping blank cells."""
     labels = list(re.finditer(r"\S.*?(?=\s{2,}|$)", header))
     if len(labels) < 2 or not rows:
         return None
@@ -166,12 +159,12 @@ def _fixed_width_boundaries(header: str, rows: list[str]) -> list[int] | None:
             return None
         boundaries.append(left.end() + separators[0].start())
 
-    if any(len(_split_row(row)) == len(labels) and len(row) < boundaries[-1] for row in rows):
+    if any(
+        len(_split_row(row)) == len(labels) and len(row) < boundaries[-1]
+        for row in rows
+    ):
         return None
 
-    # Whitespace in compact rows can coincide with every header gap. Genuine
-    # fixed-width columns also align their values with one edge of the header;
-    # check that before interpreting wide delimiters as empty cells.
     ends = [*boundaries[1:], None]
     for label, start, end in zip(labels, boundaries, ends):
         left_aligned = right_aligned = True
@@ -228,9 +221,10 @@ def _table_from_section(
     for line in data_lines:
         if boundaries is not None:
             ends = [*boundaries[1:], None]
-            rows.append([line[start:end].strip() for start, end in zip(boundaries, ends)])
+            rows.append(
+                [line[start:end].strip() for start, end in zip(boundaries, ends)]
+            )
             continue
-
         parts = _split_row(line)
         if not any(parts):
             continue
@@ -239,7 +233,6 @@ def _table_from_section(
                 "Cannot determine calibration table column boundaries: "
                 f"expected {len(headers)} cells, found {len(parts)} in {line.strip()!r}"
             )
-        # Preserve compact legacy/mixed-section handling when no fixed layout exists.
         while len(parts) < len(headers):
             parts.append("")
         rows.append(parts[:len(headers)])
@@ -275,17 +268,16 @@ def _coerce_numeric(df: pd.DataFrame, skip: list[str]) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Resistance benchmarks - wide table with provenance columns
+# Resistance benchmarks — wide table with 17 columns
 # ---------------------------------------------------------------------------
 
 _BENCH_COLS = [
     "Bacteria", "Drug", "Class",
     "Inf sim (%)", "Inf target (%)",
-    "Inf provenance", "Inf source", "Inf rationale",
     "Avg sim (%)", "Avg target (%)",
-    "Avg provenance", "Avg source", "Avg rationale",
     "Micro sim (%)",
-    "Inf days", "Res days", "Carrier days", "Flags",
+    "Comm (%)", "HGT (%)", "Micro (%)", "De novo (%)",
+    "Asympt HGT", "Inf days", "Res days", "Carrier days", "Flags",
 ]
 
 
@@ -359,8 +351,9 @@ def parse_file(path: Union[str, Path]) -> dict:
     Returns a dict with keys:
         meta, headline_metrics, testing_summary,
         bacteria_infections, bacteria_mortality, resistance_incidence_locus,
-        syndrome_incidence, fit_stats, calibration_score, block_scores,
-        largest_contributors, drug_class_share, overall_resistance_fit, regional_resistance,
+        syndrome_incidence, age_region_death_rates, fit_stats,
+        calibration_score, block_scores,
+        largest_contributors, drug_class_share, overall_resistance_fit,
         resistance_per_bacteria, resistance_per_drug,
         microbiome_resistance (float), resistance_benchmarks
     """
@@ -373,19 +366,28 @@ def parse_file(path: Union[str, Path]) -> dict:
     for line in sec.get("_header", []):
         s = line.strip()
         for raw_key, label in [
-            ("Simulation source CSV:",       "simulation_source_csv"),
-            ("Simulation summary schema:",   "simulation_summary_schema"),
-            ("Legacy compatibility:",        "legacy_compatibility"),
+            ("V3 summary reference set:",  "summary_reference_set"),
+            ("Reference manifest SHA-256:", "reference_manifest_sha256"),
             ("Target year:",                "target_year"),
-            ("Comparison resistance target set:", "comparison_resistance_target_set"),
-            ("Comparison resistance target file:", "comparison_resistance_target_file"),
-            ("Comparison resistance manifest SHA-256:", "comparison_resistance_manifest_sha256"),
             ("Calibration window duration:", "window_duration"),
             ("Mean simulated population",   "mean_pop"),
             ("Final simulated population",  "final_pop"),
             ("Population scale factor",     "scale_factor"),
+            ("Scoped infection-death schema:", "scoped_death_schema"),
+            ("Scoped infection-death source commit:", "scoped_death_source_commit"),
+            ("Scoped infection-death executable SHA-256:", "scoped_death_binary_sha256"),
+            ("Scoped infection-death Full CSV SHA-256:", "scoped_death_full_sha256"),
+            ("Scoped infection-death sidecar SHA-256:", "scoped_death_sidecar_sha256"),
+            ("Scoped infection-death artifact identity:", "scoped_death_artifact_id"),
+            ("Scoped infection-death numeric run ID:", "scoped_death_numeric_run_id"),
+            ("Scoped infection-death observation window:", "scoped_death_observation_window"),
         ]:
             if s.startswith(raw_key):
+                if label in meta and (
+                    label in {"target_year", "summary_reference_set", "reference_manifest_sha256"}
+                    or label.startswith("scoped_death_")
+                ):
+                    raise ValueError(f"Duplicate {raw_key} header in {path}")
                 meta[label] = s.split(":", 1)[1].strip()
 
     # --- generic table sections ----------------------------------------------
@@ -393,23 +395,23 @@ def parse_file(path: Union[str, Path]) -> dict:
         "deaths_among_infected_by_bacterium_region": ["Bacterium"],
         "headline_metrics":           ["Metric"],
         "testing_summary":            ["Metric"],
-        "infection_deaths_by_age":    ["Age Group"],
-        "infection_deaths_by_region": ["Region"],
         "bacteria_infections":        ["Bacteria"],
         "bacteria_mortality":         ["Bacteria"],
         "resistance_incidence_locus": ["Bacteria"],
         "serious_resistance_locus":   ["Bacteria"],
         "syndrome_incidence":         ["Syndrome"],
+        "infection_deaths_by_age":    ["Age Group"],
+        "infection_deaths_by_region": ["Region"],
+        "age_region_death_rates":      ["Age Group"],
         "block_scores":               ["Block"],
         "largest_contributors":       ["Block"],
         "drug_class_share":           ["Class"],
-        "drug_class_share_history":   ["Class"],
         "overall_resistance_fit":     ["Component"],
+        "acceptance_gates":           ["Gate"],
         "regional_resistance":        ["Region"],
         "infection_incidence_by_region": ["Region"],
         "resistance_per_bacteria":    ["Bacteria"],
         "resistance_per_drug":        ["Drug"],
-        "resistance_provenance":      ["Component", "Provenance class"],
     }
 
     parsed: dict = {"meta": meta}
@@ -417,22 +419,7 @@ def parse_file(path: Union[str, Path]) -> dict:
         df = _table_from_section(sec.get(section_key, []))
         if not df.empty:
             df = _coerce_numeric(df, skip=id_cols)
-        if section_key in ("infection_deaths_by_age", "infection_deaths_by_region"):
-            # Preserve the actual window and policy: target year plus duration
-            # alone cannot distinguish e.g. 2022-2025 from 2023-2026.
-            observations = [
-                line.strip().split(":", 1)[1].strip()
-                for line in sec.get(section_key, [])
-                if line.strip().startswith("Observation window:")
-            ]
-            if len(observations) == 1:
-                df.attrs["observation_window"] = observations[0]
         parsed[section_key] = df
-
-    # Backward compatibility for summaries written before the dedicated
-    # calibration-window drug-class section was introduced.
-    if parsed["drug_class_share"].empty and not parsed["drug_class_share_history"].empty:
-        parsed["drug_class_share"] = parsed["drug_class_share_history"].copy()
 
     # --- resistance benchmarks (wide table) ----------------------------------
     bench = _parse_resistance_benchmarks(sec.get("resistance_benchmarks", []))
@@ -458,7 +445,86 @@ def parse_file(path: Union[str, Path]) -> dict:
             break
     parsed["microbiome_resistance"] = micro_val
 
+    _validate_scoped_death_sections(parsed)
+
     return parsed
+
+
+def validate_scoped_death_identity(meta: dict) -> None:
+    """Check the evidence named in either supported death report format."""
+    schema = meta.get("scoped_death_schema")
+    native = schema == "V3 Full schema 6"
+    if not native and schema != "amr.v3-scoped-infection-deaths.v1":
+        raise ValueError(f"Unsupported scoped infection-death schema: {schema}")
+    bindings = {
+        "scoped_death_source_commit": r"[0-9a-f]{40}",
+        "scoped_death_binary_sha256": r"[0-9a-f]{64}",
+    }
+    if native:
+        bindings["scoped_death_full_sha256"] = r"[0-9a-f]{64}"
+    if not native or "scoped_death_sidecar_sha256" in meta:
+        bindings["scoped_death_sidecar_sha256"] = r"[0-9a-f]{64}"
+    for key, pattern in bindings.items():
+        if re.fullmatch(pattern, str(meta.get(key, ""))) is None:
+            raise ValueError(f"Scoped infection-death metadata field {key} is invalid")
+    if meta.get("scoped_death_artifact_id") != meta.get("run_id"):
+        raise ValueError("Scoped infection-death artifact identity does not match report identity")
+    numeric_run_id = str(meta.get("scoped_death_numeric_run_id", ""))
+    if re.fullmatch(r"[1-9][0-9]{0,6}", numeric_run_id) is None or int(numeric_run_id) > 1_000_000:
+        raise ValueError("Scoped infection-death numeric run ID is invalid")
+    if native:
+        artifact = str(meta.get("scoped_death_artifact_id", ""))
+        expected = f"{int(numeric_run_id):06d}"
+        match = re.fullmatch(expected + r"(?:_repeat_([1-9][0-9]{0,9}))?", artifact)
+        if not match or int(match[1] or 0) > 0xFFFF_FFFF:
+            raise ValueError("Scoped Full run and artifact identities differ")
+    window = str(meta.get("scoped_death_observation_window", "")).rstrip(".")
+    if re.fullmatch(r"[0-9]{4}-[0-9]{4}; baseline policy 0", window) is None:
+        raise ValueError("Scoped infection-death observation window is invalid")
+
+
+def _validate_scoped_death_sections(parsed: dict) -> None:
+    """Fail closed when a report claims the versioned scoped-death feature."""
+    meta = parsed["meta"]
+    if "scoped_death_schema" not in meta:
+        return
+    validate_scoped_death_identity(meta)
+
+    count_column = "Simulated deaths (window)"
+    annual_column = "Annual deaths (scaled)"
+    expected = (
+        ("infection_deaths_by_age", "Age Group", ["0-5", "6-14", "15-49", "50-79", "80+", "Total"]),
+        ("infection_deaths_by_region", "Region", ["North America", "South America", "Africa", "Asia", "Europe", "Oceania", "Total"]),
+    )
+    totals = []
+    for section, key, labels in expected:
+        table = parsed.get(section, pd.DataFrame())
+        if table.empty or list(table.columns) != [key, count_column, annual_column]:
+            raise ValueError(f"Scoped infection-death section {section} is incomplete")
+        if table[key].tolist() != labels:
+            raise ValueError(f"Scoped infection-death section {section} has incomplete axes")
+        if table[[count_column, annual_column]].isna().any().any():
+            raise ValueError(f"Scoped infection-death section {section} contains missing counts")
+        if (table[[count_column, annual_column]] < 0).any().any():
+            raise ValueError(f"Scoped infection-death section {section} contains negative counts")
+        if not table[count_column].eq(np.floor(table[count_column])).all():
+            raise ValueError(f"Scoped infection-death section {section} raw counts are not integers")
+        groups = table.iloc[:-1]
+        total = table.iloc[-1]
+        if groups[count_column].sum() != total[count_column]:
+            raise ValueError(f"Scoped infection-death section {section} raw counts do not sum")
+        if abs(groups[annual_column].sum() - total[annual_column]) > (len(groups) + 1) * 0.5:
+            raise ValueError(f"Scoped infection-death section {section} annual counts do not sum")
+        totals.append((total[count_column], total[annual_column]))
+    if totals[0][0] != totals[1][0] or abs(totals[0][1] - totals[1][1]) > 1.0:
+        raise ValueError("Scoped regional and age infection-death totals do not reconcile")
+
+    rates = parsed.get("age_region_death_rates", pd.DataFrame())
+    rate_columns = ["Age Group", "N. America", "S. America", "Africa", "Asia", "Europe", "Oceania"]
+    if rates.empty or list(rates.columns) != rate_columns:
+        raise ValueError("Scoped infection-death age-region rate table is incomplete")
+    if rates["Age Group"].tolist() != ["0-5yr", "6-14yr", "15-49yr", "50-79yr", "80+yr"]:
+        raise ValueError("Scoped infection-death age-region rate axes are incomplete")
 
 
 def parse_files(paths: list[Union[str, Path]]) -> list[dict]:
@@ -502,16 +568,16 @@ def _agg_dataframes(
     passthrough_cols: list[str] | None = None,
 ) -> pd.DataFrame:
     """
-    Aggregate matching keys across runs, retaining their first-seen order.
+    Aggregate matching semantic keys across runs in stable first-seen order.
 
     Rows and columns present in only some runs are retained. Missing observations
-    do not contribute numeric values. Keys must be present and unique within each
-    run. The run-specific trailing " *" on Bacteria labels is ignored for identity;
-    the first observed display label is retained.
+    do not contribute numeric values. Keys must be present, nonblank and unique
+    within each run. A trailing " *" on Bacteria labels is display annotation,
+    not part of the identity; the first display label is retained.
 
     Numeric columns → "median (p5–p95)" strings.
-    Non-numeric columns → the first run containing that key and column.
-    passthrough_cols: copy that first cell verbatim, including explicit missingness.
+    Non-numeric columns → first run containing that key and column.
+    passthrough_cols: copy that first cell verbatim, including missingness.
     """
     if not key_cols or len(set(key_cols)) != len(key_cols):
         raise ValueError("Aggregation requires nonempty, distinct key columns")
@@ -525,36 +591,42 @@ def _agg_dataframes(
             continue
         if not df.columns.is_unique:
             raise ValueError(f"Run {run_number} contains duplicate column names")
-        missing_keys = [col for col in key_cols if col not in df.columns]
+        missing_keys = [column for column in key_cols if column not in df.columns]
         if missing_keys:
             raise ValueError(f"Run {run_number} is missing key columns: {missing_keys}")
         if df[key_cols].isna().any().any():
             raise ValueError(f"Run {run_number} contains null key values in {key_cols}")
 
-        for col in df.columns:
-            if col not in key_set:
-                value_columns.setdefault(col, None)
+        for column in df.columns:
+            if column not in key_set:
+                value_columns.setdefault(column, None)
 
         seen: set[tuple] = set()
         for row in df.to_dict(orient="records"):
             key_values = []
-            for col in key_cols:
-                value = row[col]
+            for column in key_cols:
+                value = row[column]
                 if isinstance(value, str):
                     value = value.strip()
-                    if col == "Bacteria":
+                    if column == "Bacteria":
                         value = value.removesuffix(" *").strip()
                     if not value:
-                        raise ValueError(f"Run {run_number} contains a blank key in {col!r}")
+                        raise ValueError(
+                            f"Run {run_number} contains a blank key in {column!r}"
+                        )
                 key_values.append(value)
             key = tuple(key_values)
             try:
                 duplicate = key in seen
                 seen.add(key)
             except TypeError as error:
-                raise ValueError(f"Run {run_number} contains an unhashable key: {key!r}") from error
+                raise ValueError(
+                    f"Run {run_number} contains an unhashable key: {key!r}"
+                ) from error
             if duplicate:
-                raise ValueError(f"Run {run_number} contains duplicate keys for {key_cols}: {key!r}")
+                raise ValueError(
+                    f"Run {run_number} contains duplicate keys for {key_cols}: {key!r}"
+                )
             rows_by_key.setdefault(key, []).append(row)
 
     if not rows_by_key:
@@ -562,18 +634,18 @@ def _agg_dataframes(
 
     records = []
     for matching_rows in rows_by_key.values():
-        record = {col: matching_rows[0][col] for col in key_cols}
-        for col in value_columns:
-            values = [row[col] for row in matching_rows if col in row]
+        record = {column: matching_rows[0][column] for column in key_cols}
+        for column in value_columns:
+            values = [row[column] for row in matching_rows if column in row]
             first_value = values[0] if values else np.nan
-            if col in passthrough_set:
-                record[col] = first_value
+            if column in passthrough_set:
+                record[column] = first_value
                 continue
-            numeric_vals = [float(value) for value in values if _is_numeric(value)]
-            if numeric_vals:
-                record[col] = _fmt_agg(numeric_vals)
+            numeric_values = [float(value) for value in values if _is_numeric(value)]
+            if numeric_values:
+                record[column] = _fmt_agg(numeric_values)
             else:
-                record[col] = "—" if pd.isna(first_value) else str(first_value)
+                record[column] = "—" if pd.isna(first_value) else str(first_value)
         records.append(record)
 
     return pd.DataFrame(records, columns=[*key_cols, *value_columns])
@@ -582,17 +654,13 @@ def _agg_dataframes(
 def aggregate(parsed_list: list[dict]) -> dict:
     """
     Aggregate N parsed run dicts into a single dict.
-    Each table matches rows by its identifying columns, independently of sorting.
-    A cell with one observation is formatted without an interval; multiple
-    observations become "median (p5–p95)" strings.
+    Tables match rows by validated identifying columns, independently of order.
     """
     if not parsed_list:
         return {}
 
     _df_key_cols: dict[str, list[str]] = {
         "deaths_among_infected_by_bacterium_region": ["Bacterium"],
-        "infection_deaths_by_age":    ["Age Group"],
-        "infection_deaths_by_region": ["Region"],
         "headline_metrics":           ["Metric"],
         "testing_summary":            ["Metric"],
         "bacteria_infections":        ["Bacteria"],
@@ -600,22 +668,28 @@ def aggregate(parsed_list: list[dict]) -> dict:
         "resistance_incidence_locus": ["Bacteria"],
         "serious_resistance_locus":   ["Bacteria"],
         "syndrome_incidence":         ["Syndrome"],
+        "infection_deaths_by_age":    ["Age Group"],
+        "infection_deaths_by_region": ["Region"],
+        "age_region_death_rates":      ["Age Group"],
         "block_scores":               ["Block"],
         "largest_contributors":       ["Block", "Target"],
         "drug_class_share":           ["Class"],
         "overall_resistance_fit":     ["Component"],
+        "acceptance_gates":           ["Gate"],
+        "infection_incidence_by_region": ["Region"],
         "resistance_per_bacteria":    ["Bacteria"],
         "resistance_per_drug":        ["Drug"],
         "resistance_benchmarks":      ["Bacteria", "Drug"],
     }
 
     # Columns that are fixed calibration targets (not simulation outputs);
-    # copy the first matching row/column cell verbatim rather than aggregating.
+    # copy verbatim from the first run rather than aggregating.
     _passthrough_cols: dict[str, list[str]] = {
         "headline_metrics":    ["Target", "Unit"],
         "bacteria_infections": ["Infection target (%)", "Carriage target (%)"],
         "bacteria_mortality":  ["Deaths target (millions)"],
         "drug_class_share":    ["Target 2025 (%)", "Target 2000 (%)", "Target 1975 (%)", "Target 1950 (%)"],
+        "acceptance_gates":     [],
     }
 
     agg: dict = {
@@ -628,6 +702,34 @@ def aggregate(parsed_list: list[dict]) -> dict:
         pt = _passthrough_cols.get(section, [])
         try:
             agg[section] = _agg_dataframes(dfs, key_cols, pt)
+            if section == "acceptance_gates" and not agg[section].empty:
+                for index, row in agg[section].iterrows():
+                    gate = row["Gate"]
+                    matches = [
+                        frame.loc[frame["Gate"] == gate]
+                        for frame in dfs
+                        if isinstance(frame, pd.DataFrame)
+                        and not frame.empty
+                        and "Gate" in frame
+                    ]
+                    statuses = [
+                        str(match.iloc[0].get("Passed", "")).lower()
+                        for match in matches if not match.empty
+                    ]
+                    missing_runs = len(parsed_list) - len(statuses)
+                    agg[section].at[index, "Passed"] = (
+                        "yes" if missing_runs == 0 and all(status == "yes" for status in statuses) else "no"
+                    )
+                    details = [
+                        str(match.iloc[0].get("Detail", ""))
+                        for match in matches if not match.empty
+                    ]
+                    if details:
+                        agg[section].at[index, "Detail"] = " | ".join(dict.fromkeys(details))
+                    if missing_runs:
+                        suffix = f"missing in {missing_runs}/{len(parsed_list)} runs"
+                        existing = str(agg[section].at[index, "Detail"] or "")
+                        agg[section].at[index, "Detail"] = f"{existing} | {suffix}".strip(" |")
         except ValueError as error:
             raise ValueError(f"Cannot aggregate {section}: {error}") from error
 
@@ -640,5 +742,6 @@ def aggregate(parsed_list: list[dict]) -> dict:
     agg["fit_stats"]            = parsed_list[0].get("fit_stats", {})
     agg["calibration_score"]    = parsed_list[0].get("calibration_score", {})
     agg["calibration_scores_all"] = [p.get("calibration_score", {}) for p in parsed_list]
+    agg["acceptance_gates_all"] = [p.get("acceptance_gates", pd.DataFrame()) for p in parsed_list]
 
     return agg

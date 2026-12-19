@@ -1,9 +1,4 @@
-"""Identify completed output artifacts separately from deterministic numeric run IDs.
-
-The first output keeps its historical numeric name; later publications retain a
-positive ``_repeat_N`` suffix. That suffix belongs in derived output names even
-though CSV rows continue to contain the original numeric ``run_id``.
-"""
+"""Parse completed simulation artifact identities without conflating row run IDs."""
 
 from __future__ import annotations
 
@@ -22,19 +17,13 @@ _LEGACY_IDENTIFIER = re.compile(r"(?<![0-9])([0-9]{6,7})(?![0-9])")
 
 
 def extract_run_artifact_id(path: str | os.PathLike[str] | None) -> str | None:
-    """Return the complete numeric/repeat token from a summary name or bare token.
+    """Return the complete numeric/repeat token from a completed artifact name.
 
-    Canonical simulation CSVs and calibration TXT reports are supported, along
-    with historical names such as ``calibration_summary_fff123456.txt``. Numeric
-    IDs have six or seven digits, including the model's maximum ID ``1000000``.
-    Nonrepeat legacy filenames retain the historical embedded-ID fallback.
-
-    The repeat marker is reserved: an invalid repeat name never falls back to a
-    base ID. Cache, temporary, and incomplete-file extensions are not artifacts.
+    Unknown caller-chosen names remain supported by returning None. Names that
+    use the reserved repeat marker malformedly never fall back to a base ID.
     """
     if path is None:
         return None
-    # Handle recorded Windows source paths when reports are analyzed on Unix too.
     name = re.split(r"[/\\]", os.fspath(path))[-1]
     if not name:
         return None
@@ -42,7 +31,6 @@ def extract_run_artifact_id(path: str | os.PathLike[str] | None) -> str | None:
     if suffix not in {"", ".csv", ".txt"}:
         return None
     stem = PurePath(name).stem if suffix else name
-
     if not suffix and _BARE_ARTIFACT.fullmatch(stem):
         return stem
     if suffix in {"", ".csv"}:
@@ -53,8 +41,23 @@ def extract_run_artifact_id(path: str | os.PathLike[str] | None) -> str | None:
         match = _CALIBRATION_NAME.fullmatch(stem)
         if match:
             return match.group(1)
-
     if "repeat" in stem.casefold():
         return None
     match = _LEGACY_IDENTIFIER.search(stem)
     return match.group(1) if match else None
+
+
+def validated_run_artifact_id(
+    path: str | os.PathLike[str] | None,
+) -> str | None:
+    """Return an artifact ID, rejecting malformed uses of the repeat marker."""
+    artifact_id = extract_run_artifact_id(path)
+    if artifact_id is None and path is not None:
+        name = re.split(r"[/\\]", os.fspath(path))[-1]
+        if "repeat" in name.casefold():
+            raise ValueError(
+                "Artifact name uses the reserved repeat marker but is not a "
+                "valid positive _repeat_N identity: "
+                f"{name}"
+            )
+    return artifact_id

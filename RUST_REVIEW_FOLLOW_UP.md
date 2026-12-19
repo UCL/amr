@@ -1,5 +1,9 @@
 # Rust review follow-up checklist
 
+> **Historical V1 checklist.** Source paths, line numbers and test results
+> refer to the revisions reviewed at the time. For the current workflow,
+> see [Running V3](README.md#run-from-job-runner).
+
 Recorded: 7 September 2026. Reviewed commit: `e85012474dbd9e213d0f3e5c82984f9dee950619`.
 
 This checklist records the review and subsequent follow-up work. The initial review made no Rust implementation changes; later completion notes are recorded under the corresponding items. Source line numbers refer to the reviewed revision; recheck them before starting. Existing uncommitted Python configuration and paper-output changes were present during the review.
@@ -8,7 +12,7 @@ The priorities below distinguish confirmed correctness defects from confirmed be
 
 1. [x] **High priority: collect resistance numerators and infection denominators from the same population snapshot.**
 
-   **Review evidence:** In the reviewed [simulation.rs](src/simulation/simulation.rs), resistance-positive counts were collected before `apply_rules()` (around lines 4964-5008), while infection denominators used post-rule survival and infection state (around lines 5695, 5911 and 5930-6004). The hospital classification in both paths was the pre-rule hospital status; the definite mismatch was the observation time and eligible population.
+   **Review evidence:** In the reviewed `src/simulation/simulation.rs`, resistance-positive counts were collected before `apply_rules()` (around lines 4964-5008), while infection denominators used post-rule survival and infection state (around lines 5695, 5911 and 5930-6004). The hospital classification in both paths was the pre-rule hospital status; the definite mismatch was the observation time and eligible population.
 
    **Why change it:** A person can contribute to the resistance numerator and then clear infection or die before contributing to its denominator. The stored schema-3 `simulation_summary_368577.csv` contains 27 resistant S. epidermidis/erythromycin infections against 26 current infections in its first row. Some hospital ratios also exceed 100% across the full window. The exact source revision producing that stored CSV was not established, so its magnitude must not be attributed entirely to the current code without checking provenance.
 
@@ -20,7 +24,7 @@ The priorities below distinguish confirmed correctness defects from confirmed be
 
 2. [x] **High priority: propagate checkpoint and policy-branch failures to the launcher.**
 
-   **Evidence:** [Simulation::run](src/simulation/simulation.rs), around lines 6835 and 6866-6899, returns `()` and only prints baseline/branch errors. [main.rs](src/main.rs), around lines 416 and 431-435, then exports summaries and can record `completed` if export and hashing succeed.
+   **Evidence:** `Simulation::run` in `src/simulation/simulation.rs`, around lines 6835 and 6866-6899, returns `()` and only prints baseline/branch errors. `src/main.rs`, around lines 416 and 431-435, then exports summaries and can record `completed` if export and hashing succeed.
 
    **Why change it:** A failed checkpoint write, checksum check or restore can leave truncated output or missing policy branches with successful completion metadata.
 
@@ -36,7 +40,7 @@ The priorities below distinguish confirmed correctness defects from confirmed be
 
    **Scope and impact:** This is an intentional change to model dynamics, separate from the schema-5 reporting correction in item 1. The existing exchange parameter is unchanged, and item 4's ordinary carriage-update suspension is retained. Its effect on calibration has not yet been measured; fresh simulations are needed before interpreting new calibration results.
 
-   **Verified (8 September 2026):** All eight focused exchange tests pass. They cover eligible unions, compartment/state preservation, active and fading episodes (including the exact activity threshold), absent/equal/disabled cases, rejected draws, host filtering, resistance values that must not decrease, and execution through `apply_rules()` with carriage still frozen. The once-only call and its position before new acquisition are checked against the source. `cargo test --all-targets --no-fail-fast` reports 215 passes and only the two existing parameter-assertion failures listed in item 6; fixed-seed checkpoint parity and thread determinism pass. `cargo test --doc` has no failures and one ignored test. Python discovery reports 207 passes and the existing whitespace-sensitive `test_current_launcher_population_and_horizons_are_reported` failure. Local logs: [Rust](target/exchange_rust_verification.log), [doctests](target/exchange_rust_doctests.log), [Python](target/exchange_python_verification.log). The calibration impact assessment remains outstanding.
+   **Verified (8 September 2026):** All eight focused exchange tests pass. They cover eligible unions, compartment/state preservation, active and fading episodes (including the exact activity threshold), absent/equal/disabled cases, rejected draws, host filtering, resistance values that must not decrease, and execution through `apply_rules()` with carriage still frozen. The once-only call and its position before new acquisition are checked against the source. `cargo test --all-targets --no-fail-fast` reports 215 passes and only the two existing parameter-assertion failures listed in item 6; fixed-seed checkpoint parity and thread determinism pass. `cargo test --doc` has no failures and one ignored test. Python discovery reports 207 passes and the existing whitespace-sensitive `test_current_launcher_population_and_horizons_are_reported` failure. The original local logs were `target/exchange_rust_verification.log`, `target/exchange_rust_doctests.log` and `target/exchange_python_verification.log`. The calibration impact assessment remains outstanding.
 
 4. [ ] **High priority, modelling decision required: resolve the suspension of ordinary carriage dynamics during infection.**
 
@@ -94,7 +98,7 @@ The priorities below distinguish confirmed correctness defects from confirmed be
    - Infected counts with `any_r > 0` for each bacterium, drug and region.
    - Summed infection-level `any_r` for each bacterium, drug and region, to calculate conditional resistance severity.
 
-   **Implementation locations:** [simulation.rs](src/simulation/simulation.rs) collects and exports the snapshots; [calibration_summary.py](amr_simulation_output_analysis/calibration_summary.py) calculates and writes the table. Regional acquisition counts and circulating resistance-profile caches are different quantities and are not used as substitutes. The exact column patterns and mode coverage are documented in [MODEL_DESCRIPTION.md](model_description/MODEL_DESCRIPTION.md), Appendix C.
+   **Implementation locations:** `src/simulation/simulation.rs` collects and exports the snapshots; `amr_simulation_output_analysis/calibration_summary.py` calculates and writes the table. Regional acquisition counts and circulating resistance-profile caches are different quantities and are not used as substitutes. The exact column patterns and mode coverage are documented in [MODEL_DESCRIPTION.md](model_description/MODEL_DESCRIPTION.md), Appendix C.
 
    **Downstream calculation:** Over the baseline calibration window, calculate each bacterium-drug-region prevalence as `100 × sum(positive counts) / sum(infected counts)` and conditional severity as `100 × sum(any_r) / sum(positive counts)`. To match the existing "Simulation mean (%)", average the eligible bacterium-drug percentages with equal weight within each region; do not replace that statistic with a pooled fraction across all infections. Handle zero denominators as missing observations.
 

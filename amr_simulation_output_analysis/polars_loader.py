@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""
-Polars-based Data Loading for AMR Simulation Output Analysis
-
-This module provides high-performance CSV loading and preprocessing using Polars.
-Results are converted to pandas DataFrames for downstream plotting.
-
-Key optimizations:
-- Lazy evaluation for efficient query planning
-- Parallel CSV parsing
-- Columnar processing with SIMD
-- Memory-efficient data types
-"""
+"""Polars reader for unfiltered CSV loads and derived report columns."""
 
 import logging
 from pathlib import Path
@@ -33,7 +22,7 @@ except ImportError:
 
 def load_csv_with_polars(csv_path: Path) -> Optional["pl.DataFrame"]:
     """
-    Load a CSV file using Polars.
+    Read all columns of a simulation CSV with Polars.
     
     Args:
         csv_path: Path to the CSV file
@@ -49,8 +38,6 @@ def load_csv_with_polars(csv_path: Path) -> Optional["pl.DataFrame"]:
         return None
     
     try:
-        # Use lazy loading with optimized settings
-        # Note: Polars automatically uses all available threads
         df = pl.scan_csv(
             csv_path,
             infer_schema_length=50000,  # Sample more rows for better type inference
@@ -88,9 +75,7 @@ def polars_safe_divide(
 
 def preprocess_with_polars(df: "pl.DataFrame", enable_microbiome_aggregates: bool = True) -> "pl.DataFrame":
     """
-    Preprocess simulation data using Polars.
-    
-    This mirrors the preprocessing logic in data_loader.py.
+    Compute derived plot columns using Polars.
     
     Args:
         df: Polars DataFrame with raw simulation data
@@ -101,11 +86,6 @@ def preprocess_with_polars(df: "pl.DataFrame", enable_microbiome_aggregates: boo
     """
     if not POLARS_AVAILABLE or df is None:
         return df
-
-    if 'policy_option' in df.columns:
-        identifiers = df['policy_option'].cast(pl.Float64, strict=False)
-        if identifiers.null_count() or not (identifiers.is_finite() & (identifiers == identifiers.floor())).all():
-            raise ValueError("policy_option must contain finite integer policy identifiers")
     
     logger.info("Starting Polars preprocessing")
     
@@ -132,11 +112,11 @@ def preprocess_with_polars(df: "pl.DataFrame", enable_microbiome_aggregates: boo
             .alias('infected_and_on_drug_proportion')
         )
     
-    # Acquisition-person count over the rolling 365-day window.
-    if 'infection_acquisition_people_past_year' in df.columns and 'total_population' in df.columns:
+    # Newly infected past year proportion
+    if 'newly_infected_past_year' in df.columns and 'total_population' in df.columns:
         lf = lf.with_columns(
-            (pl.col('infection_acquisition_people_past_year') / pl.col('total_population'))
-            .alias('infection_acquisition_people_past_year_proportion')
+            (pl.col('newly_infected_past_year') / pl.col('total_population'))
+            .alias('newly_infected_past_year_proportion')
         )
     
     # Death proportions (past year)
@@ -428,76 +408,16 @@ def preprocess_with_polars(df: "pl.DataFrame", enable_microbiome_aggregates: boo
                 ])
             
             df = df.with_columns(new_columns)
-
-    # Match the pandas carrier/non-carrier acquisition derivations.
-    carrier_suffix = '_infection_acquisition_events_carrier_at_acquisition'
-    non_carrier_suffix = '_infection_acquisition_events_non_carrier_at_acquisition'
-    carrier_columns = [col for col in df.columns if col.endswith(carrier_suffix)]
-
-    for carrier_col in carrier_columns:
-        slug = carrier_col[:-len(carrier_suffix)]
-        non_carrier_col = f"{slug}{non_carrier_suffix}"
-        presence_col = f"{slug}_presence_microbiome"
-        if non_carrier_col not in df.columns or presence_col not in df.columns:
-            continue
-
-        partitions = []
-        if 'run_id' in df.columns:
-            partitions.append(pl.col('run_id'))
-        if 'policy_option' in df.columns:
-            partitions.append(pl.col('policy_option').cast(pl.Float64).cast(pl.Int64))
-        time_column = 'time_step' if 'time_step' in df.columns else 'time_in_years'
-        carrier_rolling = pl.col(carrier_col).rolling_sum(window_size=365, min_samples=1).over(
-            partitions or [pl.lit(0)], order_by=pl.col(time_column).cast(pl.Float64),
-        )
-        non_carrier_rolling = pl.col(non_carrier_col).rolling_sum(window_size=365, min_samples=1).over(
-            partitions or [pl.lit(0)], order_by=pl.col(time_column).cast(pl.Float64),
-        )
-        total_rolling = carrier_rolling + non_carrier_rolling
-        derived = [
-            carrier_rolling.alias(
-                f"{slug}_infection_acquisition_events_carrier_rolling_year"
-            ),
-            non_carrier_rolling.alias(
-                f"{slug}_infection_acquisition_events_non_carrier_rolling_year"
-            ),
-            pl.when(total_rolling > 0)
-            .then(carrier_rolling / total_rolling)
-            .otherwise(pl.lit(float('nan')))
-            .alias(f"{slug}_new_infection_share_from_carriers"),
-        ]
-
-        if 'total_population' in df.columns:
-            non_carrier_population = (
-                pl.col('total_population').cast(pl.Float64)
-                - pl.col(presence_col).cast(pl.Float64)
-            ).clip(lower_bound=0.0)
-            derived.extend([
-                pl.when(pl.col(presence_col) > 0)
-                .then(carrier_rolling / pl.col(presence_col) * 1e5)
-                .otherwise(pl.lit(float('nan')))
-                .alias(f"{slug}_infection_acquisition_events_per_100k_carriers"),
-                pl.when(non_carrier_population > 0)
-                .then(non_carrier_rolling / non_carrier_population * 1e5)
-                .otherwise(pl.lit(float('nan')))
-                .alias(f"{slug}_infection_acquisition_events_per_100k_non_carriers"),
-            ])
-
-        df = df.with_columns(derived)
     
     logger.info("Polars preprocessing completed")
     return df
-
-
-_PANDAS_CONVERSION_BATCH_COLUMNS = 512
 
 
 def polars_to_pandas(df: "pl.DataFrame"):
     """
     Convert Polars DataFrame to pandas DataFrame for downstream compatibility.
     
-    Retains Arrow-backed dtypes and null/NaN semantics, converting wide frames
-    in bounded column batches to avoid excessive conversion overhead.
+    Uses optimized conversion with memory-efficient data types.
     
     Args:
         df: Polars DataFrame
@@ -508,31 +428,18 @@ def polars_to_pandas(df: "pl.DataFrame"):
     if df is None:
         return None
     
-    batches = []
     try:
         import gc
         
-        # Keep Arrow's nullable integer precision and distinction between null
-        # and IEEE NaN. A single very wide conversion can be disproportionately
-        # slow even when the underlying numeric buffers are small.
-        if df.width <= _PANDAS_CONVERSION_BATCH_COLUMNS:
-            result = df.to_pandas(use_pyarrow_extension_array=True)
-        else:
-            import pandas as pd
-
-            columns = df.columns
-            for offset in range(0, len(columns), _PANDAS_CONVERSION_BATCH_COLUMNS):
-                batch = df.select(columns[offset:offset + _PANDAS_CONVERSION_BATCH_COLUMNS])
-                batches.append(batch.to_pandas(use_pyarrow_extension_array=True))
-            result = pd.concat(batches, axis=1)
-            batches.clear()
+        # Use use_pyarrow_extension_array=True for memory-efficient conversion
+        # This avoids creating large intermediate numpy arrays
+        result = df.to_pandas(use_pyarrow_extension_array=True)
         
         # Force garbage collection after conversion
         gc.collect()
         
         return result
     except Exception as e:
-        batches.clear()
         logger.warning(f"PyArrow extension array conversion failed: {e}, trying standard conversion")
         try:
             # Fallback to standard conversion

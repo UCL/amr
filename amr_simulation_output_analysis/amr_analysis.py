@@ -1,71 +1,38 @@
 #!/usr/bin/env python3
-"""
-AMR Simulation Analysis - Main Analysis Script
+"""Generate selected plots and a calibration snapshot from one simulation CSV.
 
-This is the main script for running comprehensive AMR simulation analysis and visualization.
-It uses the configured grouped and detail plot modules to generate the requested outputs.
-
-Usage:
-    python -m amr_simulation_output_analysis.amr_analysis
-
-To control which plots are generated, modify the configuration settings in:
-    amr_simulation_output_analysis/config.py
-
-The script can generate:
-- Configured grouped figures
-- Configured detail plots
-- Age-specific, regional, and bacteria-specific analyses
-- Drug usage and resistance pattern visualizations
-
-Configure the analysis by modifying the PlotConfig settings in config.py.
+Use ``python -m amr_simulation_output_analysis.amr_analysis --help`` for the
+standalone and Job Runner arguments. Importing this module must leave the
+caller’s directory and logging configuration alone.
 """
 
+import argparse
 import gc
 import logging
-import os
+from pathlib import Path
 import sys
 import time as _time
-from pathlib import Path
 
-_script_start = _time.time()
-print(f"[TIME] Script starting at {_time.strftime('%H:%M:%S')}")
-
-# Force matplotlib to use non-interactive backend BEFORE any other imports
-import matplotlib
-matplotlib.use('Agg')
-print(f"[TIME] matplotlib import took {_time.time() - _script_start:.1f}s")
-
-_t_pd = _time.time()
-import pandas as pd
-print(f"[TIME] pandas import took {_time.time() - _t_pd:.1f}s")
-
-# Ensure relative paths resolve against the project root when executed from any directory
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if Path.cwd() != PROJECT_ROOT:
-    os.chdir(PROJECT_ROOT)
+if not __package__:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-# Allow script execution both via `python -m` and direct path invocation
-_t_mod = _time.time()
-if __package__ is None or __package__ == "":
-    sys.path.append(os.path.dirname(os.path.dirname(__file__)))
-    from amr_simulation_output_analysis import create_all_plots, PlotConfig
-    from amr_simulation_output_analysis.calibration_summary import (
-        generate_calibration_summary,
-    )
-    from amr_simulation_output_analysis.data_loader import DataCache
-    from amr_simulation_output_analysis.summary_schema import SimulationSummarySchemaError
-else:
-    from . import create_all_plots, PlotConfig
-    from .calibration_summary import generate_calibration_summary
-    from .data_loader import DataCache
-    from .summary_schema import SimulationSummarySchemaError
-print(f"[TIME] Module imports took {_time.time() - _t_mod:.1f}s")
-print(f"[TIME] Total import time: {_time.time() - _script_start:.1f}s")
+if __name__ == "__main__":
+    import matplotlib
+    matplotlib.use("Agg")
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+from amr_simulation_output_analysis import PlotConfig, create_all_plots
+from amr_simulation_output_analysis.cache_provenance import SourceChangedError
+from amr_simulation_output_analysis.calibration_summary import (
+    CalibrationWindowError,
+    CalibrationWindowNotReached,
+    generate_calibration_summary,
+)
+from amr_simulation_output_analysis.config import STANDALONE_DETAIL_PLOTS
+from amr_simulation_output_analysis.node_analysis_protocol import NodePaths, run_node_analysis
+from amr_simulation_output_analysis.plot_provenance import NativeInputError, standalone_plot_source
+from amr_simulation_output_analysis.plotting.detail_plots import (
+    DETAIL_PLOT_REGISTRY, capture_detail_results,
 )
 
 
@@ -76,137 +43,171 @@ def check_system_memory():
         mem = psutil.virtual_memory()
         available_gb = mem.available / (1024**3)
         total_gb = mem.total / (1024**3)
-        print(f"System memory: {available_gb:.1f} GB available / {total_gb:.1f} GB total")
-        
+        print(f"System memory: {available_gb:.1f} GiB available / {total_gb:.1f} GiB total")
+
         if available_gb < 8:
-            print("[WARN] WARNING: Less than 8 GB RAM available.")
-            print("   Large simulation-summary files may cause system instability.")
-            print("   Consider closing other applications or disabling detail plots.\n")
+            print("[WARN] Less than 8 GiB of RAM available.")
+            print("Large reports may need more memory. Close other applications or use a larger machine.")
             return False
         return True
     except ImportError:
-        print("(Install 'psutil' package for memory monitoring)")
         return True
 
-def generate_summary_statistics():
-    """Compute and print summary statistics for quick inspection."""
-    print("Generating summary statistics...")
 
-    # Load the simulation data with column subsetting for memory efficiency
-    data_cache = DataCache()
-    df = data_cache.get_simulation_data(
-        use_column_subset=True,
-        include_detail_plots=False,
+def main(argv=()):
+    """Run the plot and calibration snapshot workflows."""
+    argv = tuple(sys.argv[1:] if argv is None else argv)
+    invocation_dir = Path.cwd()
+    option_names = [value.partition("=")[0] for value in argv if value.startswith("--")]
+    runner_options = {"--csv", "--cache-dir", "--profile", "--detail", "--no-grouped", "--no-summary"}
+    parser = argparse.ArgumentParser(
+        description="For a standalone run, pass --simulation-csv PATH and optionally --output-dir DIR. Job Runner supplies --csv and its own options.",
+        argument_default=argparse.SUPPRESS,
+        allow_abbrev=False,
     )
-
-    if df is None:
-        print("No simulation data found for summary statistics")
-        return
-
-    # Basic simulation info
-    duration_days = df["time_step"].max() + 1
-    duration_years = duration_days / 365
-    print(f"Simulation duration: {duration_days} days (~{duration_years:.2f} years)")
-    print(f"Final population: {df['total_population'].iloc[-1]:,}")
-
-    # Generate summary statistics
-    summary_stats = {
-        "simulation_duration_days": [duration_days],
-        "simulation_duration_years": [duration_years],
-        "final_population": [df["total_population"].iloc[-1]],
-        "total_time_steps": [len(df)],
-    }
-
-    # Add proportion statistics if available
-    prop_cols = ["infection_proportion", "death_proportion"]
-    available_props = [col for col in prop_cols if col in df.columns]
-
-    if available_props:
-        for col in available_props:
-            summary_stats[f"{col}_mean"] = [df[col].mean()]
-            summary_stats[f"{col}_std"] = [df[col].std()]
-            summary_stats[f"{col}_min"] = [df[col].min()]
-            summary_stats[f"{col}_max"] = [df[col].max()]
-
-    summary_df = pd.DataFrame(summary_stats)
-    print(summary_df.to_string(index=False))
-    return summary_df
-
-
-def main() -> int:
-    """Run analysis and return a nonzero status when requested outputs fail."""
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument(
+        "--simulation-csv", type=Path, metavar="PATH",
+        help="Path to simulation_summary_<id>.csv. Keep the matching manifest and companion files beside it.",
+    )
+    parser.add_argument(
+        "--output-dir", type=Path, metavar="PATH",
+        help="Directory for plots and the calibration snapshot.",
+    )
+    parser.add_argument(
+        "--legacy-v1", action="store_true",
+        help="Use only with a known V1 CSV to show fields V3 no longer measures.",
+    )
+    inputs.add_argument("--csv", metavar="PATH", help="Runner-selected native summary CSV.")
+    parser.add_argument("--cache-dir", type=Path, metavar="PATH", help="Runner-owned cache directory.")
+    parser.add_argument("--profile", choices=("default", "all"), help="Runner analysis profile.")
+    detail_flags = tuple(flag for flag, _, _ in DETAIL_PLOT_REGISTRY)
+    parser.add_argument("--detail", action="append", choices=detail_flags, help="Enable a named detail plot.")
+    parser.add_argument("--no-grouped", action="store_true", help="Skip the runner's grouped figures.")
+    parser.add_argument("--no-summary", action="store_true", help="Skip the runner's calibration snapshot.")
+    args = vars(parser.parse_args(argv))
+    if "csv" in args:
+        if "legacy_v1" in args:
+            parser.error("--legacy-v1 is only available with --simulation-csv")
+        singleton_options = (runner_options - {"--detail"}) | {"--output-dir"}
+        if any(option_names.count(option) > 1 for option in singleton_options):
+            parser.error("Runner options other than --detail may be given only once")
+        if not {"output_dir", "cache_dir", "profile"} <= args.keys():
+            parser.error("--csv requires --output-dir, --cache-dir and --profile")
+        requested = args.get("detail", [])
+        if len(requested) != len(set(requested)):
+            parser.error("Each --detail value may be selected once")
+        try:
+            paths = NodePaths.from_cli(args["csv"], args["output_dir"], args["cache_dir"], invocation_dir)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        selection = {
+            "enabled": True, "profile": args["profile"], "detail": requested,
+            "grouped": not args.get("no_grouped", False),
+            "summary": not args.get("no_summary", False), "overlay": False,
+        }
+        config = PlotConfig.for_node(paths.csv, paths.outputs, selection, detail_flags)
+        return run_node_analysis(
+            paths, PROJECT_ROOT, config, create_all_plots, generate_calibration_summary,
+            selection=selection, unavailable_summary=CalibrationWindowNotReached,
+        )
+    legacy_v1 = args.pop("legacy_v1", False)
+    if args.keys() - {"simulation_csv", "output_dir"}:
+        parser.error("Runner options require --csv")
+    # Explicit standalone paths are relative to where the command was invoked.
+    options = {name: invocation_dir / path for name, path in args.items()}
 
     print("=== AMR Simulation Analysis - Comprehensive Analysis ===\n")
-    
-    # Check system memory before starting
-    mem_ok = check_system_memory()
 
-    # Run the configured analysis workflow.
+    # Check system memory before starting
+    check_system_memory()
+
     print("Running comprehensive AMR analysis...")
-    config = None
-    comprehensive_completed = False
-    comprehensive_failed = False
-    comprehensive_skipped = False
     try:
-        config = PlotConfig()
-        # Include the three carriage-focused detail outputs in the standalone run.
-        config.carrier_infection_share = True
-        config.carriage_duration_distribution = True
-        config.microbiome_resistance_microbiome_vs_infection = True
-        create_all_plots(config)
-        
+        config = PlotConfig(legacy_v1=legacy_v1, **options)
+    except (OSError, ValueError, TypeError) as error:
+        parser.error(str(error))
+
+    comprehensive_failed = False
+    expected_run_id = None
+    detail_results = {}
+    try:
+        for flag in STANDALONE_DETAIL_PLOTS:
+            setattr(config, flag, True)
+        with (
+            standalone_plot_source(options["simulation_csv"], legacy_v1=legacy_v1) as expected_run_id,
+            capture_detail_results() as detail_results,
+        ):
+            create_all_plots(config)
+
         # Force garbage collection after all plots are done
         gc.collect()
-        comprehensive_completed = True
-        print("   [OK] Comprehensive analysis completed successfully!\n")
+
+    except (NativeInputError, SourceChangedError) as error:
+        print(f"   [ERROR] {error}")
+        print("=== Analysis Incomplete ===")
+        print("Calibration snapshot was not generated.")
+        return 1
     except MemoryError:
         comprehensive_failed = True
         print("\n   [ERROR] OUT OF MEMORY!")
-        print("   Try these solutions:")
-        print("   1. Close other applications")
-        print("   2. Disable some figures in config.py (set create_grouped_figure_X = False)")
-        print("   3. Delete the .parquet cache files and re-run")
-        print("   4. Run with fewer time steps in the Rust simulation\n")
-        gc.collect()
-    except SimulationSummarySchemaError as e:
-        comprehensive_skipped = True
-        print(f"   [WARN] Comprehensive analysis skipped: {e}")
-        print("   Calibration-only legacy compatibility will be attempted next.\n")
+        print("   Retry the same input on a machine with more available memory.")
+        print("   Keep the complete time series for the calibration window.")
         gc.collect()
     except Exception as e:  # noqa: BLE001 - top-level CLI
         comprehensive_failed = True
         print(f"   [ERROR] Error: {e}\n")
         gc.collect()  # Clean up on error too
 
-    # Generate calibration summary file (not printed to console)
+    calibration_window_failed = False
+    calibration_summary_missing = False
     summary_path = None
     try:
         _t_cal = _time.time()
-        summary_path = generate_calibration_summary(config)
+        if expected_run_id is None:
+            summary_path = generate_calibration_summary(config)
+        else:
+            summary_path = generate_calibration_summary(config, expected_run_id=expected_run_id)
         print(f"[TIME] Calibration summary took {_time.time() - _t_cal:.1f} seconds")
-        if summary_path is not None:
+        if summary_path is not None and Path(summary_path).is_file() and Path(summary_path).stat().st_size:
             print(f"   [OK] Calibration snapshot written to {summary_path}\n")
         else:
-            print("   [ERROR] No calibration snapshot was generated.\n")
+            calibration_summary_missing = True
+            print("   [ERROR] Calibration snapshot was not generated.\n")
+    except CalibrationWindowError as e:
+        calibration_window_failed = True
+        print(f"   [ERROR] Calibration snapshot was not generated: {e}\n")
     except Exception as e:  # noqa: BLE001 - top-level CLI
+        calibration_summary_missing = True
         print(f"   [ERROR] Error generating calibration snapshot: {e}\n")
 
     # Summary
-    failed = comprehensive_failed or summary_path is None
-    print("=== Analysis Incomplete ===" if failed else "=== Analysis Complete ===")
-    print("Output status:")
-    if comprehensive_completed:
-        print("\nPlot workflow completed. Generated plots are in 'output_graphs/'; unavailable plots may have been skipped.")
-    elif comprehensive_skipped:
-        print("\nComprehensive plots were skipped because of the simulation summary schema.")
+    failed = (
+        comprehensive_failed
+        or calibration_window_failed
+        or calibration_summary_missing
+    )
+    omitted = any(row["status"] != "rendered" for row in detail_results.values())
+    if failed:
+        print("=== Analysis Incomplete ===")
+    elif omitted:
+        print("=== Analysis finished with unavailable detail plots ===")
     else:
-        print("\nComprehensive plotting did not complete; partial outputs may exist in 'output_graphs/'.")
-    if summary_path is not None:
-        print(f"Calibration snapshot: {summary_path}")
+        print("=== Analysis Complete ===")
+    for flag, row in detail_results.items():
+        count = len(row["relative_paths"])
+        message = row["reason"] or ("1 file" if count == 1 else f"{count} files")
+        print(f'Detail plot {flag} ({row["status"]}) - {message}')
+    print("Generated outputs:")
+    if comprehensive_failed:
+        print("\nPlot workflow did not complete; partial outputs may exist.")
     else:
+        print(f"\nPlot output directory: {config.output_dir}")
+    if calibration_window_failed or calibration_summary_missing:
         print("Calibration snapshot was not generated.")
     return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    raise SystemExit(main(sys.argv[1:]))

@@ -1,5 +1,9 @@
 # AMR Model Correctness Audit and Repair Brief
 
+> **Historical V1 brief.** The findings and requested work below refer to
+> the July 2026 audit. For the current model, see the
+> [V3 technical description](model_description/v3/MODEL_DESCRIPTION.md).
+
 ## Purpose
 
 This is a self-contained handoff for an agent auditing and repairing the AMR

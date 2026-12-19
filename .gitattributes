@@ -3,6 +3,7 @@
 
 # Ensure certain files always have LF line endings
 *.rs text eol=lf
+/src/engine_v3/*.c text eol=lf
 *.toml text eol=lf
 *.md text eol=lf
 *.txt text eol=lf
@@ -28,3 +29,26 @@
 /data/resistance_target_sources_v2.csv -text
 /data/model_potency_matrix.csv -text
 /data/model_resistance_reachability_matrix.csv -text
+
+# Runtime hashes cover the bytes exported from Git, including on Windows.
+/data/v3/* text eol=lf
+/docs/v1_current_v3_full_field_mapping.tsv text eol=lf
+/docs/v1_v3_full_field_mapping.tsv text eol=lf
+/model_description/v3/** text eol=lf
+/model_description/*.py text eol=lf
+/model_description/MODEL_DESCRIPTION.html text eol=lf
+/inputs/*.json text eol=lf
+/inputs/full-output-header.csv text eol=lf
+/amr_simulation_output_analysis/**/*.py text eol=lf
+/amr_simulation_output_analysis/*.py text eol=lf
+/scripts/*.py text eol=lf
+/tests/fixtures/** -text
+/Cargo.lock text eol=lf
+/requirements-analysis.lock text eol=lf
+/.gitattributes text eol=lf
+/.python-version text eol=lf
+/.github/workflows/*.yml text eol=lf
+/compute_global_antibiotic_activity.py text eol=lf
+/docs/amr-v3-run-settings-*.json text eol=lf
+/paper_tables/index.html text eol=lf
+/paper_tables_resistance_targets_v2/index.html text eol=lf

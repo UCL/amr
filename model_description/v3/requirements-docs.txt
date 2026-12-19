@@ -1,0 +1,3 @@
+# Manual rendering only. Separate from the simulation and analysis environments.
+Markdown==3.8.2 --hash=sha256:5c83764dbd4e00bdd94d85a19b8d55ccca20fe35b2e678a1422b380324dd5f24
+latex2mathml==3.78.1 --hash=sha256:f089b6d75e85b937f99693c93e8c16c0804008672c3dd2a3d25affd36f238100

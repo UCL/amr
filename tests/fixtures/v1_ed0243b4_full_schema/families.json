@@ -1,0 +1,2990 @@
+{
+  "column_count": 33202,
+  "families": [
+    {
+      "cadence": "daily",
+      "cardinality": 88,
+      "columns": [
+        {
+          "csv_cell_type": "integer",
+          "name": "time_step",
+          "role": "index",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "day-index",
+          "writer_expression": "summary.time_step"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "simulation_summary_schema_version",
+          "role": "constant",
+          "serialization": "append_scalar {}",
+          "source_type": "u32",
+          "unit": "version",
+          "writer_expression": "SIMULATION_SUMMARY_SCHEMA_VERSION"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "policy_option",
+          "role": "policy-id",
+          "serialization": "append_scalar {}",
+          "source_type": "u8",
+          "unit": "categorical",
+          "writer_expression": "summary.policy_option"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "run_id",
+          "role": "run-id",
+          "serialization": "append_scalar {}",
+          "source_type": "u32",
+          "unit": "identifier",
+          "writer_expression": "self.run_id"
+        },
+        {
+          "csv_cell_type": "decimal-3",
+          "name": "time_in_years",
+          "role": "derived",
+          "serialization": "append_scalar {:.3}",
+          "source_type": "f64",
+          "unit": "years",
+          "writer_expression": "time_in_years"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "total_population",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.total_population"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "number_in_hospital",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.number_in_hospital"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "number_severely_immunosuppressed",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.number_severely_immunosuppressed"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "number_with_sepsis",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.number_with_sepsis"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_episode_onset_people_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.new_sepsis_cases"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "total_currently_infected",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.total_currently_infected"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "infected_10_days_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.infected_10_days_count"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "infected_21_days_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.infected_21_days_count"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "total_with_resistance",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.total_with_resistance"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "currently_taking_drug_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.currently_taking_drug_count"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "currently_taking_drug_count_empiric",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.currently_taking_drug_count_empiric"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "currently_taking_drug_count_targeted",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.currently_taking_drug_count_targeted"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "currently_taking_drug_count_prophylaxis",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.currently_taking_drug_count_prophylaxis"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "currently_taking_drug_count_other",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.currently_taking_drug_count_other"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "currently_taking_drug_count_other_no_active_modelled_infection",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.currently_taking_drug_count_other_no_active_modelled_infection"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "currently_taking_drug_count_other_active_asymptomatic_modelled_bacterial_infection",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.currently_taking_drug_count_other_active_asymptomatic_modelled_bacterial_infection"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "currently_taking_drug_count_other_unknown_or_legacy",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.currently_taking_drug_count_other_unknown_or_legacy"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "currently_infected_and_on_drug_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.currently_infected_and_on_drug_count"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "taking_two_drugs_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.taking_two_drugs_count"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "infection_acquisition_people_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.newly_infected_count"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "local_persistence_profile_incorporations_total",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.local_persistence_profile_incorporations_infection+summary.local_persistence_profile_incorporations_carriage"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "local_persistence_profile_incorporations_infection",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.local_persistence_profile_incorporations_infection"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "local_persistence_profile_incorporations_carriage",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.local_persistence_profile_incorporations_carriage"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "infection_acquisition_people_with_any_r_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.newly_infected_with_resistance_count"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "infection_acquisition_people_with_serious_r_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.newly_infected_with_serious_resistance_count"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "infection_acquisition_people_serious_r_marker_eligible_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.newly_infected_serious_resistance_marker_eligible_count"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "new_drug_initiations_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.new_drug_initiations_count"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "new_drug_initiations_with_active_infection_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.new_drug_initiations_count_infected"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "infection_acquisition_people_past_year",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.newly_infected_past_year"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_eligible_symptomatic_infections",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_count(DIAGNOSTIC_CASCADE_ELIGIBLE_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_bacterial_identification_done",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_count(DIAGNOSTIC_CASCADE_BACTERIAL_ID_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_resistance_testing_done",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_count(DIAGNOSTIC_CASCADE_RESISTANCE_TESTING_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_targeted_treatment_started",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_count(DIAGNOSTIC_CASCADE_TARGETED_TREATMENT_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_effective_targeted_treatment_started",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_count(DIAGNOSTIC_CASCADE_EFFECTIVE_TARGETED_TREATMENT_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_eligible_symptomatic_infections_community",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_setting_count(DIAGNOSTIC_CASCADE_ELIGIBLE_IDX,DIAGNOSTIC_CASCADE_COMMUNITY_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_bacterial_identification_done_community",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_setting_count(DIAGNOSTIC_CASCADE_BACTERIAL_ID_IDX,DIAGNOSTIC_CASCADE_COMMUNITY_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_resistance_testing_done_community",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_setting_count(DIAGNOSTIC_CASCADE_RESISTANCE_TESTING_IDX,DIAGNOSTIC_CASCADE_COMMUNITY_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_targeted_treatment_started_community",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_setting_count(DIAGNOSTIC_CASCADE_TARGETED_TREATMENT_IDX,DIAGNOSTIC_CASCADE_COMMUNITY_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_effective_targeted_treatment_started_community",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_setting_count(DIAGNOSTIC_CASCADE_EFFECTIVE_TARGETED_TREATMENT_IDX,DIAGNOSTIC_CASCADE_COMMUNITY_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_eligible_symptomatic_infections_hospital",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_setting_count(DIAGNOSTIC_CASCADE_ELIGIBLE_IDX,DIAGNOSTIC_CASCADE_HOSPITAL_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_bacterial_identification_done_hospital",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_setting_count(DIAGNOSTIC_CASCADE_BACTERIAL_ID_IDX,DIAGNOSTIC_CASCADE_HOSPITAL_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_resistance_testing_done_hospital",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_setting_count(DIAGNOSTIC_CASCADE_RESISTANCE_TESTING_IDX,DIAGNOSTIC_CASCADE_HOSPITAL_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_targeted_treatment_started_hospital",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_setting_count(DIAGNOSTIC_CASCADE_TARGETED_TREATMENT_IDX,DIAGNOSTIC_CASCADE_HOSPITAL_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "diagnostic_cascade_effective_targeted_treatment_started_hospital",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "diagnostic_stage_setting_count(DIAGNOSTIC_CASCADE_EFFECTIVE_TARGETED_TREATMENT_IDX,DIAGNOSTIC_CASCADE_HOSPITAL_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_onset_no_antibiotic_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_context_count(SEPSIS_CONTEXT_NO_ANTIBIOTIC_ACTIVE)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_onset_other_or_prophylaxis_only_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_context_count(SEPSIS_CONTEXT_OTHER_OR_PROPHYLAXIS)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_onset_empiric_not_effective_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_context_count(SEPSIS_CONTEXT_EMPIRIC_NOT_EFFECTIVE)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_onset_empiric_effective_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_context_count(SEPSIS_CONTEXT_EMPIRIC_EFFECTIVE)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_onset_targeted_not_effective_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_context_count(SEPSIS_CONTEXT_TARGETED_NOT_EFFECTIVE)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_onset_targeted_effective_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_context_count(SEPSIS_CONTEXT_TARGETED_EFFECTIVE)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_onset_unknown_legacy_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_context_count(SEPSIS_CONTEXT_UNKNOWN_OR_LEGACY)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_effective_therapy_on_or_before_onset_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_delay_count(SEPSIS_DELAY_ON_OR_BEFORE_ONSET_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_effective_therapy_later_same_day_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_delay_count(SEPSIS_DELAY_LATER_SAME_DAY_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_effective_therapy_1_day_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_delay_count(SEPSIS_DELAY_1_DAY_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_effective_therapy_2_3_days_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_delay_count(SEPSIS_DELAY_2_3_DAYS_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_effective_therapy_4plus_days_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_delay_count(SEPSIS_DELAY_4PLUS_DAYS_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_no_effective_therapy_before_resolution_death_or_censoring_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_delay_count(SEPSIS_DELAY_NO_EFFECTIVE_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_no_effective_therapy_before_recovery_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_no_effective_outcome_count(SEPSIS_NO_EFFECTIVE_RECOVERY_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_no_effective_therapy_before_death_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_no_effective_outcome_count(SEPSIS_NO_EFFECTIVE_DEATH_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_no_effective_therapy_before_censoring_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_no_effective_outcome_count(SEPSIS_NO_EFFECTIVE_CENSORING_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_no_effective_therapy_unknown_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_no_effective_outcome_count(SEPSIS_NO_EFFECTIVE_UNKNOWN_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "sepsis_effective_therapy_unknown_or_censored_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "sepsis_delay_count(SEPSIS_DELAY_UNKNOWN_OR_CENSORED_IDX)"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "total_deaths",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.total_deaths"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "deaths_background",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.deaths_background"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "deaths_sepsis",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.deaths_sepsis"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "deaths_infection_non_sepsis",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.deaths_infection_non_sepsis"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "deaths_drug_toxicity",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.deaths_drug_toxicity"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "toxicity_drug_course_stop_events",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.drug_stops_due_to_toxicity"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "deaths_past_year",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.deaths_past_year"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "deaths_background_past_year",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.deaths_background_past_year"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "deaths_sepsis_past_year",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.deaths_sepsis_past_year"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "deaths_infection_non_sepsis_past_year",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.deaths_infection_non_sepsis_past_year"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "deaths_drug_toxicity_past_year",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.deaths_drug_toxicity_past_year"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "num_age_0_5",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.num_age_0_5"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "num_age_6_14",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.num_age_6_14"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "num_age_15_49",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.num_age_15_49"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "num_age_50_79",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.num_age_50_79"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "num_age_80plus",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.num_age_80plus"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "num_with_any_bacteria_microbiome",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.num_with_any_bacteria_microbiome"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "people_on_1_drug",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.people_on_1_drug"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "people_on_2_drugs",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.people_on_2_drugs"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "people_on_3plus_drugs",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.people_on_3plus_drugs"
+        },
+        {
+          "csv_cell_type": "integer",
+          "name": "active_infection_on_drug_with_previous_failure_count",
+          "role": "count",
+          "serialization": "append_scalar {}",
+          "source_type": "usize",
+          "unit": "count",
+          "writer_expression": "summary.infected_on_drug_with_previous_failure"
+        }
+      ],
+      "dims": [],
+      "field_names": [
+        "time_step",
+        "simulation_summary_schema_version",
+        "policy_option",
+        "run_id",
+        "time_in_years",
+        "total_population",
+        "number_in_hospital",
+        "number_severely_immunosuppressed",
+        "number_with_sepsis",
+        "sepsis_episode_onset_people_count",
+        "total_currently_infected",
+        "infected_10_days_count",
+        "infected_21_days_count",
+        "total_with_resistance",
+        "currently_taking_drug_count",
+        "currently_taking_drug_count_empiric",
+        "currently_taking_drug_count_targeted",
+        "currently_taking_drug_count_prophylaxis",
+        "currently_taking_drug_count_other",
+        "currently_taking_drug_count_other_no_active_modelled_infection",
+        "currently_taking_drug_count_other_active_asymptomatic_modelled_bacterial_infection",
+        "currently_taking_drug_count_other_unknown_or_legacy",
+        "currently_infected_and_on_drug_count",
+        "taking_two_drugs_count",
+        "infection_acquisition_people_count",
+        "local_persistence_profile_incorporations_total",
+        "local_persistence_profile_incorporations_infection",
+        "local_persistence_profile_incorporations_carriage",
+        "infection_acquisition_people_with_any_r_count",
+        "infection_acquisition_people_with_serious_r_count",
+        "infection_acquisition_people_serious_r_marker_eligible_count",
+        "new_drug_initiations_count",
+        "new_drug_initiations_with_active_infection_count",
+        "infection_acquisition_people_past_year",
+        "diagnostic_cascade_eligible_symptomatic_infections",
+        "diagnostic_cascade_bacterial_identification_done",
+        "diagnostic_cascade_resistance_testing_done",
+        "diagnostic_cascade_targeted_treatment_started",
+        "diagnostic_cascade_effective_targeted_treatment_started",
+        "diagnostic_cascade_eligible_symptomatic_infections_community",
+        "diagnostic_cascade_bacterial_identification_done_community",
+        "diagnostic_cascade_resistance_testing_done_community",
+        "diagnostic_cascade_targeted_treatment_started_community",
+        "diagnostic_cascade_effective_targeted_treatment_started_community",
+        "diagnostic_cascade_eligible_symptomatic_infections_hospital",
+        "diagnostic_cascade_bacterial_identification_done_hospital",
+        "diagnostic_cascade_resistance_testing_done_hospital",
+        "diagnostic_cascade_targeted_treatment_started_hospital",
+        "diagnostic_cascade_effective_targeted_treatment_started_hospital",
+        "sepsis_onset_no_antibiotic_count",
+        "sepsis_onset_other_or_prophylaxis_only_count",
+        "sepsis_onset_empiric_not_effective_count",
+        "sepsis_onset_empiric_effective_count",
+        "sepsis_onset_targeted_not_effective_count",
+        "sepsis_onset_targeted_effective_count",
+        "sepsis_onset_unknown_legacy_count",
+        "sepsis_effective_therapy_on_or_before_onset_count",
+        "sepsis_effective_therapy_later_same_day_count",
+        "sepsis_effective_therapy_1_day_count",
+        "sepsis_effective_therapy_2_3_days_count",
+        "sepsis_effective_therapy_4plus_days_count",
+        "sepsis_no_effective_therapy_before_resolution_death_or_censoring_count",
+        "sepsis_no_effective_therapy_before_recovery_count",
+        "sepsis_no_effective_therapy_before_death_count",
+        "sepsis_no_effective_therapy_before_censoring_count",
+        "sepsis_no_effective_therapy_unknown_count",
+        "sepsis_effective_therapy_unknown_or_censored_count",
+        "total_deaths",
+        "deaths_background",
+        "deaths_sepsis",
+        "deaths_infection_non_sepsis",
+        "deaths_drug_toxicity",
+        "toxicity_drug_course_stop_events",
+        "deaths_past_year",
+        "deaths_background_past_year",
+        "deaths_sepsis_past_year",
+        "deaths_infection_non_sepsis_past_year",
+        "deaths_drug_toxicity_past_year",
+        "num_age_0_5",
+        "num_age_6_14",
+        "num_age_15_49",
+        "num_age_50_79",
+        "num_age_80plus",
+        "num_with_any_bacteria_microbiome",
+        "people_on_1_drug",
+        "people_on_2_drugs",
+        "people_on_3plus_drugs",
+        "active_infection_on_drug_with_previous_failure_count"
+      ],
+      "full_mode": "mixed",
+      "kind": "base",
+      "metadata_granularity": "per-column",
+      "pattern": "(literal base fields)",
+      "placeholder_columns": [
+        "people_on_1_drug",
+        "people_on_2_drugs",
+        "people_on_3plus_drugs",
+        "active_infection_on_drug_with_previous_failure_count"
+      ],
+      "populated_columns_full_mode": 84,
+      "seq": 1,
+      "source_field_type": "heterogeneous-per-column",
+      "source_fields": [],
+      "source_line": 6659,
+      "start_column": 0,
+      "unit": "heterogeneous-per-column"
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_currently_infected",
+      "seq": 2,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infections_by_bacteria"
+      ],
+      "source_line": 6716,
+      "start_column": 88,
+      "unit": "count",
+      "writer_source_line": 7762
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infections_prevented_by_drug",
+      "seq": 3,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infections_prevented_by_drug_by_bacteria"
+      ],
+      "source_line": 6722,
+      "start_column": 130,
+      "unit": "count",
+      "writer_source_line": 7766
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_deaths",
+      "seq": 4,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "deaths_by_bacteria"
+      ],
+      "source_line": 6728,
+      "start_column": 172,
+      "unit": "count",
+      "writer_source_line": 7771
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_deaths_under_5",
+      "seq": 5,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "deaths_by_bacteria_under_5"
+      ],
+      "source_line": 6733,
+      "start_column": 214,
+      "unit": "count",
+      "writer_source_line": 7775
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_deaths_over_65",
+      "seq": 6,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "deaths_by_bacteria_over_65"
+      ],
+      "source_line": 6738,
+      "start_column": 256,
+      "unit": "count",
+      "writer_source_line": 7780
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_deaths_hospital_acquired",
+      "seq": 7,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "deaths_by_bacteria_hospital_acquired"
+      ],
+      "source_line": 6743,
+      "start_column": 298,
+      "unit": "count",
+      "writer_source_line": 7785
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_deaths_community_acquired",
+      "seq": 8,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "deaths_by_bacteria_community_acquired"
+      ],
+      "source_line": 6748,
+      "start_column": 340,
+      "unit": "count",
+      "writer_source_line": 7790
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_number_with_sepsis",
+      "seq": 9,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "number_with_sepsis_by_bacteria"
+      ],
+      "source_line": 6754,
+      "start_column": 382,
+      "unit": "count",
+      "writer_source_line": 7795
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_sepsis_onset_events",
+      "seq": 10,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "new_sepsis_cases_by_bacteria"
+      ],
+      "source_line": 6760,
+      "start_column": 424,
+      "unit": "count",
+      "writer_source_line": 7799
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "float-display",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_applied_activity_sum",
+      "seq": 11,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<f64>",
+      "source_fields": [
+        "activity_r_sum_by_bacteria"
+      ],
+      "source_line": 6766,
+      "start_column": 466,
+      "unit": "activity-sum",
+      "writer_source_line": 7803
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "float-display",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_max_possible_applied_activity_sum",
+      "seq": 12,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<f64>",
+      "source_fields": [
+        "max_possible_activity_r_sum_by_bacteria"
+      ],
+      "source_line": 6771,
+      "start_column": 508,
+      "unit": "activity-sum",
+      "writer_source_line": 7807
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "float-display",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_applied_exposure_potency_retained_sum",
+      "seq": 13,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<f64>",
+      "source_fields": [
+        "activity_r_pure_sum_by_bacteria"
+      ],
+      "source_line": 6777,
+      "start_column": 550,
+      "unit": "potency-sum",
+      "writer_source_line": 7811
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "float-display",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_applied_exposure_potency_sum",
+      "seq": 14,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<f64>",
+      "source_fields": [
+        "max_possible_activity_r_pure_sum_by_bacteria"
+      ],
+      "source_line": 6782,
+      "start_column": 592,
+      "unit": "potency-sum",
+      "writer_source_line": 7815
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "float-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "potential_activity_existing_drugs_sum_by_bacteria",
+      "seq": 15,
+      "serialization": "append_f64_vector_cell_or_zeros",
+      "source_field_type": "Vec<f64>",
+      "source_fields": [
+        "potential_activity_existing_drugs_sum_by_bacteria"
+      ],
+      "source_line": 6787,
+      "start_column": 634,
+      "unit": "activity-sum",
+      "vector_length": 42,
+      "writer_source_line": 7819
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "float-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "max_possible_potential_activity_existing_drugs_sum_by_bacteria",
+      "seq": 16,
+      "serialization": "append_f64_vector_cell_or_zeros",
+      "source_field_type": "Vec<f64>",
+      "source_fields": [
+        "max_possible_potential_activity_existing_drugs_sum_by_bacteria"
+      ],
+      "source_line": 6788,
+      "start_column": 635,
+      "unit": "activity-sum",
+      "vector_length": 42,
+      "writer_source_line": 7824
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "infection_acquisition_events_by_bacteria",
+      "seq": 17,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "new_active_infections_by_bacteria"
+      ],
+      "source_line": 6789,
+      "start_column": 636,
+      "unit": "count",
+      "vector_length": 42,
+      "writer_source_line": 7829
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "active_infection_days_by_bacteria",
+      "seq": 18,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "active_infection_days_by_bacteria"
+      ],
+      "source_line": 6790,
+      "start_column": 637,
+      "unit": "person-days",
+      "vector_length": 42,
+      "writer_source_line": 7834
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "antibiotic_exposed_infection_days_by_bacteria",
+      "seq": 19,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "treated_infection_days_by_bacteria"
+      ],
+      "source_line": 6791,
+      "start_column": 638,
+      "unit": "person-days",
+      "vector_length": 42,
+      "writer_source_line": 7839
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "effective_antibiotic_exposed_infection_days_by_bacteria",
+      "seq": 20,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "effective_treated_infection_days_by_bacteria"
+      ],
+      "source_line": 6792,
+      "start_column": 639,
+      "unit": "person-days",
+      "vector_length": 42,
+      "writer_source_line": 7844
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "infection_resolution_count_by_bacteria",
+      "seq": 21,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infection_resolution_count_by_bacteria"
+      ],
+      "source_line": 6793,
+      "start_column": 640,
+      "unit": "count",
+      "vector_length": 42,
+      "writer_source_line": 7849
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "infection_death_count_by_bacteria",
+      "seq": 22,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infection_death_count_by_bacteria"
+      ],
+      "source_line": 6794,
+      "start_column": 641,
+      "unit": "count",
+      "vector_length": 42,
+      "writer_source_line": 7854
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "drug_failure_count_by_bacteria",
+      "seq": 23,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "drug_failure_count_by_bacteria"
+      ],
+      "source_line": 6795,
+      "start_column": 642,
+      "unit": "count",
+      "vector_length": 42,
+      "writer_source_line": 7859
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "carrier_at_risk_person_days_by_bacteria",
+      "seq": 24,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "carrier_at_risk_person_days_by_bacteria"
+      ],
+      "source_line": 6796,
+      "start_column": 643,
+      "unit": "person-days",
+      "vector_length": 42,
+      "writer_source_line": 7864
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "non_carrier_at_risk_person_days_by_bacteria",
+      "seq": 25,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "non_carrier_at_risk_person_days_by_bacteria"
+      ],
+      "source_line": 6797,
+      "start_column": 644,
+      "unit": "person-days",
+      "vector_length": 42,
+      "writer_source_line": 7869
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "infection_acquisition_events_in_preexisting_carriers_by_bacteria",
+      "seq": 26,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "new_infections_in_carriers_by_bacteria"
+      ],
+      "source_line": 6798,
+      "start_column": 645,
+      "unit": "count",
+      "vector_length": 42,
+      "writer_source_line": 7874
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "infection_acquisition_events_in_preexisting_non_carriers_by_bacteria",
+      "seq": 27,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "new_infections_in_non_carriers_by_bacteria"
+      ],
+      "source_line": 6799,
+      "start_column": 646,
+      "unit": "count",
+      "vector_length": 42,
+      "writer_source_line": 7879
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "infection_acquisition_events_with_any_r_in_preexisting_carriers_by_bacteria",
+      "seq": 28,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "new_any_r_infections_in_carriers_by_bacteria"
+      ],
+      "source_line": 6800,
+      "start_column": 647,
+      "unit": "count",
+      "vector_length": 42,
+      "writer_source_line": 7884
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "infection_acquisition_events_with_any_r_in_preexisting_non_carriers_by_bacteria",
+      "seq": 29,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "new_any_r_infections_in_non_carriers_by_bacteria"
+      ],
+      "source_line": 6803,
+      "start_column": 648,
+      "unit": "count",
+      "vector_length": 42,
+      "writer_source_line": 7889
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_presence_microbiome",
+      "seq": 30,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "presence_microbiome_by_bacteria"
+      ],
+      "source_line": 6807,
+      "start_column": 649,
+      "unit": "count",
+      "writer_source_line": 7894
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_presence_microbiome_resistant",
+      "seq": 31,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "presence_microbiome_resistant_by_bacteria"
+      ],
+      "source_line": 6813,
+      "start_column": 691,
+      "unit": "count",
+      "writer_source_line": 7898
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 84,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "living_microbiome_suffix"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}{living_microbiome_suffix}",
+      "seq": 32,
+      "serialization": "indexed .get().unwrap_or(0) pair",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "living_microbiome_minority_by_bacteria",
+        "living_microbiome_majority_by_bacteria"
+      ],
+      "source_line": 6821,
+      "start_column": 733,
+      "unit": "count",
+      "writer_source_line": 7902
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 252,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "region"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_presence_microbiome_{region}",
+      "seq": 33,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "presence_microbiome_by_bacteria_by_region"
+      ],
+      "source_line": 6829,
+      "start_column": 817,
+      "unit": "count",
+      "writer_source_line": 7919
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 210,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "carriage_duration_bin"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_carriage_duration_days_{carriage_duration_bin}",
+      "seq": 34,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "carriage_duration_bins_by_bacteria"
+      ],
+      "source_line": 6845,
+      "start_column": 1069,
+      "unit": "count",
+      "writer_source_line": 7924
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_microbiome_acquisitions_on_drug",
+      "seq": 35,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "microbiome_acquisitions_on_drug_by_bacteria"
+      ],
+      "source_line": 6853,
+      "start_column": 1279,
+      "unit": "count",
+      "writer_source_line": 7929
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_microbiome_acquisitions_off_drug",
+      "seq": 36,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "microbiome_acquisitions_off_drug_by_bacteria"
+      ],
+      "source_line": 6858,
+      "start_column": 1321,
+      "unit": "count",
+      "writer_source_line": 7934
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_microbiome_clearances_on_drug",
+      "seq": 37,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "microbiome_clearances_on_drug_by_bacteria"
+      ],
+      "source_line": 6863,
+      "start_column": 1363,
+      "unit": "count",
+      "writer_source_line": 7939
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_microbiome_clearances_off_drug",
+      "seq": 38,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "microbiome_clearances_off_drug_by_bacteria"
+      ],
+      "source_line": 6868,
+      "start_column": 1405,
+      "unit": "count",
+      "writer_source_line": 7944
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 168,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "clearance_category_suffix"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}{clearance_category_suffix}",
+      "seq": 39,
+      "serialization": "nested indexed .get().unwrap_or(0)",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "cleared_any_r_microbiome_categories"
+      ],
+      "source_line": 6876,
+      "start_column": 1447,
+      "unit": "count",
+      "writer_source_line": 7949
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infected_carrier_count",
+      "seq": 40,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_carrier_count_by_bacteria"
+      ],
+      "source_line": 6883,
+      "start_column": 1615,
+      "unit": "count",
+      "writer_source_line": 7963
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infected_non_carrier_count",
+      "seq": 41,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_non_carrier_count_by_bacteria"
+      ],
+      "source_line": 6888,
+      "start_column": 1657,
+      "unit": "count",
+      "writer_source_line": 7967
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_resistant_infected_carrier_count",
+      "seq": 42,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "resistant_infected_carrier_count_by_bacteria"
+      ],
+      "source_line": 6893,
+      "start_column": 1699,
+      "unit": "count",
+      "writer_source_line": 7971
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_resistant_infected_non_carrier_count",
+      "seq": 43,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "resistant_infected_non_carrier_count_by_bacteria"
+      ],
+      "source_line": 6898,
+      "start_column": 1741,
+      "unit": "count",
+      "writer_source_line": 7975
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_currently_infected_hospital_count",
+      "seq": 44,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "currently_infected_hospital_count_by_bacteria"
+      ],
+      "source_line": 6903,
+      "start_column": 1783,
+      "unit": "count",
+      "writer_source_line": 7979
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_currently_infected_community_count",
+      "seq": 45,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "currently_infected_community_count_by_bacteria"
+      ],
+      "source_line": 6908,
+      "start_column": 1825,
+      "unit": "count",
+      "writer_source_line": 7984
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_resistant_infected_hospital_count",
+      "seq": 46,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "resistant_infected_hospital_count_by_bacteria"
+      ],
+      "source_line": 6913,
+      "start_column": 1867,
+      "unit": "count",
+      "writer_source_line": 7989
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_resistant_infected_community_count",
+      "seq": 47,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "resistant_infected_community_count_by_bacteria"
+      ],
+      "source_line": 6918,
+      "start_column": 1909,
+      "unit": "count",
+      "writer_source_line": 7994
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 252,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "region"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_drug_failure_events_{region}",
+      "seq": 48,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "drug_failure_events_by_bacteria_region"
+      ],
+      "source_line": 6925,
+      "start_column": 1951,
+      "unit": "count",
+      "writer_source_line": 8000
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 252,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "region"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_drug_treatment_day5_events_{region}",
+      "seq": 49,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "drug_treatment_day5_events_by_bacteria_region"
+      ],
+      "source_line": 6941,
+      "start_column": 2203,
+      "unit": "count",
+      "writer_source_line": 8006
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infected_with_test_identified",
+      "seq": 50,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_with_test_identified_by_bacteria"
+      ],
+      "source_line": 6956,
+      "start_column": 2455,
+      "unit": "count",
+      "writer_source_line": 8011
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infected_with_test_for_resistance",
+      "seq": 51,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_with_test_for_resistance_by_bacteria"
+      ],
+      "source_line": 6962,
+      "start_column": 2497,
+      "unit": "count",
+      "writer_source_line": 8016
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 252,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "region"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_acquisition_events_home_region_{region}",
+      "seq": 52,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "newly_infected_by_bacteria_region"
+      ],
+      "source_line": 6978,
+      "start_column": 2539,
+      "unit": "count",
+      "writer_source_line": 8021
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_acquisition_events_carrier_at_acquisition",
+      "seq": 53,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "newly_infected_carrier_by_bacteria"
+      ],
+      "source_line": 6987,
+      "start_column": 2791,
+      "unit": "count",
+      "writer_source_line": 8026
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_acquisition_events_non_carrier_at_acquisition",
+      "seq": 54,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "newly_infected_non_carrier_by_bacteria"
+      ],
+      "source_line": 6992,
+      "start_column": 2833,
+      "unit": "count",
+      "writer_source_line": 8031
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_acquisition_events_under_5",
+      "seq": 55,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "newly_infected_by_bacteria_under_5"
+      ],
+      "source_line": 6998,
+      "start_column": 2875,
+      "unit": "count",
+      "writer_source_line": 8036
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_acquisition_events_over_65",
+      "seq": 56,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "newly_infected_by_bacteria_over_65"
+      ],
+      "source_line": 7003,
+      "start_column": 2917,
+      "unit": "count",
+      "writer_source_line": 8041
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 252,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "region"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_deaths_infected_{region}",
+      "seq": 57,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "deaths_infected_by_bacteria_region"
+      ],
+      "source_line": 7011,
+      "start_column": 2959,
+      "unit": "count",
+      "writer_source_line": 8046
+    },
+    {
+      "backing_size": 62,
+      "cadence": "daily",
+      "cardinality": 62,
+      "csv_cell_type": "integer",
+      "dims": [
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{drug}_currently_on_drug",
+      "seq": 58,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "currently_on_drug_by_drug"
+      ],
+      "source_line": 7019,
+      "start_column": 3211,
+      "unit": "count",
+      "writer_source_line": 8051
+    },
+    {
+      "backing_size": 2604,
+      "cadence": "daily",
+      "cardinality": 2604,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infected_and_mic_lt2_{drug}",
+      "seq": 59,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_and_standardized_mic_lt2_by_bacteria_drug"
+      ],
+      "source_line": 7026,
+      "start_column": 3273,
+      "unit": "count",
+      "writer_source_line": 8055
+    },
+    {
+      "backing_size": 2604,
+      "cadence": "daily",
+      "cardinality": 2604,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_currently_on_drug_{drug}",
+      "seq": 60,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "currently_on_drug_by_bacteria_drug"
+      ],
+      "source_line": 7035,
+      "start_column": 5877,
+      "unit": "count",
+      "writer_source_line": 8059
+    },
+    {
+      "backing_size": 2604,
+      "cadence": "daily",
+      "cardinality": 2604,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_microbiome_r_positive_{drug}",
+      "seq": 61,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "microbiome_r_positive_by_bacteria_drug"
+      ],
+      "source_line": 7044,
+      "start_column": 8481,
+      "unit": "count",
+      "writer_source_line": 8063
+    },
+    {
+      "backing_size": 2604,
+      "cadence": "daily",
+      "cardinality": 2604,
+      "csv_cell_type": "float-display",
+      "dims": [
+        "bacteria",
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_sum_any_r_{drug}",
+      "seq": 62,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<f64>",
+      "source_fields": [
+        "any_r_sum_by_bacteria_drug"
+      ],
+      "source_line": 7053,
+      "start_column": 11085,
+      "unit": "any-r-sum",
+      "writer_source_line": 8067
+    },
+    {
+      "backing_size": 2604,
+      "cadence": "daily",
+      "cardinality": 2604,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infected_with_any_r_positive_{drug}",
+      "seq": 63,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_with_any_r_positive_by_bacteria_drug"
+      ],
+      "source_line": 7062,
+      "start_column": 13689,
+      "unit": "count",
+      "writer_source_line": 8071
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 2604,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infected_with_any_r_positive_hospital_{drug}",
+      "seq": 64,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_with_any_r_positive_hospital_by_bacteria_drug"
+      ],
+      "source_line": 7071,
+      "start_column": 16293,
+      "unit": "count",
+      "writer_source_line": 8075
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 2604,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infected_with_any_r_positive_community_{drug}",
+      "seq": 65,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_with_any_r_positive_community_by_bacteria_drug"
+      ],
+      "source_line": 7079,
+      "start_column": 18897,
+      "unit": "count",
+      "writer_source_line": 8080
+    },
+    {
+      "backing_size": 2604,
+      "cadence": "daily",
+      "cardinality": 2604,
+      "csv_cell_type": "float-display",
+      "dims": [
+        "bacteria",
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_sum_mic_{drug}",
+      "seq": 66,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<f64>",
+      "source_fields": [
+        "mic_sum_by_bacteria_drug"
+      ],
+      "source_line": 7088,
+      "start_column": 21501,
+      "unit": "mic-sum",
+      "writer_source_line": 8086
+    },
+    {
+      "backing_size": 2604,
+      "cadence": "daily",
+      "cardinality": 2604,
+      "csv_cell_type": "float-display",
+      "dims": [
+        "bacteria",
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_sum_any_r_hospital_{drug}",
+      "seq": 67,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<f64>",
+      "source_fields": [
+        "any_r_sum_by_bacteria_drug_hospital"
+      ],
+      "source_line": 7097,
+      "start_column": 24105,
+      "unit": "any-r-sum",
+      "writer_source_line": 8091
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 372,
+      "csv_cell_type": "integer",
+      "dims": [
+        "region",
+        "drug"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{region}_{drug}_currently_on_drug",
+      "seq": 68,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "currently_on_drug_by_region_drug"
+      ],
+      "source_line": 7114,
+      "start_column": 26709,
+      "unit": "count",
+      "writer_source_line": 8095
+    },
+    {
+      "backing_size": 42,
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infected_and_on_any_drug",
+      "seq": 69,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_and_on_any_drug_by_bacteria"
+      ],
+      "source_line": 7123,
+      "start_column": 27081,
+      "unit": "count",
+      "writer_source_line": 8101
+    },
+    {
+      "backing_size": 1932,
+      "cadence": "daily",
+      "cardinality": 1932,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "mechanism"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infected_with_{mechanism}",
+      "seq": 70,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_with_bacteria_and_mechanism"
+      ],
+      "source_line": 7130,
+      "start_column": 27123,
+      "unit": "count",
+      "writer_source_line": 8105
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 1,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [],
+      "full_mode": "placeholder-zero-vector-cell",
+      "kind": "single",
+      "pattern": "infection_days_with_any_resistance_mechanism_by_bacteria",
+      "seq": 71,
+      "serialization": "append_usize_vector_cell_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infection_days_with_any_resistance_mechanism_by_bacteria"
+      ],
+      "source_line": 7137,
+      "start_column": 29055,
+      "unit": "person-days",
+      "vector_length": 42,
+      "writer_source_line": 8109
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 16,
+      "csv_cell_type": "integer-vector-semicolon",
+      "dims": [
+        "mechanism_family"
+      ],
+      "full_mode": "placeholder-zero-vector-cell",
+      "kind": "expanded",
+      "pattern": "infection_days_with_mechanism_family_{mechanism_family}_by_bacteria",
+      "seq": 72,
+      "serialization": "family-major vector-cell block with zero join",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infection_days_with_resistance_mechanism_family_by_bacteria"
+      ],
+      "source_line": 7138,
+      "start_column": 29056,
+      "unit": "person-days",
+      "writer_source_line": 8114
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_resolution_immune_clearance",
+      "seq": 73,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infection_resolution_immune_clearance_by_bacteria"
+      ],
+      "source_line": 7144,
+      "start_column": 29072,
+      "unit": "count",
+      "writer_source_line": 8145
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_resolution_drug_assisted_clearance",
+      "seq": 74,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infection_resolution_drug_assisted_clearance_by_bacteria"
+      ],
+      "source_line": 7149,
+      "start_column": 29114,
+      "unit": "count",
+      "writer_source_line": 8150
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_resolution_death_from_sepsis",
+      "seq": 75,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infection_resolution_death_from_sepsis_by_bacteria"
+      ],
+      "source_line": 7154,
+      "start_column": 29156,
+      "unit": "count",
+      "writer_source_line": 8155
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_resolution_death_from_infection_non_sepsis",
+      "seq": 76,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infection_resolution_death_from_infection_non_sepsis_by_bacteria"
+      ],
+      "source_line": 7159,
+      "start_column": 29198,
+      "unit": "count",
+      "writer_source_line": 8160
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_resolution_death_from_background",
+      "seq": 77,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infection_resolution_death_from_background_by_bacteria"
+      ],
+      "source_line": 7164,
+      "start_column": 29240,
+      "unit": "count",
+      "writer_source_line": 8165
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_resolution_death_from_toxicity",
+      "seq": 78,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infection_resolution_death_from_toxicity_by_bacteria"
+      ],
+      "source_line": 7169,
+      "start_column": 29282,
+      "unit": "count",
+      "writer_source_line": 8170
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_day_7_evaluations",
+      "seq": 79,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "day_7_evaluations_by_bacteria"
+      ],
+      "source_line": 7176,
+      "start_column": 29324,
+      "unit": "count",
+      "writer_source_line": 8177
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_day_7_drug_used",
+      "seq": 80,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "day_7_drug_used_by_bacteria"
+      ],
+      "source_line": 7181,
+      "start_column": 29366,
+      "unit": "count",
+      "writer_source_line": 8182
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 10,
+      "csv_cell_type": "integer",
+      "dims": [
+        "syndrome_id"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "syndrome_{syndrome_id}_infected",
+      "seq": 81,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_by_syndrome"
+      ],
+      "source_line": 7188,
+      "start_column": 29408,
+      "unit": "count",
+      "writer_source_line": 8189
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 10,
+      "csv_cell_type": "integer",
+      "dims": [
+        "syndrome_id"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "syndrome_{syndrome_id}_infection_acquisition_people_count",
+      "seq": 82,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "newly_infected_by_syndrome"
+      ],
+      "source_line": 7194,
+      "start_column": 29418,
+      "unit": "count",
+      "writer_source_line": 8192
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 420,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "syndrome_id"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_syndrome_{syndrome_id}_infected",
+      "seq": 83,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "infected_by_syndrome_by_bacteria"
+      ],
+      "source_line": 7204,
+      "start_column": 29428,
+      "unit": "count",
+      "writer_source_line": 8195
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 6,
+      "csv_cell_type": "integer",
+      "dims": [
+        "region"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{region}_population",
+      "seq": 84,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "living_population_by_region"
+      ],
+      "source_line": 7220,
+      "start_column": 29848,
+      "unit": "population",
+      "writer_source_line": 8202
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 6,
+      "csv_cell_type": "integer",
+      "dims": [
+        "region"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{region}_hospital_population",
+      "seq": 85,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "hospital_population_by_region"
+      ],
+      "source_line": 7226,
+      "start_column": 29854,
+      "unit": "population",
+      "writer_source_line": 8205
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 252,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria",
+        "region"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_acquisition_events_hospital_{region}",
+      "seq": 86,
+      "serialization": "nested HashMap .get().unwrap_or(&0)",
+      "source_field_type": "HashMap<(usize,usize)>",
+      "source_fields": [
+        "newly_infected_hospital_by_bacteria_region"
+      ],
+      "source_line": 7233,
+      "start_column": 29860,
+      "unit": "count",
+      "writer_source_line": 8208
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_acquisition_events_with_any_r_hospital",
+      "seq": 87,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "newly_infected_any_r_hospital_by_bacteria"
+      ],
+      "source_line": 7242,
+      "start_column": 30112,
+      "unit": "count",
+      "writer_source_line": 8221
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{bacteria}_infection_acquisition_events_with_any_r_community",
+      "seq": 88,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "newly_infected_any_r_community_by_bacteria"
+      ],
+      "source_line": 7247,
+      "start_column": 30154,
+      "unit": "count",
+      "writer_source_line": 8226
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 30,
+      "csv_cell_type": "decimal-6",
+      "dims": [
+        "region",
+        "age_group_names"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{region}_{age_group_names}",
+      "seq": 89,
+      "serialization": "regional proportion format!(\"{:.6}\") with ,0.000000 fallback",
+      "source_field_type": "f64-proportion",
+      "source_fields": [
+        "living_population_by_region",
+        "age_distribution_by_region"
+      ],
+      "source_line": 7262,
+      "start_column": 30196,
+      "unit": "proportion",
+      "writer_source_line": 8233
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 24,
+      "csv_cell_type": "integer",
+      "dims": [
+        "region",
+        "death_type_names"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{region}_{death_type_names}",
+      "seq": 90,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "deaths_by_region"
+      ],
+      "source_line": 7276,
+      "start_column": 30226,
+      "unit": "count",
+      "writer_source_line": 8257
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 120,
+      "csv_cell_type": "integer",
+      "dims": [
+        "region",
+        "age_group_names",
+        "death_type_names"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "{region}_{age_group_names}_{death_type_names}",
+      "seq": 91,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "deaths_by_region_age"
+      ],
+      "source_line": 7285,
+      "start_column": 30250,
+      "unit": "count",
+      "writer_source_line": 8260
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 60,
+      "csv_cell_type": "integer",
+      "dims": [
+        "syndrome_id",
+        "region"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "syndrome_{syndrome_id}_population_{region}",
+      "seq": 92,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "syndrome_population_by_region"
+      ],
+      "source_line": 7298,
+      "start_column": 30370,
+      "unit": "population",
+      "writer_source_line": 8267
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 60,
+      "csv_cell_type": "integer",
+      "dims": [
+        "syndrome_id",
+        "region"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "syndrome_{syndrome_id}_deaths_sepsis_{region}",
+      "seq": 93,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "syndrome_deaths_sepsis_by_region"
+      ],
+      "source_line": 7310,
+      "start_column": 30430,
+      "unit": "count",
+      "writer_source_line": 8270
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 60,
+      "csv_cell_type": "integer",
+      "dims": [
+        "syndrome_id",
+        "region"
+      ],
+      "full_mode": "populated",
+      "kind": "expanded",
+      "pattern": "syndrome_{syndrome_id}_deaths_infection_non_sepsis_{region}",
+      "seq": 94,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "syndrome_deaths_infection_non_sepsis_by_region"
+      ],
+      "source_line": 7322,
+      "start_column": 30490,
+      "unit": "count",
+      "writer_source_line": 8277
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 42,
+      "csv_cell_type": "integer",
+      "dims": [
+        "bacteria"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_drug_selection_count",
+      "seq": 95,
+      "serialization": "append_usize_slice_or_zeros",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "drug_selection_count_by_bacteria"
+      ],
+      "source_line": 7332,
+      "start_column": 30550,
+      "unit": "count",
+      "writer_source_line": 8284
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 2604,
+      "csv_cell_type": "float-display",
+      "dims": [
+        "bacteria",
+        "drug"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{bacteria}_drug_score_sum_{drug}",
+      "seq": 96,
+      "serialization": "append_f64_slice_or_zeros",
+      "source_field_type": "Vec<f64>",
+      "source_fields": [
+        "drug_score_sums_by_bacteria_drug"
+      ],
+      "source_line": 7338,
+      "start_column": 30592,
+      "unit": "drug-score-sum",
+      "writer_source_line": 8289
+    },
+    {
+      "backing_size": 4,
+      "cadence": "daily",
+      "cardinality": 4,
+      "csv_cell_type": "integer",
+      "dims": [
+        "drug_histogram_headers"
+      ],
+      "full_mode": "placeholder-zero-columns",
+      "kind": "expanded",
+      "pattern": "{drug_histogram_headers}",
+      "seq": 97,
+      "serialization": "bare-loop Display",
+      "source_field_type": "Vec<usize>",
+      "source_fields": [
+        "people_by_drug_count"
+      ],
+      "source_line": 7353,
+      "start_column": 33196,
+      "unit": "count",
+      "writer_source_line": 8296
+    },
+    {
+      "cadence": "daily",
+      "cardinality": 2,
+      "csv_cell_type": "integer",
+      "dims": [],
+      "full_mode": "populated",
+      "kind": "single",
+      "pattern": "deaths_sepsis_model_scope,deaths_infection_non_sepsis_model_scope",
+      "seq": 98,
+      "serialization": "scalar push_str Display pair",
+      "source_field_type": "usize",
+      "source_fields": [
+        "deaths_sepsis_model_scope",
+        "deaths_infection_non_sepsis_model_scope"
+      ],
+      "source_line": 7357,
+      "start_column": 33200,
+      "unit": "count",
+      "writer_source_line": 8300
+    }
+  ],
+  "family_count": 98,
+  "placeholder_columns_full_mode": 4495,
+  "populated_columns_full_mode": 28707
+}

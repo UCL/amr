@@ -1,5 +1,9 @@
 # Environment-specific helper for the former dev@runner queue. It is retained
 # for reproducibility of earlier runs and is not the current submission path.
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'inputs/amr-config.toml') -ErrorAction Stop) {
+    throw 'This V1 queue helper omits required V3 inputs. Use Job Runner as described in README.md.'
+}
+
 $ErrorActionPreference = 'Continue'
 
 function Get-RelativeUnixPath {

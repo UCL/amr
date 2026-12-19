@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Normalize entity names used in optional comparison overlays."""
+"""Normalize empirical names used in empirical overlays."""
 
 
 def normalize_name_for_empirical_matching(name, entity_type='bacteria', data_source=None):

@@ -3,8 +3,7 @@
 Column selector for memory-efficient CSV loading.
 
 This module determines which columns are needed based on enabled plot types,
-allowing the data loader to skip unnecessary columns and reduce memory usage
-for large simulation files.
+allowing the data loader to skip columns that none of the outputs use.
 """
 
 from typing import List, Set, Optional
@@ -22,7 +21,6 @@ CORE_COLUMNS = {
     'number_in_hospital',
     'number_severely_immunosuppressed',
     'number_with_sepsis',
-    'sepsis_episode_onset_people_count',
     'total_currently_infected',
     'infected_10_days_count',
     'infected_21_days_count',
@@ -32,17 +30,18 @@ CORE_COLUMNS = {
     'taking_two_drugs_count',
     'infection_acquisition_people_count',
     'infection_acquisition_people_with_any_r_count',
-    'infection_acquisition_people_with_serious_r_count',
-    'infection_acquisition_people_serious_r_marker_eligible_count',
-    'new_drug_initiations_count',
-    'new_drug_initiations_with_active_infection_count',
     'infection_acquisition_people_past_year',
+    'new_drug_initiations_with_active_infection_count',
+    # Earlier output names remain readable for standalone plots.
+    'newly_infected_count',
+    'newly_infected_with_resistance_count',
+    'new_drug_initiations_count',
+    'new_drug_initiations_count_infected',
+    'newly_infected_past_year',
     'total_deaths',
     'deaths_background',
     'deaths_sepsis',
     'deaths_infection_non_sepsis',
-    'deaths_sepsis_model_scope',
-    'deaths_infection_non_sepsis_model_scope',
     'deaths_drug_toxicity',
     'deaths_past_year',
     'deaths_background_past_year',
@@ -58,8 +57,7 @@ CORE_COLUMNS = {
     'people_on_1_drug',
     'people_on_2_drugs',
     'people_on_3plus_drugs',
-    'toxicity_drug_course_stop_events',
-    'active_infection_on_drug_with_previous_failure_count',
+    'infected_on_drug_with_previous_failure',
 }
 
 
@@ -68,9 +66,13 @@ GROUPED_PLOT_PATTERNS = [
     # Per-bacteria infection counts
     r'.*_currently_infected$',
     r'.*_sepsis_onset_events$',
+    r'.*_infection_acquisition_events_(?:non_)?carrier_at_acquisition$',
+    r'.*_infections_prevented_by_drug$',
+    r'.*_new_sepsis_cases$',
     r'.*_number_with_sepsis$',
-    r'.*_infection_acquisition_events_carrier_at_acquisition$',
-    r'.*_infection_acquisition_events_non_carrier_at_acquisition$',
+    r'.*_newly_infected_carrier$',
+    r'.*_newly_infected_non_carrier$',
+    r'.*_newly_infected$',
     r'.*_deaths$',
     r'.*_deaths_past_year$',
     
@@ -86,7 +88,7 @@ GROUPED_PLOT_PATTERNS = [
     r'.*_infection_resolution_death_from_infection_non_sepsis$',
     r'.*_infection_resolution_death_from_toxicity$',
     
-    # Day-7 drug initiation columns
+    # Day-7 drug initiation columns (for grouped figure 7)
     r'.*_day_7_evaluations$',
     r'.*_day_7_drug_used$',
     
@@ -94,11 +96,10 @@ GROUPED_PLOT_PATTERNS = [
     r'^taking_drug_.*',
     r'^new_initiations_drug_.*',
     
-    # Activity R sums (aggregated, not per drug)
+    # Figure 6 uses matched applied-stage numerator and denominator.
     r'.*_applied_activity_sum$',
-    r'.*_max_possible_applied_activity_sum$',
-    r'.*_applied_exposure_potency_retained_sum$',
-    r'.*_applied_exposure_potency_sum$',
+    r'.*_activity_r_sum$',
+    r'.*_activity_r_pure_sum$',
     r'.*_infected_and_on_any_drug$',
     
     # Microbiome (aggregated)
@@ -106,7 +107,7 @@ GROUPED_PLOT_PATTERNS = [
     r'.*_microbiome_acquired_today$',
     r'.*_microbiome_cleared_today$',
     
-    # Region-level population, death, and infection columns
+    # Region columns (for grouped figure 8)
     r'^region_.*_population$',
     r'^region_.*_deaths$',
     r'^region_.*_infected$',
@@ -117,10 +118,10 @@ GROUPED_PLOT_PATTERNS = [
     r'^europe_population$',
     r'^oceania_population$',
     
-    # Drug failure events
+    # Drug failure events (for grouped figure 8)
     r'.*_drug_failure_events_.*',
     
-    # Syndrome-level infection and death columns
+    # Syndrome columns (for grouped figure 8)
     r'^syndrome_\d+_infected$',
     r'^syndrome_\d+_count$',
     r'^syndrome_\d+_deaths$',
@@ -129,8 +130,16 @@ GROUPED_PLOT_PATTERNS = [
 
 # Additional patterns for calibration summary
 CALIBRATION_PATTERNS = [
-    # End-of-day regional resistance snapshots and their collection marker.
-    r'^regional_resistance_.*',
+    # Exact current-schema global infection-death calibration numerator
+    r'^deaths_sepsis_model_scope$',
+    r'^deaths_infection_non_sepsis_model_scope$',
+
+    # Complete S82 syndrome acquisition vector (all ten are admission-required)
+    r'^syndrome_(1|2|3|4|5|6|7|8|9|10)_infection_acquisition_people_count$',
+
+    # Complete S52 organism-event plane used by the descriptive F25 regional
+    # incidence report. S84 regional populations are selected below.
+    r'^.+_infection_acquisition_events_home_region_(north_america|south_america|africa|asia|europe|oceania)$',
 
     # Drug class usage
     r'^taking_drug_.*',
@@ -156,20 +165,25 @@ CALIBRATION_PATTERNS = [
     r'.*_new_resistance_.*',                 # Breakdown of new resistance sources
     r'.*_asymptomatic_microbiome_hgt_events', # Asymptomatic HGT events
     
-    # Additional infection locus columns needed for calibration mapping
-    r'.*_infection_acquisition_events_home_region_(north_america|south_america|africa|asia|europe|oceania)$',
-    r'.*_infection_acquisition_events_hospital_.*',
-    r'.*_infection_acquisition_events_with_any_r_hospital$',
-    r'.*_infection_acquisition_events_with_any_r_community$',
-    r'.*_infection_acquisition_events_carrier_at_acquisition$',
-    r'.*_infection_acquisition_events_non_carrier_at_acquisition$',
-    r'.*_infection_acquisition_events_under_5$',
-    r'.*_infection_acquisition_events_over_65$',
+    # Current event measures are distinct from the end-of-day infection stocks.
+    # The person-level acquisition count is always in CORE_COLUMNS.
+    r'^sepsis_episode_onset_people_count$',
     r'^infection_acquisition_events_by_bacteria$',
-    # Person-level acquisition events used by the syndrome-incidence summary
-    r'^syndrome_(?:[1-9]|10)_infection_acquisition_people_count$',
-    r'.*_currently_infected_hospital_count$',
-    r'.*_currently_infected_community_count$',
+    r'^.+_infection_acquisition_events_(?:under_5|over_65|with_any_r_hospital|with_any_r_community)$',
+    r'^.+_infection_acquisition_events_(?:non_)?carrier_at_acquisition$',
+    r'^.+_infection_acquisition_events_hospital_(north_america|south_america|africa|asia|europe|oceania)$',
+    r'^.+_currently_infected(?:_hospital_count|_community_count)?$',
+
+    # Earlier infection field names remain valid for historical CSVs.
+    r'.*_newly_infected_(north_america|south_america|africa|asia|europe|oceania)$',
+    r'.*_newly_infected_hospital_.*',
+    r'.*_newly_infected_any_r_hospital$',
+    r'.*_newly_infected_any_r_community$',
+    r'.*_newly_infected_carrier$',
+    r'.*_newly_infected_non_carrier$',
+    r'.*_newly_infected_under_5$',
+    r'.*_newly_infected_over_65$',
+    r'^new_active_infections_by_bacteria$',
     r'.*_deaths_under_5$',
     r'.*_deaths_over_65$',
     r'.*_deaths_hospital_acquired$',
@@ -178,22 +192,22 @@ CALIBRATION_PATTERNS = [
     r'.*_resistant_infected_community_count$',
     r'.*_presence_microbiome_resistant$',
 
-    # Age-specific infection deaths by region and cause
+    # Reconcile native S91 age cells with daily S90 regions and S98 headlines.
+    r'^regional_resistance_collected$',
     r'^(north_america|south_america|africa|asia|europe|oceania)_deaths_(sepsis|infection_non_sepsis)$',
+    # Age-specific infection death rates by region (sepsis + infection_non_sepsis, 60 columns)
     r'^.*_prop_age_(0_5|6_14|15_49|50_79|80plus)_deaths_sepsis$',
     r'^.*_prop_age_(0_5|6_14|15_49|50_79|80plus)_deaths_infection_non_sepsis$',
-    # Age-proportion denominators for computing per-age-group rates
+    # Age proportion denominators for computing per-age-group rates (30 columns)
     r'^.*_prop_age_(0_5|6_14|15_49|50_79|80plus)$',
     # Regional population totals (denominator fallback; also in GROUPED_PLOT_PATTERNS)
     r'^(north_america|south_america|africa|asia|europe|oceania)_population$',
 ]
 
 
-# Patterns for specific detail plots (opt-in, not all columns)
-# Each detail plot type has its own pattern set. Matrix-wide plots are the
-# largest and should be enabled selectively when memory is constrained.
+# Each selected detail workflow can add columns to the shared set.
 DETAIL_PLOT_PATTERNS = {
-    # === BACTERIUM-REGION PLOTS ===
+    # Regional plots
     # death_rate_by_bacteria_region - needs deaths_infected per region
     'death_rate_by_bacteria_region': [
         r'.*_deaths_infected_.*',            # {bacteria}_deaths_infected_{region}
@@ -204,7 +218,9 @@ DETAIL_PLOT_PATTERNS = {
     ],
     # incidence_of_infection - needs regional infection columns
     'incidence_of_infection': [
-        r'.*_infection_acquisition_events_home_region_.*',
+        r'.+_infection_acquisition_events_home_region_(north_america|south_america|africa|asia|europe|oceania)$',
+        r'^(north_america|south_america|africa|asia|europe|oceania)_population$',
+        r'.*_newly_infected_.*',             # {bacteria}_newly_infected_{region}
     ],
     # drug_failure_rate_by_bacteria_region
     'drug_failure_rate_by_bacteria_region': [
@@ -220,20 +236,34 @@ DETAIL_PLOT_PATTERNS = {
     'death_rate_by_syndrome_region': [
         r'^syndrome_\d+_deaths_.*',          # Syndrome death columns by region
     ],
+    # age_specific_death_rate_by_region reads all four causes per region/age;
+    # calibration selects only sepsis and infection_non_sepsis.
+    'age_specific_death_rate_by_region': [
+        r'^.+_prop_age_(0_5|6_14|15_49|50_79|80plus)_deaths_(background|sepsis|infection_non_sepsis|drug_toxicity)$',
+    ],
     # infection_resolution_by_bacteria (already in grouped patterns)
     'infection_resolution_by_bacteria': [],
-    # === OTHER AGGREGATE PLOTS ===
+    # source_of_new_resistance_by_drug_bacteria
+    'source_of_new_resistance_by_drug_bacteria': [
+        #r'.*_new_resistance_.*',
+    ],
+
+    # Infection, drug use and microbiome plots
     # incidence_of_infection_hospital
     'incidence_of_infection_hospital': [
-        r'.*_infection_acquisition_events_hospital_.*',
+        r'.+_infection_acquisition_events_hospital_(north_america|south_america|africa|asia|europe|oceania)$',
+        r'.*_newly_infected_hospital_.*',    # {bacteria}_newly_infected_hospital_{region}
         r'.*_hospital_population$',          # Regional hospital populations
     ],
     # proportion_of_people_infected_with_each_bacteria (uses core columns)
     'proportion_of_people_infected_with_each_bacteria': [],
     # proportion_of_people_taking_each_drug (uses taking_drug columns, already loaded)
     'proportion_of_people_taking_each_drug': [],
-    # mean_activity_r_by_bacteria (uses applied activity, already loaded)
-    'mean_activity_r_by_bacteria': [],
+    'mean_activity_r_by_bacteria': [
+        r'.*_applied_activity_sum$',
+        r'.*_activity_r_sum$',
+        r'.*_infected_and_on_any_drug$',
+    ],
     # microbiome plots (uses microbiome columns, already loaded for calibration)
     'proportion_of_population_with_microbiome_presence_bacteria': [
         r'.*_presence_microbiome$',
@@ -266,17 +296,22 @@ DETAIL_PLOT_PATTERNS = {
     ],
     'carrier_vs_non_carrier_incidence': [
         r'.*_presence_microbiome$',
-        r'.*_infection_acquisition_events_carrier_at_acquisition$',
-        r'.*_infection_acquisition_events_non_carrier_at_acquisition$',
+        r'.*_infection_acquisition_events_(?:non_)?carrier_at_acquisition$',
+        r'.*_newly_infected_carrier$',
+        r'.*_newly_infected_non_carrier$',
     ],
     'carriage_duration_distribution': [
         r'.*_carriage_duration_days_.*',
     ],
+    # syndrome_distribution_by_bacteria: {bacteria}_syndrome_{id}_infected
+    'syndrome_distribution_by_bacteria': [
+        r'^.+_syndrome_\d+_infected$',
+    ],
     
-    # === BACTERIUM-DRUG MATRIX PLOTS ===
-    # Legacy "MIC" fields are unitless reciprocal-activity proxies, not
-    # laboratory MIC measurements.
+    # Organism-by-drug measures and resistance mechanisms
+    # Mean MIC requires measured sums. Drug-score placeholders are excluded.
     'mean_mic_by_drug_for_each_bacteria': [
+        r'^.+_sum_mic_.+$',
         r'.*_mic_lt_2_.*',
         r'.*_mic_.*_count$',
         r'.*_infected_and_mic_lt2_.*',       # MIC<2 count columns
@@ -285,7 +320,11 @@ DETAIL_PLOT_PATTERNS = {
     'for_each_bacteria_and_each_drug_proportion_of_infected_people_with_mic_lt_2': [
         r'.*_infected_and_mic_lt2_.*',
     ],
-    # Bacterium-drug treatment scores
+    # distribution_drug_use_by_bacteria: {bacteria}_currently_on_drug_{drug}
+    'distribution_drug_use_by_bacteria': [
+        r'^.+_currently_on_drug_.+$',
+    ],
+    # Drug scores by organism
     'drug_score_analysis_by_bacteria': [
         r'.*_drug_score_.*',
         r'.*_drug_selection_count$',
@@ -294,7 +333,7 @@ DETAIL_PLOT_PATTERNS = {
         r'.*_drug_score_.*',
         r'.*_drug_selection_count$',
     ],
-    # Bacterium-drug mean any_r
+    # Mean resistance by drug
     'mean_any_r_by_drug_for_each_bacteria': [
         r'.*_any_r_.*_mean$',
     ],
@@ -306,13 +345,18 @@ DETAIL_PLOT_PATTERNS = {
         r'.*_infected_with_any_r_positive_(?!hospital_|community_).*',
         r'.*_currently_infected$',
     ],
-    # resistance_mechanism_by_bacteria
+    # resistance_mechanism_by_bacteria: {bacteria}_infected_with_{mechanism}.
+    # The any_r_* drug summaries and the two testing-count stocks share the
+    # _infected_with_ infix but are not mechanisms, so they are not added here.
     'resistance_mechanism_by_bacteria': [
+        r'^.+_infected_with_(?!any_r_|test_identified$|test_for_resistance$).+$',
         r'.*_resistance_source_.*',
+        #r'.*_new_resistance_.*',
     ],
     # source_of_new_resistance_by_drug_bacteria
     'source_of_new_resistance_by_drug_bacteria': [
         r'.*_resistance_source_.*',
+        #r'.*_new_resistance_.*',
     ],
     # global_antibiotic_activity: needs _currently_infected and _sum_any_r_ columns
     'global_antibiotic_activity': [
@@ -320,31 +364,6 @@ DETAIL_PLOT_PATTERNS = {
         r'.*_sum_any_r_(?!hospital).*',   # exclude hospital split variants
     ],
 }
-
-
-# Patterns that are EXCLUDED (the big memory hogs)
-# NOTE: Calibration columns (sum_any_r, infected_with_any_r_positive) are now
-# explicitly included via CALIBRATION_PATTERNS, so they take precedence.
-EXCLUDED_PATTERNS = [
-    # Full bacterium-drug resistance matrix means, unless explicitly requested
-    r'.*_any_r_.*_mean$',           # Skip detailed any_r mean per drug
-    r'.*_majority_r_.*_mean$',      # Skip majority_r mean per drug
-    r'.*_test_r_.*',                # Skip test_r details
-    r'.*_microbiome_r_.*_mean$',    # Skip microbiome_r mean per drug
-    
-    # Legacy reciprocal-activity proxy distributions
-    r'.*_mic_lt_2_.*',
-    r'.*_mic_.*_count$',
-    
-    # Bacterium-drug scores
-    r'.*_drug_score_.*',
-    
-    # Detailed resistance source tracking
-    r'.*_resistance_source_.*',
-    
-    # Per-drug hospital columns, unless explicitly requested
-    r'.*_hospital_.*_drug_.*',
-]
 
 
 def get_required_columns(
@@ -359,8 +378,8 @@ def get_required_columns(
     
     Args:
         all_columns: List of all available column names in the CSV
-        include_grouped_plots: Include columns used by grouped plots
-        include_calibration: Include columns for calibration_summary.txt
+        include_grouped_plots: Include columns for grouped figures 1–12
+        include_calibration: Include columns required by the calibration snapshot
         include_detail_plots: DEPRECATED - use enabled_detail_plots instead.
                               If True and enabled_detail_plots is None, loads ALL columns.
         enabled_detail_plots: List of specific detail plot names to load columns for.
@@ -390,38 +409,20 @@ def get_required_columns(
     if include_detail_plots and not enabled_detail_plots:
         return list(all_columns)
     
-    # Compile exclude patterns
-    exclude_regexes = [re.compile(p) for p in EXCLUDED_PATTERNS]
-    include_regexes = [re.compile(p) for p in include_patterns]
-    
-    for col in all_columns:
-        # Skip if in core (already added)
-        if col in required:
-            continue
-        
-        # Check if matches include pattern FIRST (include takes precedence)
-        included = any(rx.match(col) for rx in include_regexes)
-        if included:
-            required.add(col)
-            continue
-            
-        # Only check exclude if not explicitly included
-        excluded = any(rx.match(col) for rx in exclude_regexes)
-        if excluded:
-            continue
-            
-        # Columns outside the explicit core and include patterns remain excluded.
-    
-    # Ensure we have columns in the order they appear in CSV
-    result = [col for col in all_columns if col in required]
-    
-    return result
+    # Each family tests a name independently. Combine the alternatives so
+    # wide headers need only one regex call per name. No captures are used.
+    if not include_patterns:
+        return [col for col in all_columns if col in required]
+    pattern = re.compile("|".join(f"(?:{expr})" for expr in dict.fromkeys(include_patterns)))
+    return [
+        col for col in all_columns
+        if col in required or pattern.match(col)
+    ]
 
 
 def estimate_memory_savings(total_columns: int, selected_columns: int) -> str:
-    """Return a human-readable memory savings estimate."""
+    """Report column coverage. CSV columns differ in width and memory cost."""
     if total_columns == 0:
         return "N/A"
     pct_kept = (selected_columns / total_columns) * 100
-    pct_saved = 100 - pct_kept
-    return f"Loading {selected_columns:,} of {total_columns:,} columns ({pct_kept:.1f}% kept, ~{pct_saved:.0f}% memory saved)"
+    return f"Loading {selected_columns:,} of {total_columns:,} columns ({pct_kept:.1f}% kept)"

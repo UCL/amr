@@ -11,13 +11,14 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib._pylab_helpers import Gcf
 import logging
+import re
 from pathlib import Path
 from typing import Optional, Union, List, Dict, Any, Iterable
 from functools import wraps
 
 try:
     from .run_identity import extract_run_artifact_id
-except ImportError:  # Support existing direct-script imports of utils.
+except ImportError:
     from run_identity import extract_run_artifact_id
 
 def setup_logging(log_level: str = "INFO", log_file: Optional[str] = None) -> logging.Logger:
@@ -55,6 +56,25 @@ def setup_logging(log_level: str = "INFO", log_file: Optional[str] = None) -> lo
         logger.addHandler(file_handler)
     
     return logger
+
+ACTIVITY_FIELDS = ("applied_activity_sum", "activity_r_pure_sum", "activity_r_sum")
+
+
+def activity_pairs(columns: pd.Index) -> dict[str, tuple[str, str]]:
+    """Match activity to its own maximum without mixing exposure definitions."""
+    for field in ACTIVITY_FIELDS:
+        suffix = "_" + field
+        maximum = "_max_possible" + suffix
+        pairs = {}
+        for name in columns:
+            if name.endswith(suffix) and not name.endswith(maximum):
+                bacterium = name.removesuffix(suffix)
+                if bacterium + maximum in columns:
+                    pairs[bacterium] = (name, bacterium + maximum)
+        if pairs:
+            return pairs
+    return {}
+
 
 def safe_divide(numerator: Union[np.ndarray, pd.Series, float],
                denominator: Union[np.ndarray, pd.Series, float],
@@ -176,36 +196,38 @@ def validate_plot_data(df: pd.DataFrame,
 
 def safe_plot_creation(func):
     """
-    Log plot failures, release figures created by the failed call, and propagate errors.
+    Decorator for safe plot creation with error handling and memory management.
 
-    Existing figures belong to the caller and must survive another plot's failure.
+    Propagate plot failures after closing only figures created by the failed call.
     """
     @wraps(func)
     def wrapper(*args, **kwargs):
         plot_name = func.__name__
         logger = logging.getLogger('amr_analysis')
-        # Read the manager registry without activating figures or creating a new one.
-        # Figure identity also handles reuse of a figure number during the call.
-        existing_figures = {manager.canvas.figure for manager in Gcf.get_all_fig_managers()}
+        existing_figures = {
+            manager.canvas.figure for manager in Gcf.get_all_fig_managers()
+        }
         
         try:
             logger.info(f"Creating plot: {plot_name}")
             result = func(*args, **kwargs)
-            logger.info(f"Finished plot function: {plot_name}")
+            logger.info("Finished plot function: %s", plot_name)
             return result
             
         except Exception:
             logger.exception("Error creating plot %s", plot_name)
             for manager in Gcf.get_all_fig_managers():
                 figure = manager.canvas.figure
-                if figure not in existing_figures:
-                    try:
-                        plt.close(figure)
-                    except Exception:
-                        # Resource cleanup must never replace the original plot failure.
-                        logger.warning(
-                            "Unable to close a figure created by %s", plot_name, exc_info=True,
-                        )
+                if figure in existing_figures:
+                    continue
+                try:
+                    plt.close(figure)
+                except Exception:
+                    logger.warning(
+                        "Unable to close a figure created by %s",
+                        plot_name,
+                        exc_info=True,
+                    )
             raise
             
     return wrapper
@@ -414,22 +436,49 @@ def extract_drug_list_from_csv(df: pd.DataFrame) -> List[str]:
     return drugs
 
 def extract_simulation_run_id(csv_path: Optional[Union[str, Path]]) -> Optional[str]:
-    """Return the output artifact ID, including any collision-repeat suffix."""
+    """Return the source artifact ID, including a valid repeat suffix."""
     return extract_run_artifact_id(csv_path)
+
+# Tracked output headers that contain "_infected_with_" without naming a
+# resistance mechanism (tests/fixtures/v1_ed0243b4_full_schema/families.json
+# and the simulation summary header):
+#   {bacteria}_infected_with_test_identified
+#   {bacteria}_infected_with_test_for_resistance
+#   {bacteria}_infected_with_any_r_positive[_hospital|_community]_{drug}
+#   newly_infected_with_resistance_count
+#   newly_infected_with_serious_resistance_count
+_NON_MECHANISM_INFECTED_WITH_NAMES = frozenset({'test_identified', 'test_for_resistance'})
+_NON_MECHANISM_INFECTED_WITH_PREFIX = 'any_r_positive_'
+_NON_MECHANISM_INFECTED_WITH_HEADERS = frozenset({
+    'newly_infected_with_resistance_count',
+    'newly_infected_with_serious_resistance_count',
+})
+
+def extract_resistance_mechanisms_from_headers(columns: Iterable[str]) -> List[str]:
+    """
+    Return the sorted mechanism names of {bacteria}_infected_with_{mechanism} headers.
+
+    Testing, any-resistance and newly-infected counters are not mechanisms.
+    """
+    mechanisms = set()
+    for col in columns:
+        if '_infected_with_' in col and col not in _NON_MECHANISM_INFECTED_WITH_HEADERS:
+            # Extract mechanism name from column like "escherichia_coli_infected_with_esbl"
+            parts = col.split('_infected_with_')
+            if len(parts) == 2:
+                mechanism = parts[1]
+                if (
+                    mechanism not in _NON_MECHANISM_INFECTED_WITH_NAMES
+                    and not mechanism.startswith(_NON_MECHANISM_INFECTED_WITH_PREFIX)
+                ):
+                    mechanisms.add(mechanism)
+
+    return sorted(mechanisms)
 
 def extract_resistance_mechanisms_from_csv(df: pd.DataFrame) -> List[str]:
     """
     Dynamically extract resistance mechanisms from CSV column headers.
     """
-    mechanisms = set()
-    for col in df.columns:
-        if '_infected_with_' in col:
-            # Extract mechanism name from column like "escherichia_coli_infected_with_esbl"
-            parts = col.split('_infected_with_')
-            if len(parts) == 2:
-                mechanism = parts[1]
-                mechanisms.add(mechanism)
-    
-    mechanism_list = sorted(list(mechanisms))
+    mechanism_list = extract_resistance_mechanisms_from_headers(df.columns)
     print(f"Detected {len(mechanism_list)} resistance mechanisms: {', '.join(mechanism_list)}")
     return mechanism_list

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""
-Detail plotting functions for AMR simulation analysis.
+"""Detailed plot selection, rendering and per-workflow status reporting."""
 
-Each function creates a specific visualization of the simulation output.
-"""
-
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 import gc
+import stat
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend to reduce memory
 import matplotlib.pyplot as plt
@@ -17,22 +17,20 @@ from typing import Optional, Dict, Any, List, Set
 import logging
 import math
 from copy import copy
-from functools import wraps
-from inspect import signature
 
 from ..config import PlotConfig
 from ..calibration_summary import (
-    CalibrationTargets,
     get_resistance_benchmark_table,
-    _filter_resistance_rows_for_fit,
-    _load_resistance_target_set,
     RESISTANCE_SIM_COL,
     RESISTANCE_TARGET_COL,
 )
 from ..data_loader import DataCache
-from ..policy import iter_policy_frames, policy_ids, select_policy_rows
+from ..empirical.data_loader import observed_rows
+from ..plot_provenance import activity_input_identity, check_run_rows, single_policy_plot_rows
+from ..report_inputs import ReportInputError
 from ..run_identity import extract_run_artifact_id
 from ..utils import (
+    activity_pairs,
     safe_divide,
     extract_bacteria_list_from_csv,
     extract_drug_list_from_csv,
@@ -43,13 +41,13 @@ from ..utils import (
 
 logger = logging.getLogger(__name__)
 
-# Shared plot dimensions and smoothing window
+# Shared plot dimensions and export settings
 FIGURE_SIZE_SINGLE = (12, 6)
 FIGURE_SIZE_DOUBLE = (12, 10)
 FIGURE_SIZE_OVERVIEW = (12, 12)
 SMOOTHING_WINDOW_DAYS = 1095
 
-# Output filenames for the basic plots
+# Output file mapping for modular system
 OUTPUT_FILES = {
     'overview': 'simulation_overview.png',
     'infection_prop': 'infection_proportion_over_time.png',
@@ -61,9 +59,8 @@ OUTPUT_FILES = {
 }
 
 
-# One registry drives data loading and dispatch. Names are resolved at call time,
-# so applications and tests can replace handlers without rebuilding this table.
-# drug_score_analysis_by_bacteria is a legacy alias of drug_score_summary.
+# One ordered registry drives both selective loading and detail dispatch.
+# The drug-score analysis name remains a supported alias of the summary handler.
 DETAIL_PLOT_REGISTRY = (
     ('basic_plots', 'create_proportion_plots', 'data'),
     ('infection_duration', 'create_infection_duration_plot', 'cache'),
@@ -110,94 +107,37 @@ DETAIL_PLOT_REGISTRY = (
 
 
 def enabled_detail_plot_names(config: PlotConfig) -> List[str]:
-    """Validate requested capabilities and list enabled flags in dispatch order."""
+    """Validate advertised capabilities and return enabled registry flags."""
+
     if getattr(config, 'proportion_share_among_drug_users', False):
         raise NotImplementedError(
-            "proportion_share_among_drug_users has no plot implementation; "
-            "disable this unsupported option."
+            "proportion_share_among_drug_users has no plot implementation"
         )
     return list(dict.fromkeys(
         flag for flag, _, _ in DETAIL_PLOT_REGISTRY if getattr(config, flag, False)
     ))
 
 
-def _repeat_plot_config(config: PlotConfig, source_path=None) -> PlotConfig:
-    """Keep repeat artifacts in their own directory before applying policy scope."""
-    scoped = copy(config)
-    identity = source_path if source_path is not None else getattr(config, 'simulation_run_id', None)
-    artifact_id = extract_run_artifact_id(identity)
-    if source_path is not None:
-        scoped.simulation_run_id = artifact_id
-    scoped.output_dir = Path(config.output_dir)
-    if artifact_id is not None and '_repeat_' in artifact_id:
-        folder = f'run_{artifact_id}'
-        if getattr(config, '_detail_run_scope', None) != artifact_id and scoped.output_dir.name != folder:
-            scoped.output_dir /= folder
-        scoped._detail_run_scope = artifact_id
-    return scoped
+def _observations(frame: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+    """Check raw or caller-supplied overlays before plotting or averaging them."""
+    if not isinstance(frame, pd.DataFrame):
+        return None
+    rows = observed_rows(frame)
+    if rows is None:
+        return None
+    # Older sources can contradict the provenance metadata. A display setting
+    # must never turn generated values into observed comparisons.
+    if "source_quality" in rows:
+        generated = rows["source_quality"].astype("string").str.strip().str.lower().isin({
+            "na", "synthetic", "synthetic_fallback", "empirical_pattern_extrapolated",
+        })
+        rows = rows.loc[~generated]
+    return None if rows.empty else rows
 
 
-def _policy_plot_config(config: PlotConfig, policy: int, multiple: bool) -> PlotConfig:
-    """Give one policy its own output settings without changing the caller's config."""
-    scoped = copy(config)
-    scoped.policies_to_plot = [policy]
-    scoped._detail_policy_scope = policy
-    scoped.output_dir = Path(config.output_dir)
-    if multiple:
-        scoped.output_dir /= f"policy_{policy}"
-    scoped.output_dir.mkdir(parents=True, exist_ok=True)
-    return scoped
+class _FrameDataCache:
+    """Expose the caller-selected frame to cache-signature plot handlers."""
 
-
-def _selected_detail_frames(data: pd.DataFrame, config: PlotConfig):
-    config = _repeat_plot_config(config)
-    # Count selected policies without retaining another copy of a very wide frame.
-    identifiers = pd.DataFrame({'policy_option': policy_ids(data).to_numpy()})
-    selected = select_policy_rows(identifiers, config.policies_to_plot)
-    count = selected['policy_option'].nunique()
-    for policy, frame in iter_policy_frames(data, config.policies_to_plot):
-        if 'run_id' in frame and frame['run_id'].nunique(dropna=False) > 1:
-            raise ValueError("Detail plots require one run per policy; select one run before plotting")
-        yield frame, _policy_plot_config(config, policy, multiple=count > 1)
-
-
-def _combined_plot_result(results):
-    if len(results) == 1:
-        return results[0]
-    if results and all(isinstance(result, int) for result in results):
-        return sum(results)
-    return None
-
-
-def _isolate_dataframe_policies(function):
-    """Partition before any plot-specific smoothing, statistics, or aggregation."""
-    parameters = signature(function)
-    data_name = next(iter(parameters.parameters))
-
-    @wraps(function)
-    def wrapper(*args, **kwargs):
-        bound = parameters.bind(*args, **kwargs)
-        data = bound.arguments[data_name]
-        config = bound.arguments['config']
-        if getattr(config, '_detail_policy_scope', None) is not None:
-            return function(*args, **kwargs)
-        # This wrapper sits outside safe_plot_creation so selection errors propagate.
-        results = []
-        for frame, scoped_config in _selected_detail_frames(data, config):
-            bound.arguments[data_name] = frame
-            bound.arguments['config'] = scoped_config
-            results.append(function(*bound.args, **bound.kwargs))
-        return _combined_plot_result(results)
-    return wrapper
-
-
-class _PolicyDataCache:
-    """A read-only view of the authoritative frame supplied to one policy's plots.
-
-    Dataframe-based dispatch has already applied any caller row filters. Returning
-    that frame for all simulation aliases prevents cache-backed plot functions
-    from silently replacing it with the global, unfiltered dataset.
-    """
     def __init__(self, cache, frame: pd.DataFrame):
         self._cache = cache
         self._frame = frame
@@ -208,62 +148,32 @@ class _PolicyDataCache:
     def get_preprocessed_data(self, *args, **kwargs):
         return self._frame
 
-    def get_data(self, dataset='preprocessed', force_reload=False):
-        key = (dataset or 'preprocessed').lower()
-        if key in {'preprocessed', 'analysis', 'main', 'raw', 'simulation'}:
-            return self._frame
-        raise ValueError(f"Unsupported dataset key: {dataset}")
+    def get_data(self, data_type='main'):
+        if data_type not in {
+            'main', 'analysis', 'preprocessed', 'raw', 'simulation'
+        }:
+            raise KeyError(f"Unknown frame data alias: {data_type}")
+        return self._frame
 
-    def get_bacteria_list(self, force_reload=False):
-        return extract_bacteria_list_from_csv(self._frame)
-
-    def get_drug_list(self, force_reload=False):
-        return extract_drug_list_from_csv(self._frame)
-
-    def get_resistance_mechanisms(self, force_reload=False):
-        return extract_resistance_mechanisms_from_csv(self._frame)
-
-    def get_empirical_data(self, force_reload=False):
-        return self._cache.get_empirical_data(force_reload=force_reload)
-
-    def get_simulation_csv_path(self):
-        return self._cache.get_simulation_csv_path()
+    def __getattr__(self, name):
+        return getattr(self._cache, name)
 
 
-def _isolate_cached_policies(*, raw=False):
-    """Apply identical isolation to direct calls of cache-backed plot functions."""
-    def decorate(function):
-        @wraps(function)
-        def wrapper(config, data_cache, *args, **kwargs):
-            if isinstance(data_cache, _PolicyDataCache):
-                return function(config, data_cache, *args, **kwargs)
-            data = (
-                data_cache.get_simulation_data()
-                if raw else data_cache.get_preprocessed_data()
-            )
-            if data is None:
-                return None
-            get_source = getattr(data_cache, 'get_simulation_csv_path', None)
-            source = get_source() if callable(get_source) else None
-            if isinstance(source, (str, Path)):
-                config = _repeat_plot_config(config, source)
-            results = []
-            for frame, scoped_config in _selected_detail_frames(data, config):
-                results.append(function(
-                    scoped_config, _PolicyDataCache(data_cache, frame), *args, **kwargs,
-                ))
-            return _combined_plot_result(results)
-        return wrapper
-    return decorate
-
-
-def _baseline_benchmark_plot(function):
-    """Calibration references are explicitly baseline-only, even on direct calls."""
-    @wraps(function)
-    def wrapper(config):
-        select_policy_rows(pd.DataFrame({'policy_option': [0]}), config.policies_to_plot)
-        return function(_repeat_plot_config(config))
-    return wrapper
+def _repeat_plot_config(config: PlotConfig, source_path=None) -> PlotConfig:
+    """Put repeat artifacts in a distinct run directory; keep base layout."""
+    scoped = copy(config)
+    identity = source_path if source_path is not None else getattr(
+        config, 'simulation_run_id', None
+    )
+    artifact_id = extract_run_artifact_id(identity)
+    if source_path is not None:
+        scoped.simulation_run_id = artifact_id
+    scoped.output_dir = Path(config.output_dir)
+    if artifact_id is not None and '_repeat_' in artifact_id:
+        folder = f'run_{artifact_id}'
+        if scoped.output_dir.name != folder:
+            scoped.output_dir /= folder
+    return scoped
 
 
 def _normalize_identifier(name: str) -> str:
@@ -278,39 +188,6 @@ def _build_normalized_filter(values: Optional[List[str]]) -> Optional[Set[str]]:
     return {_normalize_identifier(value) for value in values if value is not None}
 
 
-def _load_static_resistance_prevalence_references(
-    project_root: Optional[Path] = None,
-) -> tuple[Dict[tuple, Dict[str, Any]], int, str]:
-    """Load only assigned, eligible prevalence references from the verified set.
-
-    There is deliberately no legacy-wide-table fallback: retained v1 inputs may
-    contain references withdrawn from the selected comparison version.
-    """
-    root = project_root or Path(__file__).resolve().parents[2]
-    targets = CalibrationTargets.load(root)
-    path = targets.resistance_long_form_path
-    prevalence, _ = _load_resistance_target_set(path)
-    values = pd.to_numeric(prevalence["target"], errors="coerce")
-    eligible = prevalence["include_in_score"].eq(True) & np.isfinite(values)
-    lookup = {
-        (row.bacteria_slug, row.drug_slug): {
-            "value": float(row.target),
-            "provenance_class": row.provenance_class,
-        }
-        for row in prevalence.loc[eligible].itertuples()
-    }
-    return lookup, targets.target_year, path.stem
-
-
-def _regional_infection_deaths_use_headline_scope(df: pd.DataFrame) -> bool:
-    versions = pd.to_numeric(
-        df.get('simulation_summary_schema_version', pd.Series(dtype=float)),
-        errors='coerce',
-    )
-    return not versions.empty and bool(versions.ge(6).all())
-
-
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """Create separate infection and death proportion plots."""
@@ -364,7 +241,6 @@ def create_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     logger.info(f"[OK] Death proportion plot saved to {output_path}")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_infection_duration_plot(df: pd.DataFrame, config: PlotConfig) -> None:
     """Create infection duration analysis plot."""
@@ -404,12 +280,11 @@ def create_infection_duration_plot(df: pd.DataFrame, config: PlotConfig) -> None
     logger.info(f"[OK] Infection duration plot saved to {output_path}")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_sepsis_plot(df: pd.DataFrame, config: PlotConfig) -> None:
     """Create sepsis proportion plot if data is available."""
     if 'sepsis_among_infected_proportion' not in df.columns:
-        logger.warning("Sepsis data not available, skipping sepsis plot.")
+        _skip_detail("Sepsis data not available, skipping sepsis plot.")
         return
     
     fig, ax = plt.subplots(figsize=FIGURE_SIZE_SINGLE)
@@ -436,7 +311,6 @@ def create_sepsis_plot(df: pd.DataFrame, config: PlotConfig) -> None:
     logger.info(f"[OK] Sepsis proportion plot saved to {output_path}")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_death_causes_plot(df: pd.DataFrame, config: PlotConfig) -> None:
     """Create death causes analysis plot if data is available."""
@@ -449,7 +323,7 @@ def create_death_causes_plot(df: pd.DataFrame, config: PlotConfig) -> None:
     missing_cols = [col for col in death_cause_cols if col not in df.columns]
     
     if missing_cols:
-        logger.warning(f"Death cause columns {missing_cols} not found. Skipping death causes plot.")
+        _skip_detail(f"Missing death cause columns {missing_cols}.")
         return
     
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=FIGURE_SIZE_DOUBLE)
@@ -576,21 +450,20 @@ def create_death_causes_plot(df: pd.DataFrame, config: PlotConfig) -> None:
     logger.info(f"[OK] Death causes plot saved to {output_path}")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_resistance_plot(df: pd.DataFrame, config: PlotConfig) -> None:
-    """Create standalone resistance among infected plot (excludes MDR-TB)."""
+    """Plot the same descriptive resistance ratio used in Figure 1d."""
     if 'resistance_among_infected' not in df.columns:
-        logger.warning("Resistance data not available, skipping resistance plot.")
+        _skip_detail("Resistance data not available, skipping resistance plot.")
         return
         
     fig, ax = plt.subplots(figsize=FIGURE_SIZE_SINGLE)
     ax.plot(df['time_in_years'], pd.Series(df['resistance_among_infected']).rolling(
         window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean(), 
         color='purple', linewidth=2)
-    ax.set_title('Proportion with Resistance Among Currently Infected\n(excl. H. pylori and MDR-TB)')
+    ax.set_title('Resistance / clinical infections (proxy)')
     ax.set_xlabel('Time (Years)')
-    ax.set_ylabel('Proportion')
+    ax.set_ylabel('Ratio')
     ax.set_ylim(bottom=0)
     ax.grid(True, alpha=0.3)
     
@@ -607,30 +480,29 @@ def create_resistance_plot(df: pd.DataFrame, config: PlotConfig) -> None:
     plt.close()
     logger.info(f"[OK] Resistance proportion plot saved to {output_path}")
 
-@_baseline_benchmark_plot
 @safe_plot_creation
 def create_resistance_benchmark_bar_charts(config: PlotConfig) -> None:
     """Create per-bacteria bar charts comparing simulated resistance to targets."""
 
     metadata = get_resistance_benchmark_table(config)
     if not metadata:
-        logger.warning("Resistance benchmark data unavailable, skipping benchmark charts.")
+        _skip_detail("Resistance benchmark data unavailable, skipping benchmark charts.")
         return
 
     raw_table = metadata.get("data")
     if not isinstance(raw_table, pd.DataFrame) or raw_table.empty:
-        logger.warning("Resistance benchmark table empty, skipping benchmark charts.")
+        _skip_detail("Resistance benchmark table empty, skipping benchmark charts.")
         return
 
-    table = _filter_resistance_rows_for_fit(raw_table)
+    table = raw_table.copy()
+    note_series = table.get("Note")
+    if note_series is not None:
+        mask = ~note_series.astype(str).str.contains("negligible potency", case=False, na=False)
+        table = table[mask]
 
-    # These charts compare simulations with assigned benchmarks. Keep simulation-only
-    # rows in the diagnostic table, but do not render a missing benchmark as a zero bar.
-    for column in (RESISTANCE_TARGET_COL, RESISTANCE_SIM_COL):
-        table[column] = pd.to_numeric(table[column], errors="coerce")
-        table = table[np.isfinite(table[column])]
+    table = table.dropna(subset=[RESISTANCE_SIM_COL, RESISTANCE_TARGET_COL], how="all")
     if table.empty:
-        logger.warning("No resistance benchmark rows eligible for plotting after filtering.")
+        _skip_detail("No resistance benchmark rows eligible for plotting after filtering.")
         return
 
     output_dir = config.output_dir / "resistance_benchmark_bar_charts"
@@ -656,15 +528,8 @@ def create_resistance_benchmark_bar_charts(config: PlotConfig) -> None:
         width = 0.38
 
         fig, ax = plt.subplots(figsize=FIGURE_SIZE_SINGLE)
-        sim_bars = ax.bar(x - width / 2, sim_values, width, label="Simulation", color="#4C72B0")
-        target_bars = ax.bar(x + width / 2, target_values, width, label="Reference", color="#55A868")
-        zero_targets = target_values == 0.0
-        if zero_targets.any():
-            ax.scatter(
-                x[zero_targets] + width / 2, target_values[zero_targets],
-                marker="D", color="#55A868", edgecolors="#234F32",
-                zorder=4, clip_on=False,
-            )
+        sim_bars = ax.bar(x - width / 2, np.nan_to_num(sim_values, nan=0.0), width, label="Simulation", color="#4C72B0")
+        target_bars = ax.bar(x + width / 2, np.nan_to_num(target_values, nan=0.0), width, label="Target", color="#55A868")
 
         combined = np.concatenate([sim_values, target_values])
         max_val = np.nanmax(combined) if combined.size else 0.0
@@ -673,20 +538,30 @@ def create_resistance_benchmark_bar_charts(config: PlotConfig) -> None:
         ax.set_ylim(0, max_val * 1.25)
         label_offset = max_val * 0.04
 
-        # Missing references were excluded above; assigned zero remains visible.
+        # Annotate bars with numeric values or n/a for missing entries
         for rect, value in zip(sim_bars.patches, sim_values):
             xpos = rect.get_x() + rect.get_width() / 2
-            ax.text(xpos, rect.get_height() + label_offset, f"{value:.1f}", ha="center", va="bottom", fontsize=9, color="#1F3A68")
+            if np.isnan(value):
+                ax.text(xpos, label_offset, "n/a", ha="center", va="bottom", fontsize=9, rotation=90, color="#4C72B0")
+                rect.set_alpha(0.2)
+                rect.set_hatch("//")
+            else:
+                ax.text(xpos, rect.get_height() + label_offset, f"{value:.1f}", ha="center", va="bottom", fontsize=9, color="#1F3A68")
 
         for rect, value in zip(target_bars.patches, target_values):
             xpos = rect.get_x() + rect.get_width() / 2
-            ax.text(xpos, rect.get_height() + label_offset, f"{value:.1f}", ha="center", va="bottom", fontsize=9, color="#234F32")
+            if np.isnan(value):
+                ax.text(xpos, label_offset, "n/a", ha="center", va="bottom", fontsize=9, rotation=90, color="#2E5930")
+                rect.set_alpha(0.2)
+                rect.set_hatch("\\\\")
+            else:
+                ax.text(xpos, rect.get_height() + label_offset, f"{value:.1f}", ha="center", va="bottom", fontsize=9, color="#234F32")
 
         ax.set_xticks(x)
         ax.set_xticklabels(drugs, rotation=30, ha="right")
         ax.set_ylabel("Percent resistant")
 
-        title_parts = [f"{bacteria}: Baseline (policy 0) Resistance Benchmarks"]
+        title_parts = [f"{bacteria}: Resistance Benchmarks"]
         if target_year:
             title_parts.append(f"target year {int(target_year)}")
         ax.set_title(" – ".join(title_parts))
@@ -694,8 +569,6 @@ def create_resistance_benchmark_bar_charts(config: PlotConfig) -> None:
         subtitle_parts = [f"Primary window: {window_label}"]
         if expanded_label and expanded_label != window_label:
             subtitle_parts.append(f"expanded: {expanded_label}")
-        if metadata.get("target_set_version"):
-            subtitle_parts.append(f"Reference: {metadata['target_set_version']}")
         ax.text(0.02, 0.94, " | ".join(subtitle_parts), transform=ax.transAxes, fontsize=9, va="top")
 
         ax.legend(loc="upper left")
@@ -725,48 +598,114 @@ def create_resistance_benchmark_bar_charts(config: PlotConfig) -> None:
         logger.info(f"[OK] Resistance benchmark chart saved to {output_path}")
 
 
+@dataclass
+class _DetailCapture:
+    results: dict
+    skip_reason: Optional[str] = None
+
+
+# create_all_plots copies its config and has a public, no-result interface.
+# Scope the observer to the calling CLI without changing that interface.
+_detail_capture = ContextVar("detail_capture", default=None)
+
+
+@contextmanager
+def capture_detail_results():
+    """Record each selected flag, including aliases sharing a renderer."""
+    capture = _DetailCapture({})
+    token = _detail_capture.set(capture)
+    try:
+        yield capture.results
+    finally:
+        _detail_capture.reset(token)
+
+
+def _skip_detail(reason: str) -> None:
+    logger.warning("%s", reason)
+    capture = _detail_capture.get()
+    if capture is not None:
+        capture.skip_reason = reason
+
+
+def _plot_snapshot(root: Path) -> dict:
+    """Compare metadata only. The node independently verifies the final bytes."""
+    files = {}
+    for path in root.rglob("*"):
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_size:
+            files[path.relative_to(root).as_posix()] = (
+                info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+            )
+    return files
+
+
 def create_detail_plots(data: pd.DataFrame, config: PlotConfig) -> None:
-    """Dispatch enabled plots independently by policy after validating the request.
-
-    Multiple policies use separate ``policy_N`` directories. A single selected
-    policy retains the existing output layout; repeat-run scoping is preserved.
-    """
-    enabled_detail_plot_names(config)
-    _dispatch_detail_plots(data, config)
-
-
-@_isolate_dataframe_policies
-def _dispatch_detail_plots(data: pd.DataFrame, config: PlotConfig) -> None:
+    """Dispatch each enabled handler once and attribute its actual outputs."""
+    check_run_rows(data)
+    root = Path(config.output_dir)
+    config = _repeat_plot_config(config)
     enabled = set(enabled_detail_plot_names(config))
-    logger.info("Creating detail plots for policy %s...", config._detail_policy_scope)
-    data_cache = None
-    called = set()
-    for flag, function_name, call_kind in DETAIL_PLOT_REGISTRY:
-        if flag not in enabled or (function_name, call_kind) in called:
-            continue
-        if call_kind == 'baseline' and config._detail_policy_scope != 0:
-            continue
-        function = globals()[function_name]
-        if call_kind == 'data':
-            function(data, config)
-        elif call_kind == 'cache':
-            if data_cache is None:
-                data_cache = _PolicyDataCache(DataCache(), data)
-            function(config, data_cache)
-        elif call_kind == 'baseline':
-            function(config)
-        else:
-            raise ValueError(f"Unknown detail plot call kind: {call_kind}")
-        called.add((function_name, call_kind))
-    logger.info("Detail plot workflow completed; unavailable plots may have been skipped.")
+    if enabled:
+        data = single_policy_plot_rows(data)
+    handlers = {}
+    for flag, name, kind in DETAIL_PLOT_REGISTRY:
+        if flag in enabled:
+            handlers.setdefault((name, kind), []).append(flag)
+
+    logger.info("Creating detail plots...")
+    frame_cache = None
+    capture = _detail_capture.get()
+    before = _plot_snapshot(root) if capture else {}
+    for (name, kind), flags in handlers.items():
+        if capture:
+            capture.skip_reason = None
+        try:
+            function = globals()[name]
+            if kind == 'data':
+                function(data, config)
+            elif kind == 'cache':
+                if frame_cache is None:
+                    frame_cache = _FrameDataCache(DataCache(), data)
+                function(config, frame_cache)
+            elif kind == 'baseline':
+                function(config)
+            else:
+                raise ValueError(f"Unknown detail plot call kind: {kind}")
+        except Exception as error:
+            if capture:
+                for flag in flags:
+                    capture.results[flag] = {
+                        "status": "failed",
+                        "reason": str(error) if isinstance(error, ReportInputError) else (
+                            f"Renderer raised {type(error).__name__}."
+                        ),
+                        "relative_paths": [],
+                    }
+            raise
+
+        if capture:
+            after = _plot_snapshot(root)
+            paths = sorted(path for path in after if before.get(path) != after[path])
+            before = after
+            # A CSV sidecar alone is not a chart. Keep its path for download.
+            extensions = {".png", f".{config.figure_format.lower()}"}
+            rendered = any(Path(path).suffix.lower() in extensions for path in paths)
+            reason = None if rendered else (
+                capture.skip_reason or "The renderer finished without writing a nonempty chart file."
+            )
+            for flag in flags:
+                capture.results[flag] = {
+                    "status": "rendered" if rendered else "unavailable",
+                    "reason": reason, "relative_paths": paths,
+                }
+    logger.info("Detail plot workflow finished.")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_distribution_drug_use_by_bacteria_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
     For each bacteria, plot the distribution of drug use among people infected with that bacteria (stacked area plot).
-    Each plot is saved as output_graphs/distribution_drug_use_by_bacteria/bacteria_x_distribution_drug_use.png
+    Write to distribution_drug_use_by_bacteria under the selected output directory.
     """
     print("\n=== CREATING DRUG USE DISTRIBUTION PLOTS FOR EACH BACTERIA ===")
     out_dir = config.output_dir / "distribution_drug_use_by_bacteria"
@@ -828,7 +767,6 @@ def create_distribution_drug_use_by_bacteria_plots(df: pd.DataFrame, config: Plo
         print(f"  [OK] {fname} saved.")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_bacteria_infection_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -876,22 +814,20 @@ def create_bacteria_infection_proportion_plots(df: pd.DataFrame, config: PlotCon
         print(f"  [OK] {fname} saved.")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_mic_lt2_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
-    Plot the legacy `_mic_lt2` reciprocal-activity proxy for each bacterium.
-
-    The proxy is unitless and is not a laboratory MIC measurement.
+    For each bacteria, plot the proportion of infections with MIC < 2 for all drugs.
+    Each plot is saved as a separate PNG file showing all drugs for one bacteria.
     """
     print("\n=== CREATING MIC<2 BY DRUG PLOTS FOR EACH BACTERIA ===")
     out_dir = Path(config.output_dir) / "for_each_bacteria_and_each_drug_proportion_of_infected_people_with_mic_lt_2"
     out_dir.mkdir(parents=True, exist_ok=True)
     
-    # Find the retained reciprocal-activity proxy columns.
+    # Find MIC columns using the correct pattern from legacy code
     mic_cols = [col for col in df.columns if '_infected_and_mic_lt2_' in col]
     if not mic_cols:
-        print("  [WARNING] No MIC<2 columns found - expected pattern: {bacteria}_infected_and_mic_lt2_{drug}")
+        _skip_detail("No MIC<2 columns found - expected pattern: {bacteria}_infected_and_mic_lt2_{drug}")
         return
     
     # Extract bacteria-drug pairs
@@ -914,7 +850,7 @@ def create_mic_lt2_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
             if mic_col not in df.columns:
                 continue
             
-            # This retained plot normalizes the counter by all current infections.
+            # Use total infections as denominator (same as legacy code fallback)
             infections = df['total_currently_infected']
             mic_lt2 = df[mic_col]
             
@@ -971,29 +907,31 @@ def create_mic_lt2_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
         print(f"  [OK] {fname} saved.")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation  
 def create_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
-    Deprecated global drug-use plot retained for compatibility.
+    DEPRECATED: This function is no longer used as of 2025-09-26.
 
-    It is not called by the detail-plot dispatcher. Its fixed transforms do
-    not establish a dimensionally valid DDD/1000/day measure; use
-    create_regional_drug_usage_proportion_plots for current-user percentages.
+    Plot drug usage in DDD per 1000 inhabitants per day with empirical overlays.
+
+    REASON FOR DEPRECATION:
+    - Misleading labeling: Claims "DDD/1000/day" but actually calculates percentage
+    - Redundant functionality: Same core calculation as create_regional_drug_usage_proportion_plots
+    - Poor organization: Puts all regional plots in single "overall_global" folder
+    - Replaced by: create_regional_drug_usage_proportion_plots which provides better
+      organization, honest labeling, and same empirical overlays
+
+    Original description:
+    Both simulation and empirical data are converted to DDD/1000/day for direct comparison:
+    - Simulation data: Has 10-fold scaling, so divide percentage by 10 to get DDD/1000/day
+    - Empirical data: Convert from courses_per_100k_per_year back to DDD/1000/day by dividing by 36.5
     """
     print("\n=== CREATING DRUG USAGE DDD PLOTS ===")
     
     # Load empirical calibration data
     from ..empirical.data_loader import load_empirical_calibration_data
     from ..empirical.normalizers import normalize_name_for_empirical_matching
-    empirical_data = load_empirical_calibration_data(
-        include_best_guess_placeholders=config.show_best_guess_placeholder_overlays
-    )
-    overlay_kind = (
-        "Best-guess placeholder"
-        if config.show_best_guess_placeholder_overlays
-        else "Observed comparison"
-    )
+    usage_data = _observations((load_empirical_calibration_data() or {}).get("drug_usage"))
     
     out_dir = config.output_dir / "drug_usage_ddd_per_1000_per_day" / "overall_global"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1014,12 +952,22 @@ def create_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> 
     
     # Helper function to create source attribution text
     def create_empirical_source_text(sources):
-        """Create source attribution text without overstating provenance."""
+        """Create source attribution text for empirical data"""
         if not sources:
-            return f"{overlay_kind}\nSource label unavailable"
+            return "Source not specified"
 
-        source_text = f"{overlay_kind}:\n" + ", ".join(sources)
+        source_mapping = {
+            'who_glass_empirical': 'WHO GLASS',
+            'ecdc_empirical': 'ECDC ESAC-Net',
+            'iqvia_empirical': 'IQVIA',
+            'iqvia_midas_empirical': 'IQVIA MIDAS',
+            'aura_empirical': 'AURA'
+        }
+
+        mapped_sources = [source_mapping.get(s, s) for s in sources]
+        source_text = "Empirical Data:\n" + ", ".join(mapped_sources)
         source_text += "\n(Original: DDD/1000/day)"
+
         return source_text
     
     # Helper function to get empirical data for a drug
@@ -1043,7 +991,9 @@ def create_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> 
         # Map empirical years to simulation years (1930-2020 → years 14-104) 
         simulation_years = drug_match['year'] - 1916  # 1930 → 14
         
-        # Retained fixed transform used only by this deprecated plot.
+        # Convert from courses_per_100k_per_year back to DDD/1000/day
+        # Original conversion was: courses_per_100k = DDD_per_1000_per_day * 36.5
+        # So: DDD_per_1000_per_day = courses_per_100k_per_year / 36.5
         empirical_ddd_per_1000_per_day = drug_match['mean'] / 36.5
         
         # Handle confidence intervals if available
@@ -1051,8 +1001,8 @@ def create_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> 
         p95_ddd = drug_match['p95'] / 36.5 if 'p95' in drug_match.columns and not drug_match['p95'].isna().all() else None
         
         # Get source information for attribution
-        sources = drug_match['source_quality'].unique()
-        empirical_sources = [str(source) for source in sources]
+        sources = drug_match['source_id'].unique()
+        empirical_sources = [s for s in sources if s not in ['na', 'synthetic_fallback', 'empirical_pattern_extrapolated']]
         
         return simulation_years.values, empirical_ddd_per_1000_per_day.values, p5_ddd, p95_ddd, empirical_sources
     
@@ -1063,7 +1013,9 @@ def create_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> 
         
         print(f"  Processing {drug_name}...")
         
-        # Retained fixed transform from current-user prevalence.
+        # Convert simulation data to DDD/1000/day
+        # Simulation data represents DDD/1000/day with 10-fold scaling
+        # So: DDD_per_1000_per_day = (drug_count / total_population) * 1000 / 10
         simulation_ddd_per_1000_per_day = safe_divide(df[drug_col], df['total_population']) * 100
         
         # Apply smoothing
@@ -1082,9 +1034,9 @@ def create_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> 
                 alpha=0.9)
         
         # Add empirical overlay if available
-        if empirical_data['drug_usage'] is not None:
+        if usage_data is not None:
             emp_years, emp_ddd_per_1000_per_day, emp_p5, emp_p95, emp_sources = get_empirical_drug_usage_data(
-                drug_name, empirical_data['drug_usage']
+                drug_name, usage_data
             )
             
             if emp_years is not None and len(emp_years) > 0:
@@ -1092,7 +1044,7 @@ def create_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> 
                 plt.plot(emp_years, emp_ddd_per_1000_per_day, 
                         color=drug_color, linewidth=6, linestyle='--', 
                         marker='s', markersize=8, markerfacecolor=drug_color, markeredgecolor='white', markeredgewidth=2,
-                        label=f"{overlay_kind}: {drug_name.replace('_', ' ').title()}",
+                        label=f"Empirical: {drug_name.replace('_', ' ').title()}",
                         alpha=0.9)
                 
                 # Add confidence intervals if available
@@ -1108,16 +1060,16 @@ def create_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> 
                                        p5_values[valid_mask], 
                                        p95_values[valid_mask],
                                        color=drug_color, alpha=0.2, 
-                                       label=f"{overlay_kind} interval")
+                                       label=f"Empirical 90% CI")
                 
                 # Add source attribution text box (if enabled)
-                if config.show_comparison_overlay_source_attribution:
+                if config.show_empirical_source_attribution:
                     source_text = create_empirical_source_text(emp_sources)
                     plt.text(0.02, 0.98, source_text, transform=plt.gca().transAxes, 
                             fontsize=8, verticalalignment='top', 
                             bbox=dict(boxstyle='round,pad=0.3', facecolor='lightblue', alpha=0.7))
                 
-                print(f"    ✓ Added comparison overlay for {drug_name} ({len(emp_years)} data points, sources: {emp_sources})")
+                print(f"    ✓ Added empirical overlay for {drug_name} ({len(emp_years)} data points, sources: {emp_sources})")
             else:
                 print(f"    ⚠ No empirical drug usage data found for {drug_name}")
         else:
@@ -1140,11 +1092,27 @@ def create_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> 
         print(f"    ✓ {fname} saved.")
 
 
-@_isolate_dataframe_policies
+def _observed_ratio(numerator: pd.Series, denominator: pd.Series) -> np.ndarray:
+    """Leave a gap when a count is missing or the denominator is invalid."""
+    counts = denominator.to_numpy(dtype=float, na_value=np.nan)
+    ratio = safe_divide(numerator.to_numpy(dtype=float, na_value=np.nan), counts)
+    ratio[(counts <= 0) | ~np.isfinite(counts) | ~np.isfinite(ratio)] = np.nan
+    return ratio
+
+
+def _isolated_markers(values):
+    """A line alone cannot show a single observation between gaps."""
+    valid = np.isfinite(np.asarray(values))
+    isolated = valid & ~np.r_[False, valid[:-1]] & ~np.r_[valid[1:], False]
+    if isolated.any():
+        return dict(marker="o", markersize=4, markevery=np.flatnonzero(isolated).tolist())
+    return {}
+
+
 @safe_plot_creation  
 def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
-    Create regional drug usage proportion plots with optional comparison overlays.
+    Create regional drug usage proportion plots with empirical overlays.
     
     Creates individual plots for each drug-region combination showing percentage of population 
     taking each drug, with empirical validation data overlays where available.
@@ -1157,50 +1125,10 @@ def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotCo
     # Load empirical calibration data
     from ..empirical.data_loader import load_empirical_calibration_data
     from ..empirical.normalizers import normalize_name_for_empirical_matching
-    empirical_data = load_empirical_calibration_data(
-        include_best_guess_placeholders=config.show_best_guess_placeholder_overlays
-    )
-    overlay_kind = (
-        "Best-guess placeholder"
-        if config.show_best_guess_placeholder_overlays
-        else "Observed comparison"
-    )
-    
-    # Base output directory
+    usage_data = _observations((load_empirical_calibration_data() or {}).get("drug_usage"))
     base_out_dir = config.output_dir / "proportion_of_people_taking_each_drug"
-    base_out_dir.mkdir(parents=True, exist_ok=True)
-    
-    # Ensure time_in_years column exists (add in-place to avoid copying large DataFrame)
-    if 'time_in_years' not in df.columns:
-        df['time_in_years'] = df['time_step'] / 365
-    
-    # Find regional drug columns - handle both naming patterns in the data
-    import re
-    regional_drug_columns = []
-    
-    # Pattern 1: {region}_currently_on_drug_{drug} (used by africa, asia, europe, oceania)
-    pattern1 = re.compile(r'^([a-z_]+)_currently_on_drug_(.+)$')
-    
-    # Pattern 2: {region}_{drug}_currently_on_drug (used by north_america, south_america)  
-    # Fixed to handle multi-word regions like 'north_america' and 'south_america'
-    pattern2 = re.compile(r'^(north_america|south_america)_(.+)_currently_on_drug$')
-    
-    for col in df.columns:
-        # Try pattern 1 first
-        match = pattern1.match(col)
-        if match:
-            region, drug = match.groups()
-            regional_drug_columns.append((region, drug, col))
-            continue
-            
-        # Try pattern 2
-        match = pattern2.match(col)
-        if match:
-            region, drug = match.groups()
-            regional_drug_columns.append((region, drug, col))
-    
-    # Define regions matching empirical data
-    regions = ['north_america', 'south_america', 'europe', 'asia', 'africa', 'oceania']
+    years = df['time_in_years'] if 'time_in_years' in df else df['time_step'] / 365
+
     region_colors = {
         'north_america': '#1f77b4',  # Blue
         'south_america': '#ff7f0e',  # Orange
@@ -1210,6 +1138,29 @@ def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotCo
         'oceania': '#8c564b'         # Brown
     }
     
+    # S68 uses the same suffix for every region. Prefer it over older
+    # alternate spellings even if the alternate column occurs first.
+    import re
+    regions = list(region_colors)
+    prefix = rf"^({'|'.join(regions)})_"
+    current = re.compile(prefix + r"([a-zA-Z0-9_-]+)_currently_on_drug$")
+    legacy = re.compile(prefix + r"currently_on_drug_([a-zA-Z0-9_-]+)$")
+    regional_drug_columns = {}
+    for col in df.columns:
+        match = current.fullmatch(col) or legacy.fullmatch(col)
+        if match:
+            region, drug = match.groups()
+            if f"{region}_population" in df:
+                canonical = f"{region}_{drug}_currently_on_drug"
+                regional_drug_columns[region, drug] = canonical if canonical in df else col
+
+    def smoothed_percentage(numerator, population):
+        values = pd.Series(_observed_ratio(numerator, population) * 100)
+        smooth = values.rolling(
+            window=config.smoothing_window_days, min_periods=1, center=True
+        ).mean()
+        return smooth.where(values.notna())
+
     def get_empirical_drug_usage_data_regional(drug_name, empirical_df, region):
         """Get empirical drug usage data for a specific region."""
         if empirical_df is None:
@@ -1231,7 +1182,7 @@ def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotCo
         simulation_years = drug_match['year'] - 1930  # Convert to simulation time scale
         
         # Convert empirical data to percentage (proportion)
-        # Overlay values are in courses_per_100k_per_year; convert to percentage.
+        # Empirical data is in courses_per_100k_per_year, convert to percentage
         empirical_percentage = drug_match['mean'] / 1000  # Convert to percentage (rough approximation)
         
         # Handle confidence intervals
@@ -1239,66 +1190,39 @@ def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotCo
         p95_percentage = drug_match['p95'] / 1000 if 'p95' in drug_match.columns and not drug_match['p95'].isna().all() else None
         
         # Get source information
-        sources = drug_match['source_quality'].unique()
-        empirical_sources = [str(source) for source in sources]
+        sources = drug_match['source_id'].unique()
+        empirical_sources = [s for s in sources if s not in ['na', 'synthetic_fallback']]
         
         return simulation_years.values, empirical_percentage.values, p5_percentage, p95_percentage, empirical_sources
     
     plots_created = 0
     
-    # Create regional subfolders
-    region_dirs = {}
-    for region in regions:
-        region_dir = base_out_dir / region
-        region_dir.mkdir(parents=True, exist_ok=True)
-        region_dirs[region] = region_dir
-    
-    # Create overall folder for global plots
-    overall_dir = base_out_dir / "overall"
-    overall_dir.mkdir(parents=True, exist_ok=True)
-    
-    # Process each regional drug column found
-    for region, drug_name, drug_col in regional_drug_columns:
-        # Only process regions we have colors and empirical data for
-        if region not in regions:
+    for (region, drug_name), drug_col in regional_drug_columns.items():
+        usage_smooth = smoothed_percentage(df[drug_col], df[f"{region}_population"])
+        if not usage_smooth.notna().any():
             continue
-            
-        population_col = f"{region}_population"
-        
-        if population_col not in df.columns:
-            continue
-        
-        print(f"  Processing {drug_name} in {region.replace('_', ' ').title()}...")
-        
-        # Calculate percentage of population taking this drug in this region
-        regional_usage_rate = safe_divide(df[drug_col], df[population_col]) * 100
-            
-        # Apply smoothing
-        usage_smooth = pd.Series(regional_usage_rate).rolling(
-            window=config.smoothing_window_days, min_periods=1, center=True
-        ).mean()
-        
+
         # Get colors
         region_color = region_colors[region]
         
         plt.figure(figsize=FIGURE_SIZE_SINGLE)
         
         # Plot simulation data
-        plt.plot(df['time_in_years'], usage_smooth, 
+        plt.plot(years, usage_smooth, **_isolated_markers(usage_smooth),
                 linewidth=2, color=region_color, linestyle='-',
                 label=f"Simulation: {region.replace('_', ' ').title()} {drug_name.replace('_', ' ').title()}")
         
         # Add empirical overlay if available
-        if empirical_data['drug_usage'] is not None:
+        if usage_data is not None:
             emp_years, emp_percentage, emp_p5, emp_p95, emp_sources = get_empirical_drug_usage_data_regional(
-                drug_name, empirical_data['drug_usage'], region
+                drug_name, usage_data, region
             )
             
             if emp_years is not None and len(emp_years) > 0:
                 # Plot empirical data with enhanced visibility (thick dashed line)
                 plt.plot(emp_years, emp_percentage, 
                         color=region_color, linewidth=3, linestyle='--', 
-                        label=f"{overlay_kind}: {region.replace('_', ' ').title()} {drug_name.replace('_', ' ').title()}",
+                        label=f"Empirical: {region.replace('_', ' ').title()} {drug_name.replace('_', ' ').title()}",
                         alpha=0.9)
                 
                 # Add confidence intervals if available
@@ -1314,16 +1238,16 @@ def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotCo
                                        p5_values[valid_mask], 
                                        p95_values[valid_mask],
                                        color=region_color, alpha=0.2, 
-                                       label=f"{overlay_kind} interval")
+                                       label="Empirical 90% CI")
                 
                 # Add source attribution if enabled
-                if config.show_comparison_overlay_source_attribution and emp_sources:
-                    source_text = f"{overlay_kind} source labels: {', '.join(emp_sources[:2])}"
+                if config.show_empirical_source_attribution and emp_sources:
+                    source_text = f"Empirical sources: {', '.join(emp_sources[:2])}"  # Limit to 2 sources
                     plt.text(0.02, 0.98, source_text, transform=plt.gca().transAxes, 
                             fontsize=8, verticalalignment='top', 
                             bbox=dict(boxstyle='round,pad=0.3', facecolor='lightblue', alpha=0.7))
                 
-                print(f"    ✓ Added comparison overlay for {drug_name} in {region} ({len(emp_years)} data points)")
+                print(f"    ✓ Added empirical overlay for {drug_name} in {region} ({len(emp_years)} data points)")
             else:
                 print(f"    ⚠ No empirical drug usage data found for {drug_name} in {region}")
         
@@ -1337,7 +1261,8 @@ def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotCo
         plt.tight_layout()
         
         # Save plot in the correct regional subfolder
-        region_dir = region_dirs[region]
+        region_dir = base_out_dir / region
+        region_dir.mkdir(parents=True, exist_ok=True)
         fname = region_dir / f"{drug_name}_usage_proportion.png"  # No region prefix in filename
         plt.savefig(fname, dpi=config.dpi, bbox_inches=config.bbox_inches)
         plt.close()
@@ -1347,57 +1272,36 @@ def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotCo
     # Now create overall/global plots by aggregating all regional data
     print(f"  Creating overall/global plots...")
     
-    # Find all drug names from regional columns
-    drug_names_for_overall = set()
-    for region, drug_name, drug_col in regional_drug_columns:
-        if region in regions:
-            drug_names_for_overall.add(drug_name)
-    
-    # Create overall plots for each drug
-    for drug_name in sorted(drug_names_for_overall):
-        # Aggregate across all regions
-        total_on_drug = pd.Series(0, index=df.index)
-        total_population = pd.Series(0, index=df.index)
-        
-        # Sum up all regional data
-        for region in regions:
-            drug_col = f"{region}_currently_on_drug_{drug_name}"
-            population_col = f"{region}_population"
-            
-            if drug_col in df.columns and population_col in df.columns:
-                total_on_drug += df[drug_col]
-                total_population += df[population_col]
-        
-        if total_population.sum() == 0:
+    overall_dir = base_out_dir / "overall"
+    for drug_name in sorted({drug for _, drug in regional_drug_columns}):
+        # Reuse the exact numerator and population pairs from the regional plots.
+        included = [region for region in regions if (region, drug_name) in regional_drug_columns]
+        drug_cols = [regional_drug_columns[region, drug_name] for region in included]
+        population_cols = [f"{region}_population" for region in included]
+        usage_smooth = smoothed_percentage(
+            df[drug_cols].sum(axis=1, skipna=False),
+            df[population_cols].sum(axis=1, skipna=False),
+        )
+        if not usage_smooth.notna().any():
             continue
-            
-        print(f"  Processing overall {drug_name}...")
-        
-        # Calculate overall percentage
-        overall_usage_rate = safe_divide(total_on_drug, total_population) * 100
-        
-        # Apply smoothing
-        usage_smooth = pd.Series(overall_usage_rate).rolling(
-            window=config.smoothing_window_days, min_periods=1, center=True
-        ).mean()
-        
+        overall_dir.mkdir(parents=True, exist_ok=True)
         plt.figure(figsize=FIGURE_SIZE_SINGLE)
-        
+
         # Plot overall simulation data in black
-        plt.plot(df['time_in_years'], usage_smooth, 
+        plt.plot(years, usage_smooth, **_isolated_markers(usage_smooth),
                 linewidth=2, color='black', linestyle='-',
                 label=f"Simulation: Overall {drug_name.replace('_', ' ').title()}")
         
         # Add empirical overlay if available (using global/overall empirical data)
-        if empirical_data['drug_usage'] is not None:
+        if usage_data is not None:
             # Get empirical data averaged across all regions or global data
             emp_years_all = []
             emp_percentage_all = []
             
             # Try to get overall empirical data by averaging across regions
-            for region in regions:
+            for region in included:
                 emp_years, emp_percentage, emp_p5, emp_p95, emp_sources = get_empirical_drug_usage_data_regional(
-                    drug_name, empirical_data['drug_usage'], region
+                    drug_name, usage_data, region
                 )
                 if emp_years is not None:
                     emp_years_all.extend(emp_years)
@@ -1407,14 +1311,17 @@ def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotCo
                 # Create average empirical line
                 plt.scatter(emp_years_all, emp_percentage_all, 
                            color='gray', s=20, alpha=0.6,
-                           label=f"{overlay_kind}: Overall {drug_name.replace('_', ' ').title()}")
+                           label=f"Empirical: Overall {drug_name.replace('_', ' ').title()}")
                 
-                print(f"    ✓ Added comparison overlay for overall {drug_name} ({len(emp_years_all)} data points)")
+                print(f"    ✓ Added empirical overlay for overall {drug_name} ({len(emp_years_all)} data points)")
             else:
                 print(f"    ⚠ No empirical drug usage data found for overall {drug_name}")
         
         # Format plot
-        plt.title(f"Overall Proportion of Population Taking {drug_name.replace('_', ' ').title()}", fontsize=14)
+        title = f"Overall Proportion of Population Taking {drug_name.replace('_', ' ').title()}"
+        if len(included) != len(regions):
+            title += f" ({len(included)} of {len(regions)} regions)"
+        plt.title(title, fontsize=14)
         plt.xlabel('Time (Years)')
         plt.ylabel('Percentage of Population (%)')
         plt.ylim(bottom=0)
@@ -1429,23 +1336,26 @@ def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotCo
         
         plots_created += 1
     
-    print(f"[OK] Created {plots_created} drug usage proportion plots with comparison overlays")
+    if plots_created:
+        print(f"[OK] Created {plots_created} drug usage proportion plots")
+    else:
+        _skip_detail("No matching drug usage series were available.")
     print(f"     - Regional plots organized in subfolders: {', '.join(regions)}")
     print(f"     - Overall plots in: overall/")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_incidence_of_infection_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
     Create incidence of infection plots by bacteria and region.
     Creates one plot per bacteria showing incidence rate for each region over time.
     """
+    df = single_policy_plot_rows(df)
     print("\n=== CREATING INCIDENCE OF INFECTION PLOTS ===")
     out_dir = config.output_dir / "incidence_of_infection"
     out_dir.mkdir(parents=True, exist_ok=True)
     
-    # Region identifiers and their population denominators
+    # Define regions and their population columns (matching legacy code)
     regions = {
         'North America': 'north_america_population',
         'South America': 'south_america_population', 
@@ -1465,22 +1375,22 @@ def create_incidence_of_infection_plots(df: pd.DataFrame, config: PlotConfig) ->
         'Oceania': '#8c564b'         # brown
     }
     
-    acquisition_cols = [
-        col
-        for col in df.columns
-        if '_infection_acquisition_events_home_region_' in col
-        and any(region.lower().replace(' ', '_') in col for region in regions.keys())
-    ]
-    
-    bacteria_set = set()
-    for col in acquisition_cols:
-        bacteria = col.split('_infection_acquisition_events_home_region_')[0]
-        bacteria_set.add(bacteria)
-    
-    bacteria_list = sorted(bacteria_set)
-    
+    home = '_infection_acquisition_events_home_region_'
+    regional = {name.lower().replace(' ', '_') for name in regions}
+    bacteria_list = sorted({
+        col.rsplit(home, 1)[0] for col in df
+        if home in col and col.rsplit(home, 1)[1] in regional
+    })
+    legacy = not bacteria_list
+    if legacy:
+        bacteria_list = sorted({
+            col.rsplit('_newly_infected_', 1)[0] for col in df
+            if '_newly_infected_' in col
+            and col.rsplit('_newly_infected_', 1)[1].removeprefix('hospital_') in regional
+        })
+
     if not bacteria_list:
-        print("  [WARNING] No bacteria found with newly infected data")
+        _skip_detail("No regional new-infection columns were available for the incidence plot.")
         return
     
     print(f"  Found {len(bacteria_list)} bacteria with newly infected data")
@@ -1495,18 +1405,26 @@ def create_incidence_of_infection_plots(df: pd.DataFrame, config: PlotConfig) ->
             if pop_col not in df.columns:
                 continue
                 
-            # Home-region acquisition events already include both care settings.
             region_suffix = region_name.lower().replace(' ', '_')
-            acquisition_col = (
-                f"{bacteria_name}_infection_acquisition_events_home_region_{region_suffix}"
-            )
-
-            if acquisition_col not in df.columns:
-                continue
-
+            if legacy:
+                # Older files split community and hospital events.
+                parts = [
+                    name for name in (
+                        f'{bacteria_name}_newly_infected_{region_suffix}',
+                        f'{bacteria_name}_newly_infected_hospital_{region_suffix}',
+                    ) if name in df
+                ]
+                if not parts:
+                    continue
+                combined_cases = df[parts].sum(axis=1, min_count=len(parts))
+            else:
+                # The home-region total already includes hospital events.
+                # The separate hospital series is grouped by place of care.
+                name = f'{bacteria_name}{home}{region_suffix}'
+                if name not in df:
+                    continue
+                combined_cases = df[name]
             found_data = True
-
-            combined_cases = df[acquisition_col]
 
             # Get consistent color for this region
             region_color = region_colors.get(region_name, '#000000')
@@ -1526,52 +1444,52 @@ def create_incidence_of_infection_plots(df: pd.DataFrame, config: PlotConfig) ->
             plt.close(fig)
             continue
         
-        ax.set_title(f"{bacteria_name.replace('_', ' ').title()}: Incidence by Region", fontsize=14)
-        ax.set_ylabel('Incidence per 1000 population', fontsize=12)
+        region_basis = "region" if legacy else "home region"
+        ax.set_title(f"{bacteria_name.replace('_', ' ').title()} · Acquisitions by {region_basis}", fontsize=14)
+        if not legacy:
+            fig.text(
+                0.5, 0.015,
+                "Approximate rates. Events use home region. Population uses effective region, including travel.",
+                ha="center", fontsize=10,
+            )
+        ax.set_ylabel('Daily events per 1,000 people in the region', fontsize=12)
         ax.set_xlabel('Time (Years)', fontsize=12)
         ax.set_ylim(bottom=0)
         ax.grid(True, alpha=0.3)
         ax.legend(title='Region')
-        plt.tight_layout()
-        
+        fig.tight_layout(rect=(0, 0 if legacy else 0.05, 1, 1))
+
         fname = out_dir / f"{bacteria_name}_incidence_by_region.png"
         plt.savefig(fname, dpi=config.dpi, bbox_inches=config.bbox_inches)
         plt.close()
         print(f"  [OK] {fname} saved.")
         plots_created += 1
     
-    print(f"  [OK] Created {plots_created} incidence plots")
+    if plots_created:
+        print(f"  [OK] Created {plots_created} incidence plots")
+    else:
+        _skip_detail("No region had matching population and new-infection columns.")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_mean_any_r_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
     Create plots showing mean resistance level for each drug amongst people infected with each bacteria.
     One plot per bacteria, with multiple drug lines on each plot.
-    Includes provenance-controlled comparison overlays when enabled.
+    Static prevalence targets are reported separately in the resistance benchmark.
     """
     print("\n=== CREATING MEAN ANY_R BY DRUG FOR EACH BACTERIA PLOTS ===")
     
-    # Load empirical calibration data
-    from ..empirical.data_loader import load_empirical_calibration_data
-    empirical_data = load_empirical_calibration_data(
-        include_best_guess_placeholders=config.show_best_guess_placeholder_overlays
-    )
-    overlay_kind = (
-        "Best-guess placeholder"
-        if config.show_best_guess_placeholder_overlays
-        else "Observed comparison"
+    # This trace divides summed resistance by all current infections.
+    # The benchmark counts resistant infections instead. The older comparison
+    # series also reassigned dates to the end of a fixed 105-year horizon.
+    # Reintroduce an overlay only with a matching measure and calendar dates.
+    logger.info(
+        "Prevalence marker omitted from mean resistance charts. "
+        "The benchmark measures prevalence. No comparison series has "
+        "a verified matching denominator and time axis."
     )
 
-    prevalence_lookup, prevalence_year, reference_version = (
-        _load_static_resistance_prevalence_references()
-    )
-    print(
-        f"  [INFO] Loaded {len(prevalence_lookup)} eligible prevalence references "
-        f"for {prevalence_year} from {reference_version}"
-    )
-    
     # Create output directory
     output_dir = config.output_dir / "mean_any_r_by_drug_for_each_bacteria"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1584,7 +1502,7 @@ def create_mean_any_r_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: 
             bacteria_names.add(bacteria_name)
     
     if not bacteria_names:
-        print("  [WARNING] No sum_any_r columns found in data.")
+        _skip_detail("No sum_any_r columns found in data.")
         return
     
     bacteria_list_all = sorted(list(bacteria_names))
@@ -1602,7 +1520,7 @@ def create_mean_any_r_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: 
             if actual_name and actual_name not in filtered_bacteria:
                 filtered_bacteria.append(actual_name)
         if not filtered_bacteria:
-            print("  [WARNING] No bacteria matched include_bacteria filter; skipping plots.")
+            _skip_detail("No bacteria matched the include_bacteria filter.")
             return
         if len(filtered_bacteria) != len(bacteria_list_all):
             print(f"  [INFO] Restricting to {len(filtered_bacteria)} bacteria based on include_bacteria filter")
@@ -1632,7 +1550,7 @@ def create_mean_any_r_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: 
             if actual_name and actual_name not in filtered_drugs:
                 filtered_drugs.append(actual_name)
         if not filtered_drugs:
-            print("  [WARNING] No drugs matched include_drugs filter; skipping plots.")
+            _skip_detail("No drugs matched the include_drugs filter.")
             return
         if len(filtered_drugs) != len(all_drugs_all):
             print(f"  [INFO] Restricting to {len(filtered_drugs)} drugs based on include_drugs filter")
@@ -1682,11 +1600,8 @@ def create_mean_any_r_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: 
         plt.figure(figsize=(20, 12))  # Even larger figure for all drugs
         
         lines_plotted = 0
-        style_handles = []  # For simulation vs empirical legend
-        style_labels = []
         drug_handles = []   # For drug color legend
         drug_labels = []
-        static_marker_handles = {}
         
         selected_drugs = relevant_drugs
 
@@ -1735,229 +1650,32 @@ def create_mean_any_r_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: 
                 
                 print(f"      [OK] Plotted {drug}: {len(valid_data)} data points, range {valid_data.min():.3f}-{valid_data.max():.3f}")
                 
-                # Add empirical resistance overlay for this drug-bacteria combination
-                if empirical_data['resistance'] is not None:
-                    # Import normalization function
-                    from ..empirical.normalizers import normalize_name_for_empirical_matching
-                    
-                    resistance_df = empirical_data['resistance']
-                    
-                    # Normalize bacteria name for empirical matching
-                    normalized_bacteria = normalize_name_for_empirical_matching(bacteria, entity_type='bacteria', data_source='resistance')
-                    normalized_drug = normalize_name_for_empirical_matching(drug, entity_type='drug', data_source='resistance')
-                    
-                    print(f"      DEBUG: Looking for empirical data: bacteria='{bacteria}' -> '{normalized_bacteria}', drug='{drug}' -> '{normalized_drug}'")
-                    
-                    # Try exact match first
-                    empirical_filtered = resistance_df[
-                        (resistance_df['bacteria'] == bacteria) & 
-                        (resistance_df['drug'] == drug)
-                    ]
-                    
-                    # If no exact match, try normalized names
-                    if len(empirical_filtered) == 0 and normalized_bacteria != bacteria:
-                        empirical_filtered = resistance_df[
-                            (resistance_df['bacteria'] == normalized_bacteria) & 
-                            (resistance_df['drug'] == normalized_drug)
-                        ]
-                        print(f"      DEBUG: Trying normalized names: {len(empirical_filtered)} records found")
-
-                    if len(empirical_filtered) == 0:
-                        # As a last resort, normalize the empirical dataframe columns for matching
-                        if '_normalized_bacteria' not in resistance_df.columns:
-                            resistance_df['_normalized_bacteria'] = resistance_df['bacteria'].apply(
-                                lambda name: normalize_name_for_empirical_matching(
-                                    name, entity_type='bacteria', data_source='resistance'
-                                )
-                            )
-                        if '_normalized_drug' not in resistance_df.columns:
-                            resistance_df['_normalized_drug'] = resistance_df['drug'].apply(
-                                lambda name: normalize_name_for_empirical_matching(
-                                    name, entity_type='drug', data_source='resistance'
-                                )
-                            )
-
-                        empirical_filtered = resistance_df[
-                            (resistance_df['_normalized_bacteria'] == normalized_bacteria) &
-                            (resistance_df['_normalized_drug'] == normalized_drug)
-                        ]
-                        print(
-                            f"      DEBUG: Matching against normalized dataframe columns: {len(empirical_filtered)} records found"
-                        )
-                    
-                    print(f"      DEBUG: Found {len(empirical_filtered)} empirical records for {drug}")
-                    
-                    if len(empirical_filtered) > 0:
-                        if len(empirical_filtered) == 0:
-                            print(
-                                "      DEBUG: No eligible comparison-overlay rows remain"
-                            )
-                            continue
-
-                        # Group by year and average across regions
-                        yearly_data = empirical_filtered.groupby('year').agg({
-                            'mean': 'mean',
-                            'p5': 'mean',
-                            'p95': 'mean'
-                        }).reset_index()
-                        
-                        print(f"      DEBUG: Yearly data has {len(yearly_data)} years")
-                        
-                        if len(yearly_data) > 0:
-                            # Convert empirical years to simulation time
-                            # Assume empirical data represents the final years of simulation
-                            empirical_years = yearly_data['year'].values
-                            simulation_start_year = max(0, 105 - len(yearly_data))  # Map to end of simulation
-                            yearly_data['sim_year'] = range(simulation_start_year, simulation_start_year + len(yearly_data))
-                            
-                            print(f"      DEBUG: Plotting empirical line for {drug} with {len(yearly_data)} data points")
-                            print(f"      DEBUG: Original years: {empirical_years.min()}-{empirical_years.max()}")
-                            print(f"      DEBUG: Mapped to simulation years: {yearly_data['sim_year'].min()}-{yearly_data['sim_year'].max()}")
-                            print(f"      DEBUG: Comparison-overlay resistance range: {yearly_data['mean'].min():.3f}-{yearly_data['mean'].max():.3f}")
-                            
-                            # Plot empirical estimates using SAME COLOR but dashed line
-                            emp_line = plt.plot(yearly_data['sim_year'], yearly_data['mean'], 
-                                    color=drug_color,  # Same color as simulation
-                                    linewidth=6,       # Much thicker to be clearly visible
-                                    linestyle='--',    # Dashed to distinguish from simulation
-                                    alpha=1.0,         # Full opacity to be clearly visible
-                                    marker='s',        # Square markers for distinction
-                                    markersize=8,      # Large markers
-                                    markerfacecolor='white',  # White fill for contrast
-                                    markeredgecolor=drug_color,  # Colored edge
-                                    markeredgewidth=2,
-                                    label=f'{drug} ({overlay_kind})')[0]
-                            
-                            print(f"      DEBUG: Comparison-overlay line plotted successfully for {drug} with linestyle='--', linewidth=4")
-                            print(f"      DEBUG: Line color: {drug_color}, alpha: 1.0")
-                            
-                            # Add to style legend (simulation vs empirical) - only add once
-                            if len(style_handles) == 0:
-                                style_handles.extend([sim_line, emp_line])
-                                style_labels.extend(['Simulation', overlay_kind])
-                                print(f"      DEBUG: Added to style legend: {style_labels}")
-                            
-                            # Add confidence interval shadow (same color as line)
-                            if not yearly_data['p5'].isna().all() and not yearly_data['p95'].isna().all():
-                                plt.fill_between(yearly_data['sim_year'], yearly_data['p5'], yearly_data['p95'], 
-                                               color=drug_color,  # Same drug color
-                                               alpha=0.2,         # Light transparency
-                                               linestyle='--')    # Match dashed style
-                            
-                            print(f"      [OK] Added comparison overlay for {drug}: {len(yearly_data)} years")
-                else:
-                    print(f"      DEBUG: empirical_data['resistance'] is None")
-                
-                # Overlay single-year prevalence estimate if available
-                norm_bacteria = _normalize_identifier(bacteria)
-                norm_drug = _normalize_identifier(drug)
-                static_reference = prevalence_lookup.get((norm_bacteria, norm_drug))
-                if static_reference is not None:
-                    static_value = static_reference["value"]
-                    reference_kind = (
-                        "structural prior"
-                        if static_reference["provenance_class"] == "structural_prior"
-                        else "prevalence reference"
-                    )
-                    reference_label = (
-                        f"{prevalence_year} {reference_kind} ({reference_version})"
-                    )
-                    estimate_year = max(0, prevalence_year - config.start_year)
-                    marker = plt.scatter(
-                        [estimate_year],
-                        [static_value],
-                        color=drug_color,
-                        marker='D',
-                        s=64,
-                        edgecolors='black',
-                        linewidths=0.6,
-                        zorder=6,
-                        clip_on=False,
-                    )
-                    static_marker_handles.setdefault(reference_label, marker)
-                    if static_value == 0.0:
-                        plt.annotate(
-                            f"0 ({reference_kind})", (estimate_year, static_value),
-                            xytext=(5, 6), textcoords="offset points",
-                            color=drug_color, fontsize=8,
-                        )
-
                 lines_plotted += 1
         
+        if not lines_plotted:
+            plt.close()
+            logger.info("No mean resistance series to plot for %s.", bacteria)
+            continue
+
         # Customize the plot
         bacteria_clean = bacteria.replace('_', ' ').title()
-        plt.title(f'Mean Resistance Proportion by Drug - {bacteria_clean}', fontsize=14, fontweight='bold')
+        plt.title(f'Simulated mean resistance by drug - {bacteria_clean}', fontsize=14, fontweight='bold')
         plt.xlabel('Time (Years)', fontsize=12)
-        plt.ylabel('Mean resistance level (unitless any_r)', fontsize=12)
+        plt.ylabel('Mean resistance among current infections', fontsize=12)
         
         # Set proper axis limits
         plt.xlim(0, max(105, df['time_in_years'].max()) if 'time_in_years' in df.columns else 105)  # Extend to actual simulation length
-        plt.ylim(0, 1)    # Resistance is a proportion (0-1)
+        plt.ylim(0, 1)
         
         # Add grid
         plt.grid(True, alpha=0.3)
         
-        # Create legends if we have data
-        if lines_plotted > 0:
-            if static_marker_handles:
-                if 'Simulation' not in style_labels and len(drug_handles) > 0:
-                    style_handles.append(drug_handles[0])
-                    style_labels.append('Simulation')
-                for reference_label, marker in static_marker_handles.items():
-                    style_handles.append(marker)
-                    style_labels.append(reference_label)
-                plt.gca().text(
-                    0.01, -0.12,
-                    "Reference points describe prevalence of any_r > 0; "
-                    "lines describe mean any_r. These are different quantities.",
-                    transform=plt.gca().transAxes, fontsize=9, va="top",
-                )
-            else:
-                plt.gca().text(
-                    0.01, -0.12,
-                    f"No eligible prevalence reference for the displayed drugs ({reference_version}).",
-                    transform=plt.gca().transAxes, fontsize=9, va="top",
-                )
+        # Keep the existing column layout for large drug lists.
+        plt.legend(
+            drug_handles, drug_labels, title="Drugs", loc="center left",
+            bbox_to_anchor=(1.05, 0.5), fontsize=9, ncol=min(3, max(1, len(drug_handles) // 20)),
+        )
 
-            # Always create style legend showing simulation vs empirical distinction
-            # If we have empirical data, show both; otherwise just show simulation
-            if len(style_handles) > 0:
-                # We have both simulation and empirical data
-                style_legend = plt.legend(style_handles, style_labels,
-                                        title='Data Source',
-                                        loc='upper left',
-                                        fontsize=12,
-                                        frameon=True,
-                                        fancybox=True,
-                                        shadow=True,
-                                        bbox_to_anchor=(0.02, 0.98))
-                plt.gca().add_artist(style_legend)
-            else:
-                # Only simulation data available - create a simple legend
-                if len(drug_handles) > 0:
-                    sim_only_legend = plt.legend([drug_handles[0]], ['Simulation Data'],
-                                               title='Data Source',
-                                               loc='upper left',
-                                               fontsize=12,
-                                               frameon=True,
-                                               fancybox=True,
-                                               shadow=True,
-                                               bbox_to_anchor=(0.02, 0.98))
-                    plt.gca().add_artist(sim_only_legend)
-            
-            # Drug color legend (right side, outside plot) - handle many drugs
-            if len(drug_handles) > 0:
-                # Calculate columns needed based on number of drugs
-                num_drugs = len(drug_handles)
-                ncols = min(3, max(1, num_drugs // 20))  # 1-3 columns based on drug count
-                
-                drug_legend = plt.legend(drug_handles, drug_labels, 
-                                       title='Drugs', 
-                                       loc='center left', 
-                                       bbox_to_anchor=(1.05, 0.5),
-                                       fontsize=9,  # Smaller font for many drugs
-                                       ncol=ncols)  # Multiple columns if needed
-        
         # Adjust layout BEFORE saving to accommodate legends and many drugs
         plt.tight_layout()
         plt.subplots_adjust(right=0.6)  # More room for wider drug legend
@@ -1967,56 +1685,58 @@ def create_mean_any_r_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: 
         plt.savefig(fname, dpi=config.dpi, bbox_inches='tight', pad_inches=0.4, facecolor='white')
         plt.close()
         
-        if lines_plotted > 0:
-            plots_created += 1
-            print(f"  [OK] {fname} saved with {lines_plotted} drugs plotted.")
-        else:
-            print(f"  [WARNING] {fname} - no data to plot for {bacteria}")
-    
-    print(f"\n=== COMPLETED: {plots_created} resistance plots created ===")
+        plots_created += 1
+        print(f"  [OK] {fname} saved with {lines_plotted} drugs plotted.")
+
+    if not plots_created:
+        _skip_detail("No mean resistance series had values with positive infection counts.")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
-    Plot the legacy `_sum_mic_` reciprocal-activity proxy by bacterium and drug.
+    Create plots showing mean MIC (Minimum Inhibitory Concentration) for each drug
+    amongst people infected with each bacteria, with empirical overlays.
+    One plot per bacteria, with multiple drug lines on each plot.
 
-    Despite the retained field and function names, this unitless model score is
-    not a laboratory MIC and is not directly comparable with MIC in mg/L.
+    MIC represents the drug concentration needed to inhibit bacterial growth.
+    Higher MIC values indicate greater resistance.
     """
     print("\n=== CREATING MEAN MIC BY DRUG FOR EACH BACTERIA PLOTS ===")
     
     # Load empirical calibration data
     from ..empirical.data_loader import load_empirical_calibration_data
-    empirical_data = load_empirical_calibration_data(
-        include_best_guess_placeholders=config.show_best_guess_placeholder_overlays
-    )
-    overlay_kind = (
-        "Best-guess placeholder"
-        if config.show_best_guess_placeholder_overlays
-        else "Observed comparison"
-    )
+    mic_df = _observations((load_empirical_calibration_data() or {}).get("mic_values"))
     
     # Create output directory
     output_dir = config.output_dir / "mean_mic_by_drug_per_bacteria"
     output_dir.mkdir(parents=True, exist_ok=True)
     
-    # Build attribution for the optional laboratory-MIC overlay.
+    # Helper function to create source attribution text for MIC data
     def create_empirical_mic_source_text(sources):
-        """Create MIC source attribution without overstating provenance."""
+        """Create source attribution text for empirical MIC data"""
         if not sources:
-            return f"{overlay_kind}\nSource label unavailable"
+            return "Source not specified"
+
+        source_mapping = {
+            'who_glass_empirical': 'WHO GLASS',
+            'ecdc_empirical': 'ECDC EARS-Net',
+            'iqvia_empirical': 'IQVIA',
+            'iqvia_midas_empirical': 'IQVIA MIDAS',
+            'aura_empirical': 'AURA'
+        }
 
         unique_sources = list(set(sources))
-        source_text = f"{overlay_kind}:\n" + ", ".join(unique_sources)
+        mapped_sources = [source_mapping.get(s, s) for s in unique_sources]
+        source_text = "Empirical MIC Data:\n" + ", ".join(mapped_sources)
         source_text += "\n(Units: MIC50 mg/L)"
+
         return source_text
     
     # Extract bacteria names from currently infected columns
     bacteria_cols = [col for col in df.columns if col.endswith('_currently_infected')]
     if not bacteria_cols:
-        print("  [WARNING] No bacteria infection columns found (*_currently_infected)")
+        _skip_detail("No bacteria infection columns found (*_currently_infected)")
         return
     
     bacteria_list_all = sorted({col.replace('_currently_infected', '') for col in bacteria_cols})
@@ -2034,7 +1754,7 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
             if actual_name and actual_name not in filtered_bacteria:
                 filtered_bacteria.append(actual_name)
         if not filtered_bacteria:
-            print("  [WARNING] No bacteria matched include_bacteria filter; skipping plots.")
+            _skip_detail("No bacteria matched the include_bacteria filter.")
             return
         if len(filtered_bacteria) != len(bacteria_list_all):
             print(f"  [INFO] Restricting to {len(filtered_bacteria)} bacteria based on include_bacteria filter")
@@ -2042,28 +1762,15 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     else:
         bacteria_names = bacteria_list_all
     
-    # Extract drugs from the legacy reciprocal-activity sum columns.
-    mic_sum_cols = [col for col in df.columns if '_sum_mic_' in col]
-    if not mic_sum_cols:
-        # This retained fallback uses another abstract treatment score.
-        mic_sum_cols = [col for col in df.columns if '_drug_score_sum_' in col]
-        print("  [INFO] Using drug_score_sum columns as MIC data source")
-    
-    if not mic_sum_cols:
-        print("  [WARNING] No MIC sum columns found (*_sum_mic_* or *_drug_score_sum_*)")
+    # Read measured MIC sums only. A drug-selection score is a different
+    # quantity and its v3 compatibility fields contain no measurements.
+    all_drugs_all = sorted({
+        col.split('_sum_mic_', 1)[1] for col in df.columns if '_sum_mic_' in col
+    })
+    if not all_drugs_all:
+        _skip_detail("No MIC sum columns found (*_sum_mic_*)")
         return
-    
-    # Extract drug names from the selected score columns.
-    all_drugs = set()
-    for col in mic_sum_cols:
-        if '_sum_mic_' in col:
-            drug = col.split('_sum_mic_')[1]
-            all_drugs.add(drug)
-        elif '_drug_score_sum_' in col:
-            drug = col.split('_drug_score_sum_')[1]
-            all_drugs.add(drug)
-    
-    all_drugs_all = sorted(list(all_drugs))
+
     print(f"  [DRUGS] Found {len(all_drugs_all)} drugs to analyze")
     drug_lookup = {_normalize_identifier(name): name for name in all_drugs_all}
     allowed_drug_filter = _build_normalized_filter(config.include_drugs)
@@ -2078,7 +1785,7 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
             if actual_name and actual_name not in filtered_drugs:
                 filtered_drugs.append(actual_name)
         if not filtered_drugs:
-            print("  [WARNING] No drugs matched include_drugs filter; skipping plots.")
+            _skip_detail("No drugs matched the include_drugs filter.")
             return
         if len(filtered_drugs) != len(all_drugs_all):
             print(f"  [INFO] Restricting to {len(filtered_drugs)} drugs based on include_drugs filter")
@@ -2105,8 +1812,6 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
         available_drug_columns = {}
         for drug in all_drugs_all:
             mic_sum_col = f"{bacteria}_sum_mic_{drug}"
-            if mic_sum_col not in df.columns:
-                mic_sum_col = f"{bacteria}_drug_score_sum_{drug}"
             if mic_sum_col in df.columns:
                 available_drug_columns[drug] = mic_sum_col
 
@@ -2146,7 +1851,7 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
             infected_counts = df[infection_col]
             mic_sums = df[mic_sum_col]
             
-            # Calculate the mean reciprocal-activity proxy.
+            # Calculate mean MIC using pandas vectorization
             mean_mic_values = pd.Series(index=df.index, dtype=float)
             mask = infected_counts > 0
             mean_mic_values[mask] = mic_sums[mask] / infected_counts[mask]
@@ -2167,9 +1872,9 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
             else:
                 mean_mic_smooth = mean_mic_values
             
-            # Plot every non-empty series, including zero-valued series.
+            # [TOOL] IMPROVED: Plot if there's any data, even if very low values
             valid_data = mean_mic_smooth.dropna()
-            if len(valid_data) > 0:
+            if len(valid_data) > 0:  # Removed the `valid_data.max() > 0` condition that was too strict
                 # Plot simulation data (solid line) using consistent per-drug color mapping
                 drug_color = get_consistent_color_for_drug(drug, all_drugs_all)
                 sim_line = plt.plot(df['time_in_years'], mean_mic_smooth, 
@@ -2182,13 +1887,11 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
                 
                 print(f"      [OK] Plotted {drug}: {len(valid_data)} data points, range {valid_data.min():.3f}-{valid_data.max():.3f}")
                 
-                # Optional laboratory-MIC overlay retained for diagnostics. It
-                # is not on the same scale as the modeled proxy.
-                if empirical_data['mic_values'] is not None:
+                # Add empirical MIC overlay for this drug-bacteria combination
+                if mic_df is not None:
                     # Import normalization function for consistent naming
                     from ..empirical.normalizers import normalize_name_for_empirical_matching
                     
-                    mic_df = empirical_data['mic_values']
                     
                     # Normalize bacteria name for empirical matching
                     normalized_bacteria = normalize_name_for_empirical_matching(bacteria, entity_type='bacteria', data_source='mic_values')
@@ -2218,7 +1921,7 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
                             'mic50': 'mean',
                             'p5': 'mean', 
                             'p95': 'mean',
-                            'source_quality': 'first'  # Track data source
+                            'source_id': 'first'  # Track data source
                         }).reset_index()
                         
                         print(f"      DEBUG: Yearly MIC data has {len(yearly_data)} years")
@@ -2232,7 +1935,7 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
                             print(f"      DEBUG: Plotting empirical MIC line for {drug} with {len(yearly_data)} data points")
                             print(f"      DEBUG: Original years: {empirical_years.min()}-{empirical_years.max()}")
                             print(f"      DEBUG: Mapped to simulation years: {simulation_years.min():.1f}-{simulation_years.max():.1f}")
-                            print(f"      DEBUG: Comparison-overlay MIC range: {yearly_data['mic50'].min():.3f}-{yearly_data['mic50'].max():.3f}")
+                            print(f"      DEBUG: Empirical MIC range: {yearly_data['mic50'].min():.3f}-{yearly_data['mic50'].max():.3f}")
                             
                             # Plot empirical estimates with enhanced visibility (thick dashed line)
                             emp_line = plt.plot(simulation_years, yearly_data['mic50'], 
@@ -2245,12 +1948,12 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
                                     markerfacecolor='white',  # White fill for contrast
                                     markeredgecolor=drug_color,  # Colored edge
                                     markeredgewidth=2,
-                                    label=f'{drug} ({overlay_kind})')[0]
+                                    label=f'{drug} (Empirical MIC)')[0]  # Add explicit label
                             
                             # Add to style legend (only once)
                             if len(style_handles) == 0:  # First empirical line
                                 style_handles.extend([sim_line, emp_line])
-                                style_labels.extend(['Simulation', overlay_kind])
+                                style_labels.extend(['Simulation', 'Empirical MIC Data'])
                             
                             # Add confidence interval shadow (same color, transparent)
                             if not yearly_data['p5'].isna().all() and not yearly_data['p95'].isna().all():
@@ -2261,12 +1964,12 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
                                                    yearly_data['p5'][valid_ci_mask], 
                                                    yearly_data['p95'][valid_ci_mask],
                                                    color=drug_color, alpha=0.2, 
-                                                   label=f"{overlay_kind} interval")
+                                                   label=f"Empirical 90% CI")
                             
-                            print(f"      [OK] Added MIC comparison overlay for {drug}: {len(yearly_data)} years")
+                            print(f"      [OK] Added empirical MIC overlay for {drug}: {len(yearly_data)} years")
                             
                             # Add source attribution text box
-                            sources = yearly_data['source_quality'].tolist()
+                            sources = yearly_data['source_id'].tolist()
                             source_text = create_empirical_mic_source_text(sources)
                             plt.text(0.02, 0.98, source_text, transform=plt.gca().transAxes, 
                                     fontsize=8, verticalalignment='top', 
@@ -2283,14 +1986,15 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
         plt.xlabel('Time (Years)', fontsize=12)
         plt.ylabel('Mean MIC (mg/L)', fontsize=12)
         
-        # Use the full simulation time range and the retained proxy's display range.
+        # [TOOL] FIX: Set proper axis limits
         plt.xlim(0, max(105, df['time_in_years'].max()) if 'time_in_years' in df.columns else 105)  # Extend to actual simulation length
         plt.ylim(0, 50)   # Expand to fit empirical MIC data range
         
         # Add grid
         plt.grid(True, alpha=0.3)
         
-        # Show the drug legend whenever relevant drug columns are available.
+        # [TOOL] IMPROVED: Always show drug legend for ALL bacteria with data, even if MIC values are very low
+        # Drug legend (colors) - ALWAYS show if we have relevant drugs, regardless of plot success
         if len(relevant_drugs) > 0:
             # If we successfully plotted lines with handles, use those
             if len(drug_handles) > 0:
@@ -2356,10 +2060,7 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
             # Calculate final mean MICs
             final_mics = []
             for drug in relevant_drugs[:5]:  # Show max 5
-                # Try both column naming patterns
-                mic_sum_col = f"{bacteria}_sum_mic_{drug}"
-                if mic_sum_col not in df.columns:
-                    mic_sum_col = f"{bacteria}_drug_score_sum_{drug}"
+                mic_sum_col = available_drug_columns[drug]
                 
                 if mic_sum_col in df.columns and len(df) > 0:
                     final_infected = df[infection_col].iloc[-1]
@@ -2392,11 +2093,10 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
         print(f"[OK] Created {plots_created} mean MIC by drug plots")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_population_mortality_by_bacteria_region_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
-    Create population mortality rate plots by bacteria and region with optional comparison overlays.
+    Create population mortality rate plots by bacteria and region with empirical overlays.
     
     Shows deaths per 100,000 population per year for each bacteria across regions.
     Includes empirical death data overlays when available with proper units matching.
@@ -2406,18 +2106,8 @@ def create_population_mortality_by_bacteria_region_plots(df: pd.DataFrame, confi
     
     bacteria_list = extract_bacteria_list_from_csv(df)
     
-    from ..empirical.data_loader import load_empirical_calibration_data
+    empirical_data = _observations((DataCache().get_empirical_data() or {}).get("deaths"))
 
-    overlays = load_empirical_calibration_data(
-        include_best_guess_placeholders=config.show_best_guess_placeholder_overlays
-    )
-    empirical_data = overlays.get('deaths')
-    overlay_kind = (
-        "Best-guess placeholder"
-        if config.show_best_guess_placeholder_overlays
-        else "Observed comparison"
-    )
-    
     plots_created = 0
     
     # Define regions and colors (matching actual data columns)
@@ -2440,6 +2130,7 @@ def create_population_mortality_by_bacteria_region_plots(df: pd.DataFrame, confi
             
         fig, ax = plt.subplots(figsize=FIGURE_SIZE_SINGLE)
         found_data = False
+        has_overlay = False
         
         for region_name, color in regions.items():
             # Convert region name to column suffix format
@@ -2487,11 +2178,12 @@ def create_population_mortality_by_bacteria_region_plots(df: pd.DataFrame, confi
                 )
                 
                 if emp_years is not None and emp_means is not None:
+                    has_overlay = True
                     # Plot empirical estimates (thicker dashed line for better visibility)
                     ax.plot(emp_years, emp_means, 
                            color=color,
-                           label=f"{overlay_kind}: {region_name}",
-                           linewidth=3,
+                           label=f"Empirical: {region_name}",
+                           linewidth=3,  # Increased from 2 to 3 for better visibility
                            linestyle='--',
                            alpha=0.8)
                     
@@ -2501,7 +2193,7 @@ def create_population_mortality_by_bacteria_region_plots(df: pd.DataFrame, confi
                                        color=color,
                                        alpha=0.1)
                     
-                    print(f"    ✓ Added population-mortality comparison overlay for {bacteria} in {region_name}")
+                    print(f"    ✓ Added empirical population mortality overlay for {bacteria} in {region_name}")
             
             found_data = True
         
@@ -2529,13 +2221,13 @@ def create_population_mortality_by_bacteria_region_plots(df: pd.DataFrame, confi
             
             if region_handles:
                 # Create style legend for data types first (this becomes the default legend)
-                if empirical_data is not None:
+                if has_overlay:
                     style_handles = [
                         plt.Line2D([0], [0], color='gray', linewidth=2, linestyle='-', label='Simulation'),
-                        plt.Line2D([0], [0], color='gray', linewidth=3, linestyle='--', label=f'{overlay_kind} interval')
+                        plt.Line2D([0], [0], color='gray', linewidth=3, linestyle='--', label='Observed data')  # Thicker to match plots
                     ]
                     # Create the style legend (this will be the default legend)
-                    style_legend = ax.legend(style_handles, ['Simulation', f'{overlay_kind} interval'],
+                    style_legend = ax.legend(style_handles, ['Simulation', 'Observed data'],
                                             title="Data Type",
                                             bbox_to_anchor=(1.02, 0.3),
                                             loc='upper left',
@@ -2576,6 +2268,7 @@ def create_population_mortality_by_bacteria_region_plots(df: pd.DataFrame, confi
 def get_empirical_data_for_plot(empirical_df, drug=None, bacteria=None, region=None):
     """
     Extract empirical data points for a specific drug/bacteria/region combination.
+    Simplified version adapted from legacy implementation for death data.
     
     Args:
         empirical_df: The empirical data DataFrame
@@ -2586,6 +2279,7 @@ def get_empirical_data_for_plot(empirical_df, drug=None, bacteria=None, region=N
     Returns:
         tuple: (years, means, p5, p95) for plotting
     """
+    empirical_df = _observations(empirical_df)
     if empirical_df is None:
         return None, None, None, None
     
@@ -2619,13 +2313,18 @@ def get_empirical_data_for_plot(empirical_df, drug=None, bacteria=None, region=N
     return sim_years, means, p5, p95
 
 
-@_isolate_dataframe_policies
+def _regional_death_labels(df: pd.DataFrame) -> tuple[str, str, str, str]:
+    # In schema 6 only the two regional infection causes use the narrower
+    # model scope. Older files can lack the corresponding global counters.
+    scoped = {"deaths_sepsis_model_scope", "deaths_infection_non_sepsis_model_scope"} <= set(df.columns)
+    qualifier = " (model scope)" if scoped else ""
+    return "Background", f"Sepsis{qualifier}", f"Non-sepsis infection{qualifier}", "Drug Toxicity"
+
+
 @safe_plot_creation
 def create_death_rate_by_region_plots(df: pd.DataFrame, config: PlotConfig) -> None:
-    """Create a separate death-rate plot for each region."""
+    """Plot the four reported regional causes and their combined daily rate."""
     logger.info("=== CREATING DEATH RATE BY REGION PLOTS ===")
-    headline_scope = _regional_infection_deaths_use_headline_scope(df)
-    combined_label = 'Reported causes' if headline_scope else 'All-cause'
     
     # Create output directory
     output_dir = config.output_dir / "death_rate_by_region"
@@ -2646,10 +2345,10 @@ def create_death_rate_by_region_plots(df: pd.DataFrame, config: PlotConfig) -> N
     
     missing_cols = [col for col in required_cols if col not in df.columns]
     if missing_cols:
-        logger.warning(f"Missing regional death data columns: {missing_cols[:5]}...")
-        logger.warning("Expected columns like: north_america_deaths_background, asia_deaths_sepsis, etc.")
+        _skip_detail("The regional death plot requires population and cause-of-death columns for all six regions.")
         return
     
+    background, sepsis, infection, toxicity = _regional_death_labels(df)
     plots_created = 0
     for region in regions:
         # Get population and death data for this region
@@ -2666,8 +2365,8 @@ def create_death_rate_by_region_plots(df: pd.DataFrame, config: PlotConfig) -> N
             # Create the plot
             fig, ax = plt.subplots(figsize=FIGURE_SIZE_SINGLE)
             
-            # Sum the reported causes; schema 6 restricts the infection causes.
-            total_deaths = (
+            # The two infection counts exclude deaths outside the model scope.
+            reported_deaths = (
                 df[death_bg_col]
                 + df[death_sepsis_col]
                 + df[death_infection_ns_col]
@@ -2675,7 +2374,7 @@ def create_death_rate_by_region_plots(df: pd.DataFrame, config: PlotConfig) -> N
             )
             
             # Calculate death proportion (deaths per population)
-            death_proportion = total_deaths / df[pop_col].replace(0, 1)  # Avoid division by zero
+            death_proportion = reported_deaths / df[pop_col].replace(0, 1)  # Avoid division by zero
             
             # Apply smoothing
             smoothed_death_prop = pd.Series(death_proportion).rolling(
@@ -2685,7 +2384,7 @@ def create_death_rate_by_region_plots(df: pd.DataFrame, config: PlotConfig) -> N
             # Plot death proportion over time
             # Colors match Grouped Figure 2d (Deaths in Past Year panel)
             ax.plot(df['time_in_years'], smoothed_death_prop, 
-                   label=combined_label, linewidth=2, color='black')
+                   label='Combined reported causes', linewidth=2, color='black')
             
             # Optional: Plot death causes separately
             death_bg_prop = df[death_bg_col] / df[pop_col].replace(0, 1)
@@ -2706,28 +2405,28 @@ def create_death_rate_by_region_plots(df: pd.DataFrame, config: PlotConfig) -> N
             ax.plot(
                 df['time_in_years'],
                 smooth_bg,
-                label='Background',
+                label=background,
                 linewidth=1,
                 color='gray',
             )
             ax.plot(
                 df['time_in_years'],
                 smooth_sepsis,
-                label='Sepsis (headline scope)' if headline_scope else 'Sepsis',
+                label=sepsis,
                 linewidth=1,
                 color='red',
             )
             ax.plot(
                 df['time_in_years'],
                 smooth_infection_ns,
-                label='Infection (non-sepsis; headline scope)' if headline_scope else 'Infection (non-sepsis)',
+                label=infection,
                 linewidth=1,
                 color='#ff1493',
             )
             ax.plot(
                 df['time_in_years'],
                 smooth_tox,
-                label='Drug Toxicity',
+                label=toxicity,
                 linewidth=1,
                 color='orange',
             )
@@ -2743,13 +2442,10 @@ def create_death_rate_by_region_plots(df: pd.DataFrame, config: PlotConfig) -> N
             
             # Add summary statistics
             final_pop = df[pop_col].iloc[-1] if len(df) > 0 else 0
-            total_deaths_final = total_deaths.sum()
+            deaths_shown = reported_deaths.sum()
             max_death_rate = smoothed_death_prop.max()
             
-            count_label = 'Deaths from reported causes' if headline_scope else 'Total deaths'
-            textstr = f'Final population: {int(final_pop):,}\n{count_label}: {int(total_deaths_final):,}\nPeak death rate: {max_death_rate:.4f}'
-            if headline_scope:
-                textstr += '\nInfection deaths exclude H. pylori/MDR-TB-only contributors.'
+            textstr = f'Final population: {int(final_pop):,}\nDeaths shown: {int(deaths_shown):,}\nPeak death rate: {max_death_rate:.4f}'
             props = dict(boxstyle='round', facecolor='lightcoral', alpha=0.8)
             ax.text(0.02, 0.98, textstr, transform=ax.transAxes, fontsize=10,
                    verticalalignment='top', bbox=props)
@@ -2772,7 +2468,6 @@ def create_death_rate_by_region_plots(df: pd.DataFrame, config: PlotConfig) -> N
         logger.info(f"✓ Created {plots_created} death rate plots by region")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_incidence_of_infection_hospital_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """Create hospital incidence of infection plots by bacteria and region.
@@ -2806,22 +2501,17 @@ def create_incidence_of_infection_hospital_plots(df: pd.DataFrame, config: PlotC
         'Oceania': '#8c564b'         # brown
     }
     
-    hospital_newly_infected_cols = [
-        col
-        for col in df.columns
-        if '_infection_acquisition_events_hospital_' in col
-        and any(region.lower().replace(' ', '_') in col for region in regions.keys())
-    ]
-    
-    bacteria_set = set()
-    for col in hospital_newly_infected_cols:
-        bacteria = col.split('_infection_acquisition_events_hospital_')[0]
-        bacteria_set.add(bacteria)
-    
-    bacteria_list = sorted(bacteria_set)
-    
+    hospital = '_infection_acquisition_events_hospital_'
+    if not any(hospital in name for name in df):
+        hospital = '_newly_infected_hospital_'
+    regional = {name.lower().replace(' ', '_') for name in regions}
+    bacteria_list = sorted({
+        col.rsplit(hospital, 1)[0] for col in df
+        if hospital in col and col.rsplit(hospital, 1)[1] in regional
+    })
+
     if not bacteria_list:
-        logger.warning("No bacteria found with hospital newly infected data")
+        _skip_detail("No bacteria found with hospital newly infected data")
         return
     
     logger.info(f"Found {len(bacteria_list)} bacteria with hospital newly infected data")
@@ -2841,28 +2531,16 @@ def create_incidence_of_infection_hospital_plots(df: pd.DataFrame, config: PlotC
                 
             # Construct hospital newly infected column name
             region_suffix = region_name.lower().replace(' ', '_')
-            hospital_newly_infected_col = (
-                f"{bacteria}_infection_acquisition_events_hospital_{region_suffix}"
-            )
+            hospital_newly_infected_col = f"{bacteria}{hospital}{region_suffix}"
             
             if hospital_newly_infected_col not in df.columns:
                 continue
             
-            # Calculate hospital incidence rate (avoid division by zero)
-            hospital_population = df[hospital_pop_col]
-            newly_infected_hospital = df[hospital_newly_infected_col]
-            
-            # Only calculate where hospital population > 0
-            mask = hospital_population > 0
-            incidence_rate = pd.Series(0.0, index=df.index)
-            incidence_rate[mask] = newly_infected_hospital[mask] / hospital_population[mask]
-            
-            # Apply smoothing if there are enough data points
-            if len(incidence_rate) > SMOOTHING_WINDOW_DAYS:
-                incidence_rate_smooth = incidence_rate.rolling(window=SMOOTHING_WINDOW_DAYS, center=True).mean()
-            else:
-                incidence_rate_smooth = incidence_rate
-            
+            incidence_rate = safe_divide(df[hospital_newly_infected_col], df[hospital_pop_col])
+            incidence_rate_smooth = pd.Series(incidence_rate).rolling(
+                window=config.smoothing_window_days, min_periods=1, center=True,
+            ).mean()
+
             # Plot simulation data (solid line)
             color = region_colors.get(region_name, '#000000')
             ax.plot(df['time_in_years'], incidence_rate_smooth, 
@@ -2901,15 +2579,11 @@ def create_incidence_of_infection_hospital_plots(df: pd.DataFrame, config: PlotC
     
     if plots_created == 0:
         logger.warning("No hospital incidence plots created - missing required data columns")
-        logger.warning(
-            "Expected columns like: bacteria_infection_acquisition_events_hospital_north_america "
-            "and regional hospital population columns"
-        )
+        _skip_detail("No region had matching hospital population and acquisition columns.")
     else:
         logger.info(f"✓ Created {plots_created} hospital incidence of infection plots")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_drug_failure_rate_by_bacteria_region_plots(df: pd.DataFrame, config: PlotConfig, empirical_data: dict = None) -> None:
     """
@@ -2943,8 +2617,7 @@ def create_drug_failure_rate_by_bacteria_region_plots(df: pd.DataFrame, config: 
                     bacteria_set.add(bacteria_name)
     
     if not bacteria_set:
-        logger.warning("No drug failure event columns found in data")
-        logger.warning("Expected columns like: escherichia_coli_drug_failure_events_north_america")
+        _skip_detail("No drug failure event columns found in data")
         return
     
     logger.info(f"Found {len(bacteria_set)} bacteria with drug failure rate data")
@@ -3055,7 +2728,6 @@ def create_drug_failure_rate_by_bacteria_region_plots(df: pd.DataFrame, config: 
         logger.info(f"✓ Created {plots_created} drug failure rate by region plots")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_death_rate_by_bacteria_region_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -3093,8 +2765,7 @@ def create_death_rate_by_bacteria_region_plots(df: pd.DataFrame, config: PlotCon
     bacteria_list = sorted(bacteria_set)
     
     if not bacteria_list:
-        logger.warning("No bacteria found with deaths infected data")
-        logger.warning("Expected columns like: escherichia_coli_deaths_infected_north_america")
+        _skip_detail("No bacteria found with deaths infected data")
         return
         
     logger.info(f"Found {len(bacteria_list)} bacteria with deaths infected data")
@@ -3201,7 +2872,6 @@ def create_death_rate_by_bacteria_region_plots(df: pd.DataFrame, config: PlotCon
         logger.info(f"✓ Created {plots_created} death rate by bacteria and region plots")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_age_distribution_by_region_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -3315,7 +2985,6 @@ def create_age_distribution_by_region_plots(df: pd.DataFrame, config: PlotConfig
         logger.info(f"✓ Created {plots_created} age distribution plots by region")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_death_rate_by_syndrome_region_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -3333,7 +3002,7 @@ def create_death_rate_by_syndrome_region_plots(df: pd.DataFrame, config: PlotCon
     
     # Check if we have time_in_years column
     if 'time_in_years' not in df.columns:
-        logger.warning("Missing time_in_years column - cannot create plots")
+        _skip_detail("Missing time_in_years column - cannot create plots")
         return
     
     # Define regions
@@ -3512,7 +3181,6 @@ def create_death_rate_by_syndrome_region_plots(df: pd.DataFrame, config: PlotCon
             )
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_age_specific_death_rate_by_region_plots_working(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -3522,8 +3190,6 @@ def create_age_specific_death_rate_by_region_plots_working(df: pd.DataFrame, con
     Files: {region}_age_specific_death_rates.png
     """
     logger.info("Creating age-specific death rate by region plots")
-    headline_scope = _regional_infection_deaths_use_headline_scope(df)
-    combined_label = 'Reported causes' if headline_scope else 'All-cause'
     
     # Create output directory
     output_dir = config.output_dir / "age_specific_death_rate_by_region"
@@ -3539,13 +3205,7 @@ def create_age_specific_death_rate_by_region_plots_working(df: pd.DataFrame, con
         'deaths_infection_non_sepsis',
         'deaths_drug_toxicity',
     ]
-    death_labels = [
-        'Background',
-        'Sepsis (headline scope)' if headline_scope else 'Sepsis',
-        'Infection (non-sepsis; headline scope)' if headline_scope else 'Infection (non-sepsis)',
-        'Drug Toxicity',
-        combined_label,
-    ]
+    death_labels = _regional_death_labels(df)
 
     # Colors for death types
     death_colors = ['gray', 'red', '#ff1493', 'orange', 'black']
@@ -3600,7 +3260,7 @@ def create_age_specific_death_rate_by_region_plots_working(df: pd.DataFrame, con
             
             # Plot death rates for each death type
             for death_idx, (death_type, death_label, color) in enumerate(
-                zip(death_types, death_labels[:4], death_colors[:4])
+                zip(death_types, death_labels, death_colors[:4])
             ):
                 death_col = f"{region}_{age_group}_{death_type}"
                 
@@ -3618,13 +3278,12 @@ def create_age_specific_death_rate_by_region_plots_working(df: pd.DataFrame, con
                     ax.plot(df['time_in_years'], smoothed_rate, 
                            label=death_label, linewidth=2, color=color, alpha=0.8)
             
-            # Sum the reported causes; schema 6 restricts the infection causes.
-            if death_rates:
-                total_deaths = sum(death_rates)
+            # An incomplete set of causes cannot reproduce the regional sum.
+            if len(death_rates) == len(death_types):
                 ax.plot(
                     df['time_in_years'],
-                    total_deaths,
-                    label=combined_label,
+                    sum(death_rates),
+                    label='Combined reported causes',
                     linewidth=2,
                     color=death_colors[-1],
                     alpha=0.9,
@@ -3643,10 +3302,7 @@ def create_age_specific_death_rate_by_region_plots_working(df: pd.DataFrame, con
         
         # Overall title
         region_title = region.replace('_', ' ').title()
-        title = f'Age-Specific Death Rates Over Time - {region_title}'
-        if headline_scope:
-            title += '\nInfection deaths exclude H. pylori/MDR-TB-only contributors.'
-        fig.suptitle(title, fontsize=16)
+        fig.suptitle(f'Age-Specific Death Rates Over Time - {region_title}', fontsize=16)
         
         plt.tight_layout()
         
@@ -3666,7 +3322,6 @@ def create_age_specific_death_rate_by_region_plots_working(df: pd.DataFrame, con
         logger.info(f"✓ Created {plots_created} age-specific death rate plots by region")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_syndrome_distribution_by_bacteria_plots_working(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -3699,8 +3354,7 @@ def create_syndrome_distribution_by_bacteria_plots_working(df: pd.DataFrame, con
     bacteria_syndrome_cols = [col for col in df.columns if '_syndrome_' in col and col.endswith('_infected')]
     
     if not bacteria_syndrome_cols:
-        logger.warning("No bacteria-syndrome columns found")
-        logger.warning("Expected columns like: escherichia_coli_syndrome_1_infected, staphylococcus_aureus_syndrome_2_infected, etc.")
+        _skip_detail("No bacteria-syndrome columns found")
         return
     
     # Extract bacteria names and group by bacteria
@@ -3721,7 +3375,7 @@ def create_syndrome_distribution_by_bacteria_plots_working(df: pd.DataFrame, con
                 continue
     
     if not bacteria_syndromes:
-        logger.warning("No valid bacteria-syndrome columns found")
+        _skip_detail("No valid bacteria-syndrome columns found")
         return
     
     bacteria_list = sorted(bacteria_syndromes.keys())
@@ -3829,7 +3483,6 @@ def create_syndrome_distribution_by_bacteria_plots_working(df: pd.DataFrame, con
 
 # === DRUG SCORE ANALYSIS FUNCTIONS ===
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_drug_score_summary_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -3950,7 +3603,7 @@ def create_drug_score_summary_plots(df: pd.DataFrame, config: PlotConfig) -> Non
         plt.grid(True, alpha=0.3, linestyle='-', linewidth=0.5)
         plt.legend(bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=10)
         
-        # Add clinical guidance annotation
+        # These scores describe simulated selections.
         clinical_info = get_clinical_guidance_info(bacteria_name)
         if clinical_info:
             plt.text(0.02, 0.98, clinical_info, transform=plt.gca().transAxes, 
@@ -3972,23 +3625,15 @@ def create_drug_score_summary_plots(df: pd.DataFrame, config: PlotConfig) -> Non
 
 
 def get_clinical_guidance_info(bacteria_name: str) -> Optional[str]:
-    """Return clinical guidance text for annotation."""
-    guidance = {
-        'escherichia coli': 'Expected: Ciprofloxacin, Ceftriaxone, Nitrofurantoin should dominate\nActual guidelines: 35x, 20x, 30x multipliers',
-        'staphylococcus aureus': 'Expected: Penicillin (MSSA), Vancomycin (MRSA), Cephalexin\nActual guidelines: Variable multipliers based on resistance',
-        'pseudomonas aeruginosa': 'Expected: Meropenem, Ceftazidime, Piperacillin-Tazobactam only\nActual guidelines: 25x, 20x, 25x multipliers',
-        'klebsiella pneumoniae': 'Expected: Ceftriaxone (early), Meropenem (ESBL era)\nActual guidelines: 25x early, 8x later periods',
-        'mdr_mycobacterium_tuberculosis': 'Expected: Multi-drug therapy required - Rifampicin + FQs (Levofloxacin/Moxifloxacin) + Injectable (Amikacin)\nActual: MDR-TB has guaranteed rifampicin resistance, synergy when ≥2 drugs active'
-    }
-    return guidance.get(bacteria_name)
+    """Label historical model scores without inferring treatment recommendations."""
+    return "Simulated drug-selection scores only" if bacteria_name else None
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_clinical_guideline_analysis_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
-    Create detailed clinical guideline analysis plots.
-    Provides console analysis of drug appropriateness for different bacteria.
+    Compare simulated drug scores with fixed historical model preferences.
+    The comparison cannot assess treatment effectiveness.
     """
     output_dir = config.output_dir / 'drug_score_analysis'
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -4006,7 +3651,7 @@ def create_clinical_guideline_analysis_plots(df: pd.DataFrame, config: PlotConfi
     recent_start_idx = int(len(df) * 0.9)
     recent_data = df.iloc[recent_start_idx:].copy()
     
-    logger.info("\n=== DETAILED CLINICAL GUIDELINE ANALYSIS ===")
+    logger.info("\n=== SIMULATED DRUG SELECTION ===")
     
     analysis_results = []
     for bacteria_name in bacteria_list[:8]:  # Show top 8 for analysis
@@ -4050,20 +3695,20 @@ def create_clinical_guideline_analysis_plots(df: pd.DataFrame, config: PlotConfi
         else:
             logger.info(f"\n{bacteria_name.upper()}: No drug score data available")
     
-    # Calculate overall guideline effectiveness
+    # The historical score measures agreement with a fixed list.
     effectiveness_scores = analyze_clinical_guideline_effectiveness(recent_data, bacteria_list)
     
     if effectiveness_scores:
-        logger.info("\n=== CLINICAL GUIDELINE EFFECTIVENESS SUMMARY ===")
+        logger.info("\n=== AGREEMENT WITH HISTORICAL MODEL PREFERENCES ===")
         for bacteria, score in effectiveness_scores.items():
-            status = "Good" if score >= 2 else "Moderate" if score >= 0 else "Poor"
+            status = "Higher agreement" if score >= 2 else "Intermediate" if score >= 0 else "Lower agreement"
             logger.info(f"{bacteria}: {score} ({status})")
     
-    logger.info("Clinical guideline analysis complete")
+    logger.info("Simulation score comparison complete")
 
 
 def get_clinical_appropriateness(bacteria_name: str, drug_name: str) -> str:
-    """Return clinical appropriateness indicator."""
+    """Return the category recorded in the historical model lookup."""
     clinical_map = {
         'escherichia coli': {
             'appropriate': ['ciprofloxacin', 'ceftriaxone', 'nitrofurantoin', 'trim_sulf', 'ampicillin'],
@@ -4086,19 +3731,19 @@ def get_clinical_appropriateness(bacteria_name: str, drug_name: str) -> str:
     if bacteria_name in clinical_map:
         for drug in clinical_map[bacteria_name]['appropriate']:
             if drug in drug_name:
-                return "(✓ appropriate)"
+                return "(historically preferred)"
         for drug in clinical_map[bacteria_name]['inappropriate']:
             if drug in drug_name:
-                return "(✗ inappropriate)"
+                return "(historically disfavoured)"
     
-    return "(? unclear)"
+    return "(unlisted)"
 
 
 def analyze_clinical_guideline_effectiveness(recent_data: pd.DataFrame, bacteria_list: List[str]) -> Dict[str, int]:
-    """Calculate a simple effectiveness score for clinical guidelines."""
+    """Score overlap with historical model preferences among the top three drugs."""
     effectiveness = {}
     
-    # Define clinically appropriate drugs for key bacteria
+    # Retain the historic comparison lists for reproducibility.
     clinical_preferences = {
         'escherichia coli': ['ciprofloxacin', 'ceftriaxone', 'nitrofurantoin'],
         'staphylococcus aureus': ['vancomycin', 'penicillin', 'cephalexin'],
@@ -4111,13 +3756,13 @@ def analyze_clinical_guideline_effectiveness(recent_data: pd.DataFrame, bacteria
         if bacteria_name in clinical_preferences:
             bacteria_analysis = analyze_bacteria_drug_scores(recent_data, bacteria_name)
             if bacteria_analysis and len(bacteria_analysis) > 0:
-                # Check if appropriate drugs are in top 3
+                # Count historical matches among the top three.
                 top_3_drugs = list(bacteria_analysis.keys())[:3]
                 appropriate_in_top_3 = sum(1 for drug in top_3_drugs 
                                          if any(pref in drug for pref in clinical_preferences[bacteria_name]))
                 inappropriate_in_top_3 = 3 - appropriate_in_top_3
                 
-                # Simple effectiveness score: +1 for appropriate, -1 for inappropriate in top 3
+                # Each match scores +1 and each non-match scores -1.
                 effectiveness[bacteria_name] = appropriate_in_top_3 - inappropriate_in_top_3
             else:
                 effectiveness[bacteria_name] = 0
@@ -4155,48 +3800,20 @@ def analyze_bacteria_drug_scores(recent_data: pd.DataFrame, bacteria_name: str) 
 
 # === RESISTANCE ANALYSIS FUNCTIONS ===
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_mean_activity_r_by_bacteria_plots(df: pd.DataFrame, config: PlotConfig) -> None:
-    """
-    For each bacterium, plot applied activity divided by maximum possible applied activity.
-    Files: {bacteria}_mean_activity_r.png
-    """
+    """Plot activity retained relative to the paired maximum for each bacterium."""
     output_dir = config.output_dir / 'mean_activity_r_by_bacteria'
     output_dir.mkdir(parents=True, exist_ok=True)
-    
-    logger.info("Creating mean activity_r by bacteria plots")
-    
-    # Find all bacteria with coherent applied-stage activity observations.
-    bacteria_names = []
-    for col in df.columns:
-        if col.endswith("_applied_activity_sum") and not col.endswith(
-            "_max_possible_applied_activity_sum"
-        ):
-            bacteria_names.append(col.replace("_applied_activity_sum", ""))
-    
     plot_count = 0
-    
-    for bacteria_name in bacteria_names:
-        activity_r_sum_col = f"{bacteria_name}_applied_activity_sum"
-        max_possible_col = f"{bacteria_name}_max_possible_applied_activity_sum"
-        
-        if activity_r_sum_col not in df.columns or max_possible_col not in df.columns:
-            logger.warning(
-                f"Missing columns for {bacteria_name} "
-                f"(need {activity_r_sum_col} and {max_possible_col})"
-            )
+    for bacteria_name, (actual, maximum) in activity_pairs(df.columns).items():
+        mean_activity_r = pd.Series(
+            safe_divide(df[actual], df[maximum].where(df[maximum] >= 1e-9)),
+            index=df.index,
+        )
+        if not mean_activity_r.notna().any():
             continue
-        
-        activity_r_sum = df[activity_r_sum_col]
-        max_possible = df[max_possible_col]
-        
-        # Avoid division by zero
-        mean_activity_r = pd.Series(index=df.index, dtype=float)
-        mask = max_possible > 0
-        mean_activity_r[mask] = activity_r_sum[mask] / max_possible[mask]
-        mean_activity_r[~mask] = float('nan')
-        
+
         # Apply rolling mean smoothing
         mean_activity_r_smooth = mean_activity_r.rolling(
             window=config.smoothing_window_days, min_periods=1, center=True
@@ -4205,10 +3822,10 @@ def create_mean_activity_r_by_bacteria_plots(df: pd.DataFrame, config: PlotConfi
         plt.figure(figsize=(14, 10))
         plt.plot(df['time_in_years'], mean_activity_r_smooth, 
                 linewidth=2, color='blue', 
-                label=f"{bacteria_name.replace('_', ' ').title()} Mean Activity_R (Smoothed)")
+                label=f"{bacteria_name.replace('_', ' ').title()} · Activity retained (smoothed)")
         
-        plt.title(f"Mean Activity_R for {bacteria_name.replace('_', ' ').title()}", fontsize=16)
-        plt.ylabel('Mean Activity_R Value', fontsize=12)
+        plt.title(f"Potential activity retained for {bacteria_name.replace('_', ' ').title()}", fontsize=16)
+        plt.ylabel('Fraction of potential activity retained', fontsize=12)
         plt.xlabel('Time (Years)', fontsize=12)
         plt.grid(True, alpha=0.3)
         plt.legend(fontsize=12)
@@ -4222,10 +3839,11 @@ def create_mean_activity_r_by_bacteria_plots(df: pd.DataFrame, config: PlotConfi
         
         logger.debug(f"✓ {output_file} saved")
     
-    logger.info(f"✓ Created {plot_count} mean activity_r by bacteria plots")
+    if not plot_count:
+        _skip_detail("No bacterium had paired activity measurements with a positive maximum.")
+    logger.info(f"Created {plot_count} activity plots")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_resistance_mechanism_by_bacteria_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -4258,7 +3876,7 @@ def create_resistance_mechanism_by_bacteria_plots(df: pd.DataFrame, config: Plot
             continue
         
         plt.figure(figsize=(14, 10))
-        cmap = plt.cm.get_cmap('tab20', max(len(mechanism_names), 1))
+        cmap = plt.get_cmap('tab20', max(len(mechanism_names), 1))
         
         for i, mechanism in enumerate(mechanism_names):
             mech_col = f"{bacteria_name}_infected_with_{mechanism}"
@@ -4307,7 +3925,6 @@ def create_resistance_mechanism_by_bacteria_plots(df: pd.DataFrame, config: Plot
     logger.info(f"✓ Created {plot_count} resistance mechanism by bacteria plots")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_source_of_new_resistance_by_drug_bacteria_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -4436,7 +4053,6 @@ def create_source_of_new_resistance_by_drug_bacteria_plots(df: pd.DataFrame, con
 
 # === MICROBIOME ANALYSIS FUNCTIONS ===
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_microbiome_acquisition_on_off_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """Plot microbiome acquisition rates split by antibiotic exposure for each bacteria."""
@@ -4455,15 +4071,15 @@ def create_microbiome_acquisition_on_off_drug_plots(df: pd.DataFrame, config: Pl
                 bacteria_entries.append((slug, col, off_col))
 
     if not bacteria_entries:
-        logger.warning("No microbiome acquisition columns detected; skipping plot generation")
+        _skip_detail("No microbiome acquisition columns were available.")
         return
 
     if 'time_in_years' not in df.columns:
-        logger.warning("time_in_years column missing; cannot create microbiome acquisition plots")
+        _skip_detail("Microbiome acquisition plots require time_in_years.")
         return
 
     if 'total_population' not in df.columns:
-        logger.warning("total_population column missing; cannot normalize microbiome acquisition plots")
+        _skip_detail("Microbiome acquisition plots require total_population.")
         return
 
     time_axis = pd.Series(df['time_in_years'], index=df.index, dtype=float)
@@ -4567,7 +4183,6 @@ def create_microbiome_acquisition_on_off_drug_plots(df: pd.DataFrame, config: Pl
     logger.info("✓ Created %d microbiome acquisition plots plus summary", plot_counter)
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_microbiome_clearance_on_off_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """Plot microbiome clearance rates split by antibiotic exposure for each bacteria."""
@@ -4586,15 +4201,15 @@ def create_microbiome_clearance_on_off_drug_plots(df: pd.DataFrame, config: Plot
                 bacteria_entries.append((slug, col, off_col))
 
     if not bacteria_entries:
-        logger.warning("No microbiome clearance columns detected; skipping plot generation")
+        _skip_detail("No microbiome clearance columns were available.")
         return
 
     if 'time_in_years' not in df.columns:
-        logger.warning("time_in_years column missing; cannot create microbiome clearance plots")
+        _skip_detail("Microbiome clearance plots require time_in_years.")
         return
 
     if 'total_population' not in df.columns:
-        logger.warning("total_population column missing; cannot normalize microbiome clearance plots")
+        _skip_detail("Microbiome clearance plots require total_population.")
         return
 
     time_axis = pd.Series(df['time_in_years'], index=df.index, dtype=float)
@@ -4698,7 +4313,6 @@ def create_microbiome_clearance_on_off_drug_plots(df: pd.DataFrame, config: Plot
     logger.info("✓ Created %d microbiome clearance plots plus summary", plot_counter)
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_proportion_of_population_with_microbiome_presence_bacteria_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -4724,7 +4338,7 @@ def create_proportion_of_population_with_microbiome_presence_bacteria_plots(df: 
                     bacteria_set.add(bacteria_name)
     
     if not bacteria_set:
-        logger.warning("No regional *_presence_microbiome_* columns found in data")
+        _skip_detail("No regional *_presence_microbiome_* columns found in data")
         return
     
     logger.info(f"Found {len(bacteria_set)} bacteria with regional microbiome presence data")
@@ -4794,7 +4408,6 @@ def create_proportion_of_population_with_microbiome_presence_bacteria_plots(df: 
     logger.info(f"✓ Created {plot_count} microbiome presence proportion plots")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_microbiome_resistance_microbiome_vs_infection_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """Plot resistant share in microbiome versus resistant share among active infections for each bacteria."""
@@ -4807,12 +4420,12 @@ def create_microbiome_resistance_microbiome_vs_infection_plots(df: pd.DataFrame,
 
     time_axis = df.get('time_in_years')
     if time_axis is None:
-        logger.warning("time_in_years column missing; cannot create microbiome resistance comparison plots")
+        _skip_detail("The microbiome resistance comparison requires time_in_years.")
         return
 
     share_columns = sorted(col for col in df.columns if col.endswith(micro_suffix))
     if not share_columns:
-        logger.warning("No *_resistant_microbiome_share columns found; ensure preprocessing generated resistant shares")
+        _skip_detail("No microbiome resistance share columns were available for comparison.")
         return
 
     plots_created = 0
@@ -4865,12 +4478,11 @@ def create_microbiome_resistance_microbiome_vs_infection_plots(df: pd.DataFrame,
         logger.debug("Saved microbiome resistance comparison plot: %s", output_path)
 
     if plots_created == 0:
-        logger.warning("Microbiome resistance comparison plots skipped; no bacteria with valid data")
+        _skip_detail("No bacteria had valid data for the microbiome resistance comparison.")
     else:
         logger.info("✓ Created %d microbiome resistance comparison plots", plots_created)
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_carrier_infection_share_plot(df: pd.DataFrame, config: PlotConfig) -> None:
     """Plot carrier share of active infections for the most prevalent bacteria."""
@@ -4880,13 +4492,13 @@ def create_carrier_infection_share_plot(df: pd.DataFrame, config: PlotConfig) ->
     share_suffix = '_carrier_share'
     share_columns = [col for col in df.columns if col.endswith(share_suffix)]
     if not share_columns:
-        logger.warning("No *_carrier_share columns found in dataset; run preprocessing to add derived metrics")
+        _skip_detail("No carrier share columns were available.")
         return
 
     smoothing_window = config.smoothing_window_days
     time_axis = df.get('time_in_years')
     if time_axis is None:
-        logger.warning("time_in_years column missing; cannot generate carrier infection share plot")
+        _skip_detail("The carrier infection share plot requires time_in_years.")
         return
 
     records = []
@@ -4909,7 +4521,7 @@ def create_carrier_infection_share_plot(df: pd.DataFrame, config: PlotConfig) ->
         records.append((slug, share_smoothed, infection_smoothed))
 
     if not records:
-        logger.warning("Carrier infection share plot skipped; no bacteria with sufficient data")
+        _skip_detail("No bacteria had both carrier shares and corresponding infection data.")
         return
 
     # Focus on the bacteria with the largest median infection burden
@@ -4931,7 +4543,7 @@ def create_carrier_infection_share_plot(df: pd.DataFrame, config: PlotConfig) ->
         plotted = True
 
     if not plotted:
-        logger.warning("Carrier infection share plot skipped; no valid smoothed data")
+        _skip_detail("No valid smoothed carrier shares were available.")
         plt.close()
         return
 
@@ -4949,62 +4561,79 @@ def create_carrier_infection_share_plot(df: pd.DataFrame, config: PlotConfig) ->
     logger.info("✓ Created carrier infection share plot: %s", output_path)
 
 
-@_isolate_dataframe_policies
+def _carrier_incidence_series(df: pd.DataFrame):
+    """Yield rolling acquisition ratios using the matching daily carriage stock."""
+    carrier = '_infection_acquisition_events_carrier_at_acquisition'
+    other = '_infection_acquisition_events_non_carrier_at_acquisition'
+    current = any(name.endswith((carrier, other)) for name in df)
+    if not current:
+        carrier, other = '_newly_infected_carrier', '_newly_infected_non_carrier'
+
+    if 'total_population' in df and any(name.endswith((carrier, other)) for name in df):
+        population = df['total_population'].astype(float)
+        for name in df:
+            if not name.endswith(carrier):
+                continue
+            slug = name.removesuffix(carrier)
+            presence = slug + '_presence_microbiome'
+            if slug + other not in df or presence not in df:
+                continue
+            if current and slug == 'helicobacter_pylori':
+                # The native microbiome stock excludes H. pylori.
+                continue
+            acquired = df[name].rolling(365, min_periods=1).sum()
+            acquired_other = df[slug + other].rolling(365, min_periods=1).sum()
+            events = acquired + acquired_other
+            carriers = df[presence].astype(float)
+            carriers = carriers.where(carriers.between(0, population))
+            non_carriers = population - carriers
+            yield (
+                slug,
+                100_000 * acquired / carriers.where(carriers > 0),
+                100_000 * acquired_other / non_carriers.where(non_carriers > 0),
+                acquired / events.where(events > 0),
+                events,
+            )
+        return
+
+    # Standalone callers can also supply the old preprocessed series directly.
+    suffix = '_newly_infected_carrier_per_100k_carriers'
+    for name in df:
+        if not name.endswith(suffix):
+            continue
+        slug = name.removesuffix(suffix)
+        other_rate = slug + '_newly_infected_non_carrier_per_100k_non_carriers'
+        if other_rate in df:
+            a = df.get(slug + '_newly_infected_carrier_rolling_year')
+            b = df.get(slug + '_newly_infected_non_carrier_rolling_year')
+            total = a + b if a is not None and b is not None else None
+            yield slug, df[name], df[other_rate], df.get(slug + '_new_infection_share_from_carriers'), total
+
+
 @safe_plot_creation
 def create_carrier_vs_non_carrier_incidence_plots(df: pd.DataFrame, config: PlotConfig) -> None:
-    """Plot incidence rates among carriers versus non-carriers for high-burden bacteria."""
+    """Compare acquisition events by carriage status for the highest-burden bacteria."""
     output_dir = config.output_dir / 'carrier_incidence'
     output_dir.mkdir(parents=True, exist_ok=True)
 
     time_axis = df.get('time_in_years')
     if time_axis is None:
-        logger.warning("time_in_years column missing; skipping carrier incidence plots")
+        _skip_detail("Carrier incidence plots require time_in_years.")
+        return
+    if any(df[key].nunique() > 1 for key in ('run_id', 'policy_option') if key in df):
+        _skip_detail("Carrier incidence requires one run and policy per input.")
         return
 
-    carrier_rate_suffix = '_infection_acquisition_events_per_100k_carriers'
-    non_carrier_rate_suffix = '_infection_acquisition_events_per_100k_non_carriers'
-    share_suffix = '_new_infection_share_from_carriers'
-    carrier_total_suffix = '_infection_acquisition_events_carrier_rolling_year'
-    non_total_suffix = '_infection_acquisition_events_non_carrier_rolling_year'
+    def smooth(values):
+        return values.rolling(max(1, config.smoothing_window_days), min_periods=1, center=True).mean()
 
-    carrier_rate_columns = [col for col in df.columns if col.endswith(carrier_rate_suffix)]
-    if not carrier_rate_columns:
-        logger.warning("No carrier incidence columns found; ensure preprocessing generated per-100k rates")
-        return
-
-    smoothing_window = max(1, config.smoothing_window_days)
     records = []
-
-    for carrier_rate_col in carrier_rate_columns:
-        slug = carrier_rate_col[:-len(carrier_rate_suffix)]
-        non_carrier_rate_col = f"{slug}{non_carrier_rate_suffix}"
-        if non_carrier_rate_col not in df.columns:
-            logger.debug("Skipping %s – missing non-carrier incidence column", slug)
-            continue
-
-        carrier_series = pd.Series(df[carrier_rate_col], dtype=float)
-        non_carrier_series = pd.Series(df[non_carrier_rate_col], dtype=float)
-
-        carrier_smoothed = carrier_series.rolling(window=smoothing_window, min_periods=1, center=True).mean()
-        non_carrier_smoothed = non_carrier_series.rolling(window=smoothing_window, min_periods=1, center=True).mean()
-
-        share_smoothed = None
-        share_col = f"{slug}{share_suffix}"
-        if share_col in df.columns:
-            share_series = pd.Series(df[share_col], dtype=float)
-            rolling_share = share_series.rolling(window=smoothing_window, min_periods=1, center=True).mean()
-            if not rolling_share.dropna().empty:
-                share_smoothed = rolling_share
-
-        carrier_total_col = f"{slug}{carrier_total_suffix}"
-        non_total_col = f"{slug}{non_total_suffix}"
-        if carrier_total_col in df.columns and non_total_col in df.columns:
-            total_series = pd.Series(df[carrier_total_col], dtype=float) + pd.Series(df[non_total_col], dtype=float)
-            rank_value = total_series.rolling(window=smoothing_window, min_periods=1, center=True).mean().median(skipna=True)
-        else:
-            combined = carrier_smoothed + non_carrier_smoothed
-            rank_value = combined.median(skipna=True)
-
+    for slug, carrier, other, share, events in _carrier_incidence_series(df):
+        carrier_smoothed = smooth(carrier)
+        non_carrier_smoothed = smooth(other)
+        share_smoothed = smooth(share) if share is not None else None
+        burden = smooth(events) if events is not None else carrier_smoothed + non_carrier_smoothed
+        rank_value = burden.median(skipna=True)
         if pd.isna(rank_value):
             rank_value = 0.0
 
@@ -5018,7 +4647,7 @@ def create_carrier_vs_non_carrier_incidence_plots(df: pd.DataFrame, config: Plot
 
     valid_records = [rec for rec in records if not (rec['carrier_series'].dropna().empty and rec['non_carrier_series'].dropna().empty)]
     if not valid_records:
-        logger.warning("Carrier incidence plots skipped; no bacteria with valid incidence series")
+        _skip_detail("No bacteria had a valid carrier incidence series.")
         return
 
     valid_records.sort(key=lambda rec: rec['rank'], reverse=True)
@@ -5050,8 +4679,9 @@ def create_carrier_vs_non_carrier_incidence_plots(df: pd.DataFrame, config: Plot
 
         ax1.plot(time_axis, carrier_series, label='Carriers (per 100k carriers)', color='tab:orange', linewidth=2)
         ax1.plot(time_axis, non_carrier_series, label='Non-Carriers (per 100k non-carriers)', color='tab:blue', linewidth=2)
-        ax1.set_ylabel('Incidence per 100k (Smoothed)')
-        ax1.set_title(f'Incidence Among Carriers vs Non-Carriers – {display_name}')
+        ax1.set_ylabel('Trailing events per 100,000 (smoothed)')
+        ax1.set_title(f'{display_name} · Acquisitions by carriage status\\n'
+                      'Up to 365 days of events divided by the current size of each group')
         ax1.grid(True, alpha=0.3)
         ax1.legend(loc='upper right', fontsize=9)
 
@@ -5065,7 +4695,7 @@ def create_carrier_vs_non_carrier_incidence_plots(df: pd.DataFrame, config: Plot
 
         if has_share and ax2 is not None:
             ax2.plot(time_axis, share_series, color='tab:purple', linewidth=2)
-            ax2.set_ylabel('Share from Carriers')
+            ax2.set_ylabel('Share of events in carriers')
             ax2.set_xlabel('Time (Years)')
             ax2.set_ylim(0, 1)
             ax2.grid(True, alpha=0.3)
@@ -5083,7 +4713,6 @@ def create_carrier_vs_non_carrier_incidence_plots(df: pd.DataFrame, config: Plot
     logger.info("✓ Created %d carrier incidence plots", plot_count)
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_carriage_duration_distribution_plot(df: pd.DataFrame, config: PlotConfig) -> None:
     """Visualize carriage duration distributions for high-prevalence bacteria."""
@@ -5092,7 +4721,7 @@ def create_carriage_duration_distribution_plot(df: pd.DataFrame, config: PlotCon
 
     time_axis = df.get('time_in_years')
     if time_axis is None:
-        logger.warning("time_in_years column missing; skipping carriage duration distribution plot")
+        _skip_detail("The carriage duration plot requires time_in_years.")
         return
 
     duration_labels = ["0_29", "30_89", "90_179", "180_359", "360_plus"]
@@ -5107,7 +4736,7 @@ def create_carriage_duration_distribution_plot(df: pd.DataFrame, config: PlotCon
     share_anchor_columns = [col for col in df.columns if col.endswith(base_suffix)]
 
     if not share_anchor_columns:
-        logger.warning("No carriage duration share columns found; run preprocessing after simulation update")
+        _skip_detail("No measured carriage duration shares were available for plotting.")
         return
 
     smoothing_window = config.smoothing_window_days
@@ -5144,7 +4773,7 @@ def create_carriage_duration_distribution_plot(df: pd.DataFrame, config: PlotCon
         records.append((slug, share_series, total_smoothed))
 
     if not records:
-        logger.warning("Carriage duration distribution plot skipped; no bacteria with valid data")
+        _skip_detail("No bacteria had usable carriage duration shares with the required columns and total.")
         return
 
     records.sort(
@@ -5211,13 +4840,10 @@ def create_carriage_duration_distribution_plot(df: pd.DataFrame, config: PlotCon
     logger.info("✓ Created carriage duration distribution plot: %s", output_path)
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_mean_mic_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
-    Plot the legacy reciprocal-activity proxy for each bacterium and drug.
-
-    The retained `_sum_mic_` name does not denote laboratory MIC.
+    Create plots showing mean MIC for each drug amongst people infected with each bacteria.
     Files: bacteria_{bacteria}_mean_mic_by_drug.png
     """
     output_dir = config.output_dir / 'mean_mic_by_drug_per_bacteria'
@@ -5228,20 +4854,19 @@ def create_mean_mic_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: Pl
     # Extract bacteria names from currently infected columns
     bacteria_cols = [col for col in df.columns if col.endswith('_currently_infected')]
     if not bacteria_cols:
-        logger.warning("No bacteria infection columns found (*_currently_infected)")
+        _skip_detail("No bacteria infection columns found (*_currently_infected)")
         return
     
     bacteria_names = [col.replace('_currently_infected', '') for col in bacteria_cols]
     logger.info(f"Found {len(bacteria_names)} bacteria to analyze")
     
-    # Extract drugs from the legacy reciprocal-activity sum columns.
+    # Extract all available drugs from MIC sum columns
     mic_sum_cols = [col for col in df.columns if '_sum_mic_' in col]
     if not mic_sum_cols:
-        logger.warning("No MIC sum columns found (*_sum_mic_*)")
-        logger.warning("Make sure to run the updated Rust simulation first")
+        _skip_detail("No MIC sum columns found (*_sum_mic_*)")
         return
     
-    # Extract drug names from the proxy columns.
+    # Extract drug names from MIC sum columns
     all_drugs = set()
     for col in mic_sum_cols:
         if '_sum_mic_' in col:
@@ -5262,7 +4887,7 @@ def create_mean_mic_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: Pl
             logger.warning(f"Skipping {bacteria} - no infection data column")
             continue
         
-        # Find drugs with reciprocal-activity sums for this bacterium.
+        # Find relevant drugs for this bacteria (those with MIC sum data)
         relevant_drugs = []
         for drug in all_drugs:
             mic_sum_col = f"{bacteria}_sum_mic_{drug}"
@@ -5289,7 +4914,7 @@ def create_mean_mic_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: Pl
             infected_counts = df[infection_col]
             mic_sums = df[mic_sum_col]
             
-            # Calculate the mean reciprocal-activity proxy.
+            # Calculate mean MIC using pandas vectorization
             mean_mic_values = pd.Series(index=df.index, dtype=float)
             mask = infected_counts > 0
             mean_mic_values[mask] = mic_sums[mask] / infected_counts[mask]
@@ -5377,7 +5002,6 @@ def create_mean_mic_by_drug_for_each_bacteria_plots(df: pd.DataFrame, config: Pl
     return plots_created
 
 
-@_isolate_cached_policies()
 @safe_plot_creation
 def create_infection_resolution_by_bacteria_plots(
     config: PlotConfig, data_cache: DataCache
@@ -5386,7 +5010,7 @@ def create_infection_resolution_by_bacteria_plots(
     For each bacteria, create stacked area plots showing percentage of infection resolution outcomes.
     Each plot shows 5 stacked areas (one for each resolution type) with percentages that sum to 100%
     when resolutions occur, and are blank when no resolutions occur.
-    Each plot is saved as output_graphs/infection_resolution_by_bacteria/bacteria_x_infection_resolution.png
+    Write to infection_resolution_by_bacteria under the selected output directory.
     """
     logger.info("Creating infection resolution plots for each bacteria")
     
@@ -5433,7 +5057,7 @@ def create_infection_resolution_by_bacteria_plots(
                 bacteria_with_resolution_data.add(bacteria_name)
     
     if not bacteria_with_resolution_data:
-        logger.warning("No infection resolution data found in dataset")
+        _skip_detail("No infection resolution data found in dataset")
         return 0
     
     logger.info(f"Found {len(bacteria_with_resolution_data)} bacteria with resolution data")
@@ -5526,7 +5150,6 @@ def create_infection_resolution_by_bacteria_plots(
     return plots_created
 
 
-@_isolate_cached_policies()
 @safe_plot_creation
 def create_infection_duration_plot(
     config: PlotConfig, data_cache: DataCache
@@ -5586,7 +5209,6 @@ def create_infection_duration_plot(
     return 1
 
 
-@_isolate_cached_policies()
 @safe_plot_creation
 def create_sepsis_plot(
     config: PlotConfig, data_cache: DataCache
@@ -5597,7 +5219,7 @@ def create_sepsis_plot(
     df = data_cache.get_preprocessed_data()
     
     if 'sepsis_among_infected_proportion' not in df.columns:
-        logger.warning("Sepsis data not available, skipping sepsis plot")
+        _skip_detail("Sepsis data not available, skipping sepsis plot")
         return 0
     
     fig, ax = plt.subplots(figsize=(config.fig_width, config.fig_height))
@@ -5629,7 +5251,6 @@ def create_sepsis_plot(
     return 1
 
 
-@_isolate_cached_policies()
 @safe_plot_creation
 def create_death_causes_plot(
     config: PlotConfig, data_cache: DataCache
@@ -5755,7 +5376,6 @@ def create_death_causes_plot(
     return 1
 
 
-@_isolate_cached_policies()
 @safe_plot_creation
 def create_resistance_plot(
     config: PlotConfig, data_cache: DataCache
@@ -5766,7 +5386,7 @@ def create_resistance_plot(
     df = data_cache.get_preprocessed_data()
     
     if 'resistance_among_infected' not in df.columns:
-        logger.warning("Resistance among infected data not available")
+        _skip_detail("Resistance among infected data not available")
         return 0
     
     fig, ax = plt.subplots(figsize=(config.fig_width, config.fig_height))
@@ -5775,9 +5395,9 @@ def create_resistance_plot(
                 window=config.smoothing_window, min_periods=1, center=True
             ).mean(), 
             color='#ff1493', linewidth=2)
-    ax.set_title('Proportion with Resistance Among Currently Infected\n(excl. H. pylori and MDR-TB)')
+    ax.set_title('Resistance / clinical infections (proxy)')
     ax.set_xlabel('Time (Years)')
-    ax.set_ylabel('Proportion')
+    ax.set_ylabel('Ratio')
     ax.set_ylim(bottom=0)
     ax.grid(True, alpha=0.3)
     
@@ -5790,7 +5410,6 @@ def create_resistance_plot(
     return 1
 
 
-@_isolate_cached_policies(raw=True)
 @safe_plot_creation  
 def create_death_rate_by_bacteria_plots(config: PlotConfig, data_cache: DataCache):
     """Create all-cause death rate plots for each bacteria individually (deaths per currently infected)."""
@@ -5812,7 +5431,7 @@ def create_death_rate_by_bacteria_plots(config: PlotConfig, data_cache: DataCach
     # Find bacteria names from columns, excluding total and summary columns
     bacteria_cols = [col for col in df.columns if col.endswith('_currently_infected')]
     if not bacteria_cols:
-        logger.warning("No bacteria infection columns found (*_currently_infected)")
+        _skip_detail("No bacteria infection columns found (*_currently_infected)")
         return
     
     # Filter out non-bacteria columns like 'total_currently_infected'
@@ -5825,6 +5444,8 @@ def create_death_rate_by_bacteria_plots(config: PlotConfig, data_cache: DataCach
     
     logger.info(f"Found {len(bacteria_names)} bacteria: {bacteria_names[:5]}{'...' if len(bacteria_names) > 5 else ''}")
     
+    from ..empirical.data_loader import load_empirical_calibration_data
+    mortality = (load_empirical_calibration_data() or {}).get("mortality")
     plots_created = 0
     
     # Create one plot per bacteria
@@ -5871,37 +5492,44 @@ def create_death_rate_by_bacteria_plots(config: PlotConfig, data_cache: DataCach
             )
             continue
         
-        # Calculate death rate
-        infections = df[infection_col]
-        
-        # Sum all relevant deaths for this bacteria (sepsis, infection, toxicity)
-        total_deaths = df[current_death_cols].sum(axis=1)
+        # A missing count invalidates its window. Rolling sums otherwise
+        # discard it, potentially turning an incomplete window into a zero.
+        infections = df[infection_col].astype(float)
+        total_deaths = df[current_death_cols].sum(axis=1, skipna=False).astype(float)
+        missing = ~np.isfinite(infections) | ~np.isfinite(total_deaths)
 
         # Exposure-adjusted rate using a 30-day rolling window of infection person-days
         window_days = 30
         deaths_window = total_deaths.rolling(window_days, min_periods=1).sum()
         infection_days_window = infections.rolling(window_days, min_periods=1).sum()
+        incomplete = missing.rolling(window_days, min_periods=1).max().astype(bool)
+        death_rate = pd.Series(_observed_ratio(deaths_window, infection_days_window), index=df.index)
+        death_rate = death_rate.mask(incomplete)
 
-        with np.errstate(divide="ignore", invalid="ignore"):
-            death_rate = deaths_window / infection_days_window
-
-        # When there is no exposure in the window, treat the rate as missing rather than zero
-        death_rate = death_rate.mask(infection_days_window <= 0, np.nan)
-        
-        if death_rate.max() == 0:
-            logger.info(f"No deaths recorded for {bacteria}, skipping plot")
+        if not death_rate.notna().any():
+            logger.info("No finite rates for %s, skipping plot", bacteria)
             continue
-            
+        # The v3 Full S75-S78 fields are compatibility zeros, not observations.
+        # Retain the all-zero skip while supporting historical non-zero series.
+        if death_rate.max() == 0:
+            logger.info("No non-zero death rates for %s, skipping plot", bacteria)
+            continue
+
         # Create the plot
         fig, ax = plt.subplots(figsize=(12, 8))
         
         # Plot simulation data
-        ax.plot(df['time_in_years'], death_rate, 
+        ax.plot(df['time_in_years'], death_rate, **_isolated_markers(death_rate),
                color='red', linewidth=2, label='Simulation', alpha=0.9)
         
-        # No overlay is added here: the retained mortality placeholders use a
-        # population-rate denominator, whereas this plot uses infection person-days.
-        
+        if isinstance(mortality, dict):
+            emp_data = _observations(mortality.get(bacteria))
+            if emp_data is not None and {"year", "death_rate"} <= set(emp_data.columns):
+                ax.plot(
+                    emp_data["year"], emp_data["death_rate"], "o-",
+                    color="blue", label="Observed data", alpha=0.7,
+                )
+
         ax.set_xlabel('Time (years)', fontsize=12)
         ax.set_ylabel('Death Rate (Deaths / Currently Infected)', fontsize=12)
         ax.set_title(f'Death Rate for {bacteria.replace("_", " ").title()}', 
@@ -5916,9 +5544,9 @@ def create_death_rate_by_bacteria_plots(config: PlotConfig, data_cache: DataCach
         ax.legend()
         
         # Add summary statistics
-        final_rate = death_rate.iloc[-1] if len(death_rate) > 0 else 0
-        max_rate_val = death_rate.max()
-        stats_text = f"Final rate: {final_rate:.3f}\nMax rate: {max_rate_val:.3f}"
+        final_rate = death_rate.iloc[-1]
+        final_label = f"{final_rate:.3f}" if np.isfinite(final_rate) else "unavailable"
+        stats_text = f"Final rate: {final_label}\nMax rate: {max_rate:.3f}"
         ax.text(0.02, 0.98, stats_text, transform=ax.transAxes, 
                fontsize=10, verticalalignment='top',
                bbox=dict(boxstyle="round,pad=0.3", facecolor="wheat", alpha=0.8))
@@ -5940,7 +5568,6 @@ def create_death_rate_by_bacteria_plots(config: PlotConfig, data_cache: DataCach
         logger.info(f"Created {plots_created} death rate by bacteria plots")
 
 
-@_isolate_cached_policies()
 @safe_plot_creation
 def create_proportion_of_microbiome_presence_with_resistance_by_drug_plots(config: PlotConfig, data_cache: DataCache):
     """Create plots showing proportion of microbiome presence with resistance by drug."""
@@ -5956,7 +5583,7 @@ def create_proportion_of_microbiome_presence_with_resistance_by_drug_plots(confi
         return
         
     # Load empirical data
-    empirical_data = data_cache.get_empirical_data()
+    resistance_data = _observations((data_cache.get_empirical_data() or {}).get('resistance'))
     
     # Create output directory
     output_dir = config.output_dirs['microbiome'] / "microbiome_resistance_by_drug"
@@ -5973,7 +5600,7 @@ def create_proportion_of_microbiome_presence_with_resistance_by_drug_plots(confi
                     drug_names.append(drug)
     
     if not drug_names:
-        logger.warning("No microbiome resistance columns found (*_microbiome_r_positive_*)")
+        _skip_detail("No microbiome resistance columns found (*_microbiome_r_positive_*)")
         return
     
     logger.info(f"Found {len(drug_names)} drugs with microbiome resistance data: {drug_names}")
@@ -5987,7 +5614,7 @@ def create_proportion_of_microbiome_presence_with_resistance_by_drug_plots(confi
                 bacteria_names.append(bacteria)
     
     if not bacteria_names:
-        logger.warning("No bacteria found in microbiome resistance columns")
+        _skip_detail("No bacteria found in microbiome resistance columns")
         return
     
     plots_created = 0
@@ -6012,10 +5639,10 @@ def create_proportion_of_microbiome_presence_with_resistance_by_drug_plots(confi
             resistance_counts = df[resistance_col]
             presence_counts = df[presence_col]
             
-            proportion = np.where(presence_counts > 0, resistance_counts / presence_counts, 0)
-            
-            if proportion.max() > 0:
-                ax.plot(df['time_in_years'], proportion, 
+            proportion = _observed_ratio(resistance_counts, presence_counts)
+
+            if np.isfinite(proportion).any():
+                ax.plot(df['time_in_years'], proportion, **_isolated_markers(proportion),
                        color=colors[i], linewidth=2, label=bacteria.replace('_', ' ').title(), alpha=0.9)
                 lines_plotted += 1
         
@@ -6025,8 +5652,7 @@ def create_proportion_of_microbiome_presence_with_resistance_by_drug_plots(confi
             continue
         
         # Add empirical data if available
-        if empirical_data and 'resistance' in empirical_data:
-            resistance_data = empirical_data['resistance']
+        if resistance_data is not None and 'year' in resistance_data.columns:
             drug_normalized = config._normalize_drug_name(drug)
             
             # Look for relevant empirical columns
@@ -6084,7 +5710,6 @@ def create_proportion_of_microbiome_presence_with_resistance_by_drug_plots(confi
         logger.info(f"Created {plots_created} microbiome resistance by drug plots")
 
 
-@_isolate_cached_policies()
 @safe_plot_creation
 def create_mean_any_r_by_drug_for_each_bacteria_hospital_plots(config: PlotConfig, data_cache: DataCache):
     """Create plots showing mean resistance by drug for each bacteria in hospital settings."""
@@ -6100,19 +5725,18 @@ def create_mean_any_r_by_drug_for_each_bacteria_hospital_plots(config: PlotConfi
         return
         
     # Load empirical data
-    empirical_data = data_cache.get_empirical_data()
+    resistance_data = _observations((data_cache.get_empirical_data() or {}).get('resistance'))
     
     # Create output directory
     output_dir = config.output_dirs['resistance'] / "hospital_resistance_by_drug_bacteria"
     output_dir.mkdir(parents=True, exist_ok=True)
     
-    # Match the exported sum and denominator family exactly; positive counts are
-    # different fields and must not be interpreted as sums or extra drug names.
+    # Find hospital resistance columns (any_r values for hospital patients)
     hospital_marker = '_sum_any_r_hospital_'
     hospital_resistance_cols = [col for col in df.columns if hospital_marker in col]
     
     if not hospital_resistance_cols:
-        logger.warning("No hospital resistance sum columns found (*_sum_any_r_hospital_*)")
+        _skip_detail("No hospital resistance sum columns found (*_sum_any_r_hospital_*)")
         return
     
     # Extract bacteria-drug combinations
@@ -6123,7 +5747,7 @@ def create_mean_any_r_by_drug_for_each_bacteria_hospital_plots(config: PlotConfi
             bacteria_drug_combos.append((bacteria, drug, col))
     
     if not bacteria_drug_combos:
-        logger.warning("Could not parse bacteria-drug combinations from hospital resistance columns")
+        _skip_detail("Could not parse bacteria-drug combinations from hospital resistance columns")
         return
     
     logger.info(f"Found {len(bacteria_drug_combos)} bacteria-drug combinations")
@@ -6152,7 +5776,7 @@ def create_mean_any_r_by_drug_for_each_bacteria_hospital_plots(config: PlotConfi
             if actual_name and actual_name not in filtered_bacteria:
                 filtered_bacteria.append(actual_name)
         if not filtered_bacteria:
-            logger.warning("No bacteria matched include_bacteria filter; skipping hospital resistance plots")
+            _skip_detail("No bacteria matched the hospital resistance filter.")
             return
         if len(filtered_bacteria) != len(all_bacteria):
             logger.info("Restricting hospital resistance plots to %d bacteria via include_bacteria", len(filtered_bacteria))
@@ -6231,10 +5855,10 @@ def create_mean_any_r_by_drug_for_each_bacteria_hospital_plots(config: PlotConfi
             infection_counts = df[hospital_infection_col]
             
             # Calculate mean resistance per infected patient
-            mean_resistance = np.where(infection_counts > 0, resistance_values / infection_counts, 0)
-            
-            if mean_resistance.max() > 0:
-                ax.plot(df['time_in_years'], mean_resistance, 
+            mean_resistance = _observed_ratio(resistance_values, infection_counts)
+
+            if np.isfinite(mean_resistance).any():
+                ax.plot(df['time_in_years'], mean_resistance, **_isolated_markers(mean_resistance),
                        color=colors[i], linewidth=2, label=drug.replace('_', ' ').title(), alpha=0.9)
                 lines_plotted += 1
         
@@ -6244,8 +5868,7 @@ def create_mean_any_r_by_drug_for_each_bacteria_hospital_plots(config: PlotConfi
             continue
         
         # Add empirical data if available
-        if empirical_data and 'resistance' in empirical_data:
-            resistance_data = empirical_data['resistance']
+        if resistance_data is not None and 'year' in resistance_data.columns:
             bacteria_normalized = config._normalize_bacteria_name(bacteria)
             
             # Look for hospital-specific resistance data
@@ -6303,7 +5926,6 @@ def create_mean_any_r_by_drug_for_each_bacteria_hospital_plots(config: PlotConfi
         logger.info(f"Created {plots_created} hospital resistance plots")
 
 
-@_isolate_cached_policies()
 @safe_plot_creation
 def create_age_specific_death_rate_by_region_plots(config: PlotConfig, data_cache: DataCache):
     """Create age-specific death rate plots by region."""
@@ -6319,7 +5941,7 @@ def create_age_specific_death_rate_by_region_plots(config: PlotConfig, data_cach
         return
         
     # Load empirical data
-    empirical_data = data_cache.get_empirical_data()
+    deaths_data = _observations((data_cache.get_empirical_data() or {}).get('deaths'))
     
     # Create output directory
     output_dir = config.output_dirs['mortality'] / "age_specific_death_rate_by_region"
@@ -6329,7 +5951,7 @@ def create_age_specific_death_rate_by_region_plots(config: PlotConfig, data_cach
     age_death_cols = [col for col in df.columns if 'deaths_age_' in col and '_region_' in col]
     
     if not age_death_cols:
-        logger.warning("No age-specific regional death columns found (*deaths_age_*_region_*)")
+        _skip_detail("No age-specific regional death columns found (*deaths_age_*_region_*)")
         return
     
     # Parse regions and age groups
@@ -6354,7 +5976,7 @@ def create_age_specific_death_rate_by_region_plots(config: PlotConfig, data_cach
                 regions.add(region)
     
     if not regions or not age_groups:
-        logger.warning("Could not parse regions or age groups from column names")
+        _skip_detail("Could not parse regions or age groups from column names")
         return
     
     logger.info(f"Found {len(regions)} regions and {len(age_groups)} age groups")
@@ -6406,8 +6028,7 @@ def create_age_specific_death_rate_by_region_plots(config: PlotConfig, data_cach
             continue
         
         # Add empirical data if available
-        if empirical_data and 'deaths' in empirical_data:
-            deaths_data = empirical_data['deaths']
+        if deaths_data is not None and 'year' in deaths_data:
             region_normalized = config._normalize_region_name(region)
             
             for age_group in age_groups:
@@ -6527,7 +6148,6 @@ def create_age_specific_death_rate_by_region_plots(config: PlotConfig, data_cach
         logger.info(f"Created {plots_created} age-specific death rate plots")
 
 
-@_isolate_cached_policies()
 @safe_plot_creation
 def create_syndrome_distribution_by_bacteria_plots(config: PlotConfig, data_cache: DataCache):
     """Create plots showing clinical syndrome distribution by bacteria using stacked area plots."""
@@ -6542,10 +6162,6 @@ def create_syndrome_distribution_by_bacteria_plots(config: PlotConfig, data_cach
         logger.warning(f"No data available for {plot_type}")
         return
         
-    # Load empirical data
-    empirical_data = data_cache.get_empirical_data()
-    
-    # Create output directory
     output_dir = config.output_dirs['clinical'] / "syndrome_distribution_by_bacteria"
     output_dir.mkdir(parents=True, exist_ok=True)
     
@@ -6560,7 +6176,7 @@ def create_syndrome_distribution_by_bacteria_plots(config: PlotConfig, data_cach
             bacteria_names.append(bacteria)
     
     if not bacteria_names:
-        logger.warning("No bacteria found from infection columns")
+        _skip_detail("No bacteria found from infection columns")
         return
     
     logger.info(f"Found {len(bacteria_names)} bacteria: {bacteria_names}")
@@ -6751,7 +6367,6 @@ def create_syndrome_distribution_by_bacteria_plots(config: PlotConfig, data_cach
         logger.info(f"Created {plots_created} syndrome distribution plots")
 
 
-@_isolate_cached_policies()
 @safe_plot_creation
 def create_proportion_of_people_with_any_resistance_by_drug_for_each_bacteria_plots(config: PlotConfig, data_cache: DataCache):
     """Create plots showing proportion of people with any resistance by drug for each bacteria."""
@@ -6767,7 +6382,7 @@ def create_proportion_of_people_with_any_resistance_by_drug_for_each_bacteria_pl
         return
         
     # Load empirical data
-    empirical_data = data_cache.get_empirical_data()
+    resistance_data = _observations((data_cache.get_empirical_data() or {}).get('resistance'))
     
     # Create output directory
     output_dir = config.output_dirs['resistance'] / "proportion_resistance_by_drug_bacteria"
@@ -6776,7 +6391,7 @@ def create_proportion_of_people_with_any_resistance_by_drug_for_each_bacteria_pl
     # Extract bacteria names from infection columns
     bacteria_cols = [col for col in df.columns if col.endswith('_currently_infected')]
     if not bacteria_cols:
-        logger.warning("No bacteria infection columns found (*_currently_infected)")
+        _skip_detail("No bacteria infection columns found (*_currently_infected)")
         return
     
     bacteria_names = [col.replace('_currently_infected', '') for col in bacteria_cols]
@@ -6797,7 +6412,7 @@ def create_proportion_of_people_with_any_resistance_by_drug_for_each_bacteria_pl
     logger.info(f"Found {len(drug_names)} drugs with resistance data: {drug_names}")
     
     if not drug_names:
-        logger.warning("No resistance columns found (*_infected_with_any_r_positive_*)")
+        _skip_detail("No resistance columns found (*_infected_with_any_r_positive_*)")
         return
     
     plots_created = 0
@@ -6812,19 +6427,11 @@ def create_proportion_of_people_with_any_resistance_by_drug_for_each_bacteria_pl
             logger.warning(f"Missing infection column: {infection_col}")
             continue
         
-        # Check for infections
-        max_infected = df[infection_col].max()
-        if max_infected == 0:
-            logger.info(f"No infections found for {bacteria}, skipping")
-            continue
-        
-        # Find relevant drugs for this bacteria
-        relevant_drugs = []
-        for drug in drug_names:
-            resistance_col = f"{bacteria}_infected_with_any_r_positive_{drug}"
-            if resistance_col in df.columns and df[infection_col].max() > 0:
-                relevant_drugs.append(drug)
-        
+        relevant_drugs = [
+            drug for drug in drug_names
+            if f"{bacteria}_infected_with_any_r_positive_{drug}" in df.columns
+        ]
+
         if not relevant_drugs:
             logger.warning(f"No relevant drugs found for {bacteria}")
             continue
@@ -6836,31 +6443,31 @@ def create_proportion_of_people_with_any_resistance_by_drug_for_each_bacteria_pl
         
         colors = plt.cm.Set1(np.linspace(0, 1, len(relevant_drugs)))
         lines_plotted = 0
-        
+        max_prop_in_plot = 0
+        final_props = []
+
         for i, drug in enumerate(relevant_drugs):
             resistance_col = f"{bacteria}_infected_with_any_r_positive_{drug}"
-            
-            if resistance_col not in df.columns:
-                continue
-            
             # Calculate proportion: (infected with any_r > 0) / (total infected)
             resistance_counts = df[resistance_col]
             total_infected = df[infection_col]
-            proportion = np.where(total_infected > 0, resistance_counts / total_infected, 0)
-            
-            if proportion.max() > 0:
-                ax.plot(df['time_in_years'], proportion, 
+            proportion = _observed_ratio(resistance_counts, total_infected)
+
+            if np.isfinite(proportion).any():
+                ax.plot(df['time_in_years'], proportion, **_isolated_markers(proportion),
                        color=colors[i], linewidth=3, label=drug.replace('_', ' ').title(), alpha=0.9)
                 lines_plotted += 1
-        
+                max_prop_in_plot = max(max_prop_in_plot, np.nanmax(proportion))
+                if np.isfinite(proportion[-1]):
+                    final_props.append(f"{drug}: {proportion[-1]:.1%}")
+
         if lines_plotted == 0:
             logger.warning(f"No data to plot for {bacteria}")
             plt.close(fig)
             continue
         
         # Add empirical data overlay if available
-        if empirical_data and 'resistance' in empirical_data:
-            resistance_data = empirical_data['resistance']
+        if resistance_data is not None and 'year' in resistance_data.columns:
             bacteria_normalized = config._normalize_bacteria_name(bacteria)
             
             for drug in relevant_drugs:
@@ -6905,15 +6512,6 @@ def create_proportion_of_people_with_any_resistance_by_drug_for_each_bacteria_pl
                     fontsize=14, fontweight='bold')
         
         # Set y-axis limits
-        max_prop_in_plot = 0
-        for drug in relevant_drugs:
-            resistance_col = f"{bacteria}_infected_with_any_r_positive_{drug}"
-            if resistance_col in df.columns:
-                resistance_counts = df[resistance_col]
-                total_infected = df[infection_col]
-                proportion = np.where(total_infected > 0, resistance_counts / total_infected, 0)
-                max_prop_in_plot = max(max_prop_in_plot, proportion.max())
-        
         if max_prop_in_plot > 0:
             if max_prop_in_plot < 0.01:  # If max is less than 1%, adjust y-axis
                 ax.set_ylim(0, min(0.05, max_prop_in_plot * 1.2))
@@ -6931,24 +6529,12 @@ def create_proportion_of_people_with_any_resistance_by_drug_for_each_bacteria_pl
             ax.text(0.02, 0.02, f"{lines_plotted} drugs plotted", 
                    transform=ax.transAxes, fontsize=9)
         
-        # Add summary statistics
-        if lines_plotted > 0:
-            final_props = []
-            for drug in relevant_drugs:
-                resistance_col = f"{bacteria}_infected_with_any_r_positive_{drug}"
-                if resistance_col in df.columns and len(df) > 0:
-                    final_resistance = df[resistance_col].iloc[-1]
-                    final_infected = df[infection_col].iloc[-1]
-                    if final_infected > 0:
-                        final_prop = final_resistance / final_infected
-                        final_props.append(f"{drug}: {final_prop:.1%}")
-            
-            if final_props:
-                props_text = "Final proportions:\n" + "\n".join(final_props[:5])  # Show max 5
-                ax.text(0.02, 0.98, props_text, transform=ax.transAxes, 
-                       fontsize=9, verticalalignment='top',
-                       bbox=dict(boxstyle="round,pad=0.3", facecolor="wheat", alpha=0.8))
-        
+        if final_props:
+            props_text = "Final proportions:\n" + "\n".join(final_props[:5])
+            ax.text(0.02, 0.98, props_text, transform=ax.transAxes,
+                    fontsize=9, verticalalignment='top',
+                    bbox=dict(boxstyle="round,pad=0.3", facecolor="wheat", alpha=0.8))
+
         plt.tight_layout()
         
         # Save the plot
@@ -6966,7 +6552,6 @@ def create_proportion_of_people_with_any_resistance_by_drug_for_each_bacteria_pl
         logger.info(f"Created {plots_created} proportion resistance by drug plots")
 
 
-@_isolate_dataframe_policies
 @safe_plot_creation
 def create_global_antibiotic_activity_plots(df: pd.DataFrame, config: PlotConfig) -> None:
     """
@@ -6984,25 +6569,20 @@ def create_global_antibiotic_activity_plots(df: pd.DataFrame, config: PlotConfig
     print("\n=== CREATING GLOBAL ANTIBIOTIC ACTIVITY PLOTS ===")
 
     # ------------------------------------------------------------------ #
-    # 1. Load static tables from config.rs                               #
+    # 1. Load the scientific inputs for this run                         #
     # ------------------------------------------------------------------ #
-    project_root = Path(__file__).resolve().parents[2]
-    config_rs_path = project_root / "src" / "config.rs"
+    identity = activity_input_identity(config.simulation_csv)
+    if not identity:
+        _skip_detail("Global activity needs the run manifest to verify the model inputs.")
+        return
 
+    from compute_global_antibiotic_activity import DRUG_NAMES, load_activity_tables
+
+    config_path = Path(__file__).resolve().parents[2] / "inputs/amr-config.toml"
     try:
-        import sys as _sys
-        if str(project_root) not in _sys.path:
-            _sys.path.insert(0, str(project_root))
-        from compute_global_antibiotic_activity import (
-            parse_potency_matrix,
-            parse_drug_intro_dates,
-            DRUG_NAMES,
-        )
-        potency_matrix = parse_potency_matrix(config_rs_path)
-        drug_intro_dates = parse_drug_intro_dates(config_rs_path)
-    except Exception as exc:
-        print(f"  [ERROR] Could not load static tables from config.rs: {exc}")
-        raise
+        potency_matrix, drug_intro_dates = load_activity_tables(config_path, identity)
+    except (OSError, ValueError, OverflowError) as error:
+        raise ReportInputError(f"Cannot verify global activity inputs. {error}") from error
 
     # ------------------------------------------------------------------ #
     # 2. Identify bacteria present in this df                            #
@@ -7013,7 +6593,7 @@ def create_global_antibiotic_activity_plots(df: pd.DataFrame, config: PlotConfig
             bacteria_names.append(col[: -len("_currently_infected")])
 
     if not bacteria_names:
-        print("  [WARNING] No _currently_infected columns found; skipping GAA plots.")
+        _skip_detail("Global activity requires _currently_infected columns.")
         return
 
     # Apply include_bacteria filter
@@ -7025,7 +6605,7 @@ def create_global_antibiotic_activity_plots(df: pd.DataFrame, config: PlotConfig
         ]
 
     intro_ts = np.array(
-        [drug_intro_dates.get(d, 10**9) for d in DRUG_NAMES], dtype=np.int64
+        [drug_intro_dates[d] for d in DRUG_NAMES], dtype=np.int64
     )
     time_steps = df["time_step"].to_numpy(dtype=np.int64)
     drug_available = (time_steps[:, None] >= intro_ts[None, :]).astype(np.float64)
@@ -7062,7 +6642,7 @@ def create_global_antibiotic_activity_plots(df: pd.DataFrame, config: PlotConfig
         gaa_records[bact] = gaa
 
     if not gaa_records:
-        print("  [WARNING] GAA could not be computed for any bacterium.")
+        _skip_detail("GAA could not be computed for any bacterium.")
         return
 
     # ------------------------------------------------------------------ #

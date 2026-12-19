@@ -1,0 +1,119 @@
+{
+  "tip_commit": "ed0243b479699a7dec29477997980653acd98de4",
+  "base_commit": "ba6e48c225ff25314a205315f77aa2a36901b204",
+  "range_commits": [
+    "c43bd2a3b3f77508ecfe444bd56c0df4c5a04307",
+    "64bf4d1948f07f793df561d0d828b39a77a1e708",
+    "40ea5cba5080dc75d9ce185fddfae617090a278a",
+    "e927b7a697907cd5ccaeba3c11b39b4ef85eb302",
+    "a89795bff3989c2acc29780b53e17aa4696dd230",
+    "ed0243b479699a7dec29477997980653acd98de4"
+  ],
+  "canonical_overlay_sha256": "bc32d3a22b7b78ce41ca2940a560db165b07ed8f920085b36f81a332adb06a7e",
+  "counts": {
+    "changed_cells": 312,
+    "groups": {
+      "acinetobacter_baumannii": 12,
+      "bacteroides_fragilis": 15,
+      "citrobacter_spp.": 23,
+      "enterobacter_cloacae": 19,
+      "enterobacter_spp.": 25,
+      "enterococcus_faecalis": 14,
+      "enterococcus_faecium": 14,
+      "haemophilus_influenzae": 12,
+      "invasive_non-typhoidal_salmonella_spp.": 17,
+      "klebsiella_pneumoniae": 12,
+      "moraxella_catarrhalis": 11,
+      "morganella_spp.": 20,
+      "p_stuartii": 14,
+      "proteus_spp.": 23,
+      "salmonella_enterica_serovar_paratyphi_a": 15,
+      "serratia_spp.": 22,
+      "staphylococcus_epidermidis": 7,
+      "stenotrophomonas_maltophilia": 15,
+      "yersinia_enterocolitica": 22
+    },
+    "q32_changed": 300,
+    "q32_saturated_unchanged": 12,
+    "q32_zero_to_positive": 9,
+    "raw_zero_crossings": 0,
+    "status_transitions": 0
+  },
+  "per_commit": [
+    {
+      "commit": "c43bd2a3b3f77508ecfe444bd56c0df4c5a04307",
+      "subject": "Retune persistent resistance deficits",
+      "files": [
+        "src/config.rs",
+        "src/rules/mod.rs"
+      ],
+      "executable_cells_changed": 159
+    },
+    {
+      "commit": "64bf4d1948f07f793df561d0d828b39a77a1e708",
+      "subject": "Document individual model variables",
+      "files": [
+        "model_description/MODEL_DESCRIPTION.md",
+        "model_description/_md_to_html.py",
+        "src/bin/dump_parameter_appendix.rs"
+      ],
+      "executable_cells_changed": 0
+    },
+    {
+      "commit": "40ea5cba5080dc75d9ce185fddfae617090a278a",
+      "subject": "Raise de novo rates for persistent resistance deficits",
+      "files": [
+        "src/config.rs"
+      ],
+      "executable_cells_changed": 180
+    },
+    {
+      "commit": "e927b7a697907cd5ccaeba3c11b39b4ef85eb302",
+      "subject": "Retune enterococcal resistance emergence",
+      "files": [
+        "src/config.rs"
+      ],
+      "executable_cells_changed": 23
+    },
+    {
+      "commit": "a89795bff3989c2acc29780b53e17aa4696dd230",
+      "subject": "Retune deficient resistance emergence routes",
+      "files": [
+        "src/config.rs"
+      ],
+      "executable_cells_changed": 149
+    },
+    {
+      "commit": "ed0243b479699a7dec29477997980653acd98de4",
+      "subject": "Use British English in model description",
+      "files": [
+        "model_description/MODEL_DESCRIPTION.md"
+      ],
+      "executable_cells_changed": 0
+    }
+  ],
+  "host_count_witness": {
+    "mechanism": "enzyme_narrow_spectrum_gram_negative_penicillinase",
+    "raw_positive_hosts_base": 8,
+    "raw_positive_hosts_tip": 8,
+    "q32_positive_hosts_base": 7,
+    "q32_positive_hosts_tip": 8,
+    "upstream_test": "positive_narrow_spectrum_gram_negative_rates_have_a_live_penicillin_effect",
+    "upstream_test_expectation": [
+      7,
+      8
+    ],
+    "upstream_test_disposition": "the upstream test evaluates the raw rate (rate > 0.0), so its count is 8 at both endpoints (Proteus 9e-14 > 0 at base); the 7 -> 8 assertion change repairs a stale raw-count base expectation and is not caused by this overlay. The genuine compiled consequence is the Q32-positive 7 -> 8 transition (Proteus 9e-14 compiles to zero at base, positive at tip)."
+  },
+  "comment_change": {
+    "key": "bacteria_proteus_spp._mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_emergence_rate",
+    "old": "classes: pen; very low provisional TEM-1-family rate",
+    "new": "classes: pen; provisional TEM-1-family rate"
+  },
+  "pneumococcal_baseline": {
+    "key": "streptococcus_pneumoniae_acquisition_log_odds_baseline",
+    "official_value": -12.25,
+    "official_value_base": -12.25,
+    "official_value_tip": -12.25
+  }
+}

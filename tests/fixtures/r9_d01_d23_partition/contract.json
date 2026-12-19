@@ -1,0 +1,23 @@
+{
+  "schema": "amr.r9-d01-d23-partition.v1",
+  "source_baseline": "8b1d1be11dfc04f59325345ce0bc08f4ee658e25",
+  "worker_counts": [1, 2, 4],
+  "slot": {"region": 2, "bacteria": 0, "hospital": false},
+  "event_id_rule": "opaque u64 payload = 0x8000000000000000 | occurrence_index",
+  "partition_rule": "occurrence_index modulo worker_count; preserve input order within each worker",
+  "below_capacity_event_count": 96,
+  "capped_event_count": 1100,
+  "reservoir_capacity": 1000,
+  "distribution_trials": 384,
+  "trial_seed_rule": "0x52395eed00000000 xor (trial * 0x9e3779b97f4a7c15 modulo 2^64)",
+  "input_orders": [
+    {"id": "identity", "event_at_position": "position"},
+    {"id": "affine37_plus17", "event_at_position": "(37 * position + 17) mod 1100"}
+  ],
+  "pair_roster": [[0,1],[0,2],[0,4],[0,17],[0,100],[0,549],[0,1099],[1,5],[2,6],[3,7],[17,54],[100,500],[275,825],[367,733],[549,550],[1000,1099]],
+  "marginal_max_abs_z": 7.0,
+  "pair_max_abs_z_family": 6.0,
+  "old_event_count": 200,
+  "old_retention": "1/2",
+  "old_retention_key": "0xa11ce0000"
+}

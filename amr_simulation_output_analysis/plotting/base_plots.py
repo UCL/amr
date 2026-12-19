@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""
-Base plotting classes and utilities for AMR simulation output analysis.
-
-This module provides shared plotting infrastructure for consistent styling,
-validation, saving, and cleanup.
-"""
+"""Common Matplotlib helpers for AMR plots."""
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -29,7 +24,7 @@ class BasePlot(ABC):
     Provides standardized infrastructure for:
     - Plot configuration and styling
     - Data validation
-    - Provenance-controlled comparison overlay
+    - Empirical data overlay
     - Error handling and cleanup
     - Consistent saving and display
     """
@@ -102,7 +97,7 @@ class BasePlot(ABC):
                              drug: str = None,
                              data_source: str = None) -> None:
         """
-        Add an eligible comparison overlay to a plot if available.
+        Add empirical data overlay to a plot if available.
         
         Args:
             ax: Matplotlib axis to add overlay to
@@ -128,32 +123,25 @@ class BasePlot(ABC):
                 empirical_df, 
                 drug=drug, 
                 bacteria=bacteria,
-                data_source=data_source,
-                include_best_guess_placeholders=(
-                    self.plot_config.show_best_guess_placeholder_overlays
-                ),
+                data_source=data_source
             )
             
             if sim_years is not None and means is not None:
-                overlay_label = (
-                    'Best-guess placeholder'
-                    if self.plot_config.show_best_guess_placeholder_overlays
-                    else 'Observed comparison'
-                )
+                # Plot empirical data as overlay
                 ax.scatter(sim_years, means, 
                           color='red', alpha=0.7, s=30, 
-                          label=overlay_label, zorder=10)
+                          label='Empirical Data', zorder=10)
                 
                 # Add confidence intervals if available
                 if p5 is not None and p95 is not None:
                     ax.fill_between(sim_years, p5, p95, 
                                    color='red', alpha=0.2, 
-                                   label=f'{overlay_label} interval')
+                                   label='Empirical 5-95% CI')
                 
-                logger.info(f"Added comparison overlay: {len(sim_years)} points")
+                logger.info(f"Added empirical overlay: {len(sim_years)} points")
                 
         except Exception as e:
-            logger.warning(f"Could not add comparison overlay: {e}")
+            logger.warning(f"Could not add empirical overlay: {e}")
     
     def finalize_plot(self, fig: plt.Figure, output_filename: str) -> None:
         """Finalize plot with consistent styling and save."""
@@ -243,7 +231,7 @@ class StandardizedPlot(BasePlot):
 
 class GroupedPlot(BasePlot):
     """
-    Base class for grouped plots with multiple subplots.
+    Base class for grouped plots with multiple panels.
     """
     
     def __init__(self,

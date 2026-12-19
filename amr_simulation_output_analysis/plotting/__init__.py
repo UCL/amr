@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""
-Plotting modules for AMR simulation output analysis.
-
-This package contains:
-- base_plots: Base classes and common plotting utilities
-- grouped_plots: Grouped summary plots
-- detail_plots: Granular analysis plots saved to subfolders
-"""
+"""Grouped figures 1–12, detailed plot workflows and plotting utilities."""
 
 from .base_plots import BasePlot, StandardizedPlot
 from .grouped_plots import create_grouped_plots

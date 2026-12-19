@@ -1,39 +1,43 @@
 #!/usr/bin/env python3
-"""
-Data Loading and Caching for AMR Simulation Output Analysis
+"""Load run data and reuse caches only when their provenance matches.
 
-This module handles loading and caching of simulation data to eliminate 
-repeated CSV reads.
-
-Polars is used when available, with automatic fallback to pandas.
-
-Column subsetting limits loading to fields required by the requested analyses.
+The default reader selects columns with pandas. Polars can read complete
+CSV files and preprocess the selected data. Plot preprocessing excludes
+unmeasured native fields while calibration reads the original columns.
 """
 
 import pandas as pd
 import numpy as np
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 import logging
 import gc
-from .config import DataConfig, PlotConfig
-from .column_selector import DETAIL_PLOT_PATTERNS, get_required_columns, estimate_memory_savings
-from .cache_provenance import (
-    SourceChangedError, assert_source_unchanged, cache_context, cache_matches,
-    source_fingerprint, write_cache,
+import re
+from .config import DataConfig, PlotConfig, STANDALONE_DETAIL_PLOTS
+from .plot_provenance import (
+    check_run_rows,
+    native_plot_columns,
+    unavailable_plot_fields,
+    snapshot_projection_digest,
+    verified_schema6_digest,
+    verified_source_digest,
 )
-from .policy import policy_ids, rolling_by_trajectory
-from .summary_schema import (
-    SUMMARY_SCHEMA_VERSION_COLUMN,
-    SimulationSummarySchemaError,
-    validate_summary_frame,
-    validate_summary_header,
+from .column_selector import get_required_columns, estimate_memory_savings
+from .cache_provenance import (
+    SourceChangedError,
+    assert_source_unchanged,
+    cache_context,
+    cache_matches,
+    source_fingerprint,
+    write_cache,
 )
 
 
 def downcast_floats(df: pd.DataFrame, target_dtype: str = 'float32') -> pd.DataFrame:
     """
-    Downcast float64 columns to the requested lower-precision dtype.
+    Downcast float64 columns to float32. Other columns retain their types.
     
     Args:
         df: DataFrame with float64 columns
@@ -42,7 +46,10 @@ def downcast_floats(df: pd.DataFrame, target_dtype: str = 'float32') -> pd.DataF
     Returns:
         DataFrame with downcasted float columns
     """
-    float_cols = df.select_dtypes(include=['float64']).columns
+    # Distinct preview run IDs can collapse to the same float32 value.
+    float_cols = df.select_dtypes(include=['float64']).columns.drop(
+        ['run_id', 'policy_option', 'simulation_summary_schema_version'], errors='ignore'
+    )
     if len(float_cols) > 0:
         mem_before = df.memory_usage(deep=True).sum() / 1024**2
         df[float_cols] = df[float_cols].astype(target_dtype)
@@ -52,41 +59,58 @@ def downcast_floats(df: pd.DataFrame, target_dtype: str = 'float32') -> pd.DataF
 
 
 def get_csv_columns(csv_path: Path) -> List[str]:
-    """Read only the header row to get column names without loading data."""
-    columns = pd.read_csv(csv_path, nrows=0).columns.tolist()
-    validate_summary_header(columns, csv_path)
-    return columns
+    """Read simple model headers without building thousands of empty Series."""
+    csv_path = Path(csv_path)
+    if csv_path.suffix.lower() == ".csv":
+        # The Full header is about 4 MiB. Bound the probe even if the first
+        # newline is missing. Let pandas handle quoting, blanks and duplicates.
+        with csv_path.open("rb") as stream:
+            header = stream.readline(8 * 1024 * 1024)
+        if re.fullmatch(rb"[A-Za-z0-9_.,-]+\r?\n", header):
+            names = header.rstrip(b"\r\n").decode("ascii").split(",")
+            if all(names) and len(names) == len(set(names)):
+                return names
+    return pd.read_csv(csv_path, nrows=0).columns.tolist()
 
 
-def _validate_summary_schema_probe(
-    csv_path: Path,
-    *,
-    allow_legacy_calibration_schemas: bool = False,
-) -> None:
-    """Validate the schema column before loading the wide simulation summary."""
-
-    schema_frame = pd.read_csv(csv_path, usecols=[SUMMARY_SCHEMA_VERSION_COLUMN])
-    validate_summary_frame(
-        schema_frame,
-        csv_path,
-        allow_legacy_calibration_schemas=allow_legacy_calibration_schemas,
-    )
+# 2,048 rows reduced time and peak memory on the full 64,704-column file.
+# Limit parser working memory independently of the requested duration.
+_FULL_BATCH_ROWS = 2048
 
 
-def _missing_required_analysis_columns(
-    cached_columns: List[str],
-    source_columns: List[str],
-) -> List[str]:
-    """Return grouped/calibration source columns absent from an analysis cache."""
-    required_columns = get_required_columns(
-        source_columns,
-        include_grouped_plots=True,
-        include_calibration=True,
-    )
-    cached_column_set = set(cached_columns)
-    return [column for column in required_columns if column not in cached_column_set]
+def _read_simulation_subset(csv_path: Path, usecols: List[str]) -> pd.DataFrame:
+    """Parse the wide Full projection in bounded batches before downcasting."""
+    # pandas' low-memory parser infers types in very small blocks on wide
+    # files. Give it a whole batch at once, keeping CSV order across batches.
+    batches = []
+    vector_columns = None
+    with pd.read_csv(csv_path, usecols=usecols, chunksize=_FULL_BATCH_ROWS, low_memory=False) as reader:
+        for batch in reader:
+            # Full contains numbers and semicolon-separated vectors. For
+            # ambiguous text, booleans or unsigned integers, use the original
+            # parser's type inference across the entire projection.
+            vectors = batch.select_dtypes(exclude=["int64", "float64"])
+            if (
+                not isinstance(batch.index, pd.RangeIndex)
+                or (vector_columns is not None and not vectors.columns.equals(vector_columns))
+                or any(
+                    not pd.api.types.is_string_dtype(series)
+                    or not series.str.contains(";", regex=False, na=False).all()
+                    for _, series in vectors.items()
+                )
+            ):
+                break
+            vector_columns = vectors.columns
+            batches.append(batch)
+        else:
+            if batches:
+                return pd.concat(batches, ignore_index=True)
 
-# Import the optional Polars loader.
+    batches.clear()
+    return pd.read_csv(csv_path, usecols=usecols)
+
+
+# Import Polars loader for optimized CSV processing
 try:
     from .polars_loader import (
         load_csv_with_polars,
@@ -102,25 +126,53 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-# Bump when derived-column semantics change, even if the CSV schema is unchanged.
 PREPROCESSING_CACHE_VERSION = 2
 
 
 def _requested_source_columns(
     source_columns: List[str],
-    use_column_subset: bool = True,
-    include_detail_plots: bool = False,
-    enabled_detail_plots: Optional[List[str]] = None,
+    use_column_subset: bool,
+    include_detail_plots: bool,
+    enabled_detail_plots: Optional[List[str]],
+    *,
+    omit_hospital_sums: bool = False,
 ) -> List[str]:
-    if not use_column_subset:
+    if not use_column_subset or (include_detail_plots and not enabled_detail_plots):
         return list(source_columns)
-    return get_required_columns(
+    selected = get_required_columns(
         source_columns,
         include_grouped_plots=True,
         include_calibration=True,
         include_detail_plots=include_detail_plots,
         enabled_detail_plots=enabled_detail_plots,
     )
+    if omit_hospital_sums:
+        # Schema 6 supplies the split positive counts (S64/S65) for every
+        # snapshot pair. Only the optional hospital chart still needs S67.
+        return [name for name in selected if "_sum_any_r_hospital_" not in name]
+    return selected
+
+
+def _default_plot_request(options: Dict[str, Any]) -> bool:
+    flags = options['enabled_detail_plots']
+    if not options['use_column_subset'] or options['include_detail_plots'] or not flags:
+        return False
+
+    from .plotting.detail_plots import enabled_detail_plot_names
+
+    defaults = set(STANDALONE_DETAIL_PLOTS).union(enabled_detail_plot_names(PlotConfig()))
+    return "mean_any_r_by_drug_for_each_bacteria_hospital" not in flags and set(flags) == defaults
+
+
+def _cache_identity(fingerprint: dict, projection_digest: Optional[str] = None) -> dict:
+    # A verified snapshot can require every hospital sum. Its source identity
+    # still distinguishes successive files with identical filesystem metadata.
+    digest = projection_digest or verified_source_digest(fingerprint)
+    # Invalidate old raw caches which could have narrowed identity columns.
+    identity = {'preserve_row_identity': True}
+    if digest:
+        identity['source_sha256'] = digest
+    return identity
 
 
 class DataCache:
@@ -146,138 +198,191 @@ class DataCache:
         self._simulation_data: Optional[pd.DataFrame] = None
         self._preprocessed_data: Optional[pd.DataFrame] = None
         self._empirical_data: Dict[str, Optional[pd.DataFrame]] = {}
-        self._empirical_includes_best_guess_placeholders: Optional[bool] = None
         self._bacteria_list: Optional[list] = None
         self._drug_list: Optional[list] = None
         self._resistance_mechanisms: Optional[list] = None
         self._simulation_csv_path: Optional[Path] = None
-        self._source_fingerprint: Optional[Dict[str, Any]] = None
-        self._source_columns: Optional[List[str]] = None
+        self._simulation_context: Optional[Dict[str, Any]] = None
+        self._preprocessed_context: Optional[Dict[str, Any]] = None
         self._load_options: Dict[str, Any] = {
             'use_column_subset': True,
             'include_detail_plots': False,
             'enabled_detail_plots': None,
         }
-        self._preprocessed_context: Optional[Dict[str, Any]] = None
         self._plot_config: Optional[PlotConfig] = None
         self._preprocess_options: Dict[str, Any] = {}
         self._initialized = True
         
         logger.info("DataCache initialized")
 
-    def _invalidate_simulation_data(self) -> None:
+    def _invalidate_simulation_state(self) -> None:
         self._simulation_data = None
         self._preprocessed_data = None
+        self._simulation_context = None
         self._preprocessed_context = None
         self._bacteria_list = None
         self._drug_list = None
         self._resistance_mechanisms = None
         self._preprocess_options = {}
-
-    def _select_source(self, csv_file: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        selected = csv_file if csv_file is not None else self._simulation_csv_path
-        if selected is None:
-            selected = DataConfig().simulation_file
-        path = Path(selected).resolve()
-        self._simulation_csv_path = path
-        try:
-            fingerprint = source_fingerprint(path)
-        except OSError as error:
-            self._invalidate_simulation_data()
-            self._source_fingerprint = None
-            self._source_columns = None
-            logger.error("Cannot access simulation CSV %s: %s", path, error)
-            return None
-        if fingerprint != self._source_fingerprint:
-            self._invalidate_simulation_data()
-            self._source_fingerprint = fingerprint
-            self._source_columns = None
-        if self._source_columns is None:
-            self._source_columns = get_csv_columns(path)
-        return fingerprint
-
-    def _check_source_unchanged(self, expected: Dict[str, Any]) -> None:
-        try:
-            assert_source_unchanged(self._simulation_csv_path, expected)
-        except SourceChangedError:
-            self._invalidate_simulation_data()
-            self._source_fingerprint = None
-            self._source_columns = None
-            raise
-
-    def _drop_raw_after_preprocessing(self, config: PlotConfig) -> None:
-        if getattr(config, 'drop_raw_data_after_preprocess', True):
-            self._simulation_data = None
-            gc.collect()
     
+    def _source_path(self, csv_file: Optional[Path | str]) -> Path:
+        if csv_file is not None:
+            return Path(csv_file).resolve()
+        if self._simulation_csv_path is None:
+            raise ValueError("Select a simulation summary CSV with csv_file or --simulation-csv.")
+        return self._simulation_csv_path
+
     def get_simulation_data(
         self,
-        csv_file: str = None,
+        csv_file: Optional[Path | str] = None,
         force_reload: bool = False,
-        use_column_subset: Optional[bool] = None,
-        include_detail_plots: Optional[bool] = None,
+        use_column_subset: bool = True,
+        include_detail_plots: bool = False,
         enabled_detail_plots: Optional[List[str]] = None,
-        allow_legacy_calibration_schemas: bool = False,
     ) -> Optional[pd.DataFrame]:
         """
         Get cached simulation data, loading if necessary.
         
         Args:
-            csv_file: Path to CSV file (None reuses the selected source, or the default initially)
-            force_reload: Reload the CSV, bypassing memory and raw Parquet caches
-            use_column_subset: Only load requested columns; None retains the last setting (initially True)
-            include_detail_plots: DEPRECATED; None retains the last setting (initially False)
+            csv_file: CSV to load. Omit only when reusing a previously selected source.
+            force_reload: Force reload even if cached
+            use_column_subset: Only load columns needed for grouped plots + calibration
+            include_detail_plots: DEPRECATED - use enabled_detail_plots instead
             enabled_detail_plots: List of specific detail plot names to load columns for
-                (None retains the previous request; [] clears it)
-            allow_legacy_calibration_schemas: Additionally permit schemas 1-2 for
-                the calibration-summary compatibility workflow (3-5 are supported normally)
             
         Returns:
             DataFrame with simulation data or None if loading failed
         """
-        if force_reload:
-            self._source_columns = None
-        fingerprint = self._select_source(csv_file)
-        if fingerprint is None:
+        csv_path = self._source_path(csv_file)
+        try:
+            fingerprint = source_fingerprint(csv_path)
+            source_columns = get_csv_columns(csv_path)
+        except OSError as error:
+            self._invalidate_simulation_state()
+            self._simulation_csv_path = csv_path
+            logger.error("Cannot access simulation CSV %s: %s", csv_path, error)
             return None
-        csv_path = self._simulation_csv_path
-        if use_column_subset is not None:
-            self._load_options['use_column_subset'] = use_column_subset
-        if include_detail_plots is not None:
-            self._load_options['include_detail_plots'] = include_detail_plots
-        if enabled_detail_plots is not None:
-            self._load_options['enabled_detail_plots'] = list(enabled_detail_plots)
-        required_columns = _requested_source_columns(self._source_columns, **self._load_options)
 
-        if (self._simulation_data is not None and not force_reload
-                and set(required_columns).issubset(self._simulation_data.columns)):
-            validate_summary_frame(
-                self._simulation_data,
-                csv_path,
-                allow_legacy_calibration_schemas=allow_legacy_calibration_schemas,
+        options = {
+            'use_column_subset': bool(use_column_subset),
+            'include_detail_plots': bool(include_detail_plots),
+            'enabled_detail_plots': sorted(enabled_detail_plots or []),
+        }
+        projection_digest = None
+        if _default_plot_request(options):
+            projection_digest = verified_schema6_digest(csv_path, fingerprint, source_columns)
+        elif (
+            use_column_subset and not (include_detail_plots or enabled_detail_plots or force_reload)
+            and self._simulation_context is not None and self._simulation_context['source'] == fingerprint
+        ):
+            # Figure 12 and the following snapshot may project the same
+            # verified raw read. A standalone snapshot has no such context.
+            projection_digest = snapshot_projection_digest(
+                fingerprint, self._simulation_context['options']['projection_digest']
             )
+        required_columns = _requested_source_columns(
+            source_columns, **options, omit_hospital_sums=projection_digest is not None
+        )
+        return self._load_raw_request(
+            csv_path, fingerprint, options, required_columns, projection_digest, force_reload
+        )
+
+    def _load_raw_request(
+        self,
+        csv_path: Path,
+        fingerprint: dict,
+        options: Dict[str, Any],
+        required_columns: List[str],
+        projection_digest: Optional[str],
+        force_reload: bool,
+    ) -> Optional[pd.DataFrame]:
+        """Use the same projection for the memory key, disk cache and CSV read."""
+        context = cache_context(
+            fingerprint,
+            'memory_raw',
+            {
+                'load_options': options,
+                'selected_columns': required_columns,
+                'projection_digest': projection_digest,
+                **_cache_identity(fingerprint, projection_digest),
+            },
+        )
+        if (
+            self._simulation_data is not None
+            and not force_reload
+            and self._simulation_context == context
+            and set(required_columns).issubset(self._simulation_data.columns)
+        ):
+            assert_source_unchanged(csv_path, fingerprint)
             return self._simulation_data
 
-        if force_reload:
-            self._invalidate_simulation_data()
-        self._simulation_data = None
-        loaded = load_simulation_data(
-            str(csv_path),
-            **self._load_options,
-            allow_legacy_calibration_schemas=allow_legacy_calibration_schemas,
-            force_reload=force_reload,
-        )
-        self._check_source_unchanged(fingerprint)
+        # Calibration follows plotting with a narrower set of source columns.
+        # Keep the original wide cache available for the next plot invocation.
+        loaded = None
+        if options['use_column_subset'] and not (
+            force_reload or options['include_detail_plots'] or options['enabled_detail_plots']
+        ):
+            loaded = self._read_plot_subset(
+                csv_path, fingerprint, required_columns, projection_digest
+            )
+
+        self._invalidate_simulation_state()
+        self._simulation_csv_path = csv_path
+        self._load_options = options
+        if loaded is None:
+            loaded = load_simulation_data(
+                str(csv_path),
+                use_column_subset=options['use_column_subset'],
+                include_detail_plots=options['include_detail_plots'],
+                enabled_detail_plots=options['enabled_detail_plots'],
+                force_reload=force_reload,
+                _verified_projection=(fingerprint, projection_digest) if projection_digest else None,
+            )
+        assert_source_unchanged(csv_path, fingerprint)
         self._simulation_data = loaded
-        self._bacteria_list = None
-        self._drug_list = None
-        self._resistance_mechanisms = None
+        self._simulation_context = context if loaded is not None else None
+        if loaded is not None:
+            logger.info("Simulation data loaded and cached: %d rows", len(loaded))
         return self._simulation_data
     
+    def _read_plot_subset(
+        self, csv_path: Path, fingerprint: Dict[str, Any], columns: List[str],
+        projection_digest: Optional[str],
+    ) -> Optional[pd.DataFrame]:
+        """Project the preceding raw plot input without reusing masked or derived values."""
+        previous = self._simulation_context
+        if previous is None or previous['source'] != fingerprint:
+            return None
+        selection = previous['options']
+        if selection['projection_digest'] != projection_digest:
+            return None
+        options = selection['load_options']
+        if not options['use_column_subset'] or not options['enabled_detail_plots']:
+            return None
+        if not set(columns).issubset(selection['selected_columns']):
+            return None
+        config = _disk_cache_config()
+        if not config.enable_parquet_cache:
+            return None
+
+        # Match the complete original request, even for a column projection.
+        # A different job may have replaced the shared subset file meanwhile.
+        context = cache_context(fingerprint, 'raw', {
+            **options, 'selected_columns': selection['selected_columns'],
+            **_cache_identity(fingerprint, projection_digest),
+        })
+        path = _resolve_parquet_cache_path(csv_path, config.parquet_cache_path)
+        frame = _read_parquet_cache(path.with_suffix('.subset.parquet'), context=context)
+        if frame is None or frame.columns.tolist() != selection['selected_columns']:
+            return None
+        return frame.loc[:, columns]
+
     def get_preprocessed_data(
         self,
         force_reload: bool = False,
         plot_config: Optional[PlotConfig] = None,
+        *,
+        for_plots: bool = False,
     ) -> Optional[pd.DataFrame]:
         """
         Get cached preprocessed data, processing if necessary.
@@ -285,30 +390,18 @@ class DataCache:
         Args:
             force_reload: Force reprocessing even if cached
             plot_config: Optional PlotConfig used to determine derived-column requirements
+            for_plots: Omit unavailable or ambiguous fields before deriving plot data
             
         Returns:
             DataFrame with preprocessed simulation data or None if failed
         """
-        # Persist plot preferences; loading options and source survive raw-data dropping.
+        # Persist the latest plotting configuration so downstream calls remain consistent.
         if plot_config is not None:
             self._plot_config = plot_config
         elif self._plot_config is None:
             self._plot_config = PlotConfig()
 
         plot_cfg = self._plot_config or PlotConfig()
-        if force_reload:
-            self._source_columns = None
-        fingerprint = self._select_source()
-        if fingerprint is None:
-            return None
-        csv_path = self._simulation_csv_path
-        load_options = dict(self._load_options)
-        if load_options['include_detail_plots'] and not load_options['enabled_detail_plots']:
-            load_options['use_column_subset'] = False
-        detail_names = set(load_options['enabled_detail_plots'] or [])
-        detail_names.update(name for name in DETAIL_PLOT_PATTERNS if getattr(plot_cfg, name, False))
-        load_options['enabled_detail_plots'] = sorted(detail_names)
-
         enable_microbiome_aggregates = any(
             [
                 getattr(plot_cfg, 'grouped_microbiome_acquisition_panel', True),
@@ -316,63 +409,110 @@ class DataCache:
                 getattr(plot_cfg, 'microbiome_clearance_on_off_drug', True),
             ]
         )
+        if self._simulation_csv_path is None:
+            self._simulation_csv_path = self._source_path(plot_cfg.simulation_csv)
+        csv_path = self._simulation_csv_path
+        try:
+            fingerprint = source_fingerprint(csv_path)
+            source_columns = get_csv_columns(csv_path)
+        except OSError as error:
+            self._invalidate_simulation_state()
+            logger.error("Cannot access simulation CSV %s: %s", csv_path, error)
+            return None
 
-        required_columns = _requested_source_columns(self._source_columns, **load_options)
-        context = cache_context(fingerprint, 'preprocessed', {
-            'preprocessing_version': PREPROCESSING_CACHE_VERSION,
-            'enable_microbiome_aggregates': enable_microbiome_aggregates,
-        })
+        load_options = {
+            'use_column_subset': bool(self._load_options['use_column_subset']),
+            'include_detail_plots': bool(self._load_options['include_detail_plots']),
+            'enabled_detail_plots': sorted(
+                self._load_options.get('enabled_detail_plots') or []
+            ),
+        }
         self._load_options = load_options
-        if (not force_reload and self._preprocessed_data is not None
-                and self._preprocessed_context == context
-                and set(required_columns).issubset(self._preprocessed_data.columns)):
-            validate_summary_frame(self._preprocessed_data, csv_path)
-            self._drop_raw_after_preprocessing(plot_cfg)
+        native = native_plot_columns(csv_path, fingerprint, source_columns) if for_plots else None
+        expected_run_id = native.run_id if native is not None else None
+        # The caller may enter or leave verified plotting between a raw read
+        # and preprocessing. Decide once for this request, before either cache.
+        projection_digest = (
+            native.sha256 if native is not None and _default_plot_request(load_options) else None
+        )
+        raw_columns = _requested_source_columns(
+            source_columns, **load_options, omit_hospital_sums=projection_digest is not None
+        )
+        # A previous request's source selection must never carry over to a new file.
+        unavailable = unavailable_plot_fields(
+            source_columns, native, legacy_v1=getattr(plot_config, "legacy_v1", False),
+        ) if for_plots else frozenset()
+        required_columns = [name for name in raw_columns if name not in unavailable]
+        context = cache_context(
+            fingerprint,
+            'preprocessed',
+            {
+                'preprocessing_version': PREPROCESSING_CACHE_VERSION,
+                'native_plot_sha256': native.sha256 if native is not None else None,
+                **(_cache_identity(fingerprint) if native is None else {}),
+                'enable_microbiome_aggregates': enable_microbiome_aggregates,
+                'load_options': load_options,
+                'selected_columns': required_columns,
+            },
+        )
+        if (
+            self._preprocessed_data is not None
+            and not force_reload
+            and self._preprocessed_context == context
+            and set(required_columns).issubset(self._preprocessed_data.columns)
+        ):
+            assert_source_unchanged(csv_path, fingerprint)
+            check_run_rows(self._preprocessed_data, expected_run_id)
             return self._preprocessed_data
 
         self._preprocessed_data = None
         self._preprocessed_context = None
-        data_cfg = DataConfig()
-        preprocessed_parquet_path = None
-        if data_cfg.enable_parquet_cache:
-            preprocessed_parquet_path = _resolve_parquet_cache_path(
-                csv_path, data_cfg.parquet_cache_path,
+        data_cfg = _disk_cache_config()
+        preprocessed_path = None
+        if getattr(data_cfg, 'enable_parquet_cache', False):
+            configured = getattr(data_cfg, 'parquet_cache_path', None)
+            preprocessed_path = _resolve_parquet_cache_path(
+                csv_path, configured
             ).with_suffix('.preprocessed.parquet')
-        if not force_reload and preprocessed_parquet_path is not None:
-            cached = _read_parquet_cache(preprocessed_parquet_path, context=context)
+
+        if not force_reload and preprocessed_path is not None:
+            cached = _read_parquet_cache(preprocessed_path, context=context)
             if cached is not None and set(required_columns).issubset(cached.columns):
-                try:
-                    validate_summary_frame(cached, preprocessed_parquet_path)
-                except SimulationSummarySchemaError as error:
-                    logger.warning("Ignoring invalid preprocessed cache: %s", error)
-                else:
-                    self._check_source_unchanged(fingerprint)
-                    self._preprocessed_data = cached
-                    self._preprocessed_context = context
+                assert_source_unchanged(csv_path, fingerprint)
+                check_run_rows(cached, expected_run_id)
+                self._preprocessed_data = cached
+                self._preprocessed_context = context
 
         if self._preprocessed_data is None:
-            sim_data = self.get_simulation_data(
-                str(csv_path), force_reload=force_reload, **load_options,
+            sim_data = self._load_raw_request(
+                csv_path, fingerprint, load_options, raw_columns, projection_digest, force_reload
             )
             if sim_data is None:
                 return None
-            # The pandas fallback assigns derived columns; keep the raw cache raw.
+            # Validate the loaded projection, including raw cache hits, without
+            # a second full CSV scan. Neither backend should see mixed runs.
+            check_run_rows(sim_data, expected_run_id)
+            if unavailable:
+                sim_data = sim_data.loc[:, required_columns]
             processed = preprocess_data(
-                sim_data.copy(deep=False),
+                sim_data,
                 enable_microbiome_aggregates=enable_microbiome_aggregates,
             )
-            self._check_source_unchanged(fingerprint)
-            validate_summary_frame(processed, csv_path)
+            assert_source_unchanged(csv_path, fingerprint)
             self._preprocessed_data = processed
             self._preprocessed_context = context
             _write_parquet_cache(
-                processed, preprocessed_parquet_path, data_cfg.parquet_cache_compression,
+                processed,
+                preprocessed_path,
+                getattr(data_cfg, 'parquet_cache_compression', 'snappy'),
                 context=context,
             )
-            self._check_source_unchanged(fingerprint)
+            assert_source_unchanged(csv_path, fingerprint)
 
         self._preprocess_options['enable_microbiome_aggregates'] = enable_microbiome_aggregates
-        self._drop_raw_after_preprocessing(plot_cfg)
+        if getattr(plot_cfg, 'drop_raw_data_after_preprocess', True):
+            self._simulation_data = None
+            gc.collect()
         return self._preprocessed_data
 
     def get_data(self, dataset: str = 'preprocessed', force_reload: bool = False) -> Optional[pd.DataFrame]:
@@ -382,40 +522,22 @@ class DataCache:
         if key in {'preprocessed', 'analysis', 'main'}:
             return self.get_preprocessed_data(force_reload=force_reload)
         if key in {'raw', 'simulation'}:
-            return self.get_simulation_data(force_reload=force_reload, **self._load_options)
+            return self.get_simulation_data(force_reload=force_reload)
 
         raise ValueError(f"Unsupported dataset key: {dataset}")
 
     def get_empirical_data(self, force_reload: bool = False) -> Dict[str, Optional[pd.DataFrame]]:
-        """Load and cache optional comparison overlays under the provenance contract."""
-        include_placeholders = bool(
-            getattr(
-                self._plot_config or PlotConfig(),
-                'show_best_guess_placeholder_overlays',
-                False,
-            )
-        )
-        mode_changed = (
-            self._empirical_includes_best_guess_placeholders is not None
-            and self._empirical_includes_best_guess_placeholders != include_placeholders
-        )
-        if not self._empirical_data or force_reload or mode_changed:
-            from .empirical.data_loader import load_empirical_calibration_data
+        """Return only observed rows, including on cache hits and injected sources."""
+        from .empirical.data_loader import load_empirical_calibration_data, observed_rows
 
-            loaded = load_empirical_calibration_data(
-                include_best_guess_placeholders=include_placeholders
-            )
-            self._empirical_data = loaded if loaded is not None else {}
-            self._empirical_includes_best_guess_placeholders = include_placeholders
+        if not self._empirical_data or force_reload:
+            self._empirical_data = load_empirical_calibration_data() or {}
+        return {key: observed_rows(frame) for key, frame in self._empirical_data.items()}
 
-        return self._empirical_data
-    
     def get_bacteria_list(self, force_reload: bool = False) -> list:
         """Get cached bacteria list extracted from CSV headers."""
-        if self._select_source() is None:
-            return []
         if self._bacteria_list is None or force_reload:
-            sim_data = self._inventory_data(force_reload)
+            sim_data = self.get_simulation_data()
             if sim_data is not None:
                 self._bacteria_list = extract_bacteria_list_from_csv(sim_data)
                 logger.info(f"Extracted {len(self._bacteria_list)} bacteria from CSV headers")
@@ -424,10 +546,8 @@ class DataCache:
     
     def get_drug_list(self, force_reload: bool = False) -> list:
         """Get cached drug list extracted from CSV headers."""
-        if self._select_source() is None:
-            return []
         if self._drug_list is None or force_reload:
-            sim_data = self._inventory_data(force_reload)
+            sim_data = self.get_simulation_data()
             if sim_data is not None:
                 self._drug_list = extract_drug_list_from_csv(sim_data)
                 logger.info(f"Extracted {len(self._drug_list)} drugs from CSV headers")
@@ -436,26 +556,13 @@ class DataCache:
     
     def get_resistance_mechanisms(self, force_reload: bool = False) -> list:
         """Get cached resistance mechanisms extracted from CSV headers.""" 
-        if self._select_source() is None:
-            return []
         if self._resistance_mechanisms is None or force_reload:
-            sim_data = self._inventory_data(force_reload)
+            sim_data = self.get_simulation_data()
             if sim_data is not None:
                 self._resistance_mechanisms = extract_resistance_mechanisms_from_csv(sim_data)
                 logger.info(f"Extracted {len(self._resistance_mechanisms)} resistance mechanisms")
         
         return self._resistance_mechanisms or []
-
-    def _inventory_data(self, force_reload: bool) -> Optional[pd.DataFrame]:
-        if not force_reload:
-            frame = self._simulation_data
-            if frame is None:
-                frame = self._preprocessed_data
-            required = _requested_source_columns(self._source_columns, **self._load_options)
-            if frame is not None and set(required).issubset(frame.columns):
-                validate_summary_frame(frame, self._simulation_csv_path)
-                return frame
-        return self.get_simulation_data(force_reload=force_reload, **self._load_options)
     
     def clear_cache(self):
         """Clear all cached data to free memory."""
@@ -466,8 +573,7 @@ class DataCache:
         self._drug_list = None
         self._resistance_mechanisms = None
         self._simulation_csv_path = None
-        self._source_fingerprint = None
-        self._source_columns = None
+        self._simulation_context = None
         self._preprocessed_context = None
         self._load_options = {
             'use_column_subset': True,
@@ -475,7 +581,6 @@ class DataCache:
             'enabled_detail_plots': None,
         }
         self._plot_config = None
-        self._empirical_includes_best_guess_placeholders = None
         self._preprocess_options = {}
         logger.info("DataCache cleared")
 
@@ -483,12 +588,41 @@ class DataCache:
         """Return the on-disk path of the cached simulation CSV, if available."""
         return self._simulation_csv_path
 
+    def get_simulation_source_fingerprint(self) -> Optional[dict]:
+        """Return the source attributes validated for the cached raw frame."""
+        if self._simulation_context is None:
+            return None
+        return self._simulation_context["source"].copy()
+
 # Global cache instance
 _cache = DataCache()
 
 def get_cache() -> DataCache:
     """Get the global data cache instance."""
     return _cache
+
+
+_node_cache = ContextVar("amr_node_cache", default=None)
+
+
+@contextmanager
+def node_cache_directory(directory: Path):
+    """Route all disk caches in this node analysis to the runner's cache root."""
+    if any(path.is_symlink() for path in directory.rglob("*")):
+        raise ValueError("The job-owned analysis cache cannot contain symlinks")
+    token = _node_cache.set(directory)
+    try:
+        yield
+    finally:
+        _node_cache.reset(token)
+
+
+def _disk_cache_config() -> DataConfig:
+    config = DataConfig()
+    directory = _node_cache.get()
+    if directory is not None:
+        config.parquet_cache_path = directory
+    return config
 
 
 def _resolve_parquet_cache_path(csv_path: Path, configured_path: Optional[Path]) -> Path:
@@ -507,40 +641,38 @@ def _resolve_parquet_cache_path(csv_path: Path, configured_path: Optional[Path])
 
 
 def _read_parquet_cache(
-    parquet_path: Path, *, context: Optional[Dict[str, Any]] = None,
+    parquet_path: Path,
+    *,
+    context: Dict[str, Any],
 ) -> Optional[pd.DataFrame]:
     """Read provenance and values from the same opened cache artifact."""
     import time as _time
     _t_start = _time.time()
-    
     try:
-        with parquet_path.open('rb') as cache_file:
-            if context is not None and not cache_matches(cache_file, context):
+        with Path(parquet_path).open('rb') as cache_file:
+            if not cache_matches(cache_file, context):
                 return None
             if is_polars_available():
                 try:
                     import polars as pl
                     cache_file.seek(0)
                     polars_df = pl.read_parquet(cache_file)
-                    df = polars_df.to_pandas()
-                    logger.info("Loaded %s rows from parquet cache %s (Polars)", len(df), parquet_path)
-                    return df
+                    return polars_df.to_pandas()
                 except Exception as exc:
                     logger.warning("Polars parquet read failed, trying pandas: %s", exc)
             cache_file.seek(0)
             df = pd.read_parquet(cache_file)
-            print(f"[TIME] Parquet cache read took {_time.time() - _t_start:.1f}s")
-    except FileNotFoundError:
-        return None
     except ImportError as exc:
         logger.warning("Parquet cache unavailable; install pyarrow or fastparquet to enable it: %s", exc)
+        return None
+    except FileNotFoundError:
         return None
     except Exception as exc:
         logger.warning("Failed to read parquet cache %s: %s", parquet_path, exc)
         return None
 
+    print(f"[TIME] Parquet cache read took {_time.time() - _t_start:.1f}s")
     logger.info("Loaded %s rows from parquet cache %s", len(df), parquet_path)
-    print(f"Loaded {len(df)} time steps of simulation data (parquet cache)")
     return df
 
 
@@ -551,39 +683,38 @@ def _write_parquet_cache(
     *,
     context: Dict[str, Any],
 ) -> None:
-    """Publish a cache with its provenance; optional cache failures only log."""
+    """Publish an optional cache atomically; cache failures never fail a load."""
     if parquet_path is None:
         return
-    write_cache(df, parquet_path, context, compression=compression or None)
+    if write_cache(df, parquet_path, context, compression=compression or None):
+        logger.info("Wrote parquet cache to %s", parquet_path)
 
 def load_simulation_data(
     csv_file: str,
     use_column_subset: bool = True,
     include_detail_plots: bool = False,
     enabled_detail_plots: Optional[List[str]] = None,
-    allow_legacy_calibration_schemas: bool = False,
     force_reload: bool = False,
+    *,
+    _verified_projection: Optional[tuple[dict, str]] = None,
 ) -> Optional[pd.DataFrame]:
     """
     Load simulation data from CSV file with optional column subsetting.
     
-    Uses Polars when available, with automatic fallback to pandas.
-    
-    When use_column_subset=True, only requested analysis columns are loaded.
-    
+    With column selection enabled, pandas reads the subset needed for
+    grouped figures, calibration and any requested detail plots. Full
+    reads try Polars first and can fall back to pandas.
+
     Args:
         csv_file: Path to the simulation summary CSV file
         use_column_subset: If True, only load columns needed for grouped plots + calibration
         include_detail_plots: DEPRECATED - use enabled_detail_plots instead
         enabled_detail_plots: List of specific detail plot names to include columns for
-        allow_legacy_calibration_schemas: Additionally permit schemas 1-2 for the
-            calibration-summary compatibility workflow (3-5 are supported normally)
-        force_reload: Bypass the raw Parquet cache and reload the source CSV
         
     Returns:
         DataFrame with simulation data or None if loading failed
     """
-    data_cfg = DataConfig()
+    data_cfg = _disk_cache_config()
     csv_path = Path(csv_file).resolve()
 
     if not csv_path.exists():
@@ -592,14 +723,6 @@ def load_simulation_data(
         return None
 
     fingerprint = source_fingerprint(csv_path)
-    context = cache_context(fingerprint, 'raw')
-
-    # Validate before consulting caches or selecting thousands of wide columns.
-    all_columns = get_csv_columns(csv_path)
-    _validate_summary_schema_probe(
-        csv_path,
-        allow_legacy_calibration_schemas=allow_legacy_calibration_schemas,
-    )
 
     parquet_path: Optional[Path] = None
     parquet_compression = getattr(data_cfg, 'parquet_cache_compression', 'snappy')
@@ -608,22 +731,39 @@ def load_simulation_data(
         configured_cache_path = Path(configured_cache_path)
 
     # Determine which columns to load
+    all_columns = get_csv_columns(csv_path)
     usecols: Optional[List[str]] = None
     # Use column subset if enabled and we're not falling back to loading everything
     should_subset = use_column_subset and not (include_detail_plots and not enabled_detail_plots)
+    projection_digest = None
     if should_subset:
+        if _verified_projection is not None and _verified_projection[0] == fingerprint:
+            projection_digest = _verified_projection[1]
         try:
-            usecols = get_required_columns(
+            usecols = _requested_source_columns(
                 all_columns,
-                include_grouped_plots=True,
-                include_calibration=True,
+                use_column_subset=use_column_subset,
                 include_detail_plots=include_detail_plots,
                 enabled_detail_plots=enabled_detail_plots,
+                omit_hospital_sums=projection_digest is not None,
             )
             print(f"[MEMORY] {estimate_memory_savings(len(all_columns), len(usecols))}")
         except Exception as e:
             logger.warning(f"Could not determine column subset, loading all: {e}")
             usecols = None
+
+    selected_columns = usecols if usecols is not None else all_columns
+    context = cache_context(
+        fingerprint,
+        'raw',
+        {
+            'use_column_subset': bool(use_column_subset),
+            'include_detail_plots': bool(include_detail_plots),
+            'enabled_detail_plots': sorted(enabled_detail_plots or []),
+            'selected_columns': selected_columns,
+            **_cache_identity(fingerprint, projection_digest),
+        },
+    )
 
     if getattr(data_cfg, 'enable_parquet_cache', False):
         # Use a different cache file for subsetted vs full data
@@ -634,23 +774,11 @@ def load_simulation_data(
         
         if not force_reload:
             cache_df = _read_parquet_cache(parquet_path, context=context)
-            if cache_df is not None:
-                try:
-                    validate_summary_frame(
-                        cache_df,
-                        parquet_path,
-                        allow_legacy_calibration_schemas=allow_legacy_calibration_schemas,
-                    )
-                except SimulationSummarySchemaError as error:
-                    logger.warning("Ignoring invalid raw cache: %s", error)
-                else:
-                    required = usecols if usecols is not None else all_columns
-                    if set(required).issubset(cache_df.columns):
-                        assert_source_unchanged(csv_path, fingerprint)
-                        return cache_df
-                    logger.info("Parquet cache %s lacks requested columns; refreshing", parquet_path)
+            if cache_df is not None and set(selected_columns).issubset(cache_df.columns):
+                assert_source_unchanged(csv_path, fingerprint)
+                return cache_df
 
-    # Use Polars when loading the full column set.
+    # Preserve the exact requested projection on subset reads.
     if is_polars_available() and usecols is None:
         try:
             polars_df = load_csv_with_polars(csv_path)
@@ -662,21 +790,17 @@ def load_simulation_data(
                 del polars_df
                 gc.collect()
                 if df is not None:
-                    validate_summary_frame(
-                        df,
-                        csv_path,
-                        allow_legacy_calibration_schemas=allow_legacy_calibration_schemas,
-                    )
-                    # Downcast floating-point columns to reduce memory use.
                     df = downcast_floats(df)
                     assert_source_unchanged(csv_path, fingerprint)
-                    _write_parquet_cache(df, parquet_path, parquet_compression, context=context)
+                    _write_parquet_cache(
+                        df, parquet_path, parquet_compression, context=context
+                    )
                     assert_source_unchanged(csv_path, fingerprint)
                     return df
         except MemoryError:
-            logger.warning("Polars load ran out of memory, falling back to pandas with column subset")
+            logger.warning("Polars ran out of memory during a full read. Retrying with pandas.")
             gc.collect()
-        except (SimulationSummarySchemaError, SourceChangedError):
+        except SourceChangedError:
             raise
         except Exception as e:
             logger.warning(f"Polars load failed, falling back to pandas: {e}")
@@ -685,12 +809,10 @@ def load_simulation_data(
     # Pandas with column subsetting for memory efficiency
     try:
         print(f"[MEMORY] Loading CSV with pandas (usecols={len(usecols) if usecols else 'all'} columns)...")
-        df = pd.read_csv(csv_file, usecols=usecols)
-        validate_summary_frame(
-            df,
-            csv_path,
-            allow_legacy_calibration_schemas=allow_legacy_calibration_schemas,
-        )
+        if usecols:
+            df = _read_simulation_subset(csv_path, usecols)
+        else:
+            df = pd.read_csv(csv_file, usecols=usecols)
         logger.info(f"Loaded {len(df)} time steps, {len(df.columns)} columns from {csv_file}")
         print(f"Loaded {len(df)} time steps × {len(df.columns)} columns")
         df = downcast_floats(df)
@@ -703,11 +825,11 @@ def load_simulation_data(
         logger.error(f"Out of memory loading {csv_file}: {mem_err}")
         print(f"\n[ERROR] OUT OF MEMORY loading CSV!")
         print("The file is too large for available RAM.")
-        print("Try: 1) Close other apps  2) Run simulation with fewer time steps")
+        print("Close other applications or retry this CSV on a machine with more available memory.")
         gc.collect()
         return None
 
-    except (SimulationSummarySchemaError, SourceChangedError):
+    except SourceChangedError:
         raise
 
     except Exception as e:
@@ -738,44 +860,6 @@ def _join_new_columns(df: pd.DataFrame, columns: Dict[str, Any]) -> pd.DataFrame
     gc.collect()
     return result
 
-def _preprocessing_input_columns(
-    columns: List[str],
-    *,
-    enable_microbiome_aggregates: bool,
-) -> List[str]:
-    """Select raw dependencies of the derived plotting columns.
-
-    Wide resistance matrices and other unchanged fields need no Polars roundtrip.
-    Derived names are deliberately absent: recomputation must replace any stale
-    derived columns already present in the input, including ``time_in_years``.
-    """
-    fixed = {
-        'time_step', 'run_id', 'policy_option', 'total_population', 'total_currently_infected',
-        'total_deaths', 'total_with_resistance',
-        'currently_infected_and_on_drug_count',
-        'infection_acquisition_people_past_year', 'deaths_past_year',
-        'infected_10_days_count', 'infected_21_days_count', 'number_with_sepsis',
-        'mdr_mycobacterium_tuberculosis_currently_infected',
-    }
-    fixed.update(f'num_age_{band}' for band in ('0_5', '6_14', '15_49', '50_79', '80plus'))
-    for cause in ('background', 'sepsis', 'infection_non_sepsis', 'drug_toxicity'):
-        fixed.update((f'deaths_{cause}', f'deaths_{cause}_past_year'))
-    suffixes = [
-        '_infected_carrier_count', '_infected_non_carrier_count',
-        '_presence_microbiome', '_presence_microbiome_resistant',
-        '_infection_acquisition_events_carrier_at_acquisition',
-        '_infection_acquisition_events_non_carrier_at_acquisition',
-    ]
-    suffixes.extend(f'_carriage_duration_days_{band}'
-                    for band in ('0_29', '30_89', '90_179', '180_359', '360_plus'))
-    if enable_microbiome_aggregates:
-        suffixes.extend(f'_microbiome_{event}_{exposure}_drug'
-                        for event in ('acquisitions', 'clearances')
-                        for exposure in ('on', 'off'))
-    suffixes = tuple(suffixes)
-    return [column for column in columns if column in fixed or column.endswith(suffixes)]
-
-
 def preprocess_data(
     df: pd.DataFrame,
     *,
@@ -784,7 +868,7 @@ def preprocess_data(
     """
     Add calculated columns and prepare data for analysis.
     
-    Uses Polars when available, with automatic fallback to pandas.
+    Uses Polars when available and falls back to pandas.
     
     Args:
         df: Raw simulation data DataFrame
@@ -794,24 +878,20 @@ def preprocess_data(
         DataFrame with additional calculated columns
     """
     import time as _time
-    # Validate grouping before either backend; an unknown policy cannot be pooled.
-    policy_ids(df)
+    # This function is also public and can be called without DataCache.
+    check_run_rows(df)
     _preprocess_start = _time.time()
     logger.info("Starting data preprocessing")
     print(f"[TIME] Preprocessing started at {_time.strftime('%H:%M:%S')}")
     
-    # Try Polars for faster preprocessing
+    # Prefer the vectorized path when Polars is available.
     if is_polars_available():
         try:
             import polars as pl
-            input_columns = _preprocessing_input_columns(
-                df.columns.tolist(),
-                enable_microbiome_aggregates=enable_microbiome_aggregates,
-            )
-            print(f"[TIME] Converting {len(input_columns):,} preprocessing inputs to Polars "
-                  f"({len(df.columns) - len(input_columns):,} columns pass through unchanged)...")
+            print(f"[TIME] Converting pandas->polars...")
             _t = _time.time()
-            polars_df = pl.from_pandas(df.loc[:, input_columns])
+            # Convert pandas to polars
+            polars_df = pl.from_pandas(df)
             print(f"[TIME] pandas->polars took {_time.time() - _t:.1f}s")
             # Preprocess with Polars
             print(f"[TIME] Running Polars preprocessing...")
@@ -822,31 +902,14 @@ def preprocess_data(
             del polars_df
             gc.collect()
             # Convert back to pandas
-            input_names = set(input_columns)
-            derived_columns = [column for column in polars_result.columns if column not in input_names]
-            print(f"[TIME] Converting {len(derived_columns):,} derived columns to pandas...")
+            print(f"[TIME] Converting polars->pandas...")
             _t = _time.time()
-            derived_df = polars_to_pandas(polars_result.select(derived_columns))
+            result_df = polars_to_pandas(polars_result)
             print(f"[TIME] polars->pandas took {_time.time() - _t:.1f}s")
             # Free polars_result
             del polars_result
             gc.collect()
-            if derived_df is not None:
-                if len(derived_df) != len(df):
-                    raise ValueError("Preprocessing changed the number of observations")
-                # Reuse raw storage and dtypes; only derived columns are replaced
-                # or appended. Polars preserves row order but not the pandas index.
-                derived_df.index = df.index
-                result_df = df.copy(deep=False)
-                new_columns = []
-                for column in derived_columns:
-                    if column in df.columns:
-                        result_df[column] = derived_df[column]
-                    else:
-                        new_columns.append(column)
-                if new_columns:
-                    result_df = pd.concat([result_df, derived_df.loc[:, new_columns]], axis=1)
-                result_df.attrs = df.attrs.copy()
+            if result_df is not None:
                 logger.info("Preprocessing completed with Polars optimization")
                 print(f"[TIME] Total preprocessing: {_time.time() - _preprocess_start:.1f}s (Polars)")
                 return result_df
@@ -880,10 +943,10 @@ def preprocess_data(
             df['total_currently_infected']
         )
         
-    # Calculate the rolling past-year proportion with an acquisition event.
-    if 'infection_acquisition_people_past_year' in df.columns and 'total_population' in df.columns:
-        df['infection_acquisition_people_past_year_proportion'] = safe_divide(
-            df['infection_acquisition_people_past_year'],
+    # Calculate rolling past-year newly infected proportion
+    if 'newly_infected_past_year' in df.columns and 'total_population' in df.columns:
+        df['newly_infected_past_year_proportion'] = safe_divide(
+            df['newly_infected_past_year'],
             df['total_population']
         )
         
@@ -907,8 +970,8 @@ def preprocess_data(
     df['infection_proportion'] = safe_divide(df['total_currently_infected'], df['total_population'])
     df['death_proportion'] = safe_divide(df['total_deaths'], df['total_population'])
     
-    # This overview metric excludes MDR-TB, whose configured rifampicin
-    # resistance seeding probability is 0.90.
+    # Figure 1d uses a descriptive ratio. Subtract MDR-TB counts only when
+    # all three fields exist. The two totals cover different organism sets.
     tb_slug = "mdr_mycobacterium_tuberculosis"
     tb_infected_col = f"{tb_slug}_currently_infected"
     tb_res_carrier_col = f"{tb_slug}_resistant_infected_carrier_count"
@@ -921,9 +984,9 @@ def preprocess_data(
         infected_excl_tb = df['total_currently_infected'] - tb_infected
         resistance_excl_tb = df['total_with_resistance'] - tb_resistant
         df['resistance_among_infected'] = safe_divide(resistance_excl_tb, infected_excl_tb)
-        logger.info("Calculated resistance_among_infected excluding MDR-TB")
+        logger.info("Calculated resistance_among_infected with MDR-TB counts subtracted")
     else:
-        # Use the all-bacteria calculation when TB-specific columns are unavailable.
+        # Fallback to original calculation if TB columns not found
         df['resistance_among_infected'] = safe_divide(df['total_with_resistance'], df['total_currently_infected'])
     
     # Calculate infection duration proportions
@@ -1169,8 +1232,8 @@ def preprocess_data(
         logger.debug("Skipping microbiome acquisition and clearance aggregates per configuration")
 
     # Derive annual infection incidence split by carriage status for each bacteria
-    carrier_inc_suffix = '_infection_acquisition_events_carrier_at_acquisition'
-    non_carrier_inc_suffix = '_infection_acquisition_events_non_carrier_at_acquisition'
+    carrier_inc_suffix = '_newly_infected_carrier'
+    non_carrier_inc_suffix = '_newly_infected_non_carrier'
     carrier_inc_columns = [col for col in df.columns if col.endswith(carrier_inc_suffix)]
 
     if carrier_inc_columns:
@@ -1188,13 +1251,13 @@ def preprocess_data(
                 logger.debug("Skipping carrier incidence derivation for %s due to missing presence column", slug)
                 continue
 
-            carrier_rolling = rolling_by_trajectory(df, df[carrier_col], 365, operation='sum')
-            non_carrier_rolling = rolling_by_trajectory(df, df[non_carrier_col], 365, operation='sum')
+            carrier_rolling = df[carrier_col].rolling(window=365, min_periods=1).sum()
+            non_carrier_rolling = df[non_carrier_col].rolling(window=365, min_periods=1).sum()
             total_rolling = carrier_rolling + non_carrier_rolling
 
             incidence_cols = {
-                f"{slug}_infection_acquisition_events_carrier_rolling_year": carrier_rolling,
-                f"{slug}_infection_acquisition_events_non_carrier_rolling_year": non_carrier_rolling,
+                f"{slug}_newly_infected_carrier_rolling_year": carrier_rolling,
+                f"{slug}_newly_infected_non_carrier_rolling_year": non_carrier_rolling,
                 f"{slug}_new_infection_share_from_carriers": safe_divide(carrier_rolling, total_rolling, default=np.nan),
             }
 
@@ -1205,8 +1268,8 @@ def preprocess_data(
                 carrier_rate = safe_divide(carrier_rolling, carriers_population, default=np.nan) * 1e5
                 non_carrier_rate = safe_divide(non_carrier_rolling, non_carrier_population, default=np.nan) * 1e5
 
-                incidence_cols[f"{slug}_infection_acquisition_events_per_100k_carriers"] = carrier_rate
-                incidence_cols[f"{slug}_infection_acquisition_events_per_100k_non_carriers"] = non_carrier_rate
+                incidence_cols[f"{slug}_newly_infected_carrier_per_100k_carriers"] = carrier_rate
+                incidence_cols[f"{slug}_newly_infected_non_carrier_per_100k_non_carriers"] = non_carrier_rate
 
             df = _join_new_columns(df, incidence_cols)
 
@@ -1244,14 +1307,7 @@ def extract_resistance_mechanisms_from_csv(df: pd.DataFrame) -> list:
     """
     Dynamically extract resistance mechanisms from CSV column headers.
     """
-    mechanisms = set()
-    for col in df.columns:
-        if '_infected_with_' in col:
-            # Extract mechanism name from column like "escherichia_coli_infected_with_esbl"
-            parts = col.split('_infected_with_')
-            if len(parts) == 2:
-                mechanism = parts[1]
-                mechanisms.add(mechanism)
+    # Shared with the plotting helper so both report the same mechanism names.
+    from .utils import extract_resistance_mechanisms_from_headers
 
-    mechanism_list = sorted(list(mechanisms))
-    return mechanism_list
+    return extract_resistance_mechanisms_from_headers(df.columns)

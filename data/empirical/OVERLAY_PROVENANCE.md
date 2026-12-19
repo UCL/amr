@@ -1,5 +1,9 @@
 # Model-comparison overlay provenance
 
+> **Historical V1 overlays.** V3 disables all seven files. Its
+> [observation loader](../../amr_simulation_output_analysis/empirical/data_loader.py)
+> checks the provenance of any rows supplied by a caller.
+
 The seven `calibration_*_empirical.csv` files are retained because their broad
 patterns can be useful for model diagnostics. They are not part of the
 calibration score used for grouped Figures 1-5.
@@ -15,10 +19,9 @@ classes:
 - `source_informed_best_guess_placeholder_provenance_unverified`
 
 `overlay_provenance_v1.csv` assigns these classes by file and, where needed,
-by the legacy `source_quality` value. The production loader excludes both
-classes by default. They can be displayed only through the explicit
-`show_best_guess_placeholder_overlays` plotting option, and plots must label
-them as best-guess placeholders rather than observed or empirical data.
+by the legacy `source_quality` value. The V1 loader excluded both classes
+by default. V1 users could enable them with `show_best_guess_placeholder_overlays`.
+Those plots required a best-guess placeholder label.
 
 A future row may use `observed_comparison` only when it explicitly records
 `generated=false`, a source identifier, URL or DOI, reference year,

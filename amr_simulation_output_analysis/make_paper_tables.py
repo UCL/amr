@@ -2,16 +2,13 @@
 make_paper_tables.py
 
 Generate the paper-facing HTML outputs from one or more calibration_summary_*.txt
-files: Table 1, Supplementary Table S2, main Figures 1-14, and
-Supplementary Figures S1-S3, S5-S6, and S8.
+files: Table 1, Supplementary Table S2, main Figures 1-13,
+Supplementary Figures S1-S3 and S5-S8, and diagnostic Supplementary Figure SX.
 
 Usage
 -----
 Single run:
     python amr_simulation_output_analysis/make_paper_tables.py output_graphs/calibration_summary_958282.txt
-
-Legacy schema 1/2 run (all outputs except Supplementary Figure S5):
-    python amr_simulation_output_analysis/make_paper_tables.py --legacy-without-sf5 output_graphs/calibration_summary_958282.txt
 
 Multiple runs (pass explicit paths or a glob):
     python amr_simulation_output_analysis/make_paper_tables.py output_graphs/calibration_summary_*.txt
@@ -19,69 +16,61 @@ Multiple runs (pass explicit paths or a glob):
 Package/module form:
     python -m amr_simulation_output_analysis.make_paper_tables output_graphs/calibration_summary_*.txt
 
-Recompare existing runs using a verified reference version (without recalibration):
-    python -m amr_simulation_output_analysis.make_paper_tables --resistance-only --resistance-target-set data/resistance_targets_v2.csv <same accepted summary files>
-
-The default comparison reference is v2. Embedded historical resistance targets
-are replaced only in memory, with original run provenance and embedded values
-retained in comparison audit files. --out-dir selects a separate output folder;
-resistance-only defaults to paper_tables_resistance_targets_v2.
+Separate output directory (new or empty):
+    python -m amr_simulation_output_analysis.make_paper_tables --out-dir reports/paper output_graphs/calibration_summary_*.txt
 
 Figure 2 summary mode:
     Edit FIGURE2_SUMMARY_MODE below: "median_range" or "mean_ci".
 
 Output
 ------
-paper_tables/
+paper_tables_v3/
     index.html
     Tables/
         T1__model_summary.html
         Supplementary_Table_S2__detailed_bacterium_drug_resistance_benchmarks.html
     Figures/
         Figure_1__calibration_headline_metrics.html/.png/.svg
-        Figure_2i__calibration_resistance_gram_positive.html/.png/.svg
-        Figure_2ii__calibration_resistance_enteric_gram_negative.html/.png/.svg
-        Figure_2iii__calibration_resistance_other_bacteria.html/.png/.svg
-        Figure_2A__hospital_resistance_fit_by_bacteria_drug_class.html/.png/.svg
-        Figure_2B__community_resistance_fit_by_bacteria_drug_class.html/.png/.svg
+        Figure_2__calibration_resistance_fit_by_bacteria_drug_class.html/.png/.svg
         Figure_3__calibration_drug_class_share.html/.png/.svg
         Figure_4__calibration_infection_deaths_by_bacteria.html/.png/.svg
         Figure_5__calibration_carriage_prevalence_by_bacteria.html/.png/.svg
-        Figure_6__resistance_trends_by_bacterium.html/.png/.svg
-        Figure_6A_old__resistance_trends.html/.png/.svg
-        Figure_6C_old__serious_r_trends_by_bacterium.html/.png/.svg
+        Figure_6A__resistance_trends.html/.png/.svg
+        Figure_6B__resistance_trends_by_bacterium.html/.png/.svg
+        Figure_6C__serious_r_trends_by_bacterium.html/.png/.svg
         Figure_7__serious_r_by_hospital_community.html/.png/.svg
         Figure_8__infection_death_rate_by_region.html/.png/.svg
         Figure_9__antibiotic_use_by_treatment_context.html/.png/.svg
         Figure_10__sepsis_context_effective_therapy.html/.png/.svg
         Figure_11__activity_retained_by_bacterium.html/.png/.svg
-        Figure_12__modelled_resistance_mechanisms_by_bacterium.html/.png/.svg
-        Figure_13__active_infection_incidence_by_bacterium.html/.png/.svg
-        Figure_14__infection_deaths_by_region_and_age.html/.png/.svg
+        Figure_12__distribution_drug_use_by_bacteria.html/.png/.svg
+        Figure_13__resistance_pathway_counterfactuals.html/.png/.svg
         Supplementary_Figure_S1__potential_activity_retained.html/.png/.svg
         Supplementary_Figure_S2__microbiome_resistance_reservoir.html/.png/.svg
         Supplementary_Figure_S3__carrier_vs_non_carrier_infection_incidence.html/.png/.svg
         Supplementary_Figure_S5__diagnostic_testing_targeted_treatment_cascade.html/.png/.svg
         Supplementary_Figure_S6__new_active_infection_denominators_by_bacterium.html/.png/.svg
+        Supplementary_Figure_S7__active_infection_incidence_by_bacterium.html/.png/.svg
         Supplementary_Figure_S8__infection_outcome_pathway_by_bacterium.html/.png/.svg
+        Supplementary_Figure_SX__modelled_resistance_mechanisms_by_bacterium.html/.png/.svg
 """
 
 from __future__ import annotations
 
-import glob
 import argparse
-import hashlib
-import html
-import io
-import json
+from decimal import Decimal
+import glob
+from html import escape
 import math
+import os
 import re
 import shutil
 import sys
-from contextlib import contextmanager
-from contextvars import ContextVar
+import warnings
 from pathlib import Path
-from typing import Callable, Iterator, Union
+from statistics import median
+from tempfile import TemporaryDirectory, mkdtemp
+from typing import Callable, Union
 
 import matplotlib
 matplotlib.use("Agg")
@@ -93,221 +82,24 @@ import numpy as np
 import pandas as pd
 
 try:
-    from .death_counts import AGE_GROUPS, REGIONS
-    from .run_identity import extract_run_artifact_id
-    from .parse_calibration import aggregate, parse_files
-    from .resistance_observation import (
-        uses_aligned_resistance_observations,
-        validate_resistance_observation,
-    )
-    from .summary_schema import (
-        HISTORICAL_RESISTANCE_TIMING_WARNING,
-        CALIBRATION_SUMMARY_SCHEMA_VERSIONS,
-        SUPPORTED_SUMMARY_SCHEMA_VERSIONS,
-        SUMMARY_SCHEMA_VERSION_COLUMN,
-        SimulationSummarySchemaError,
-        summary_schema_status,
-        validate_summary_frame,
-        validate_summary_header,
-    )
+    from .calibration_target_ranges import load_expected_points, load_target_ranges
 except ImportError:  # Allows direct script execution from this folder.
-    from death_counts import AGE_GROUPS, REGIONS
-    from run_identity import extract_run_artifact_id
+    from calibration_target_ranges import load_expected_points, load_target_ranges
+
+try:
+    from .run_identity import extract_run_artifact_id, validated_run_artifact_id
+except ImportError:
+    from run_identity import extract_run_artifact_id, validated_run_artifact_id
+
+try:
+    from .parse_calibration import aggregate, parse_files
+except ImportError:  # Allows direct script execution from this folder.
     from parse_calibration import aggregate, parse_files
-    from resistance_observation import (
-        uses_aligned_resistance_observations,
-        validate_resistance_observation,
-    )
-    from summary_schema import (
-        HISTORICAL_RESISTANCE_TIMING_WARNING,
-        CALIBRATION_SUMMARY_SCHEMA_VERSIONS,
-        SUPPORTED_SUMMARY_SCHEMA_VERSIONS,
-        SUMMARY_SCHEMA_VERSION_COLUMN,
-        SimulationSummarySchemaError,
-        summary_schema_status,
-        validate_summary_frame,
-        validate_summary_header,
-    )
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
-OUT_DIR = REPO_ROOT / "paper_tables"
-CALIBRATION_TARGETS_PATH = REPO_ROOT / "data" / "calibration_targets.json"
-CALIBRATION_TARGET_RANGES_PATH = REPO_ROOT / "data" / "calibration_target_ranges_v1.csv"
+OUT_DIR = REPO_ROOT / "paper_tables_v3"
 SIMULATION_OUTPUTS_DIR = REPO_ROOT / "amr_simulation_output_analysis_outputs"
-LEGACY_WITHOUT_SF5_FLAG = "--legacy-without-sf5"
-RESISTANCE_TARGETS_PATH = REPO_ROOT / "data" / "resistance_targets_v2.csv"
-
-
-def _overlay_resistance_references(runs: list[dict], path: Path) -> list[dict]:
-    """Select a verified comparison set; never fall back to embedded targets."""
-    try:
-        from .calibration_summary import _load_resistance_target_set
-    except ImportError:
-        from calibration_summary import _load_resistance_target_set
-
-    prevalence, severity = _load_resistance_target_set(path)
-    version = prevalence.attrs.get("target_set_version", path.stem)
-    provenance = {
-        "target_set_version": version,
-        "target_path": str(path.resolve()),
-        **prevalence.attrs,
-    }
-    lookups = {
-        prefix: {
-            (_f2_slugify_bacteria_value(row["Bacteria"]), _f2_normalize_drug_slug(row["drug"])): row
-            for _, row in frame.iterrows()
-        }
-        for prefix, frame in (("Inf", prevalence), ("Avg", severity))
-    }
-    overlaid: list[dict] = []
-    for run in runs:
-        result = dict(run)
-        result["meta"] = dict(run.get("meta", {}))
-        result["comparison_reference"] = dict(provenance)
-        original = run.get("resistance_benchmarks", pd.DataFrame())
-        result["original_resistance_benchmarks"] = original.copy()
-        table = original.copy()
-        for index, row in table.iterrows():
-            key = (_f2_slugify_bacteria_value(row.get("Bacteria")), _f2_normalize_drug_slug(row.get("Drug")))
-            reasons = [_st2_text(row.get("Flags"))]
-            for prefix, lookup in lookups.items():
-                reference = lookup.get(key)
-                stored = float(reference["target"]) * 100 if reference is not None else np.nan
-                eligible = reference is not None and bool(reference["include_in_score"]) and np.isfinite(stored)
-                table.at[index, f"{prefix} stored reference (%)"] = stored
-                table.at[index, f"{prefix} target (%)"] = stored if eligible else np.nan
-                table.at[index, f"{prefix} comparison eligible"] = eligible
-                for field, source in (("provenance", "provenance_class"), ("source", "source_id"), ("rationale", "rationale")):
-                    table.at[index, f"{prefix} {field}"] = str(reference[source]) if reference is not None else "not_assigned"
-                reason = str(reference["reason"]) if reference is not None else "reference absent from selected target set"
-                if reason:
-                    reasons.append(reason)
-                if not eligible:
-                    exclusions = str(reference["score_exclusion_reason"]) if reference is not None else "reference_missing"
-                    reasons.append(f"{prefix} comparison excluded: {exclusions}")
-            table.at[index, "Flags"] = "; ".join(dict.fromkeys(reason for reason in reasons if reason))
-        result["resistance_benchmarks"] = table
-        overlaid.append(result)
-    return overlaid
-
-
-def _resistance_comparison_note(agg: dict | None) -> str:
-    reference = (agg or {}).get("comparison_reference", {})
-    if not reference:
-        return "Reference provenance is retained from the supplied calibration summaries."
-    return (
-        f"Comparison references: {html.escape(str(reference['target_set_version']))}; "
-        f"SHA-256 {reference['target_sha256']}. Original simulation summaries are unchanged. "
-        "The selected references replace embedded historical targets. Structural-prior zeros "
-        "are modelling conventions, not measured global absence of resistance. Clinical-isolate "
-        "or genomic observations are not equivalent to active-infection person-days with any_r > 0."
-    )
-
-
-def _write_resistance_comparison_audit(runs: list[dict], out: Path) -> None:
-    """Keep run/reference provenance and class membership changes reviewable."""
-    row_audit: list[dict] = []
-    class_audit: list[dict] = []
-    run_provenance: list[dict] = []
-    for index, run in enumerate(runs):
-        label = _f2_run_label(run, index)
-        source_path = Path(str(run.get("meta", {}).get("source_file", "")))
-        run_provenance.append({
-            "original_run_meta": run.get("meta", {}),
-            "original_summary_sha256": hashlib.sha256(source_path.read_bytes()).hexdigest() if source_path.is_file() else None,
-            "original_reference_version": run.get("meta", {}).get("comparison_resistance_target_set", "not recorded in summary; embedded reference values retained in row audit"),
-            "comparison_reference": run.get("comparison_reference", {}),
-        })
-        original = run.get("original_resistance_benchmarks", pd.DataFrame())
-        revised = run.get("resistance_benchmarks", pd.DataFrame())
-        if original.empty or revised.empty:
-            continue
-        for row_index, row in revised.iterrows():
-            old = original.loc[row_index]
-            for prefix, component in (("Inf", "prevalence"), ("Avg", "conditional_severity")):
-                row_audit.append({
-                    "run": label, "bacteria": row["Bacteria"], "drug": row["Drug"], "class": row["Class"],
-                    "component": component,
-                    "original_embedded_reference_percent": old.get(f"{prefix} target (%)"),
-                    "selected_stored_reference_percent": row.get(f"{prefix} stored reference (%)"),
-                    "comparison_reference_percent": row.get(f"{prefix} target (%)"),
-                    "comparison_eligible": row.get(f"{prefix} comparison eligible"),
-                    "simulation_percent_unchanged": row.get(f"{prefix} sim (%)"),
-                    "original_provenance": old.get(f"{prefix} provenance"),
-                    "comparison_provenance": row.get(f"{prefix} provenance"),
-                    "comparison_source": row.get(f"{prefix} source"),
-                    "comparison_rationale": row.get(f"{prefix} rationale"),
-                    "flags": row.get("Flags"),
-                })
-        tables = {}
-        for name, table in (("original", original), ("selected", revised)):
-            table = table.loc[table["Bacteria"].apply(_f2_is_valid_organism_label)].copy()
-            if "Flags" in table:
-                table = table.loc[~table["Flags"].astype(str).str.contains("negligible", case=False, na=False)]
-            tables[name] = _f2_apply_display_filters(table)
-        for (bacterium, drug_class), group in tables["selected"].groupby(["Bacteria", "Class"]):
-            old = tables["original"]
-            old = old.loc[(old["Bacteria"] == bacterium) & (old["Class"] == drug_class)]
-            record = {"run": label, "bacteria": bacterium, "class": drug_class}
-            for name, frame in (("original", old), ("selected", group)):
-                sim = frame["Inf sim (%)"].apply(_first_numeric_value)
-                target = frame["Inf target (%)"].apply(_first_numeric_value)
-                mask = sim.notna() & target.notna()
-                record[f"{name}_paired_drugs"] = ";".join(sorted(frame.loc[mask, "Drug"].astype(str)))
-                record[f"{name}_paired_simulation_mean_percent"] = sim.loc[mask].mean()
-                record[f"{name}_paired_reference_mean_percent"] = target.loc[mask].mean()
-                record[f"{name}_simulation_only_mean_percent"] = sim.mean()
-                if name == "original":
-                    record["legacy_unpaired_reference_mean_percent"] = target.mean()
-            class_audit.append(record)
-    pd.DataFrame(row_audit).to_csv(out / "resistance_reference_overlay_audit.csv", index=False)
-    pd.DataFrame(class_audit).to_csv(out / "resistance_class_membership_audit.csv", index=False)
-    (out / "resistance_comparison_provenance.json").write_text(json.dumps({"runs": run_provenance}, indent=2, default=str) + "\n", encoding="utf-8")
-
-# The shared schema validator deliberately remains strict by default.  This
-# context is enabled only while building explicitly requested non-SF5 paper
-# outputs from schemas 1/2.  ContextVar tokens guarantee that direct helper
-# calls and later builds in the same interpreter return to strict validation.
-_ALLOW_LEGACY_NON_SF5_SCHEMAS: ContextVar[bool] = ContextVar(
-    "allow_legacy_non_sf5_schemas",
-    default=False,
-)
-
-
-@contextmanager
-def _legacy_non_sf5_schema_validation(enabled: bool) -> Iterator[None]:
-    token = _ALLOW_LEGACY_NON_SF5_SCHEMAS.set(bool(enabled))
-    try:
-        yield
-    finally:
-        _ALLOW_LEGACY_NON_SF5_SCHEMAS.reset(token)
-
-
-def _validate_paper_summary_frame(
-    frame: pd.DataFrame,
-    source: object = None,
-) -> int | None:
-    """Validate a paper input under the current, explicitly scoped workflow."""
-
-    return validate_summary_frame(
-        frame,
-        source,
-        allow_legacy_calibration_schemas=_ALLOW_LEGACY_NON_SF5_SCHEMAS.get(),
-    )
-
-
-def _paper_schema_contract_note() -> str:
-    if _ALLOW_LEGACY_NON_SF5_SCHEMAS.get():
-        return (
-            "This explicitly requested compatibility build accepts simulation-summary "
-            "schemas 1-6 for supported outputs; historical resistance timing is retained; "
-            "Supplementary Figure S5 is omitted."
-        )
-    return (
-        "The paper-output build accepts current schema 6 and format-compatible schemas 3, 4 and 5; "
-        "schemas 3 and 4 retain their historical resistance timing."
-    )
 
 # Figure 2 toggle. Options:
 #   "median_range" - simulation median with 5th-95th percentile range
@@ -316,14 +108,7 @@ FIGURE2_SUMMARY_MODE = "mean_ci"
 
 TABLES_DIRNAME = "Tables"
 FIGURES_DIRNAME = "Figures"
-GENERATED_SUBDIRS = (
-    "main",
-    "supplementary",
-    "Supplementary",
-    "figures",
-    TABLES_DIRNAME,
-    FIGURES_DIRNAME,
-)
+RANGE_PAGE = Path("supplementary/Calibration_target_plausible_ranges.html")
 
 # ---------------------------------------------------------------------------
 # Shared HTML / CSS
@@ -362,11 +147,29 @@ a { color: #2980b9; }
 """
 
 
-def _html_head(title: str) -> str:
+# The index and individual pages share the renderer's decision. Store it
+# in the page so rebuilding the index never depends on captions or logs.
+_PAGE_STATUS = {
+    "planned": "Planned",
+    "unavailable": "Unavailable",
+    "no-eligible-runs": "Unavailable — no eligible runs",
+    "no-values": "Unavailable — no numeric values",
+    "table-only": "Chart unavailable — table retained",
+    "partial": "Partial results",
+}
+
+
+def _status_tag(status: str) -> str:
+    return f'<meta name="amr-report-status" content="{status}">'
+
+
+def _html_head(title: str, *, status: str | None = None) -> str:
+    tag = _status_tag(status) if status else ""
+    notice = f"<p><strong>{_PAGE_STATUS[status]}</strong></p>" if status else ""
     return (
         f'<!DOCTYPE html>\n<html lang="en">\n<head>'
-        f'<meta charset="UTF-8"><title>{title}</title>'
-        f"<style>{_CSS}</style></head>\n<body>\n"
+        f'<meta charset="UTF-8">{tag}<title>{title}</title>'
+        f"<style>{_CSS}</style></head>\n<body>\n{notice}"
     )
 
 
@@ -399,38 +202,30 @@ def _html_footnotes(notes: list[str]) -> str:
     return f"<ol class='footnotes'>\n{items}\n</ol>"
 
 
-def _contrast_text_colour(colour: str) -> str:
-    """Return dark or light label text with readable contrast on a fill colour."""
-    red, green, blue = mcolors.to_rgb(colour)
-    luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-    return "#222222" if luminance >= 0.58 else "#FFFFFF"
+def _run_details(agg: dict) -> list[tuple[str, str]]:
+    """Aggregation keeps the first run's metadata, not a mean across runs."""
+    meta = agg.get("meta", {})
+    count = agg.get("n_runs", 1)
+    details = [
+        ("Runs included", str(count)),
+        ("Target year", str(meta.get("target_year", "—"))),
+    ]
+    if count == 1:
+        details.extend([
+            ("Window", str(meta.get("window_duration", "—"))),
+            ("Simulated population (mean)", str(meta.get("mean_pop", "—"))),
+            ("Population scale factor", str(meta.get("scale_factor", "—"))),
+        ])
+    return details
 
 
 def _meta_box(agg: dict) -> str:
-    m = agg.get("meta", {})
-    n = agg.get("n_runs", 1)
-    run_label = f"{n} accepted calibration run{'s' if n > 1 else ''}"
-    parts = [
-        f"<strong>Target year:</strong> {m.get('target_year', '—')}",
-        f"<strong>Window:</strong> {m.get('window_duration', '—')}",
-        f"<strong>Simulated population (mean):</strong> {m.get('mean_pop', '—')}",
-        f"<strong>Population scale factor:</strong> {m.get('scale_factor', '—')}",
-        f"<strong>Runs:</strong> {run_label}",
-    ]
+    parts = [f"<strong>{key}:</strong> {escape(value)}" for key, value in _run_details(agg)]
     return "<div class='meta-box'>" + " &nbsp;|&nbsp; ".join(parts) + "</div>\n"
 
 
 def _meta_footnote(agg: dict) -> str:
-    m = agg.get("meta", {})
-    n = agg.get("n_runs", 1)
-    run_label = f"{n} accepted calibration run{'s' if n > 1 else ''}"
-    return (
-        f"<strong>Run/window:</strong> Target year: {m.get('target_year', '—')}; "
-        f"window: {m.get('window_duration', '—')}; "
-        f"simulated population (mean): {m.get('mean_pop', '—')}; "
-        f"population scale factor: {m.get('scale_factor', '—')}; "
-        f"runs: {run_label}."
-    )
+    return " · ".join(f"{key}: {escape(value)}" for key, value in _run_details(agg))
 
 
 def _back_link() -> str:
@@ -457,20 +252,81 @@ def _resolve_project_path(path: Union[str, Path]) -> Path:
 
 
 def _prepare_output_dirs(out_dir: Path) -> None:
-    """Remove only known generated paper output folders, then recreate the new layout."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    root = out_dir.resolve()
-    for name in GENERATED_SUBDIRS:
-        target = (out_dir / name).resolve()
-        if target.parent == root and target.exists() and target.is_dir():
-            shutil.rmtree(target)
-            print(f"  Removed old generated folder: {out_dir / name}")
-    (out_dir / TABLES_DIRNAME).mkdir(parents=True, exist_ok=True)
-    (out_dir / FIGURES_DIRNAME).mkdir(parents=True, exist_ok=True)
+    """Lay out a fresh staging directory. Never clear a user's output tree."""
+    (out_dir / TABLES_DIRNAME).mkdir()
+    (out_dir / FIGURES_DIRNAME).mkdir()
+
+
+def _check_destination(out_dir: Path, *, explicit: bool) -> None:
+    if out_dir.is_symlink() or (out_dir.exists() and not out_dir.is_dir()):
+        raise ValueError(f"Expected an output directory, not a file or link: {out_dir}")
+    if explicit and out_dir.exists() and any(out_dir.iterdir()):
+        raise ValueError(f"Choose a new or empty directory for --out-dir: {out_dir}")
+
+
+def _publish_report(staged: Path, out_dir: Path, *, explicit: bool) -> None:
+    """Publish a new folder or restore earlier files on a failed update.
+
+    The default location may contain older reports and unrelated user files.
+    Leave unreferenced files alone except for the optional range page, which
+    would misrepresent a rerun made without a range registry.
+    """
+    if not any(staged.iterdir()):
+        return
+    _check_destination(out_dir, explicit=explicit)
+    if not out_dir.exists():
+        staged.rename(out_dir)
+        return
+    pages = [path.relative_to(staged) for path in staged.rglob("*") if path.is_file()]
+    for relative in {*pages, RANGE_PAGE}:
+        target = out_dir / relative
+        if target.parent.is_symlink() or target.is_symlink():
+            raise ValueError(f"Refusing to publish through a link: {target}")
+        if target.parent.exists() and not target.parent.is_dir():
+            raise ValueError(f"Expected an output directory: {target.parent}")
+        if target.exists() and not target.is_file():
+            raise ValueError(f"Expected a regular output file: {target}")
+
+    prior_ranges = out_dir / RANGE_PAGE
+    if RANGE_PAGE not in pages and prior_ranges.is_file():
+        with prior_ranges.open("rb") as handle:
+            if b"<title>Calibration target plausible ranges</title>" in handle.read(512):
+                pages.append(RANGE_PAGE)
+
+    # Keep backups outside the staging tree so even a failed restore leaves
+    # the originals recoverable. Publish the index last on existing reports.
+    backup = Path(mkdtemp(prefix=".paper-backup-", dir=out_dir.parent))
+    changed: list[Path] = []
+    try:
+        for relative in sorted(pages, key=lambda name: name == Path("index.html")):
+            target = out_dir / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                saved = backup / relative
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                target.replace(saved)
+            changed.append(relative)
+            # A generated range page omitted on rerun is retired with the backup.
+            if (staged / relative).is_file():
+                (staged / relative).replace(target)
+    except BaseException:
+        try:
+            for relative in reversed(changed):
+                target = out_dir / relative
+                saved = backup / relative
+                if saved.exists():
+                    saved.replace(target)
+                else:
+                    target.unlink(missing_ok=True)
+        except OSError as error:
+            raise RuntimeError(f"Report restore failed. Previous files remain in {backup}") from error
+        shutil.rmtree(backup)
+        raise
+    shutil.rmtree(backup)
 
 
 def _save_figure(
-    fig: "plt.Figure",
+    fig: "plt.Figure | None",
     out_dir: Path,
     stem: str,
     title: str,
@@ -479,34 +335,42 @@ def _save_figure(
     subfolder: str = "main",
     agg: dict | None = None,
     extra_html: str = "",
-    meta_footnote_override: str | None = None,
+    *,
+    status: str | None = None,
 ) -> None:
-    """Save a matplotlib figure as PNG/SVG and write an HTML wrapper page."""
+    """Keep explanations and tables for every status. Export only actual charts."""
     fig_dir = out_dir / FIGURES_DIRNAME
     fig_dir.mkdir(parents=True, exist_ok=True)
-    png_path = fig_dir / f"{stem}.png"
-    svg_path = fig_dir / f"{stem}.svg"
-    fig.savefig(png_path, dpi=150, bbox_inches="tight")
-    fig.savefig(svg_path, bbox_inches="tight")
-    plt.close(fig)
-    print(f"  Saved: {png_path}")
-    print(f"  Saved: {svg_path}")
-    html_rel = f"{stem}.png"
-    svg_rel = f"{stem}.svg"
-    body  = _html_head(title)
-    body += _back_link()
-    body += (
-        f"<img src='{html_rel}' alt='{stem}' "
-        f"style='max-width:100%; border:1px solid #ddd; border-radius:4px;'>\n"
-    )
-    body += f"<p class='note'>Download: <a href='{html_rel}'>PNG</a> | <a href='{svg_rel}'>SVG</a></p>\n"
+    body = _html_head(title, status=status) + _back_link()
+    if status in (None, "partial"):
+        if fig is None:
+            raise ValueError(f"{stem} needs a chart for this status")
+        png_path = fig_dir / f"{stem}.png"
+        svg_path = fig_dir / f"{stem}.svg"
+        try:
+            fig.savefig(png_path, dpi=150, bbox_inches="tight")
+            fig.savefig(svg_path, bbox_inches="tight")
+        finally:
+            plt.close(fig)
+        print(f"  Saved: {png_path}")
+        print(f"  Saved: {svg_path}")
+        body += (
+            f"<img src='{png_path.name}' alt='{stem}' "
+            f"style='max-width:100%; border:1px solid #ddd; border-radius:4px;'>\n"
+        )
+        body += f"<p class='note'>Download: <a href='{png_path.name}'>PNG</a> | <a href='{svg_path.name}'>SVG</a></p>\n"
+    else:
+        if fig is not None:
+            plt.close(fig)
+        body += f"<h1>{escape(title)}</h1>\n"
+        if note:
+            body += f"<p class='note'>{note}</p>\n"
+            note = ""
     if extra_html:
         body += extra_html
     notes = []
     if agg is not None:
-        meta_note = _meta_footnote(agg) if meta_footnote_override is None else meta_footnote_override
-        if meta_note:
-            notes.append(meta_note)
+        notes.append(_meta_footnote(agg))
     if note:
         notes.append(note)
     notes.extend(footnotes)
@@ -516,61 +380,8 @@ def _save_figure(
     _save(html_path, body)
 
 
-# Expert-informed best-guess placeholders for the percentage of infections
-# acquired in hospital. Broad surveillance sources inform the qualitative
-# ordering, but the values and inline ranges lack row-level provenance.
-_HA_PCT_TARGETS: dict[str, float] = {
-    "acinetobacter baumannii":                   65.0,  # ESKAPE; ICU/VAP ~60–80%
-    "bacteroides fragilis":                       30.0,  # post-surgical intra-abdominal ~20–40%
-    "bordetella pertussis":                        5.0,  # occasionally nosocomial in neonates
-    "burkholderia cepacia complex":               65.0,  # CF centres / CGD ~50–80%
-    "campylobacter jejuni":                        2.0,  # foodborne; very rare HA
-    "chlamydia trachomatis":                       1.0,  # STI; negligible HA
-    "citrobacter spp.":                           45.0,  # opportunistic; device-associated ~40–55%
-    "clostridioides difficile":                   50.0,  # classic HAI ~40–60%
-    "enterobacter cloacae":                       45.0,  # nosocomial ~40–55%
-    "enterobacter spp.":                          45.0,
-    "enterococcus faecalis":                      30.0,  # UTI/wound HA ~20–40%
-    "enterococcus faecium":                       50.0,  # VRE; BSI/UTI ~40–60%
-    "escherichia coli":                           15.0,  # CAUTI/BSI ~10–20%
-    "haemophilus influenzae":                     10.0,  # mainly community; HA neonates/elderly
-    "helicobacter pylori":                        10.0,  # endoscopy-related seeding possible
-    "invasive non-typhoidal salmonella spp.":     10.0,
-    "klebsiella pneumoniae":                      40.0,  # HAI ~30–50%
-    "legionella pneumophila":                     20.0,  # hospital water systems ~15–30%
-    "listeria monocytogenes":                     10.0,  # foodborne; HA in immunocompromised
-    "mdr mycobacterium tuberculosis":              8.0,
-    "moraxella catarrhalis":                      10.0,
-    "morganella spp.":                            40.0,  # UTI/wound HA ~30–50%
-    "mycoplasma genitalium":                       1.0,  # STI
-    "mycoplasma pneumoniae":                       8.0,  # community; HA in elderly/outbreaks
-    "neisseria gonorrhoeae":                       1.0,  # STI
-    "neisseria meningitidis":                     20.0,  # HA in infants/elderly ~15–25%
-    "proteus spp.":                               30.0,  # catheter-associated ~25–35%
-    "providencia stuartii":                       65.0,  # long-term-care catheter ~60–75%
-    "pseudomonas aeruginosa":                     45.0,  # VAP/wound HA ~35–55%
-    "salmonella enterica serovar paratyphi a":     3.0,
-    "salmonella enterica serovar typhi":           3.0,
-    "serratia spp.":                              50.0,  # ICU/NICU ~40–60%
-    "shigella spp.":                               2.0,  # foodborne/waterborne
-    "staphylococcus aureus":                      25.0,  # MRSA/SSTI HA ~20–30%
-    "staphylococcus epidermidis":                 75.0,  # device/implant ~70–85%
-    "stenotrophomonas maltophilia":               70.0,  # ventilated/immunocompromised ~60–80%
-    "streptococcus agalactiae":                   30.0,  # neonatal/obstetric HA ~20–35%
-    "streptococcus pneumoniae":                   10.0,  # mostly community; HA in elderly
-    "streptococcus pyogenes":                     10.0,
-    "treponema pallidum":                          1.0,  # STI
-    "vibrio cholerae":                             2.0,  # waterborne
-    "yersinia enterocolitica":                     3.0,
-}
-
-
-def _clean_df(
-    df: pd.DataFrame,
-    *,
-    target_label: str = "Observed estimate",
-) -> pd.DataFrame:
-    """Drop delta columns and replace 'Target' with the requested display label."""
+def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop delta columns; rename 'Target' → 'Observed estimate' in column names."""
     if df is None or df.empty:
         return df
     df = df.copy()
@@ -578,135 +389,57 @@ def _clean_df(
     df = df.drop(columns=drop, errors='ignore')
     def _rename_col(c: str) -> str:
         def repl(m):
-            return target_label if m.group(0)[0].isupper() else target_label.lower()
+            return 'Observed estimate' if m.group(0)[0].isupper() else 'observed estimate'
         return re.sub(r'(?i)\btarget\b', repl, c)
     df.columns = [_rename_col(c) for c in df.columns]
     return df
 
 
-def _window_note(n: int) -> str:
-    """Standard simulation window / run-count note."""
-    interval = (
-        f"Values are medians (5th\u201395th percentile) across {n} accepted calibration runs."
-        if n > 1 else "Values are from a single accepted calibration run."
-    )
-    return (
-        "Simulation outputs represent 2025, averaged over a 4-year calibration window "
-        f"(2022\u20132025). {interval}"
-    )
-
-
 _HEADLINE_TARGET_SOURCE_NOTES = [
-    "Infection-death review-informed calibration target: Ikuta KS et al. (2022), Global "
-    "mortality associated with 33 bacterial pathogens in 2019, <em>Lancet</em> "
-    "400:2221-2248, doi:10.1016/S0140-6736(22)02185-7, estimated 7.7 million deaths "
-    "(95% uncertainty interval 5.7-10.2 million). The published 2019 value is used "
-    "unchanged as a pragmatic benchmark for the model's 2025 output. The model organism "
-    "set and taxonomic resolution differ slightly from GBD; <em>H. pylori</em> and MDR-TB "
-    "are reported separately and excluded from the Figure 1 person-level numerator. This "
-    "is bacterial-pathogen-associated mortality, not AMR-attributable mortality.",
-    "Antibiotic-use review-informed calibration target: 100 million unique people on "
-    "antibiotics on an average day (derived plausible range 70-150 million). Browne AJ "
-    "et al. (2021), <em>Lancet Planetary Health</em> 5:e893-e904, "
-    "doi:10.1016/S2542-5196(21)00280-1, estimated global consumption of 14.3 DDD per "
-    "1,000 people per day in 2018 (95% uncertainty interval 13.2-15.6), equivalent to "
-    "about 117 million DDD per day at a population of 8.2 billion. The WHO ATC/DDD "
-    "Toolkit, DDD Indicators (accessed 2026; https://www.who.int/tools/atc-ddd-toolkit/"
-    "indicators), notes that DDD per 1,000 people per day is only a rough proxy for the "
-    "number treated. The 100 million "
-    "target is therefore an explicit person-prevalence conversion allowing for prescribed "
-    "dose intensity, combination treatment, stock-versus-use differences, and wastage; it "
-    "is not a published unique-user estimate.",
-    "Infection-incidence review-informed calibration target: 20% per year (derived "
-    "plausible range 15-30%). The 42 organism targets sum to 22.34%; the person-level "
-    "headline allows for same-day polymicrobial acquisitions. Updated targets use the "
-    "WHO FERG 2021 estimates of 426 million Shigella illnesses (95% uncertainty interval "
-    "234-711 million), 291 million Campylobacter illnesses (169-459 million), and "
-    "260 million ETEC illnesses (152-423 million). Majowicz SE et al. (2026), "
-    "<em>Lancet Global Health</em>, doi:10.1016/j.langlo.2026.103997. ETEC is a "
-    "conservative floor for the model's broader E. coli category, and the source's "
-    "Campylobacter category is broader than the model's C. jejuni category. The 20% "
-    "value is a derived model-scope benchmark, not a published all-bacteria estimate.",
-    "Sepsis review-informed calibration target: informed by the GBD 2021 Global Sepsis "
-    "Collaborators (2025), <em>Lancet Global "
-    "Health</em> 13:e2013-e2026. GBD estimated 166 million all-cause sepsis cases in 2021 "
-    "(95% uncertainty interval 135-201 million). The model's 70 million target and "
-    "50-100 million plausible range are explicit bacterial-subset assumptions, not the "
-    "published GBD point estimate or interval.",
+    "Infection-death target: 6.4 million model-scope bacterial infection deaths per year. "
+    "This is the rounded sum of per-organism mortality targets after excluding H. pylori "
+    "and MDR-TB, matching the Figure 1 simulation numerator. It sits below the 7.7 million "
+    "GBD/33-pathogen central estimate and is not the AMR-specific mortality estimate.",
+    "Antibiotic-use target: Klein EY et al. (2018). Global increase and geographic "
+    "convergence in antibiotic consumption between 2000 and 2015. <em>PNAS</em> "
+    "115:E3463-E3470. The model uses a person-prevalence proxy for daily users, rather "
+    "than DDD-equivalent consumption.",
+    "Bacterial-infection incidence target: Vos T et al. (2020). Global burden of 369 "
+    "diseases and injuries in 204 countries and territories, 1990-2019. "
+    "<em>Lancet</em> 396:1204-1222.",
+    "Sepsis target: Rudd KE et al. (2020). Global, regional, and national sepsis incidence "
+    "and mortality, 1990-2017. <em>Lancet</em> 395:200-211. The model target is a "
+    "bacterial-subset anchor rather than the full all-cause sepsis estimate.",
 ]
 
 _RESISTANCE_TARGET_SOURCE_NOTES = [
-    "Resistance-prevalence values are review-informed calibration targets. ECDC "
-    "EARS-Net, WHO GLASS reports, and organism-drug literature informed the legacy matrix, "
-    "but cell-level citations and harmonised denominator definitions were not retained.",
-    "Conditional mean any_r values are expert-assigned components of the review-informed "
-    "calibration targets on the model's unitless resistance scale; they are not MIC values "
-    "or direct surveillance estimates.",
-    "The versioned target set distinguishes evidence-unresolved benchmarks, expert-informed "
-    "placeholders, and structural priors. See the selected target set and source registry "
-    "for row-level classifications; no evidence-quality weight is assigned.",
-    "Both target families compare with simulated active-infection person-days and should "
-    "not be interpreted as a harmonised global clinical-isolate surveillance dataset.",
+    "The orange bars use the infection resistance benchmarks supplied in the calibration "
+    "summaries. Those summaries do not establish the observational source for each value.",
 ]
 
 _DRUG_CLASS_TARGET_SOURCE_NOTES = [
-    "The 28-class global composition is a review-informed calibration target rather "
-    "than a directly observed global composition. WHO GLASS-AMU and the existing coarse "
-    "class comparators inform the expert plausible ranges.",
+    "Global drug-class share estimates are derived from the WHO AWaRe classification "
+    "database, IQVIA MIDAS market data, and ECDC ESAC-Net surveillance, adjusted to "
+    "represent the global population mix.",
     "Drug class codes follow the WHO ATC classification system (J01 antibacterials for "
-    "systemic use). Marginal class ranges are not a joint compositional confidence region.",
+    "systemic use). Classes without a standard J01 code are assigned their closest "
+    "available ATC grouping.",
 ]
 
 _MORTALITY_TARGET_SOURCE_NOTES = [
-    "Bacterium-specific death targets use the GBD 2019 central estimates and published "
-    "95% uncertainty intervals where model and GBD definitions align. Broader GBD groups "
-    "are allocated or used as proxies where taxonomic definitions differ; organisms not "
-    "reported in the GBD 33-pathogen analysis retain explicitly labelled review-informed "
-    "estimates.",
-    "These are calibration benchmarks for 2025 model output based primarily on 2019 burden "
-    "estimates. Bacterium-level model outputs can count a polymicrobial death against more "
-    "than one organism and therefore should not be summed to reconstruct the person-level "
-    "7.7 million headline target. <em>H. pylori</em> and MDR-TB are reported separately and "
-    "excluded from that headline comparison.",
+    "Observed infection-death estimates are based on GBD 2019/2020 cause-of-death "
+    "attributions, WHO mortality data, and organism-specific published literature.",
+    "Bacterium-level death estimates can sum to more than the headline all-cause bacterial "
+    "death estimate because polymicrobial deaths may be attributed to all contributing "
+    "pathogens.",
 ]
 
 _CARRIAGE_TARGET_SOURCE_NOTES = [
-    "Review-informed calibration targets for carriage combine published cross-sectional "
-    "ranges, prevalence proxies, and explicit best-guess placeholders; the range registry "
-    "records which interval treatment was used.",
+    "Carriage target/observed-estimate values are drawn from published cross-sectional "
+    "carriage surveys; individual source details are given in the model description.",
     "Carriage values are percentages of the world population carrying the organism "
-    "asymptomatically in the modelled microbiome/carriage compartment. "
-    "For <em>S. epidermidis</em>, this represents skin carriage.",
+    "asymptomatically in the modelled microbiome/carriage compartment.",
 ]
-
-_SIMULATION_MEAN_CI_FOOTNOTE = (
-    "Where shown, simulation error bars are two-sided 95% t confidence "
-    "intervals for the mean across independent stochastic runs. They quantify "
-    "run-to-run Monte Carlo uncertainty conditional on the chosen parameter set "
-    "and model structure; they do not represent uncertainty in parameters, "
-    "calibration targets, or model structure. No confidence interval can be "
-    "estimated from a single run."
-)
-
-_SIMULATION_PERCENTILE_RANGE_FOOTNOTE = (
-    "Where shown, simulation error bars span the aggregated 5th-95th "
-    "percentile across accepted runs. They describe run-to-run variation and are "
-    "not 95% confidence intervals for the simulation mean."
-)
-
-_TARGET_PLAUSIBLE_RANGE_FOOTNOTE = (
-    "Orange target error bars are review-informed plausible ranges recorded in "
-    "data/calibration_target_ranges_v1.csv. They synthesise published uncertainty "
-    "ranges, evidence-derived ranges, expert judgement, and design constraints, "
-    "with the basis for each range recorded in the registry. These bounds provide "
-    "context around the central target and do not enter the calibration score."
-)
-
-_RESISTANCE_POINT_TARGET_FOOTNOTE = (
-    "Figure 2 dark-grey bars show review-informed calibration targets. Target uncertainty "
-    "bars are not shown because cell-level source intervals have not yet been "
-    "recovered; their absence should not be interpreted as certainty."
-)
 
 _INFECTION_DEATH_EXCLUDED_BACTERIA_SLUGS = {
     "helicobacter_pylori",
@@ -720,191 +453,29 @@ def _bacteria_slug_for_filter(value: object) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Table T1 — Model Summary (hand-written; no agg data required)
+# Table T1 describes the base model. Actual settings belong to the run.
 # ---------------------------------------------------------------------------
 
 _T1_ROWS: list[tuple[str, str, str]] = [
-    # (Section heading, Feature, Detail)
-    # ── Model framework ──────────────────────────────────────────────────────
-    ("Model framework", "Model type",
-     "Individual-based model (IBM / agent-based model). Each simulated person is "
-     "an independent agent with their own state (age, sex, region, immune status, "
-     "active infections, microbiome, current antibiotics)."),
-
-    ("Model framework", "Simulation time-span",
-     "Calibration and 2025 counterfactual modes simulate 1930–2025 inclusive "
-     "(35,040 one-day steps, ending at the start of 2026). The counterfactual modes "
-     "checkpoint at the start of 2022 and compare baseline policy 0 with the "
-     "no-resistance policy 2 through 2025. Full policy mode continues through 2034 "
-     "(38,325 steps, ending at the start of 2035), with independent policy branches "
-     "beginning in 2027."),
-
-    ("Model framework", "Time step",
-     "One model day, with 365 days per model year. Eligible living individuals pass "
-     "through an ordered state-transition pipeline; a recorded death is terminal for "
-     "the remainder of that person-day."),
-
-    ("Model framework", "Population size",
-     "The checked-in calibration configuration uses 10,000,000 simulated individuals "
-     "per run. Global totals use the configured 8.2 billion world-population target and "
-     "a run-specific scale factor based on the mean living population in the calibration window."),
-
-    ("Model framework", "Geographic scope",
-     "Six world regions: North America, Europe, Asia, Oceania, South America, Africa. "
-     "Regions differ in antibiotic availability, hospital capacity, diagnostic testing "
-     "rates, and pathogen epidemiology."),
-
-    ("Model framework", "Stochasticity",
-     "Seeded pseudorandom draws govern binary transitions, categorical outcomes, and "
-     "weighted choices throughout the model. Fixed-seed mode supports deterministic "
-     "replication; independent random-seed runs quantify Monte Carlo variability."),
-
-    # ── Biological scope ─────────────────────────────────────────────────────
-    ("Biological scope", "Bacteria modelled",
-     "42 organism categories, including the ESKAPE pathogens and organisms prioritised "
-     "in the IHME 2019 Global Burden of Antimicrobial Resistance analysis."),
-
-    ("Biological scope", "Antibiotics modelled",
-     "62 antibacterial agents mapped to 39 internal drug classes. Calibration consumption "
-     "outputs aggregate these agents into 28 reporting groups, including selected non-J01 agents."),
-
-    ("Biological scope", "Resistance mechanisms",
-     "46 represented resistance routes, including beta-lactamases, target-site changes, "
-     "efflux, porin loss, drug modification, ribosomal protection, and compressed "
-     "policy-scale proxies. Host eligibility and transferability are enforced separately."),
-
-    ("Biological scope", "Drug–bacteria potency matrix",
-     "A full 62 &times; 42 matrix specifies baseline no-resistance potency on a unitless "
-     "activity scale. Host-mechanism applicability and mechanism-by-class effects then "
-     "modify activity. These values are not MICs or clinical breakpoint classifications."),
-
-    # ── Disease processes ────────────────────────────────────────────────────
-    ("Disease processes", "Infection acquisition",
-     "Daily organism-specific acquisition log-odds combine baseline, age, region, "
-     "region-by-age, historical sanitation, vaccination, carriage, and hospital-status "
-     "terms. Acquisitions are classified by community or hospital setting and by prior carriage."),
-
-    ("Disease processes", "Clinical presentation",
-     "Ten non-zero syndrome categories: urinary tract, skin/soft tissue, respiratory, "
-     "bloodstream, intra-abdominal, CNS/meningitis, gastrointestinal, genital/STI, "
-     "bone/joint, and other. Syndrome affects prescribing, drug penetration, growth, sepsis, and mortality."),
-
-    ("Disease processes", "Sepsis",
-     "Daily onset uses a logistic model of organism, infection burden and duration, age, "
-     "syndrome, region, immune status, hospital status, and medical care. A separate "
-     "logistic mortality pathway uses age, region, immune status, burden, duration, care, "
-     "and organism-specific severity."),
-
-    ("Disease processes", "Diagnostic testing",
-     "Clinically apparent active infections can undergo bacterial identification followed "
-     "by optional antimicrobial susceptibility testing (AST). Historical availability, "
-     "delays, region, hospitalisation, immune status, sepsis, policy, and test error affect "
-     "initiation or completion; there is no separate healthcare-presentation event."),
-
-    ("Disease processes", "Antibiotic treatment",
-     "Daily initiation odds depend on clinical indication and access. At a selection event, "
-     "available drugs are sampled from weighted scores: empiric choice uses syndrome and era, "
-     "whereas identified infections can use organism potency and available AST information. "
-     "Concurrent therapy, cessation, toxicity, treatment failure, and restart are represented."),
-
-    ("Disease processes", "Microbiome carriage",
-     "A separate asymptomatic-carriage compartment is represented for 41 of 42 organisms; "
-     "H. pylori is the explicit exception. Organism-specific acquisition and clearance, "
-     "bystander selection, resistance reversion, endogenous infection, and exchange with "
-     "active infection are represented."),
-
-    ("Disease processes", "Horizontal gene transfer (HGT)",
-     "Transfer is evaluated per mechanism among eligible organisms co-present within one "
-     "person as active infection, carriage, or both. Plasmid-pool compatibility generates "
-     "donor-recipient rates; mechanism transferability, host gates, care setting, antibiotic "
-     "pressure, shared compartment, and donor majority status modify the daily hazard."),
-
-    ("Disease processes", "Mortality",
-     "Four cause-specific daily hazards are evaluated in fixed attribution order: sepsis, "
-     "drug toxicity, non-sepsis infection, and background mortality. Risks incorporate "
-     "the relevant age, region, immune, hospital, infection, syndrome, care, and drug states."),
-
-    # ── Resistance biology ────────────────────────────────────────────────────
-    ("Resistance biology", "De novo emergence",
-     "Each absent eligible mechanism receives at most one daily emergence attempt. In active "
-     "infection, the organism-mechanism baseline is modified by run/scenario controls, "
-     "infection burden, the strongest applicable site-exposure term, and combination-therapy "
-     "suppression. Rates are calibrated effective hazards, not literal mutation rates."),
-
-    ("Resistance biology", "Fitness cost and reversion",
-     "Mechanism-specific effective reversion probabilities are sampled when no applicable "
-     "active drug is selecting the mechanism. Infection-side reversion removes it from the "
-     "majority strain while retaining minority presence; carriage-side reversion removes it "
-     "from the carriage profile. Run-level and selected community multipliers apply."),
-
-    ("Resistance biology", "Resistance profile inheritance",
-     "New infection or carriage can sample a complete mechanism bitmask from a bounded "
-     "regional community or hospital profile cache. Daily cache refresh uses neutral "
-     "stochastic retention and reservoir sampling, with a bounded local persistence archive; "
-     "linked profiles are inherited rather than assembling mechanisms independently."),
-
-    # ── Calibration ─────────────────────────────────────────────────────────
-    ("Calibration", "Calibration window",
-     "2022–2025 inclusive (1,460 model days, represented as "
-     "2022 &le; simulation year &lt; 2026). "
-     "Calibration totals are annualised where appropriate, and prevalence-like quantities "
-     "are aggregated over the full four-year window."),
-
-    ("Calibration", "Calibration targets",
-     "Versioned 2025 targets cover headline burden and use, drug-class shares, organism "
-     "incidence/carriage/deaths, resistance, and hospital-community structure. Sources include "
-     "WHO, ECDC, IHME/GRAM/GBD, and organism-specific literature. Resistance cells include "
-     "evidence-informed and expert benchmarks whose cell-level provenance is not fully recovered."),
-
-    ("Calibration", "Acceptance criteria",
-     "The summary reports a weighted score: headline 20%, drug use 25%, resistance 45%, "
-     "burden consistency 5%, and resistance locus 5%. Strong and usable score thresholds are "
-     "1.0 and 1.5. Separate gates require infection deaths and daily antibiotic use within 25%, "
-     "weighted resistance mean absolute error &le;15 percentage points, and infection-resistance "
-     "normalised-distance p99 &le;4."),
-
-    ("Calibration", "Uncertainty quantification",
-     "Independent random-seed runs quantify Monte Carlo variability conditional on one frozen "
-     "parameter set. Current principal calibration figures report run-level means with two-sided "
-     "95% t confidence intervals; outputs using medians and 5th–95th percentiles state that "
-     "explicitly. These intervals do not represent parameter, target, or structural uncertainty."),
-
-    # ── Policy scenarios ───────────────────────────────────────────────────
-    ("Policy scenarios", "Policy branching",
-     "Full policy mode clones a common population and resistance-cache state at the start "
-     "of 2027. The checked-in branches are baseline continuation, stewardship, a resistance-"
-     "suppressed counterfactual, near-complete diagnostics, and equalised regional access."),
-
-    ("Policy scenarios", "AMR counterfactual",
-     "The counterfactual branch clears represented resistance at the 2027 branch point and "
-     "sets the scenario multiplier to zero for profile sampling, de novo emergence, carriage "
-     "profile seeding, and HGT. Exogenous acquisition floors and the MDR-TB rifampicin rule "
-     "remain separate pathways, so this is not a universal all-susceptible guarantee."),
-
-    ("Policy scenarios", "Mortality comparison",
-     "Differences between matched branches can estimate scenario-level changes in infection "
-     "deaths after 2027. The current executable does not classify individual deaths as directly "
-     "attributable to versus associated with AMR, so those categories are not reported."),
-
-    # ── Software ──────────────────────────────────────────────────────────────
-    ("Software and reproducibility", "Implementation language",
-     "Rust (edition 2021, stable toolchain), parallelised with Rayon over deterministic "
-     "population chunks within each run. Analysis and paper tables are produced in Python "
-     "using pandas and matplotlib."),
-
-    ("Software and reproducibility", "Reproducibility",
-     "Fixed-seed mode is available. Run metadata records the seed, source hash, population, "
-     "time steps, calibration mode, policy branches, configuration-validation result, and "
-     "summary-file hash. Model parameters live in <code>src/config.rs</code>; run controls "
-     "live in <code>src/main.rs</code>."),
+    ("Model", "Design",
+     "The V3 simulation follows individuals in six world regions in daily steps."),
+    ("Model", "Scope",
+     "The model represents 42 bacterial species, 62 antibiotics and 46 resistance mechanisms."),
+    ("Run", "Period",
+     "A complete base run covers 1930–2025 in 35,040 daily steps. "
+     "The full 2022–2025 summary window contains 1,460 steps."),
+    ("Run", "Population and settings",
+     "The population size is configurable. Check the effective configuration saved with "
+     "each run for its population, duration, seed and worker count. "
+     "The run manifest identifies the source revision."),
+    ("Reports", "Interpretation",
+     "A calibration snapshot compares model output with reference values. "
+     "Generating a report does not establish that a run has passed calibration review."),
 ]
 
 
 def make_t1(out_dir: Path) -> None:
-    """
-    Generate Table 1 — Model summary. This is a static 'hand-written' table;
-    it draws no data from the calibration output files.
-    """
+    """Describe the V3 base model without assuming which settings a run used."""
     # Group rows by section
     sections: dict[str, list[tuple[str, str]]] = {}
     for section, feature, detail in _T1_ROWS:
@@ -912,13 +483,11 @@ def make_t1(out_dir: Path) -> None:
 
     body  = _html_head("Table 1 — Model Summary")
     body += _back_link()
-    body += "<h1>Table 1. Summary of simulation model design</h1>\n"
+    body += "<h1>Table 1. V3 base model</h1>\n"
     body += (
-        "<p class='note'>"
-        "This table summarises the structure and scope of the individual-based "
-        "antimicrobial resistance simulation. Full methodological detail is provided "
-        "in the accompanying Technical Model Description."
-        "</p>\n"
+        "<p class='note'>For assumptions and limitations, see "
+        "<code>model_description/v3/MODEL_DESCRIPTION.html</code> "
+        "in the V3 checkout. For earlier runs use the manual from the recorded revision.</p>\n"
     )
 
     # Build a single merged table with section-header rows
@@ -934,7 +503,6 @@ def make_t1(out_dir: Path) -> None:
     for section, rows in sections.items():
         n = len(rows)
         for i, (feature, detail) in enumerate(rows):
-            tr_cls = " class='total-row'" if i == 0 else ""
             lines.append("<tr>")
             if i == 0:
                 lines.append(
@@ -953,640 +521,12 @@ def make_t1(out_dir: Path) -> None:
     lines.append("</tbody></table>")
     body += "\n".join(lines) + "\n"
 
-    body += _html_footnotes([
-        "ESKAPE pathogens: <em>Enterococcus faecium</em>, <em>Staphylococcus aureus</em>, "
-        "<em>Klebsiella pneumoniae</em>, <em>Acinetobacter baumannii</em>, "
-        "<em>Pseudomonas aeruginosa</em>, and <em>Enterobacter</em> spp.",
-        "IHME priority organisms: those listed in Murray CJ et al. (2022). Global burden "
-        "of bacterial antimicrobial resistance in 2019: a systematic analysis. "
-        "<em>Lancet</em> 399:629–655.",
-        "ATC = Anatomical Therapeutic Chemical classification. AWaRe = Access, Watch, "
-        "Reserve (WHO antibiotic categorisation). EARS-Net = European Antimicrobial "
-        "Resistance Surveillance Network. GLASS = Global Antimicrobial Resistance and "
-        "Use Surveillance System.",
-    ])
     body += "</body></html>"
     _save(out_dir / TABLES_DIRNAME / "T1__model_summary.html", body)
 
 
 # ---------------------------------------------------------------------------
-# Table T2 — Headline Calibration Metrics + Block Scores
-# ---------------------------------------------------------------------------
-
-def _load_current_headline_targets() -> dict[str, float]:
-    path = CALIBRATION_TARGETS_PATH
-    if not path.exists():
-        return {}
-
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-    key_to_metric = {
-        "infection_deaths_millions": "Annual infection deaths (millions per year)",
-        "people_on_antibiotics_millions": "People on antibiotics on an average day (millions)",
-        "annual_infection_incidence_percent": "Incidence of bacterial infection per year (%)",
-        "sepsis_incident_cases_millions": "Incident cases of sepsis per year (millions)",
-    }
-
-    targets: dict[str, float] = {}
-    for metric in payload.get("headline_metrics", []):
-        if not isinstance(metric, dict):
-            continue
-        key = metric.get("key")
-        target = metric.get("target")
-        if key in key_to_metric and isinstance(target, (int, float)):
-            targets[key_to_metric[key]] = float(target)
-    return targets
-
-
-# Legacy table generators below are retained for reference only. They are not
-# called by main(); the current paper output includes Table 1 and main Figures 1-13.
-def make_t2(agg: dict, out_dir: Path) -> None:
-    hm = agg.get("headline_metrics", pd.DataFrame()).copy()
-    n  = agg.get("n_runs", 1)
-    configured_targets = _load_current_headline_targets()
-
-    if not hm.empty:
-        import re
-
-        def _rename_metric(raw: str) -> str:
-            name = re.sub(r'\s*\(\d+\)\s*$', '', str(raw).strip())
-            lo = name.lower()
-            if 'infection deaths' in lo:
-                return 'Annual infection deaths (millions per year)'
-            if 'antibiotics' in lo:
-                return 'People on antibiotics on an average day (millions)'
-            if 'incidence' in lo and 'infection' in lo:
-                return 'Incidence of bacterial infection per year (%)'
-            if 'sepsis' in lo:
-                return 'Incident cases of sepsis per year (millions)'
-            return name
-
-        def _ref_for_metric(renamed: str) -> str:
-            lo = renamed.lower()
-            if 'infection deaths' in lo:
-                return 'Ikuta et al. 2022 (ref 1)'
-            if 'antibiotics' in lo:
-                return 'Browne et al. 2021; Klein et al. 2018 (ref 2)'
-            if 'incidence' in lo and 'infection' in lo:
-                return 'Majowicz et al. 2026 (ref 3)'
-            if 'sepsis' in lo:
-                return 'GBD 2021 Global Sepsis Collaborators 2025 (ref 4)'
-            return '—'
-
-        hm["Metric"] = hm["Metric"].apply(_rename_metric)
-        if configured_targets:
-            hm["Target"] = hm.apply(
-                lambda row: configured_targets.get(str(row.get("Metric", "")), row.get("Target")),
-                axis=1,
-            )
-
-        # Drop Delta and Unit columns; rename Target; add References column
-        hm = hm.drop(columns=[c for c in hm.columns if c.lower().startswith("delta")], errors="ignore")
-        hm = hm.drop(columns=["Unit"], errors="ignore")
-        hm = hm.rename(columns={"Target": "Estimate from observed data"})
-
-        hm["References"] = hm["Metric"].apply(_ref_for_metric)
-
-    interval_note = (
-        f"Median (5th–95th percentile) across {n} accepted calibration runs."
-        if n > 1 else "Single accepted calibration run."
-    )
-
-    methods_note = (
-        f"Simulation values are means over the 2022–2025 calibration window "
-        f"(1,461 simulated days), scaled to the global population using the "
-        f"run-specific population scale factor. {interval_note}"
-    )
-
-    footnotes = [
-        "Infection deaths: Ikuta KS et al. (2022) estimated 7.7 million deaths associated "
-        "with 33 bacterial pathogens in 2019 (95% uncertainty interval 5.7-10.2 million). "
-        "The published estimate is used unchanged as a pragmatic benchmark for the model's "
-        "2025 output. The model organism set differs slightly; H. pylori and MDR-TB are "
-        "reported separately and excluded from the person-level headline numerator. "
-        "AMR-attributable deaths are a separate subset.",
-        "Browne AJ et al. (2021). Global antibiotic consumption and usage in humans, "
-        "2000-18: a spatial modelling study. <em>Lancet Planetary Health</em> "
-        "5:e893-e904. doi:10.1016/S2542-5196(21)00280-1. The estimated 14.3 DDD per "
-        "1,000 people per day (95% uncertainty interval 13.2-15.6) corresponds to about "
-        "117 million DDD per day at a population of 8.2 billion. The WHO ATC/DDD Toolkit, "
-        "DDD Indicators (accessed 2026), describes this metric as only a rough proxy for "
-        "people treated. The 100 million target and "
-        "70-150 million plausible range are therefore explicit person-prevalence "
-        "conversions allowing for prescribed dose intensity, combination therapy, "
-        "stock-versus-use differences, and wastage; they are not published unique-user "
-        "estimates. Klein EY et al. (2018), <em>PNAS</em> 115:E3463-E3470, provides "
-        "additional historical global consumption context.",
-        "Majowicz SE et al. (2026). WHO estimates of the global, regional, and national "
-        "burden of 14 foodborne diarrhoeal enteric hazards, 2000-21: an updated data "
-        "synthesis. <em>Lancet Global Health</em>. doi:10.1016/j.langlo.2026.103997. "
-        "The 2021 all-route estimates were 426 million Shigella illnesses (95% uncertainty "
-        "interval 234-711 million), 291 million Campylobacter illnesses (169-459 million), "
-        "and 260 million ETEC illnesses (152-423 million). These selectively inform three "
-        "organism targets. The resulting 42-target sum is 22.34%; the 20% person-level "
-        "headline and 15-30% plausible range allow for same-day polymicrobial acquisitions "
-        "and cross-source uncertainty and are not published all-bacteria estimates.",
-        "GBD 2021 Global Sepsis Collaborators (2025). Global, regional, and national sepsis "
-        "incidence and mortality, 1990–2021. <em>Lancet Global Health</em> 13:e2013–e2026. "
-        "GBD estimated 166 million all-cause sepsis cases in 2021 (95% uncertainty interval "
-        "135–201 million). The model's 70 million headline target and 50–100 million "
-        "plausible range are explicit bacterial-subset assumptions, not a published GBD "
-        "bacterial-sepsis estimate or uncertainty interval; the 2021 estimate is used as a "
-        "pragmatic benchmark for 2025 model output.",
-    ]
-
-    body  = _html_head("Table 2 — Comparison of simulation outputs with observed data")
-    body += _back_link()
-    body += "<h1>Table 2. Comparison of simulation outputs with estimates based on observed data</h1>\n"
-    body += f"<p class='note'>{methods_note}</p>\n"
-
-    if not hm.empty:
-        body += _html_table(hm)
-
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(out_dir / "main" / "T2_headline_metrics.html", body)
-
-
-# ---------------------------------------------------------------------------
-# Table T3 — Drug Class Share
-# ---------------------------------------------------------------------------
-
-def make_t3(agg: dict, out_dir: Path) -> None:
-    dc = agg.get("drug_class_share", pd.DataFrame()).copy()
-    n  = agg.get("n_runs", 1)
-    if dc is None or dc.empty:
-        return
-    dc = _clean_df(dc)
-
-    footnotes = [
-        _window_note(n),
-        "Global drug-class share estimates are derived from the WHO AWaRe classification "
-        "database, IQVIA MIDAS market data, and ECDC ESAC-Net surveillance, adjusted to "
-        "represent the global population mix. Class-level global shares carry substantial "
-        "uncertainty; estimates should be interpreted as approximate calibration benchmarks.",
-        "Drug class codes follow the WHO ATC classification system (J01 antibacterials for "
-        "systemic use). Classes without a standard J01 code (e.g. fidaxomicin, rifamycins) "
-        "are given their closest available ATC code.",
-    ]
-
-    body  = _html_head("Table 3 — Drug Class Share")
-    body += _back_link()
-    body += "<h1>Table 3. Antibiotic use by drug class: 2022–2025 simulation vs. 2025 global estimates</h1>\n"
-    body += _html_table(dc)
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(out_dir / "main" / "T3_drug_class_share.html", body)
-
-
-# ---------------------------------------------------------------------------
-# Table T4 — Bacterial Infection Prevalence and Carriage
-# ---------------------------------------------------------------------------
-
-def make_t4(agg: dict, out_dir: Path) -> None:
-    bi = agg.get("bacteria_infections", pd.DataFrame())
-    n  = agg.get("n_runs", 1)
-    if bi is None or bi.empty:
-        return
-
-    # Select the columns we want in the paper table
-    display_cols = [
-        "Bacteria",
-        "Infection target (%)", "Infection simulation (%)",
-        "Hospital Acquired (%)",
-        "Carriage target (%)", "Carriage simulation (%)",
-    ]
-    present = [c for c in display_cols if c in bi.columns]
-    table_df = bi[present].copy()
-
-    interval_note = (
-        f"Median (5th–95th percentile) across {n} accepted calibration runs."
-        if n > 1 else "Single accepted calibration run."
-    )
-
-    footnotes = [
-        f"Infection prevalence is the percentage of the global population with an active "
-        f"bacterial infection from the specified organism on an average day during the "
-        f"calibration window. {interval_note}",
-        "Hospital-acquired (%) is the proportion of simulated new infections where acquisition "
-        "occurred during hospitalisation. Patients who were admitted with a community-acquired "
-        "infection also appear in hospital but are not counted here as hospital-acquired.",
-        "Carriage target and simulation values represent the percentage of the global population "
-        "colonised asymptomatically with the organism in the gut or upper respiratory microbiome. "
-        "Targets are drawn from published cross-sectional carriage surveys; individual sources are "
-        "given in the model description (Section 8).",
-        "Organisms where the simulated infection rate exceeds twice or falls below half of the "
-        "target value in the reference calibration run are flagged in the full calibration output "
-        "(Supplementary Table S4).",
-    ]
-
-def make_t4(agg: dict, out_dir: Path) -> None:
-    bi = agg.get("bacteria_infections", pd.DataFrame()).copy()
-    n  = agg.get("n_runs", 1)
-    if bi is None or bi.empty:
-        return
-    bi = _clean_df(bi)
-
-    display_cols = [
-        "Bacteria",
-        "Infection observed estimate (%)", "Infection simulation (%)",
-        "Carriage observed estimate (%)", "Carriage simulation (%)",
-    ]
-    present = [c for c in display_cols if c in bi.columns]
-    table_df = bi[present] if present else bi
-
-    # Summary row: sum each numeric column across all bacteria.
-    # Because each prevalence figure is an independent % of the world population
-    # (a person can carry multiple organisms simultaneously), the sum gives the
-    # pooled cross-organism burden, not a probability — hence the label "pooled sum".
-    numeric_cols = [c for c in table_df.columns if c != "Bacteria"]
-    summary: dict = {"Bacteria": "All organisms (pooled sum)"}
-    for col in numeric_cols:
-        vals = pd.to_numeric(table_df[col], errors="coerce")
-        summary[col] = round(float(vals.sum()), 2)
-    summary_row = pd.DataFrame([summary], columns=table_df.columns)
-    table_df = pd.concat([table_df, summary_row], ignore_index=True)
-
-    footnotes = [
-        _window_note(n),
-        "Infection prevalence is the percentage of the global population with an active "
-        "bacterial infection from the specified organism on an average day.",
-        "Carriage estimates represent the percentage of the global population colonised "
-        "asymptomatically in the gut or upper respiratory microbiome. Sources are given in "
-        "the model description (Section 8).",
-        "The bottom row pools across all 42 organisms by summing each column. Because a "
-        "single person may carry or be infected by multiple organisms simultaneously, the "
-        "pooled sum can exceed 100% and should be read as a total burden figure rather "
-        "than a population prevalence.",
-    ]
-
-    body  = _html_head("Table 4 — Bacterial Infection and Carriage Prevalence")
-    body += _back_link()
-    body += (
-        "<h1>Table 4. Bacterial infection prevalence and microbiome carriage "
-        "(% world population), 2025</h1>\n"
-    )
-    body += _html_table(table_df, total_marker="all organisms")
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(out_dir / "main" / "T4_bacteria_burden.html", body)
-
-
-# ---------------------------------------------------------------------------
-# Table T5 — Hospital vs. Community Resistance by Organism
-# ---------------------------------------------------------------------------
-
-def make_t5(agg: dict, out_dir: Path) -> None:
-    srl = agg.get("serious_resistance_locus", pd.DataFrame())
-    ril = agg.get("resistance_incidence_locus", pd.DataFrame())
-    bi  = agg.get("bacteria_infections", pd.DataFrame())
-    n   = agg.get("n_runs", 1)
-
-    if srl is None or srl.empty:
-        return
-
-    # Filter on the any-R H:C benchmark BEFORE _clean_df, because _clean_df renames every
-    # column containing "target" → "observed estimate", which would break the lookup.
-    # Select on the any-R structural benchmark; it is not a serious-R target.
-    target_col = "Target H:C ratio"
-    first_col = srl.columns[0]
-    summary_mask = srl[first_col].astype(str).str.match(
-        r"^\s*(-|Resistance Locus|Serious Resistance|Mean |H:C)", na=False
-    )
-    srl = srl[~summary_mask].copy()
-
-    ril_raw = ril.copy() if ril is not None and not ril.empty else pd.DataFrame()
-    if not ril_raw.empty:
-        ril_first_col = ril_raw.columns[0]
-        ril_summary_mask = ril_raw[ril_first_col].astype(str).str.match(
-            r"^\s*(-|Resistance Locus|Serious Resistance|Mean |H:C)", na=False
-        )
-        ril_raw = ril_raw[~ril_summary_mask].copy()
-
-    hc_col_present = target_col in ril_raw.columns and "Bacteria" in ril_raw.columns
-    if hc_col_present:
-        ril_raw[target_col] = pd.to_numeric(ril_raw[target_col], errors="coerce")
-        included_names = set(ril_raw.loc[ril_raw[target_col] > 1.0, "Bacteria"].astype(str))
-        included_raw = srl[srl["Bacteria"].astype(str).isin(included_names)].copy()
-        excluded_raw = ril_raw[
-            ril_raw[target_col].notna() & (ril_raw[target_col] <= 1.0)
-        ].copy()
-    else:
-        included_raw = srl.copy()
-        excluded_raw = pd.DataFrame()
-
-    srl = _clean_df(included_raw)
-    ril = _clean_df(ril_raw) if not ril_raw.empty else pd.DataFrame()
-    bi  = _clean_df(bi.copy())  if bi  is not None and not bi.empty  else pd.DataFrame()
-
-    # `excluded` only needed for the footnote — keep the Bacteria column from the raw slice.
-    excluded = _clean_df(excluded_raw) if not excluded_raw.empty else pd.DataFrame()
-    included = srl  # already filtered and cleaned
-
-    # Build output table — start from serious-R columns
-    keep_srl = ["Bacteria", "Hospital Serious-R (%)", "Community Serious-R (%)"]
-    out = included[[c for c in keep_srl if c in included.columns]].copy()
-
-    # Merge any-R columns from resistance_incidence_locus
-    if not ril.empty and "Bacteria" in ril.columns:
-        any_r_cols = ["Bacteria", "Hospital any-R (%)", "Community any-R (%)"]
-        ril_sub = ril[[c for c in any_r_cols if c in ril.columns]].copy()
-        out = out.merge(ril_sub, on="Bacteria", how="left")
-
-    # Merge hospital-acquired % from bacteria_infections
-    if not bi.empty and "Bacteria" in bi.columns:
-        ha_col = "Hospital Acquired (%)"
-        if ha_col in bi.columns:
-            out = out.merge(bi[["Bacteria", ha_col]], on="Bacteria", how="left")
-
-    # Reorder columns: Bacteria | HA% | H any-R | C any-R | H serious-R | C serious-R
-    desired_order = [
-        "Bacteria",
-        "Hospital Acquired (%)",
-        "Hospital any-R (%)",
-        "Community any-R (%)",
-        "Hospital Serious-R (%)",
-        "Community Serious-R (%)",
-    ]
-    out = out[[c for c in desired_order if c in out.columns]]
-
-    # Summary row: unweighted mean across all included organisms for each % column.
-    # A plain sum would be meaningless here because columns are percentages on different
-    # denominators (hospital-acquired vs community-acquired sub-populations).
-    # An unweighted mean gives a single-number cross-organism comparison consistent with
-    # how multi-organism resistance summaries are reported in surveillance literature.
-    numeric_cols = [c for c in out.columns if c != "Bacteria"]
-    summary: dict = {"Bacteria": "All included organisms (mean)"}
-    for col in numeric_cols:
-        vals = pd.to_numeric(out[col], errors="coerce")
-        summary[col] = round(float(vals.mean()), 1)
-    summary_row = pd.DataFrame([summary], columns=out.columns)
-    out = pd.concat([out, summary_row], ignore_index=True)
-
-    # Footnote: list organisms whose structural any-R benchmark is 1.0.
-    if not excluded.empty and "Bacteria" in excluded.columns:
-        excl_names = sorted(str(v) for v in excluded["Bacteria"].dropna().unique())
-        excl_list = "; ".join(excl_names)
-    else:
-        excl_list = "none"
-
-    footnotes = [
-        _window_note(n),
-        "This table includes organisms whose expert-assigned structural any-R benchmark indicates "
-        "higher resistance among hospital-acquired than community-acquired cases. These benchmarks "
-        "encode a qualitative expected setting gradient and are not direct harmonised empirical "
-        "estimates or marker-drug serious-R targets. Operationally, inclusion requires an any-R "
-        "hospital:community (H:C) benchmark greater than 1.0. "
-        f"Organisms with an any-R H:C benchmark of 1.0 are excluded ({excl_list}).",
-        "Hospital-acquired (%) is the simulated proportion of new infections acquired during "
-        "hospitalisation.",
-        "Hospital any-R (%) and Community any-R (%) are the percentages of new hospital- and "
-        "community-acquired infections, respectively, carrying any resistance mechanism, "
-        "averaged across all drugs with non-negligible potency for that organism.",
-        "Hospital serious-R (%) and Community serious-R (%) use a single clinically important "
-        "marker drug per organism (e.g. meropenem for Gram-negatives, flucloxacillin for "
-        "<em>S. aureus</em>, vancomycin for enterococci) to give a focused hospital vs. "
-        "community resistance comparison.",
-        "The bottom row gives the unweighted mean across all included organisms. Because each "
-        "column is a percentage on a different denominator (hospital-acquired vs. community-acquired "
-        "infections for that specific organism), summation is not meaningful; the unweighted mean "
-        "is consistent with multi-organism summaries in AMR surveillance literature.",
-    ]
-
-    body  = _html_head("Table 5 — Hospital vs. Community Resistance by Organism")
-    body += _back_link()
-    body += (
-        "<h1>Table 5. Hospital- vs. community-acquired infection resistance "
-        "by organism, 2025</h1>\n"
-    )
-    body += _html_table(out, total_marker="all included organisms")
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(out_dir / "main" / "T5_resistance_fit.html", body)
-
-
-# ---------------------------------------------------------------------------
-# Table T6 — AMR-Attributable Deaths (placeholder)
-# ---------------------------------------------------------------------------
-
-def make_t6_placeholder(out_dir: Path) -> None:
-    body  = _html_head("Table 6 — AMR-Attributable Deaths (placeholder)")
-    body += _back_link()
-    body += "<h1>Table 6. AMR-attributable deaths, 2022–2025 (placeholder)</h1>\n"
-    body += (
-        "<p>This table will present AMR-attributable deaths derived from the counterfactual "
-        "branch (resistance-free scenario from 2022). It requires a completed set of paired "
-        "baseline and counterfactual simulation runs for each accepted parameter set.</p>"
-        "<p>Planned columns:</p>"
-        "<ul>"
-        "<li>Organism</li>"
-        "<li>Baseline deaths (millions/year): median (5th–95th percentile)</li>"
-        "<li>Counterfactual deaths (millions/year): median (5th–95th percentile)</li>"
-        "<li>AMR-attributable deaths (millions/year): median (5th–95th percentile)</li>"
-        "<li>Attributable fraction (%)</li>"
-        "</ul>"
-        "<p>See Section&nbsp;11.1 of the model description for the counterfactual design. "
-        "The branch point will be set to 2022 once calibration is finalised.</p>"
-    )
-    body += "</body></html>"
-    _save(out_dir / "main" / "T6_amr_attributable_deaths_PLACEHOLDER.html", body)
-
-
-# ---------------------------------------------------------------------------
-# Supplementary S1 — Infection Deaths per Organism
-# ---------------------------------------------------------------------------
-
-def make_s1(agg: dict, out_dir: Path) -> None:
-    bm = agg.get("bacteria_mortality", pd.DataFrame()).copy()
-    n  = agg.get("n_runs", 1)
-    if bm is None or bm.empty:
-        return
-    bm = _clean_df(bm)
-    bm = bm.drop(columns=["Mortality Hospital Acquired (%)"], errors="ignore")
-
-    footnotes = [
-        _window_note(n),
-        "Deaths are scaled to the global population using the run-specific population scale "
-        "factor and annualised to yearly equivalents.",
-        "Death targets use GBD 2019 pathogen estimates where definitions align, documented "
-        "GBD category allocations or proxies where they differ, and review-informed values "
-        "for organisms outside the GBD 33-pathogen analysis. Organism-level model outputs are "
-        "not additive because polymicrobial deaths can be attributed to multiple pathogens.",
-    ]
-
-    body  = _html_head("S1 — Infection Deaths per Organism")
-    body += _back_link()
-    body += (
-        "<h1>Supplementary Table S1. Infection deaths per organism: "
-        "simulation vs. observed estimate (2025)</h1>\n"
-    )
-    body += _html_table(bm)
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(out_dir / "supplementary" / "S1_infection_deaths.html", body)
-
-
-# ---------------------------------------------------------------------------
-# Supplementary S2 — Syndrome Incidence
-# ---------------------------------------------------------------------------
-
-def make_s2(agg: dict, out_dir: Path) -> None:
-    si = agg.get("syndrome_incidence", pd.DataFrame())
-    n  = agg.get("n_runs", 1)
-
-    footnotes = [
-        _window_note(n),
-        "Syndrome incidence is the simulated annual rate per 100,000 population. "
-        "Separate syndrome-specific calibration targets have not been defined; "
-        "the syndrome distribution is an emergent product of organism-specific "
-        "infection rates and syndrome-assignment probabilities.",
-    ]
-
-    body  = _html_head("S2 — Syndrome Incidence")
-    body += _back_link()
-    body += "<h1>Supplementary Table S2. Syndrome incidence, 2025</h1>\n"
-
-    if si is not None and not si.empty:
-        body += _html_table(si, total_marker="TOTAL")
-
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(out_dir / "supplementary" / "S2_syndrome_incidence.html", body)
-
-
-# ---------------------------------------------------------------------------
-# Supplementary S3 — % of New Infections with Resistance by Organism and Hospital Status
-# ---------------------------------------------------------------------------
-
-def make_s3(agg: dict, out_dir: Path) -> None:
-    ril = agg.get("resistance_incidence_locus", pd.DataFrame())
-    n   = agg.get("n_runs", 1)
-
-    if ril is not None and not ril.empty:
-        ril = ril.drop(columns=["Infection Acquisition Events"], errors="ignore").copy()
-        ril = ril.rename(columns={
-            "Hospital Infections with Any Resistance (%)":  "Hospital-acquired new infections with any resistance (%)",
-            "Community Infections with Any Resistance (%)": "Community-acquired new infections with any resistance (%)",
-        })
-        # Drop spurious summary-stat rows that the parser picks up after the
-        # data table (e.g. "Resistance Locus Fit Summary", "- Bacteria with...",
-        # "Serious Resistance Locus Summary"). These have non-bacteria text in
-        # the first column and NaN in all numeric columns.
-        first_col = ril.columns[0]
-        summary_mask = ril[first_col].astype(str).str.match(
-            r"^\s*(-|Resistance Locus|Serious Resistance|Mean |H:C)", na=False
-        )
-        ril = ril[~summary_mask].copy()
-
-    footnotes = [
-        _window_note(n),
-        "Shows the percentage of new infections carrying any resistance mechanism, "
-        "split by hospital-acquired and community-acquired origin. "
-        "This is a descriptive output, not a calibration target.",
-    ]
-
-    body  = _html_head("S3 — Percentage of New Infections with Resistance by Organism and Hospital Status")
-    body += _back_link()
-    body += (
-        "<h1>Supplementary Table S3. Percentage of new infections with resistance, "
-        "by organism and hospital status, 2025</h1>\n"
-    )
-
-    if ril is not None and not ril.empty:
-        body += _html_table(ril)
-
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(out_dir / "supplementary" / "S3_resistance_by_acquisition_route.html", body)
-
-
-# ---------------------------------------------------------------------------
-# Supplementary S4 — Full Resistance Benchmarks per Organism
-# ---------------------------------------------------------------------------
-
-def make_s4(agg: dict, out_dir: Path) -> None:
-    rb_all = agg.get("resistance_benchmarks", pd.DataFrame())
-    n      = agg.get("n_runs", 1)
-    if rb_all is None or rb_all.empty:
-        return
-
-    # Exclude negligible-potency rows
-    if "Flags" in rb_all.columns:
-        rb_nonneg = rb_all[
-            ~rb_all["Flags"].str.contains("negligible", case=False, na=False)
-        ].copy()
-    else:
-        rb_nonneg = rb_all.copy()
-
-    rb_nonneg = _clean_df(rb_nonneg, target_label="Calibration benchmark")
-    rb_nonneg = rb_nonneg.rename(columns={
-        "Inf sim (%)":               "Percent of infections with resistance — simulation (%)",
-        "Inf calibration benchmark (%)": "Percent of infections with resistance — evidence-informed calibration benchmark (%)",
-        "Avg sim (%)":               "Average resistance level among resistant infection-days — simulation (%)",
-        "Avg calibration benchmark (%)": "Average resistance level among resistant infection-days — expert-assigned model benchmark (%)",
-        "Micro sim (%)":             "Percent of people carrying the bacterium in whom a resistant strain is present (%)",
-    })
-
-    display_cols = [c for c in [
-        "Drug", "Class",
-        "Inf provenance", "Inf source", "Inf rationale",
-        "Percent of infections with resistance — simulation (%)",
-        "Percent of infections with resistance — evidence-informed calibration benchmark (%)",
-        "Average resistance level among resistant infection-days — simulation (%)",
-        "Average resistance level among resistant infection-days — expert-assigned model benchmark (%)",
-        "Percent of people carrying the bacterium in whom a resistant strain is present (%)",
-        "Avg provenance", "Avg source", "Avg rationale",
-    ] if c in rb_nonneg.columns]
-
-    footnotes = [
-        _window_note(n),
-        "Only organism–drug combinations where the drug has non-negligible potency "
-        "(baseline potency >= 0.15) are shown.",
-        "<em>Percent of infections with resistance</em>: percentage of active infections "
-        "carrying any resistance to this drug at a point in time "
-        "(simulation vs. evidence-informed calibration benchmark).",
-        "<em>Average resistance level among resistant infection-days</em>: among infection-days "
-        "where any resistance is present, the mean resistance level expressed as a percentage (0–100%). "
-        "A value near 100% indicates that resistance, when present, is essentially complete; "
-        "lower values indicate partial resistance. This is distinct from the prevalence column above, "
-        "which measures the proportion of infection-days with any resistance. Its comparison value is "
-        "an expert-assigned model benchmark, not a direct surveillance estimate.",
-        "The provenance-class, source-ID and rationale-ID columns are carried from the versioned "
-        "long-form target set. No v1 cell is classified as a direct empirical estimate with a "
-        "recovered cell-level source.",
-        "<em>Percent of people carrying the bacterium in whom a resistant strain is present</em>: "
-        "percentage of the global population carrying a resistant strain of this organism "
-        "in the gut or upper respiratory microbiome.",
-    ]
-
-    body  = _html_head("S4 — Full Resistance Benchmarks per Organism")
-    body += _back_link()
-    body += (
-        "<h1>Supplementary Table S4. Full resistance benchmarks per organism and drug, "
-        "2025</h1>\n"
-    )
-    body += "<p class='note'>Only drug–organism combinations with non-negligible potency are shown. "
-    body += "Rows are grouped by organism.</p>\n"
-
-    if "Bacteria" in rb_nonneg.columns:
-        organisms = rb_nonneg["Bacteria"].unique()
-        for org in organisms:
-            subset = rb_nonneg[rb_nonneg["Bacteria"] == org][display_cols].copy()
-            body += f"<h2>{org}</h2>\n"
-            body += _html_table(subset)
-    else:
-        body += _html_table(rb_nonneg[display_cols])
-
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(out_dir / "supplementary" / "S4_resistance_benchmarks.html", body)
-
-
-# ---------------------------------------------------------------------------
-# Figure 6 and retained old resistance-trend diagnostics (1930–2025)
+# Figure 6A/B/C — Resistance trends (1930–2025)
 # ---------------------------------------------------------------------------
 
 #: Calendar year corresponding to simulation time_in_years == 0.
@@ -1596,63 +536,103 @@ _F1_SIM_EPOCH_YEAR: int = 1930
 _F1_TREND_COLOUR_MEAN   = "#1565C0"   # dark blue — mean line
 _F1_TREND_COLOUR_CLOUD  = "#90CAF9"   # light blue — 90% CI band
 
-def _simulation_csv_candidates(path: Path) -> list[Path]:
-    """Resolve reported provenance first, retaining the complete repeat identity."""
-    candidates: list[Path] = []
-    identity_path = path
-    direct_csv = path.name.startswith("simulation_summary_") and path.suffix.lower() == ".csv"
-    declared_source = None
-    if direct_csv:
-        candidates.append(path)
-    else:
-        try:
-            with path.open("r", encoding="utf-8", errors="replace") as handle:
-                for line in handle:
-                    if line.startswith("Simulation source CSV:"):
-                        declared_source = line.split(":", 1)[1].strip().strip('"')
-                        break
-                    if line.strip() == "Headline Metrics":
-                        break
-        except OSError:
-            pass
-        if declared_source and declared_source.lower() not in {"unknown", "none", "unavailable"}:
-            identity_path = Path(declared_source)
-            if identity_path.is_absolute():
-                candidates.append(identity_path)
-            else:
-                candidates.extend((path.parent / identity_path, REPO_ROOT / identity_path, Path.cwd() / identity_path))
-        else:
-            declared_source = None
+def _recorded_csv(path: Path) -> Path | None:
+    """Read the snapshot header without confusing later section provenance."""
+    source = None
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.strip()
+            if line == "Headline Metrics":
+                break
+            if not line.startswith("Simulation source CSV:"):
+                continue
+            value = line.split(":", 1)[1].strip().strip('"')
+            if not value or value.lower() in {"unknown", "none", "unavailable"}:
+                continue
+            if source is not None and source != Path(value):
+                raise ValueError(f"Conflicting simulation sources in {path}")
+            source = Path(value)
+    return source
 
-    artifact_id = extract_run_artifact_id(identity_path)
-    # Keep accepted-run prefixes readable, but never treat repeat digits as a run ID.
-    if not declared_source and not direct_csv and "_repeat_" not in path.stem:
+
+def _simulation_csv_candidates(path: Path, declared_source: Path | None) -> list[Path]:
+    """Prefer recorded provenance and retain the full ID for relocated files."""
+    if path.name.startswith("simulation_summary_") and path.suffix.lower() == ".csv":
+        validated_run_artifact_id(path)
+        return [path]
+
+    candidates: list[Path] = []
+    artifact_id = validated_run_artifact_id(declared_source or path)
+    if declared_source is not None:
+        # A generated snapshot name independently identifies the base or repeat.
+        # Caller-chosen names can contain unrelated numbers, such as a date.
+        report_id = extract_run_artifact_id(path)
+        if (report_id and path.stem == f"calibration_summary_{report_id}"
+                and artifact_id and artifact_id != report_id):
+            raise ValueError(f"Run ID mismatch between {path.name} and {declared_source}")
+        if declared_source.is_absolute():
+            candidates.append(declared_source)
+        else:
+            candidates.extend((path.parent / declared_source, REPO_ROOT / declared_source,
+                               Path.cwd() / declared_source))
+    if artifact_id is not None:
+        # An exported summary may refer to another machine. Only consider
+        # a colocated copy with the complete recorded ID, including repeats.
+        candidates.append(path.parent / f"simulation_summary_{artifact_id}.csv")
+    if not declared_source and "_repeat_" not in path.stem:
         prefix = "calibration_summary_"
         if path.stem.startswith(prefix):
             token = path.stem[len(prefix):]
             candidates.append(SIMULATION_OUTPUTS_DIR / f"simulation_summary_{token}.csv")
-    if artifact_id is not None:
+    # A different job can reuse this ID. Search the legacy output folder
+    # only for old snapshots that do not identify their source.
+    if declared_source is None and artifact_id is not None:
         candidates.append(SIMULATION_OUTPUTS_DIR / f"simulation_summary_{artifact_id}.csv")
     return list(dict.fromkeys(candidates))
 
 
-def _discover_f1_simulation_csvs(input_paths: list[Union[str, Path]]) -> list[Path]:
-    """Find source CSVs without substituting an original run for a missing repeat."""
-    csv_paths: list[Path] = []
-    seen: set[Path] = set()
-
+def _matched_simulation_csvs(input_paths: list[Union[str, Path]]) -> list[tuple[Path, Path]]:
+    """Reject duplicate runs even when the recorded CSV is on another machine."""
+    matches = []
+    recorded: dict[Path, Path] = {}
+    files: dict[tuple[int, int], Path] = {}
     for input_path in input_paths:
         path = _resolve_project_path(input_path)
+        direct = path.name.startswith("simulation_summary_") and path.suffix.lower() == ".csv"
+        source = path if direct else _recorded_csv(path)
+        if source is not None:
+            key = path.parent / source if not direct else path
+            if key in recorded:
+                raise ValueError(f"Same simulation source for {recorded[key]} and {path}")
+            recorded[key] = path
+        for candidate in _simulation_csv_candidates(path, source):
+            try:
+                if not candidate.is_file():
+                    continue
+                # Some servers allow stat but deny access to the file itself.
+                with candidate.open("rb") as stream:
+                    info = os.fstat(stream.fileno())
+            except PermissionError:
+                if candidate == path:
+                    raise
+                warnings.warn(
+                    f"Cannot read the recorded CSV {candidate}. "
+                    f"To include its figures, place the matching simulation CSV beside {path.name}.",
+                    RuntimeWarning,
+                )
+                continue
+            identity = (info.st_dev, info.st_ino)
+            if identity in files:
+                raise ValueError(f"Same simulation source for {files[identity]} and {path}")
+            files[identity] = path
+            matches.append((path, candidate))
+            break
+    return matches
 
-        for candidate in _simulation_csv_candidates(path):
-            if candidate.is_file():
-                resolved = candidate.resolve()
-                if resolved not in seen:
-                    seen.add(resolved)
-                    csv_paths.append(candidate)
-                break
 
-    return csv_paths
+def _discover_f1_simulation_csvs(input_paths: list[Union[str, Path]]) -> list[Path]:
+    """Find source CSVs without substituting a base run for a missing repeat."""
+    return [csv for _, csv in _matched_simulation_csvs(input_paths)]
 
 
 def _population_scale_factor_from_calibration(path: Union[str, Path]) -> float | None:
@@ -1680,24 +660,9 @@ def _discover_simulation_csvs_with_scale(
     Return matching simulation_summary CSVs paired with their calibration scale factor.
     """
     rows: list[tuple[Path, float | None]] = []
-    seen: set[Path] = set()
-
-    for input_path in input_paths:
-        path = _resolve_project_path(input_path)
-        scale_factor = (
-            None
-            if path.name.startswith("simulation_summary_") and path.suffix.lower() == ".csv"
-            else _population_scale_factor_from_calibration(path)
-        )
-
-        for candidate in _simulation_csv_candidates(path):
-            if candidate.is_file():
-                resolved = candidate.resolve()
-                if resolved not in seen:
-                    seen.add(resolved)
-                    rows.append((candidate, scale_factor))
-                break
-
+    for path, csv in _matched_simulation_csvs(input_paths):
+        scale = None if path == csv else _population_scale_factor_from_calibration(path)
+        rows.append((csv, scale))
     return rows
 
 
@@ -1708,11 +673,7 @@ def _simulation_csv_column_names(csv_path: Path) -> tuple[str, ...] | None:
     resolved = csv_path.resolve()
     if resolved not in _CSV_HEADER_CACHE:
         try:
-            columns = tuple(pd.read_csv(csv_path, nrows=0).columns)
-            validate_summary_header(columns, csv_path)
-            _CSV_HEADER_CACHE[resolved] = columns
-        except SimulationSummarySchemaError:
-            raise
+            _CSV_HEADER_CACHE[resolved] = tuple(pd.read_csv(csv_path, nrows=0).columns)
         except (FileNotFoundError, pd.errors.EmptyDataError, OSError, ValueError):
             _CSV_HEADER_CACHE[resolved] = None
     return _CSV_HEADER_CACHE[resolved]
@@ -1742,218 +703,26 @@ def _filter_simulation_csvs_with_columns(
 
 
 def _read_csv_selected(csv_path: Path, usecols: list[str] | set[str]) -> pd.DataFrame:
-    selected = list(dict.fromkeys([SUMMARY_SCHEMA_VERSION_COLUMN, *usecols]))
+    selected = list(dict.fromkeys(usecols))
     available = _simulation_csv_columns(csv_path)
     if available is not None:
         selected = [column for column in selected if column in available]
     try:
-        frame = pd.read_csv(csv_path, usecols=selected, engine="pyarrow")
+        return pd.read_csv(csv_path, usecols=selected, engine="pyarrow")
     except Exception:
-        frame = pd.read_csv(csv_path, usecols=selected)
-    _validate_paper_summary_frame(frame, csv_path)
-    return frame
+        return pd.read_csv(csv_path, usecols=selected)
 
 
-def _unique_csv_paths(csv_paths: list[Path]) -> list[Path]:
-    unique: list[Path] = []
-    seen: set[Path] = set()
-    for csv_path in csv_paths:
-        resolved = csv_path.resolve(strict=False)
-        if resolved not in seen:
-            seen.add(resolved)
-            unique.append(csv_path)
-    return unique
-
-
-def _preflight_simulation_csv_schemas(
-    csv_paths: list[Path],
-    *,
-    allow_legacy: bool,
-) -> dict[Path, int]:
-    """Validate every discovered CSV before generated output folders are removed."""
-
-    versions: dict[Path, int] = {}
-    for csv_path in _unique_csv_paths(csv_paths):
-        # Reading the header first produces the project's explicit missing-schema
-        # diagnostic instead of pandas' less actionable usecols error.
-        columns = _simulation_csv_column_names(csv_path)
-        if columns is None:
-            raise SimulationSummarySchemaError(
-                f"{csv_path} has no readable simulation-summary header."
-            )
-        validate_summary_header(columns, csv_path)
-        try:
-            probe = pd.read_csv(csv_path, usecols=[SUMMARY_SCHEMA_VERSION_COLUMN])
-        except (FileNotFoundError, OSError, ValueError, pd.errors.EmptyDataError) as exc:
-            raise SimulationSummarySchemaError(
-                f"Unable to read the simulation-summary schema from {csv_path}: {exc}"
-            ) from exc
-        version = validate_summary_frame(
-            probe,
-            csv_path,
-            allow_legacy_calibration_schemas=allow_legacy,
-        )
-        if version is None:
-            raise SimulationSummarySchemaError(
-                f"{csv_path} contains no data rows from which to verify its "
-                "simulation-summary schema."
-            )
-        versions[csv_path] = int(version)
-    return versions
-
-
-def _reported_calibration_schema(meta: dict[str, object]) -> int | None:
-    raw = meta.get("simulation_summary_schema")
-    if raw is None or not str(raw).strip():
-        return None
-    match = re.fullmatch(r"\s*(\d+)\s*(?:\([^)]*\))?\s*", str(raw))
-    if match is None:
-        source = meta.get("source_file", "calibration summary")
-        raise SimulationSummarySchemaError(
-            f"{source} contains malformed Simulation summary schema metadata: {raw!r}."
-        )
-    return int(match.group(1))
-
-
-def _validate_reported_calibration_schemas(
-    runs: list[dict],
-    *,
-    allow_legacy: bool,
-) -> None:
-    """Validate schema provenance embedded in newly generated calibration summaries."""
-
-    allowed = (
-        CALIBRATION_SUMMARY_SCHEMA_VERSIONS
-        if allow_legacy
-        else SUPPORTED_SUMMARY_SCHEMA_VERSIONS
-    )
-    for run in runs:
-        meta = run.get("meta", {})
-        if not isinstance(meta, dict):
-            continue
-        version = _reported_calibration_schema(meta)
-        if version is not None and version not in allowed:
-            source = meta.get("source_file", "calibration summary")
-            requirement = (
-                "--legacy-without-sf5 accepts only schemas 1, 2, 3, 4, 5, and 6"
-                if allow_legacy
-                else "the default paper build requires schema 3, 4, 5 or 6"
-            )
-            raise SimulationSummarySchemaError(
-                f"{source} reports simulation-summary schema {version}; {requirement}."
-            )
-
-
-def _paper_build_provenance_text(
-    input_paths: list[Path],
-    runs: list[dict],
-    csv_schema_versions: dict[Path, int],
-    *,
-    legacy_without_sf5: bool,
-    resistance_only: bool = False,
-) -> str:
-    mode = (
-        "legacy compatibility (--legacy-without-sf5)"
-        if legacy_without_sf5
-        else "current and compatible schemas (3, 4, 5, 6)"
-    )
-    lines = [
-        "Paper-output build provenance",
-        f"Validation mode: {mode}",
-        "Supplementary Figure S5: "
-        + ("not generated (resistance-only comparison)" if resistance_only else
-           "omitted by compatibility mode" if legacy_without_sf5 else "enabled"),
-        "",
-        "Calibration-summary inputs:",
-    ]
-    lines.extend(f"- {path.resolve(strict=False)}" for path in input_paths)
-
-    lines.extend(["", "Calibration-summary reported provenance:"])
-    any_reported = False
-    for run in runs:
-        meta = run.get("meta", {})
-        if not isinstance(meta, dict):
-            continue
-        reported_schema = _reported_calibration_schema(meta)
-        reported_csv = str(meta.get("simulation_source_csv") or "not reported")
-        source_file = str(meta.get("source_file") or meta.get("run_id") or "unknown")
-        if reported_schema is not None or reported_csv != "not reported":
-            any_reported = True
-        schema_text = str(reported_schema) if reported_schema is not None else "not reported"
-        lines.append(
-            f"- {source_file}: source CSV={reported_csv}; schema={schema_text}"
-        )
-    if not any_reported:
-        lines.append("- not reported by the supplied calibration summaries")
-
-    lines.extend(["", "Discovered simulation-summary CSVs (authoritative preflight):"])
-    if csv_schema_versions:
-        for csv_path, version in csv_schema_versions.items():
-            status = summary_schema_status(version)
-            lines.append(
-                f"- {csv_path.resolve(strict=False)}: schema {version} ({status})"
-            )
-    else:
-        lines.append("- none discovered")
-
-    if legacy_without_sf5:
-        lines.extend(
-            [
-                "",
-                "Compatibility statement: schemas 1-6 are accepted only for paper outputs "
-                "unaffected by the diagnostic-cascade changes. Supplementary Figure S5 is "
-                "not generated or represented by a placeholder in this build.",
-            ]
-        )
-    reported_versions = {
-        version for run in runs
-        if isinstance(run.get("meta"), dict)
-        if (version := _reported_calibration_schema(run["meta"])) is not None
-    }
-    if any(version < 5 for version in {*csv_schema_versions.values(), *reported_versions}):
-        lines.extend(["", HISTORICAL_RESISTANCE_TIMING_WARNING])
-    if runs and runs[0].get("comparison_reference"):
-        reference = runs[0]["comparison_reference"]
-        lines.extend(["", "Selected resistance comparison reference (separate from original run provenance):"])
-        lines.extend(f"{key}: {value}" for key, value in reference.items())
-        lines.append("Embedded historical targets are replaced for comparison only; original measurements and summaries are unchanged.")
-    return "\n".join(lines) + "\n"
-
-
-def _paper_build_provenance_html(
-    provenance_text: str,
-    *,
-    legacy_without_sf5: bool,
-) -> str:
-    body = ""
-    if legacy_without_sf5:
-        body += (
-            "<div class='meta-box' style='border-left-color:#d97706'>"
-            "<strong>Legacy compatibility build.</strong> Simulation-summary schemas 1-6 "
-            "are accepted only for outputs unaffected by the diagnostic-cascade changes. "
-            "Supplementary Figure S5 was intentionally omitted.</div>\n"
-        )
-    body += "<h2>Build provenance</h2>\n"
-    body += "<pre>" + html.escape(provenance_text) + "</pre>\n"
-    return body
-
-
-_F6_SERIOUS_RESISTANCE_COLUMN = "infection_acquisition_people_with_serious_r_count"
-_F6_MARKER_ELIGIBLE_COLUMN = (
-    "infection_acquisition_people_serious_r_marker_eligible_count"
-)
+_F6_SERIOUS_RESISTANCE_COLUMN = "newly_infected_with_serious_resistance_count"
+_F6_MARKER_ELIGIBLE_COLUMN = "newly_infected_serious_resistance_marker_eligible_count"
 _F6_SERIOUS_R_MISSING_NOTE = (
     "Serious-R trend requires simulation_summary column "
-    "infection_acquisition_people_with_serious_r_count. Re-run the Rust simulation after "
+    "newly_infected_with_serious_resistance_count. Re-run the Rust simulation after "
     "adding this field to show the serious-R line."
 )
-_F6B_DENOMINATOR_COLUMN = "infection_acquisition_events_by_bacteria"
+_F6B_DENOMINATOR_COLUMN = "new_active_infections_by_bacteria"
 _F6_TOP_SELECTION_YEAR = 2025
 _F6B_TOP_N_BACTERIA = 15
-_F6_EXCLUDED_BACTERIA_SLUGS = frozenset({"mdr_mycobacterium_tuberculosis"})
-_F6_PAPER_STEM = "Figure_6__resistance_trends_by_bacterium"
-_F6A_OLD_STEM = "Figure_6A_old__resistance_trends"
-_F6C_OLD_STEM = "Figure_6C_old__serious_r_trends_by_bacterium"
 _F6_HOSPITAL_REGIONS = [
     "north_america",
     "south_america",
@@ -1963,22 +732,23 @@ _F6_HOSPITAL_REGIONS = [
     "oceania",
 ]
 _F6C_SERIOUS_R_VECTOR_COLUMNS = (
-    "infection_acquisition_events_with_serious_r_by_bacteria",
+    "newly_infected_serious_r_by_bacteria",
+    "newly_infected_with_serious_resistance_by_bacteria",
+    "newly_infected_with_serious_resistance_count_by_bacteria",
 )
 _F6C_SERIOUS_R_PER_BACTERIUM_SUFFIXES = (
-    "_infection_acquisition_events_with_serious_r",
+    "_newly_infected_serious_r",
+    "_newly_infected_with_serious_resistance",
+    "_newly_infected_serious_resistance",
+    "_newly_infected_serious_resistance_count",
 )
-
-
-def _f6_include_bacterium(slug: str) -> bool:
-    return slug not in _F6_EXCLUDED_BACTERIA_SLUGS
 
 
 def _f6_hospital_columns_for_slug(slug: str, available: set[str]) -> list[str]:
     return [
-        f"{slug}_infection_acquisition_events_hospital_{region}"
+        f"{slug}_newly_infected_hospital_{region}"
         for region in _F6_HOSPITAL_REGIONS
-        if f"{slug}_infection_acquisition_events_hospital_{region}" in available
+        if f"{slug}_newly_infected_hospital_{region}" in available
     ]
 
 
@@ -1986,14 +756,10 @@ def _load_resistance_series(csv_path: Path) -> tuple[pd.DataFrame | None, bool, 
     """
     Load a simulation_summary CSV and return annual-resistance inputs.
 
-    Serious-R and marker-eligible columns are optional across current summary
-    content modes, but the summary schema itself must be current.
+    The serious-R and marker-eligible columns are optional so older CSVs still
+    generate the original any-resistance trend.
     """
-    needed = [
-        "time_in_years",
-        "infection_acquisition_people_count",
-        "infection_acquisition_people_with_any_r_count",
-    ]
+    needed = ["time_in_years", "newly_infected_count", "newly_infected_with_resistance_count"]
     available_columns = _simulation_csv_columns(csv_path)
     if available_columns is None:
         return None, False, False
@@ -2008,12 +774,8 @@ def _load_resistance_series(csv_path: Path) -> tuple[pd.DataFrame | None, bool, 
     community_any_r_columns: list[str] = []
     for slug in _F15_KNOWN_BACTERIA_SLUGS:
         hospital_denominator_columns.extend(_f6_hospital_columns_for_slug(slug, available_columns))
-        hospital_any_r_col = (
-            f"{slug}_infection_acquisition_events_with_any_r_hospital"
-        )
-        community_any_r_col = (
-            f"{slug}_infection_acquisition_events_with_any_r_community"
-        )
+        hospital_any_r_col = f"{slug}_newly_infected_any_r_hospital"
+        community_any_r_col = f"{slug}_newly_infected_any_r_community"
         if hospital_any_r_col in available_columns:
             hospital_any_r_columns.append(hospital_any_r_col)
         if community_any_r_col in available_columns:
@@ -2041,14 +803,12 @@ def _load_resistance_series(csv_path: Path) -> tuple[pd.DataFrame | None, bool, 
         return None, has_serious_column, has_marker_eligible_column
 
     df = df.dropna(subset=needed)
-    df = df[df["infection_acquisition_people_count"] > 0].copy()
+    df = df[df["newly_infected_count"] > 0].copy()
     if df.empty:
         return None, has_serious_column, has_marker_eligible_column
     df["year"] = _F1_SIM_EPOCH_YEAR + df["time_in_years"]
     df["pct_resistant"] = (
-        df["infection_acquisition_people_with_any_r_count"]
-        / df["infection_acquisition_people_count"]
-        * 100.0
+        df["newly_infected_with_resistance_count"] / df["newly_infected_count"] * 100.0
     )
     columns = ["year", "pct_resistant"]
     if has_setting_columns:
@@ -2097,9 +857,7 @@ def _load_resistance_series(csv_path: Path) -> tuple[pd.DataFrame | None, bool, 
         columns.extend(["pct_any_resistant_hospital", "pct_any_resistant_community"])
     if has_serious_column:
         df["pct_serious_resistant"] = (
-            df[_F6_SERIOUS_RESISTANCE_COLUMN]
-            / df["infection_acquisition_people_count"]
-            * 100.0
+            df[_F6_SERIOUS_RESISTANCE_COLUMN] / df["newly_infected_count"] * 100.0
         )
         columns.append("pct_serious_resistant")
     df["year_int"] = df["year"].apply(int)
@@ -2128,21 +886,16 @@ def _combine_annual_resistance_series(
 
 def make_figure_6_resistance_trend(csv_paths: list[Path], out_dir: Path) -> None:
     """
-    Former Figure 6A: overall time trend of resistance among new active bacterial infections.
+    Figure 6A: time trend of resistance among new active bacterial infections.
 
     Each run in *csv_paths* contributes one time series.  The figure shows:
       - solid mean line across all runs
       - shaded 90% credible-interval cloud (5th–95th percentile across runs)
 
     If *csv_paths* is empty, or the available data cover fewer than 2 calendar
-    years, a clearly labelled placeholder panel is saved instead.
+    years, the HTML page explains why a chart is unavailable.
     """
-    fig_dir = out_dir / FIGURES_DIRNAME
-    fig_dir.mkdir(parents=True, exist_ok=True)
-    stem = _F6A_OLD_STEM
-    png_path = fig_dir / f"{stem}.png"
-    svg_path = fig_dir / f"{stem}.svg"
-    html_path = fig_dir / f"{stem}.html"
+    stem = "Figure_6A__resistance_trends"
 
     # ------------------------------------------------------------------ #
     # Load all run series                                                   #
@@ -2276,18 +1029,6 @@ def make_figure_6_resistance_trend(csv_paths: list[Path], out_dir: Path) -> None
                 color="#c0392b",
                 bbox=dict(boxstyle="round,pad=0.3", fc="#fff3cd", ec="#f0c040", alpha=0.9),
             )
-    else:
-        # Placeholder panel
-        ax.text(0.5, 0.5,
-                "Old Figure 6A. Overall resistance trends\n\n"
-                "Data not yet available.\n"
-                "Re-run with full-period simulation output\n"
-                "(simulation_summary_*.csv covering 1930-2025)\n"
-                "to generate this figure.",
-                ha="center", va="center", transform=ax.transAxes,
-                fontsize=11, color="#555",
-                bbox=dict(boxstyle="round,pad=0.6", fc="#f5f5f5", ec="#bbb"))
-        ax.set_axis_off()
 
     if data_available:
         ax.set_xlim(_F1_SIM_EPOCH_YEAR, _F1_SIM_EPOCH_YEAR + 96)
@@ -2304,25 +1045,14 @@ def make_figure_6_resistance_trend(csv_paths: list[Path], out_dir: Path) -> None
             n_label = f"n = {n_runs} run{'s' if n_runs > 1 else ''}"
         ax.legend(fontsize=9, frameon=False, title=n_label, title_fontsize=8)
 
-    fig.suptitle("Old Figure 6A. Overall resistance trends", fontsize=11, fontweight="bold")
+    fig.suptitle("Figure 6A. Resistance trends", fontsize=11, fontweight="bold")
     fig.tight_layout()
 
-    fig.savefig(png_path, dpi=150, bbox_inches="tight")
-    fig.savefig(svg_path, bbox_inches="tight")
-    plt.close(fig)
-    print(f"  Saved: {png_path}")
-    print(f"  Saved: {svg_path}")
-
-    # HTML wrapper
-    html_rel_img = f"{stem}.png"
-    html_rel_svg = f"{stem}.svg"
-    body  = _html_head("Old Figure 6A. Overall Resistance Trends")
-    body += _back_link()
     if data_available:
         figure_note = (
             f"Resistance among new active bacterial infections, plotted annually "
             f"from {int(year_min_data)} to {int(year_max_data)}. "
-            f"Solid lines: means across accepted simulation run"
+            f"Solid lines: means across simulation run"
             f"{'s' if n_runs > 1 else ''}. "
             f"Shaded bands: 5th-95th percentile (90% interval) across runs."
         )
@@ -2343,9 +1073,8 @@ def make_figure_6_resistance_trend(csv_paths: list[Path], out_dir: Path) -> None
             footnotes.append(
                 "Hospital-acquired and community-acquired any-R lines use the same event "
                 "definition as the overall any-R line. Hospital denominators are summed from "
-                "per-bacterium infection_acquisition_events_hospital_<region> columns; "
-                f"community denominators are {_F6B_DENOMINATOR_COLUMN} minus "
-                "hospital-acquired events."
+                "per-bacterium newly_infected_hospital_<region> columns; community denominators "
+                f"are {_F6B_DENOMINATOR_COLUMN} minus hospital-acquired new infections."
             )
         if setting_column_missing:
             footnotes.append(
@@ -2355,33 +1084,24 @@ def make_figure_6_resistance_trend(csv_paths: list[Path], out_dir: Path) -> None
         if marker_eligible_column_available:
             footnotes.append(
                 "The simulation summary also includes "
-                "infection_acquisition_people_serious_r_marker_eligible_count as a QC field "
-                "for people acquiring an infection whose bacterium has a serious-R marker; "
-                "the plotted denominator remains all people acquiring active bacterial infections."
+                "newly_infected_serious_resistance_marker_eligible_count as a QC field for "
+                "new infections whose bacterium has a serious-R marker; the plotted denominator "
+                "remains all new active bacterial infections."
             )
     else:
-        figure_note = (
-            "Placeholder - full-period simulation data (1930-2025) not yet available. "
-            "Run the simulation in non-calibration mode and supply the resulting "
-            "<code>simulation_summary_*.csv</code> files to generate this figure."
-        )
-        footnotes = [figure_note]
-    body += (
-        f"<img src='{html_rel_img}' alt='Old Figure 6A' "
-        f"style='max-width:100%; border:1px solid #ddd; border-radius:4px;'>\n"
+        footnotes = ["The supplied summaries need usable resistance observations in at least two calendar years."]
+    _save_figure(
+        fig, out_dir, stem, "Figure 6A. Resistance Trends", "", footnotes,
+        status=None if data_available else "unavailable",
     )
-    body += f"<p class='note'>Download: <a href='{html_rel_img}'>PNG</a> | <a href='{html_rel_svg}'>SVG</a></p>\n"
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(html_path, body)
 
 
 def _f6b_any_r_columns_for_slug(slug: str, available: set[str]) -> list[str]:
     return [
         column
         for column in (
-            f"{slug}_infection_acquisition_events_with_any_r_hospital",
-            f"{slug}_infection_acquisition_events_with_any_r_community",
+            f"{slug}_newly_infected_any_r_hospital",
+            f"{slug}_newly_infected_any_r_community",
         )
         if column in available
     ]
@@ -2399,31 +1119,21 @@ def _load_bacteria_resistance_trend_rows(
     if _F6B_DENOMINATOR_COLUMN not in columns:
         return [], f"{csv_path.name}: missing {_F6B_DENOMINATOR_COLUMN}."
 
-    optional = [
-        SUMMARY_SCHEMA_VERSION_COLUMN,
-        "policy_option",
-        "run_id",
-        "simulation_year",
-        "year",
-        "time_in_years",
-        "time_step",
-    ]
+    optional = ["policy_option", "run_id", "simulation_year", "year", "time_in_years", "time_step"]
     numerator_columns: list[str] = []
     per_bacterium_columns: dict[str, list[str]] = {}
     for slug in _F15_KNOWN_BACTERIA_SLUGS:
-        if not _f6_include_bacterium(slug):
-            continue
         slug_columns = numerator_columns_for_slug(slug, columns)
         per_bacterium_columns[slug] = slug_columns
         numerator_columns.extend(slug_columns)
     if not numerator_columns:
-        return [], f"{csv_path.name}: missing per-bacterium {metric_label} acquisition columns."
+        return [], f"{csv_path.name}: missing per-bacterium {metric_label} newly infected columns."
 
     usecols = [_F6B_DENOMINATOR_COLUMN, *optional, *numerator_columns]
     try:
         df = _read_csv_selected(csv_path, usecols)
     except (FileNotFoundError, ValueError, OSError) as exc:
-        return [], f"{csv_path.name}: unable to load Figure 6 columns ({exc})."
+        return [], f"{csv_path.name}: unable to load Figure 6B columns ({exc})."
     if df.empty:
         return [], f"{csv_path.name}: no rows available."
 
@@ -2457,8 +1167,6 @@ def _load_bacteria_resistance_trend_rows(
     })
     records: list[dict[str, object]] = []
     for b_idx, slug in enumerate(_F15_KNOWN_BACTERIA_SLUGS):
-        if not _f6_include_bacterium(slug):
-            continue
         numerator_cols = per_bacterium_columns.get(slug, [])
         if not numerator_cols:
             continue
@@ -2496,53 +1204,18 @@ def _f6b_placeholder(
     message: str,
     problems: list[str] | None = None,
 ) -> None:
-    fig_dir = out_dir / FIGURES_DIRNAME
-    fig_dir.mkdir(parents=True, exist_ok=True)
-    stem = _F6_PAPER_STEM
-    fig, ax = plt.subplots(figsize=(10, 4.2))
-    ax.text(
-        0.5,
-        0.5,
-        message,
-        ha="center",
-        va="center",
-        transform=ax.transAxes,
-        fontsize=10.5,
-        color="#555",
-        bbox=dict(boxstyle="round,pad=0.6", fc="#f5f5f5", ec="#bbb"),
-        wrap=True,
+    _save_figure(
+        None, out_dir, "Figure_6B__resistance_trends_by_bacterium",
+        "Figure 6B. Resistance Trends by Bacterium", escape(message),
+        [escape(problem) for problem in (problems or [])[:5]], status="unavailable",
     )
-    ax.set_axis_off()
-    fig.subplots_adjust(left=0.03, right=0.97, top=0.90, bottom=0.08)
-    png_path = fig_dir / f"{stem}.png"
-    svg_path = fig_dir / f"{stem}.svg"
-    html_path = fig_dir / f"{stem}.html"
-    fig.savefig(png_path, dpi=150, bbox_inches="tight")
-    fig.savefig(svg_path, bbox_inches="tight")
-    plt.close(fig)
-
-    body = _html_head("Figure 6. Resistance Trends by Bacterium")
-    body += _back_link()
-    body += (
-        f"<img src='{stem}.png' alt='Figure 6' "
-        f"style='max-width:100%; border:1px solid #ddd; border-radius:4px;'>\n"
-    )
-    body += f"<p class='note'>Download: <a href='{stem}.png'>PNG</a> | <a href='{stem}.svg'>SVG</a></p>\n"
-    footnotes = [message]
-    if problems:
-        footnotes.append("Parser notes: " + " ".join(problems[:5]))
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(html_path, body)
-    print(f"  Saved: {png_path}")
-    print(f"  Saved: {svg_path}")
 
 
 def make_figure_6b_resistance_trend_by_bacterium(
     csv_paths: list[Path],
     out_dir: Path,
 ) -> None:
-    """Figure 6: any-resistance trend for the highest-resistance bacteria in 2025."""
+    """Figure 6B: any-resistance trend for the highest-resistance bacteria in 2025."""
     rows: list[dict[str, object]] = []
     problems: list[str] = []
     for csv_path in csv_paths:
@@ -2561,7 +1234,7 @@ def make_figure_6b_resistance_trend_by_bacterium(
             out_dir,
             "Per-bacterium resistance trend data are not available. Required columns are "
             f"{_F6B_DENOMINATOR_COLUMN} and per-bacterium "
-            "infection_acquisition_events_with_any_r_hospital/community columns.",
+            "newly_infected_any_r_hospital/community columns.",
             problems,
         )
         return
@@ -2582,11 +1255,15 @@ def make_figure_6b_resistance_trend_by_bacterium(
         return
     top = (
         selection_year_data
-        .groupby(["bacterium_slug", "bacterium"], as_index=False)
-        .agg(
-            selection_any_r_pct=("pct_any_resistant", "mean"),
-            new_active_infections=("new_active_infections", "sum"),
-        )
+        .groupby(["bacterium_slug", "bacterium"], as_index=False)[
+            ["new_active_infections", "new_active_infections_any_r"]
+        ]
+        .sum()
+    )
+    top["selection_any_r_pct"] = np.where(
+        top["new_active_infections"] > 0.0,
+        top["new_active_infections_any_r"] / top["new_active_infections"] * 100.0,
+        np.nan,
     )
     top = (
         top.dropna(subset=["selection_any_r_pct"])
@@ -2606,34 +1283,24 @@ def make_figure_6b_resistance_trend_by_bacterium(
         return
 
     plot_data = data[data["bacterium_slug"].isin(top_slugs)].copy()
-    annual_rows: list[dict[str, object]] = []
-    for (slug, bacterium, year), group in plot_data.groupby(
-        ["bacterium_slug", "bacterium", "year"],
-        sort=False,
-    ):
-        mean, ci_low, ci_high = _mean_ci95(
-            group["pct_any_resistant"].dropna().astype(float).tolist(),
-            lower_bound=0.0,
-            upper_bound=100.0,
-        )
-        if mean is None:
-            continue
-        annual_rows.append({
-            "bacterium_slug": slug,
-            "bacterium": bacterium,
-            "year": int(year),
-            "mean": mean,
-            "ci_low": ci_low,
-            "ci_high": ci_high,
-            "n_runs": int(group[["source", "run_id"]].drop_duplicates().shape[0]),
-        })
-    annual = pd.DataFrame(annual_rows)
+    annual = (
+        plot_data
+        .groupby(["bacterium_slug", "bacterium", "year"], as_index=False)[
+            ["new_active_infections", "new_active_infections_any_r"]
+        ]
+        .sum()
+    )
+    annual["pct_any_resistant"] = np.where(
+        annual["new_active_infections"] > 0.0,
+        annual["new_active_infections_any_r"] / annual["new_active_infections"] * 100.0,
+        np.nan,
+    )
     year_min_data = int(annual["year"].min())
     year_max_data = int(annual["year"].max())
 
     fig_dir = out_dir / FIGURES_DIRNAME
     fig_dir.mkdir(parents=True, exist_ok=True)
-    stem = _F6_PAPER_STEM
+    stem = "Figure_6B__resistance_trends_by_bacterium"
     png_path = fig_dir / f"{stem}.png"
     svg_path = fig_dir / f"{stem}.svg"
     html_path = fig_dir / f"{stem}.html"
@@ -2648,31 +1315,28 @@ def make_figure_6b_resistance_trend_by_bacterium(
         label = f"{rank_lookup[slug]}. {bacterium_rows['bacterium'].iloc[0]}"
         ax.plot(
             bacterium_rows["year"].to_numpy(dtype=float),
-            bacterium_rows["mean"].to_numpy(dtype=float),
+            bacterium_rows["pct_any_resistant"].to_numpy(dtype=float),
             linewidth=1.7,
             marker="o",
             markersize=2.4,
             color=colour,
             label=label,
         )
-        if int(bacterium_rows["n_runs"].max()) > 1:
-            ax.fill_between(
-                bacterium_rows["year"].to_numpy(dtype=float),
-                bacterium_rows["ci_low"].to_numpy(dtype=float),
-                bacterium_rows["ci_high"].to_numpy(dtype=float),
-                color=colour,
-                alpha=0.12,
-                linewidth=0,
-            )
 
-    calibration_window_only = year_min_data > _F1_SIM_EPOCH_YEAR + 80
-    if calibration_window_only:
-        year_span = max(year_max_data - year_min_data, 1)
-        margin = max(0.2, 0.04 * year_span)
-        ax.set_xlim(year_min_data - margin, year_max_data + margin)
-        ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True, nbins=8))
-    else:
-        ax.set_xlim(_F1_SIM_EPOCH_YEAR, _F1_SIM_EPOCH_YEAR + 96)
+    if year_min_data > _F1_SIM_EPOCH_YEAR + 80:
+        ax.text(
+            0.02,
+            0.97,
+            "Note: data currently cover calibration window only "
+            f"({year_min_data}\u2013{year_max_data}).",
+            transform=ax.transAxes,
+            fontsize=8,
+            va="top",
+            color="#c0392b",
+            bbox=dict(boxstyle="round,pad=0.3", fc="#fff3cd", ec="#f0c040", alpha=0.9),
+        )
+
+    ax.set_xlim(_F1_SIM_EPOCH_YEAR, _F1_SIM_EPOCH_YEAR + 96)
     ax.set_ylim(0, 100)
     ax.set_xlabel("Year", fontsize=11)
     ax.set_ylabel("New infections with any resistance (%)", fontsize=11)
@@ -2686,6 +1350,11 @@ def make_figure_6b_resistance_trend_by_bacterium(
         title=f"Top {_F6B_TOP_N_BACTERIA} by {_F6_TOP_SELECTION_YEAR} any-R",
         title_fontsize=8,
     )
+    fig.suptitle(
+        "Figure 6B. Resistance trends by bacterium",
+        fontsize=11,
+        fontweight="bold",
+    )
     fig.tight_layout(rect=[0, 0, 0.80, 1])
     fig.savefig(png_path, dpi=150, bbox_inches="tight")
     fig.savefig(svg_path, bbox_inches="tight")
@@ -2693,33 +1362,44 @@ def make_figure_6b_resistance_trend_by_bacterium(
     print(f"  Saved: {png_path}")
     print(f"  Saved: {svg_path}")
 
-    body = _html_head("Figure 6. Resistance Trends by Bacterium")
+    top_table = top.copy()
+    top_table["Rank"] = np.arange(1, len(top_table) + 1)
+    top_table[f"{_F6_TOP_SELECTION_YEAR} any-R (%)"] = top_table["selection_any_r_pct"].map(
+        lambda value: f"{float(value):.1f}"
+    )
+    top_table[f"{_F6_TOP_SELECTION_YEAR} new active infections"] = top_table["new_active_infections"].map(
+        lambda value: f"{float(value):,.0f}"
+    )
+    top_table = top_table[[
+        "Rank",
+        "bacterium",
+        f"{_F6_TOP_SELECTION_YEAR} any-R (%)",
+        f"{_F6_TOP_SELECTION_YEAR} new active infections",
+    ]].rename(
+        columns={"bacterium": "Bacterium"}
+    )
+
+    body = _html_head("Figure 6B. Resistance Trends by Bacterium")
     body += _back_link()
     body += (
-        f"<img src='{stem}.png' alt='Figure 6' "
+        f"<img src='{stem}.png' alt='Figure 6B' "
         f"style='max-width:100%; border:1px solid #ddd; border-radius:4px;'>\n"
     )
     body += f"<p class='note'>Download: <a href='{stem}.png'>PNG</a> | <a href='{stem}.svg'>SVG</a></p>\n"
-    n_runs = int(data[["source", "run_id"]].drop_duplicates().shape[0])
-    trend_summary_note = (
-        f"Lines show run means for the {_F6B_TOP_N_BACTERIA} bacteria with the highest mean "
-        f"percentage of new active infections with any-R in {_F6_TOP_SELECTION_YEAR}. "
-    )
-    trend_summary_note += (
-        "Shaded bands show two-sided 95% t confidence intervals across "
-        f"{n_runs} stochastic run{'s' if n_runs != 1 else ''}."
-    )
+    body += "<h2>Included bacteria</h2>\n"
+    body += _html_table(top_table)
     footnotes = [
-        trend_summary_note,
-        "The numerator is new active infection-acquisition events with any-R in the hospital- "
-        "or community-acquisition columns; the denominator is all new active infection-"
-        "acquisition events for that bacterium. MDR Mycobacterium tuberculosis is excluded.",
+        f"Lines show the {_F6B_TOP_N_BACTERIA} bacteria with the highest count-weighted "
+        f"any-R percentage among new active infections in {_F6_TOP_SELECTION_YEAR} across "
+        "the supplied simulation summary files.",
+        "For each bacterium and calendar year, the numerator is new active infections with any-R "
+        "recorded in either hospital-acquired or community-acquired infection columns. The denominator "
+        f"is {_F6B_DENOMINATOR_COLUMN}.",
+        "Values are annual count-weighted percentages pooled across supplied runs to keep the multi-line "
+        "comparison readable.",
+        "Figure 6A remains the overall population-level trend; Figure 6B decomposes the any-resistance "
+        "component by bacterium.",
     ]
-    if calibration_window_only:
-        footnotes.append(
-            f"The supplied simulation files contain annual data for {year_min_data}\u2013{year_max_data}; "
-            "the x-axis is restricted to that available period."
-        )
     if problems:
         footnotes.append("Parser notes: " + " ".join(problems[:5]))
     body += _html_footnotes(footnotes)
@@ -2740,56 +1420,19 @@ def _f6c_placeholder(
     message: str,
     problems: list[str] | None = None,
 ) -> None:
-    fig_dir = out_dir / FIGURES_DIRNAME
-    fig_dir.mkdir(parents=True, exist_ok=True)
-    stem = _F6C_OLD_STEM
-    fig, ax = plt.subplots(figsize=(10, 4.2))
-    ax.text(
-        0.5,
-        0.5,
-        f"Old Figure 6C. Serious-R trends by bacterium\n\n{message}",
-        ha="center",
-        va="center",
-        transform=ax.transAxes,
-        fontsize=10.5,
-        color="#555",
-        bbox=dict(boxstyle="round,pad=0.6", fc="#f5f5f5", ec="#bbb"),
-        wrap=True,
-    )
-    ax.set_axis_off()
-    fig.subplots_adjust(left=0.03, right=0.97, top=0.90, bottom=0.08)
-    png_path = fig_dir / f"{stem}.png"
-    svg_path = fig_dir / f"{stem}.svg"
-    html_path = fig_dir / f"{stem}.html"
-    fig.savefig(png_path, dpi=150, bbox_inches="tight")
-    fig.savefig(svg_path, bbox_inches="tight")
-    plt.close(fig)
-
-    body = _html_head("Old Figure 6C. Serious-R Trends by Bacterium")
-    body += _back_link()
-    body += (
-        f"<img src='{stem}.png' alt='Old Figure 6C' "
-        f"style='max-width:100%; border:1px solid #ddd; border-radius:4px;'>\n"
-    )
-    body += f"<p class='note'>Download: <a href='{stem}.png'>PNG</a> | <a href='{stem}.svg'>SVG</a></p>\n"
     footnotes = [
-        message,
-        "The current simulation_summary schema contains aggregate serious-R event fields, "
-        f"including {_F6_SERIOUS_RESISTANCE_COLUMN}, but not bacterium-specific serious-R "
-        "event counts. This placeholder is generated so the paper-output build remains explicit.",
         "Supported future numerator fields are either a vector column named "
         + ", ".join(_F6C_SERIOUS_R_VECTOR_COLUMNS)
         + " or per-bacterium columns ending "
         + ", ".join(_F6C_SERIOUS_R_PER_BACTERIUM_SUFFIXES)
         + ".",
     ]
-    if problems:
-        footnotes.append("Parser notes: " + " ".join(problems[:5]))
-    body += _html_footnotes(footnotes)
-    body += "</body></html>"
-    _save(html_path, body)
-    print(f"  Saved: {png_path}")
-    print(f"  Saved: {svg_path}")
+    footnotes.extend(escape(problem) for problem in (problems or [])[:5])
+    _save_figure(
+        None, out_dir, "Figure_6C__serious_r_trends_by_bacterium",
+        "Figure 6C. Serious-R Trends by Bacterium", escape(message), footnotes,
+        status="unavailable",
+    )
 
 
 def _load_bacteria_serious_r_trend_rows(
@@ -2809,20 +1452,12 @@ def _load_bacteria_serious_r_trend_rows(
     if _F6B_DENOMINATOR_COLUMN not in columns:
         return [], f"{csv_path.name}: missing {_F6B_DENOMINATOR_COLUMN}."
 
-    optional = [
-        SUMMARY_SCHEMA_VERSION_COLUMN,
-        "policy_option",
-        "run_id",
-        "simulation_year",
-        "year",
-        "time_in_years",
-        "time_step",
-    ]
+    optional = ["policy_option", "run_id", "simulation_year", "year", "time_in_years", "time_step"]
     usecols = [_F6B_DENOMINATOR_COLUMN, vector_col, *optional]
     try:
         df = _read_csv_selected(csv_path, usecols)
     except (FileNotFoundError, ValueError, OSError) as exc:
-        return [], f"{csv_path.name}: unable to load old Figure 6C columns ({exc})."
+        return [], f"{csv_path.name}: unable to load Figure 6C columns ({exc})."
     if df.empty:
         return [], f"{csv_path.name}: no rows available."
 
@@ -2893,7 +1528,7 @@ def make_figure_6c_serious_r_trend_by_bacterium(
     csv_paths: list[Path],
     out_dir: Path,
 ) -> None:
-    """Former Figure 6C: serious-R trend for the highest serious-R bacteria in 2025."""
+    """Figure 6C: serious-R trend for the highest serious-R bacteria in 2025."""
     rows: list[dict[str, object]] = []
     problems: list[str] = []
     for csv_path in csv_paths:
@@ -2972,7 +1607,7 @@ def make_figure_6c_serious_r_trend_by_bacterium(
 
     fig_dir = out_dir / FIGURES_DIRNAME
     fig_dir.mkdir(parents=True, exist_ok=True)
-    stem = _F6C_OLD_STEM
+    stem = "Figure_6C__serious_r_trends_by_bacterium"
     png_path = fig_dir / f"{stem}.png"
     svg_path = fig_dir / f"{stem}.svg"
     html_path = fig_dir / f"{stem}.html"
@@ -3023,7 +1658,7 @@ def make_figure_6c_serious_r_trend_by_bacterium(
         title_fontsize=8,
     )
     fig.suptitle(
-        "Old Figure 6C. Serious-R trends by bacterium",
+        "Figure 6C. Serious-R trends by bacterium",
         fontsize=11,
         fontweight="bold",
     )
@@ -3039,20 +1674,20 @@ def make_figure_6c_serious_r_trend_by_bacterium(
     top_table[f"{_F6_TOP_SELECTION_YEAR} serious-R (%)"] = top_table[
         "selection_serious_r_pct"
     ].map(lambda value: f"{float(value):.1f}")
-    top_table[f"{_F6_TOP_SELECTION_YEAR} acquisition events"] = top_table[
+    top_table[f"{_F6_TOP_SELECTION_YEAR} new active infections"] = top_table[
         "new_active_infections"
     ].map(lambda value: f"{float(value):,.0f}")
     top_table = top_table[[
         "Rank",
         "bacterium",
         f"{_F6_TOP_SELECTION_YEAR} serious-R (%)",
-        f"{_F6_TOP_SELECTION_YEAR} acquisition events",
+        f"{_F6_TOP_SELECTION_YEAR} new active infections",
     ]].rename(columns={"bacterium": "Bacterium"})
 
-    body = _html_head("Old Figure 6C. Serious-R Trends by Bacterium")
+    body = _html_head("Figure 6C. Serious-R Trends by Bacterium")
     body += _back_link()
     body += (
-        f"<img src='{stem}.png' alt='Old Figure 6C' "
+        f"<img src='{stem}.png' alt='Figure 6C' "
         f"style='max-width:100%; border:1px solid #ddd; border-radius:4px;'>\n"
     )
     body += f"<p class='note'>Download: <a href='{stem}.png'>PNG</a> | <a href='{stem}.svg'>SVG</a></p>\n"
@@ -3060,15 +1695,14 @@ def make_figure_6c_serious_r_trend_by_bacterium(
     body += _html_table(top_table)
     footnotes = [
         f"Lines show the {_F6B_TOP_N_BACTERIA} bacteria with the highest count-weighted "
-        f"serious-R percentage among infection-acquisition events in {_F6_TOP_SELECTION_YEAR} across "
+        f"serious-R percentage among new active infections in {_F6_TOP_SELECTION_YEAR} across "
         "the supplied simulation summary files.",
-        "For each bacterium and calendar year, the numerator is acquisition events with "
+        "For each bacterium and calendar year, the numerator is new active infections with "
         "bacterium-specific serious-R marker resistance. The denominator is "
         f"{_F6B_DENOMINATOR_COLUMN}.",
         "Values are annual count-weighted percentages pooled across supplied runs to keep the multi-line "
         "comparison readable.",
-        "MDR Mycobacterium tuberculosis is excluded from this bacterium-specific figure.",
-        "Old Figure 6C uses serious-R marker resistance, not any-R. It therefore needs "
+        "Figure 6C uses serious-R marker resistance, not any-R. It therefore needs "
         "bacterium-specific serious-R event numerator columns in simulation_summary files.",
     ]
     if problems:
@@ -3099,74 +1733,6 @@ _F2_ORGANISM_ORDER: list[str] = [
     "Shigella spp.",
     "Streptococcus pyogenes",
 ]
-
-# Paper-facing Figure 2 is split into three presentational groups so that every
-# eligible bacterium can remain visible at a legible panel size. The grouping
-# organises the figure only; it does not define model strata.
-_F2_PAPER_PARTS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
-    (
-        "Figure 2i",
-        "Gram-positive bacteria",
-        "Figure_2i__calibration_resistance_gram_positive",
-        (
-            "Staphylococcus aureus",
-            "Streptococcus pneumoniae",
-            "Enterococcus faecium",
-            "Enterococcus faecalis",
-            "Clostridioides difficile",
-            "Listeria monocytogenes",
-            "Staphylococcus epidermidis",
-            "Streptococcus agalactiae",
-            "Streptococcus pyogenes",
-        ),
-    ),
-    (
-        "Figure 2ii",
-        "Enterobacterales and other enteric Gram-negative bacteria",
-        "Figure_2ii__calibration_resistance_enteric_gram_negative",
-        (
-            "Escherichia coli",
-            "Klebsiella pneumoniae",
-            "Enterobacter cloacae",
-            "Shigella spp.",
-            "Campylobacter jejuni",
-            "Citrobacter spp.",
-            "Enterobacter spp.",
-            "Helicobacter pylori",
-            "Invasive non-typhoidal Salmonella spp.",
-            "Morganella spp.",
-            "Proteus spp.",
-            "Providencia stuartii",
-            "Salmonella enterica serovar paratyphi a",
-            "Salmonella enterica serovar typhi",
-            "Serratia spp.",
-            "Vibrio cholerae",
-            "Yersinia enterocolitica",
-        ),
-    ),
-    (
-        "Figure 2iii",
-        "Other Gram-negative, anaerobic and atypical bacteria",
-        "Figure_2iii__calibration_resistance_other_bacteria",
-        (
-            "Acinetobacter baumannii",
-            "Pseudomonas aeruginosa",
-            "Haemophilus influenzae",
-            "Bacteroides fragilis",
-            "Bordetella pertussis",
-            "Burkholderia cepacia complex",
-            "Chlamydia trachomatis",
-            "Legionella pneumophila",
-            "Moraxella catarrhalis",
-            "Mycoplasma genitalium",
-            "Mycoplasma pneumoniae",
-            "Neisseria gonorrhoeae",
-            "Neisseria meningitidis",
-            "Stenotrophomonas maltophilia",
-            "Treponema pallidum",
-        ),
-    ),
-)
 
 # Canonical display order for drug classes on the x-axis.
 _F2_CLASS_ORDER: list[str] = [
@@ -3238,7 +1804,10 @@ _F2_CLASS_SHORT: dict[str, str] = {
     "Fidaxomicin":                       "Fidaxomicin",
 }
 
-_F2_DISPLAY_POTENCY_THRESHOLD = 0.25
+_F2_DISPLAY_NOTE = (
+    "This version has no verified baseline potency matrix. "
+    "No additional class-level potency threshold was applied."
+)
 _F2_EXCLUDED_CLASSES = {"Rifamycins (J04AB)"}
 _F2_EXCLUDED_BACTERIA_SLUGS = {"mdr_mycobacterium_tuberculosis"}
 _F2_SUMMARY_MEDIAN_RANGE = "median_range"
@@ -3246,17 +1815,10 @@ _F2_SUMMARY_MEAN_CI = "mean_ci"
 _F2_BACTERIA_SLUG_NORMALIZATION_OVERRIDES = {
     "p_stuartii": "providencia_stuartii",
 }
-_F2_DRUG_SLUG_NORMALIZATION_OVERRIDES = {
-    "doxyclycline": "doxycycline",
-}
-_F2_BASELINE_POTENCY_LOOKUP_CACHE: dict[tuple[str, str], float] | None = None
-_TARGET_RANGE_LOOKUP_CACHE: dict[tuple[str, str, int], dict[str, object]] | None = None
 
-# Paper-facing colour scheme.
-_F2_COLOUR_SIM = "#8C1D40"        # burgundy - simulation
-_F2_COLOUR_SIM_ERROR = "#5E102A"  # darker burgundy - simulation uncertainty
-_F2_COLOUR_TARGET = "#4D4D4D"     # dark grey - review-informed calibration target
-_REVIEW_INFORMED_CALIBRATION_TARGET_LABEL = "Review-informed calibration target"
+# Colour scheme
+_F2_COLOUR_SIM    = "#2196F3"   # blue — simulation
+_F2_COLOUR_TARGET = "#FF7043"   # deep orange — calibration benchmark
 
 
 def _parse_interval_val(v: object) -> tuple[float, float, float] | None:
@@ -3324,160 +1886,6 @@ def _asymmetric_errors(df: pd.DataFrame, prefix: str) -> tuple[np.ndarray, np.nd
     return np.clip(med - lo, 0, None), np.clip(hi - med, 0, None)
 
 
-def _normalise_target_range_key(value: object) -> str:
-    text = re.sub(r"\s+\*$", "", str(value or "").strip().lower())
-    return re.sub(r"\s+", " ", text)
-
-
-def _load_target_range_lookup() -> dict[tuple[str, str, int], dict[str, object]]:
-    """Load the display-only target plausible-range registry."""
-    global _TARGET_RANGE_LOOKUP_CACHE
-    if _TARGET_RANGE_LOOKUP_CACHE is not None:
-        return _TARGET_RANGE_LOOKUP_CACHE
-    if not CALIBRATION_TARGET_RANGES_PATH.exists():
-        _TARGET_RANGE_LOOKUP_CACHE = {}
-        return _TARGET_RANGE_LOOKUP_CACHE
-
-    registry = pd.read_csv(CALIBRATION_TARGET_RANGES_PATH)
-    required = {
-        "target_family",
-        "target_key",
-        "target_year",
-        "central_value",
-        "plausible_lower",
-        "plausible_upper",
-        "interval_kind",
-    }
-    missing = required.difference(registry.columns)
-    if missing:
-        raise ValueError(
-            "Target plausible-range registry is missing columns: "
-            + ", ".join(sorted(missing))
-        )
-
-    lookup: dict[tuple[str, str, int], dict[str, object]] = {}
-    for _, row in registry.iterrows():
-        family = str(row["target_family"]).strip()
-        key = _normalise_target_range_key(row["target_key"])
-        year = int(row["target_year"])
-        lookup_key = (family, key, year)
-        if lookup_key in lookup:
-            raise ValueError(f"Duplicate target plausible-range row: {lookup_key}")
-        central = float(row["central_value"])
-        lower = float(row["plausible_lower"])
-        upper = float(row["plausible_upper"])
-        if not lower <= central <= upper:
-            raise ValueError(
-                f"Target plausible range does not contain its central value: {lookup_key}"
-            )
-        lookup[lookup_key] = row.to_dict()
-
-    _TARGET_RANGE_LOOKUP_CACHE = lookup
-    return lookup
-
-
-def _target_range(
-    family: str,
-    key: object,
-    *,
-    year: int = 2025,
-    scale: float = 1.0,
-) -> tuple[float, float, float, str] | None:
-    row = _load_target_range_lookup().get(
-        (family, _normalise_target_range_key(key), int(year))
-    )
-    if row is None:
-        return None
-    return (
-        float(row["central_value"]) * scale,
-        float(row["plausible_lower"]) * scale,
-        float(row["plausible_upper"]) * scale,
-        str(row["interval_kind"]),
-    )
-
-
-_HEADLINE_RANGE_KEY_HINTS = {
-    "infection deaths": "infection_deaths_millions",
-    "people on antibiotics": "people_on_antibiotics_millions",
-    "incidence of bacterial infection": "annual_infection_incidence_percent",
-    "incident cases of sepsis": "sepsis_incident_cases_millions",
-}
-
-
-def _headline_range_key(metric: object) -> str | None:
-    text = re.sub(r"\s*\(\d+\)\s*$", "", str(metric or "").strip().lower())
-    return next(
-        (key for hint, key in _HEADLINE_RANGE_KEY_HINTS.items() if hint in text),
-        None,
-    )
-
-
-def _mean_ci95(
-    values: list[float],
-    *,
-    lower_bound: float | None = 0.0,
-    upper_bound: float | None = None,
-) -> tuple[float | None, float | None, float | None]:
-    arr = np.array([value for value in values if np.isfinite(value)], dtype=float)
-    if len(arr) == 0:
-        return None, None, None
-    center = float(np.mean(arr))
-    if len(arr) == 1:
-        return center, center, center
-    standard_error = float(np.std(arr, ddof=1) / math.sqrt(len(arr)))
-    half_width = _f2_t_critical_975(len(arr)) * standard_error
-    lower = center - half_width
-    upper = center + half_width
-    if lower_bound is not None:
-        lower = max(lower_bound, lower)
-    if upper_bound is not None:
-        upper = min(upper_bound, upper)
-    return center, lower, upper
-
-
-def _run_section_mean_ci(
-    runs: list[dict] | None,
-    *,
-    section: str,
-    key_column: str,
-    value_column: str,
-    key_normaliser: Callable[[object], str] = _normalise_target_range_key,
-    lower_bound: float | None = 0.0,
-    upper_bound: float | None = None,
-) -> dict[str, tuple[float, float, float, int]]:
-    """Return run-level means and 95% t CIs keyed by a normalised row label."""
-    values_by_key: dict[str, list[float]] = {}
-    for run in runs or []:
-        frame = run.get(section, pd.DataFrame()) if isinstance(run, dict) else pd.DataFrame()
-        if frame is None or frame.empty:
-            continue
-        if key_column not in frame.columns or value_column not in frame.columns:
-            continue
-
-        run_values: dict[str, list[float]] = {}
-        for _, row in frame.iterrows():
-            key = key_normaliser(row.get(key_column))
-            value = _first_numeric_value(row.get(value_column))
-            if not key or value is None or not np.isfinite(value):
-                continue
-            run_values.setdefault(key, []).append(float(value))
-
-        for key, values in run_values.items():
-            values_by_key.setdefault(key, []).append(float(np.mean(values)))
-
-    summary: dict[str, tuple[float, float, float, int]] = {}
-    for key, values in values_by_key.items():
-        center, lower, upper = _mean_ci95(
-            values,
-            lower_bound=lower_bound,
-            upper_bound=upper_bound,
-        )
-        if center is None or lower is None or upper is None:
-            continue
-        summary[key] = (center, lower, upper, len(values))
-    return summary
-
-
 def _parse_resistance_val(v: object) -> tuple[float, float, float] | None:
     """
     Parse a resistance value from resistance_benchmarks into (median, lo, hi).
@@ -3528,117 +1936,65 @@ def _f2_t_critical_975(n_values: int) -> float:
 
 
 def _f2_ci95(values: list[float]) -> tuple[float | None, float | None, float | None]:
-    return _mean_ci95(values, lower_bound=0.0, upper_bound=100.0)
+    arr = np.array([v for v in values if np.isfinite(v)], dtype=float)
+    if len(arr) == 0:
+        return None, None, None
+    center = float(np.mean(arr))
+    if len(arr) == 1:
+        return center, center, center
+    se = float(np.std(arr, ddof=1) / math.sqrt(len(arr)))
+    half_width = _f2_t_critical_975(len(arr)) * se
+    return center, max(0.0, center - half_width), min(100.0, center + half_width)
 
 
-def _f2_class_summary_from_aggregated_rows(
-    rows: pd.DataFrame,
-    sim_col: str,
-    tgt_col: str,
-) -> tuple[float | None, float | None, float | None, float | None]:
-    """
-    Current Figure 2 behaviour: mean of per-drug run medians, with the
-    displayed interval spanning the drug-level 5th-95th percentile limits.
-    """
-    sims: list[tuple[float, float, float]] = []
-    tgts: list[float] = []
-    for _, row in rows.iterrows():
-        parsed = _parse_resistance_val(row.get(sim_col))
-        tv = _parse_resistance_val(row.get(tgt_col))
-        if parsed is not None and tv is not None:
-            sims.append(parsed)
-            tgts.append(tv[0])
-    sim_med = float(np.mean([s[0] for s in sims])) if sims else None
-    sim_lo  = float(np.min([s[1] for s in sims]))  if sims else None
-    sim_hi  = float(np.max([s[2] for s in sims]))  if sims else None
-    tgt     = float(np.mean(tgts)) if tgts else None
-    return sim_med, sim_lo, sim_hi, tgt
-
-
-def _f2_run_label(run: dict, index: int) -> str:
-    meta = run.get("meta", {}) if isinstance(run, dict) else {}
-    return str(meta.get("run_id") or meta.get("source_file") or f"run_{index + 1}")
-
-
-def _f2_raw_resistance_rows(runs: list[dict] | None) -> pd.DataFrame:
-    frames: list[pd.DataFrame] = []
-    for idx, run in enumerate(runs or []):
-        rb = run.get("resistance_benchmarks", pd.DataFrame()) if isinstance(run, dict) else pd.DataFrame()
-        if rb is None or rb.empty:
+def _f2_class_comparisons(runs: list[dict], mode: str) -> pd.DataFrame:
+    """Match the two percentages before averaging drugs, then weight each run equally."""
+    frames = []
+    for idx, run in enumerate(runs):
+        table = run.get("resistance_benchmarks")
+        if table is None or table.empty or not {"Bacteria", "Class", "Drug"}.issubset(table):
             continue
-        frame = rb.copy()
-        frame["_f2_run"] = _f2_run_label(run, idx)
-        frames.append(frame)
+        # Separate repeats may share a numeric run ID.
+        frames.append(table.assign(_f2_run=idx))
     if not frames:
         return pd.DataFrame()
-    return pd.concat(frames, ignore_index=True, sort=False)
-
-
-def _f2_build_median_range_class_table(rb: pd.DataFrame, sim_col: str, tgt_col: str) -> pd.DataFrame:
-    rows: list[dict[str, object]] = []
-    for (bacterium, cls), group in rb.groupby(["Bacteria", "Class"], dropna=False, sort=False):
-        sim, lo, hi, target = _f2_class_summary_from_aggregated_rows(group, sim_col, tgt_col)
-        rows.append({
-            "Bacteria": bacterium,
-            "Class": cls,
-            "sim": sim,
-            "lo": lo,
-            "hi": hi,
-            "target": target,
-            "reference_available": target is not None,
-            "simulation_only": pd.to_numeric(group[sim_col].apply(_first_numeric_value), errors="coerce").mean(),
-        })
-    return pd.DataFrame(rows)
-
-
-def _f2_build_mean_ci_class_table(runs: list[dict] | None, sim_col: str, tgt_col: str) -> pd.DataFrame:
-    rb = _f2_raw_resistance_rows(runs)
-    if rb.empty:
-        return pd.DataFrame()
-    if "Flags" in rb.columns:
-        rb = rb[~rb["Flags"].astype(str).str.contains("negligible", case=False, na=False)].copy()
-    if rb.empty:
-        return pd.DataFrame()
-    rb = rb.loc[rb["Bacteria"].apply(_f2_is_valid_organism_label)].copy()
+    rb = pd.concat(frames, ignore_index=True, sort=False)
+    rb = rb.dropna(subset=["Bacteria", "Class", "Drug"])
+    if "Flags" in rb:
+        rb = rb.loc[~rb["Flags"].astype(str).str.contains("negligible", case=False)].copy()
+    for key in ("Bacteria", "Class", "Drug"):
+        rb[key] = rb[key].map(_st2_text)
+        rb = rb.loc[rb[key].map(_f2_is_valid_organism_label)].copy()
     rb = _f2_apply_display_filters(rb)
     if rb.empty:
         return pd.DataFrame()
+    if rb.duplicated(["_f2_run", "Bacteria", "Drug"]).any():
+        raise ValueError("Figure 2 requires one row per bacterium and drug in each run.")
 
-    rb["_f2_sim"] = rb[sim_col].apply(_first_numeric_value) if sim_col in rb.columns else np.nan
-    rb["_f2_target"] = rb[tgt_col].apply(_first_numeric_value) if tgt_col in rb.columns else np.nan
+    for source, field in [("Inf sim (%)", "sim"), ("Inf target (%)", "target")]:
+        if source not in rb:
+            rb[field] = np.nan
+            continue
+        values = pd.to_numeric(rb[source].astype(str).str.strip().str.removesuffix("%"), errors="coerce")
+        rb[field] = values.where(values.between(0, 100))
+    if "Inf days" in rb:
+        rb["sim"] = rb["sim"].where(rb["Inf days"].map(_st2_numeric).gt(0))
 
-    # Pair within each run before taking a class mean: an unassigned target
-    # cannot dilute the reference or leave the simulation on a different set.
-    paired = rb.dropna(subset=["_f2_sim", "_f2_target"])
-    run_class = (
-        paired
-        .groupby(["Bacteria", "Class", "_f2_run"], as_index=False)[["_f2_sim", "_f2_target"]]
-        .mean()
-    )
-    target_by_class = (
-        run_class
-        .groupby(["Bacteria", "Class"], as_index=False)["_f2_target"]
-        .mean()
-        .rename(columns={"_f2_target": "target"})
-    )
-
-    keys = set(zip(rb["Bacteria"], rb["Class"]))
-    rows: list[dict[str, object]] = []
-    target_lookup = {
-        (row["Bacteria"], row["Class"]): float(row["target"])
-        for _, row in target_by_class.iterrows()
-        if pd.notna(row["target"])
-    }
-    for bacterium, cls in sorted(keys, key=lambda item: (str(item[0]).lower(), str(item[1]).lower())):
-        values = run_class.loc[
-            (run_class["Bacteria"] == bacterium) & (run_class["Class"] == cls),
-            "_f2_sim",
-        ].astype(float).tolist()
-        center, lo, hi = _f2_ci95(values)
-        target = target_lookup.get((bacterium, cls))
-        group = rb.loc[(rb["Bacteria"] == bacterium) & (rb["Class"] == cls)]
-        simulation_only = group.groupby("_f2_run")["_f2_sim"].mean().mean()
-        paired_group = paired.loc[(paired["Bacteria"] == bacterium) & (paired["Class"] == cls)]
+    rows = []
+    summarize = np.mean if mode == _F2_SUMMARY_MEAN_CI else np.median
+    for (bacterium, cls), group in rb.groupby(["Bacteria", "Class"], sort=True):
+        paired = group.dropna(subset=["sim", "target"])
+        by_run = paired.groupby("_f2_run")[["sim", "target"]].mean()
+        simulations = group.groupby("_f2_run")["sim"].mean().dropna()
+        if simulations.empty and group["target"].isna().all():
+            continue
+        center = lo = hi = target = None
+        if not by_run.empty:
+            target = float(summarize(by_run["target"]))
+            if mode == _F2_SUMMARY_MEAN_CI:
+                center, lo, hi = _f2_ci95(by_run["sim"].tolist())
+            else:
+                center, lo, hi = np.percentile(by_run["sim"], [50, 5, 95])
         rows.append({
             "Bacteria": bacterium,
             "Class": cls,
@@ -3646,10 +2002,10 @@ def _f2_build_mean_ci_class_table(runs: list[dict] | None, sim_col: str, tgt_col
             "lo": lo,
             "hi": hi,
             "target": target,
-            "n_runs": len([v for v in values if np.isfinite(v)]),
-            "reference_available": target is not None,
-            "paired_drugs": ";".join(sorted(set(paired_group["Drug"].astype(str)))),
-            "simulation_only": simulation_only,
+            "n_runs": len(by_run),
+            "paired_drugs": ", ".join(sorted(paired["Drug"].unique())),
+            "simulation_only": float(summarize(simulations)) if not simulations.empty else None,
+            "simulation_runs": len(simulations),
         })
     return pd.DataFrame(rows)
 
@@ -3663,87 +2019,13 @@ def _f2_slugify_bacteria_value(name: object) -> str:
     return _F2_BACTERIA_SLUG_NORMALIZATION_OVERRIDES.get(slug, slug)
 
 
-def _f2_normalize_drug_slug(name: object) -> str:
-    slug = _f2_slugify_value(name)
-    return _F2_DRUG_SLUG_NORMALIZATION_OVERRIDES.get(slug, slug)
-
-
-def _f2_load_baseline_potency_lookup() -> dict[tuple[str, str], float]:
-    global _F2_BASELINE_POTENCY_LOOKUP_CACHE
-
-    if _F2_BASELINE_POTENCY_LOOKUP_CACHE is not None:
-        return _F2_BASELINE_POTENCY_LOOKUP_CACHE
-
-    path = REPO_ROOT / "data" / "model_potency_matrix.csv"
-    if not path.exists():
-        print(
-            f"  Figure 2: {path} not found; potency display threshold "
-            "will not be applied."
-        )
-        _F2_BASELINE_POTENCY_LOOKUP_CACHE = {}
-        return _F2_BASELINE_POTENCY_LOOKUP_CACHE
-
-    try:
-        potency_df = pd.read_csv(path)
-    except Exception as exc:
-        print(
-            f"  Figure 2: could not read {path.name} ({exc}); potency display "
-            "threshold will not be applied."
-        )
-        _F2_BASELINE_POTENCY_LOOKUP_CACHE = {}
-        return _F2_BASELINE_POTENCY_LOOKUP_CACHE
-
-    required = {"bacteria", "drug", "potency_when_no_r"}
-    if potency_df.empty or not required.issubset(potency_df.columns):
-        print(
-            f"  Figure 2: {path.name} is missing required columns; potency "
-            "display threshold will not be applied."
-        )
-        _F2_BASELINE_POTENCY_LOOKUP_CACHE = {}
-        return _F2_BASELINE_POTENCY_LOOKUP_CACHE
-
-    lookup: dict[tuple[str, str], float] = {}
-    for _, row in potency_df.iterrows():
-        bacteria = row.get("bacteria")
-        drug = row.get("drug")
-        potency = row.get("potency_when_no_r")
-        if pd.isna(bacteria) or pd.isna(drug) or pd.isna(potency):
-            continue
-        lookup[(_f2_slugify_bacteria_value(bacteria), _f2_normalize_drug_slug(drug))] = float(potency)
-
-    _F2_BASELINE_POTENCY_LOOKUP_CACHE = lookup
-    return _F2_BASELINE_POTENCY_LOOKUP_CACHE
-
-
-def _f2_class_has_display_potency(rows: pd.DataFrame) -> bool:
-    lookup = _f2_load_baseline_potency_lookup()
-    if not lookup:
-        return True
-
-    for _, row in rows.iterrows():
-        potency = lookup.get(
-            (
-                _f2_slugify_bacteria_value(row.get("Bacteria")),
-                _f2_normalize_drug_slug(row.get("Drug")),
-            )
-        )
-        if potency is not None and potency >= _F2_DISPLAY_POTENCY_THRESHOLD:
-            return True
-    return False
-
-
-def _f2_apply_display_filters(
-    rb: pd.DataFrame,
-    *,
-    figure_label: str = "Figure 2",
-) -> pd.DataFrame:
-    """Apply Figure 2 presentation exclusions without changing upstream metrics."""
+def _f2_apply_display_filters(rb: pd.DataFrame) -> pd.DataFrame:
+    """Apply the existing class and organism exclusions without a matrix filter."""
     if rb.empty:
         return rb
 
     kept_indices: list[object] = []
     dropped_excluded = 0
-    dropped_potency = 0
     for (_, cls), rows in rb.groupby(["Bacteria", "Class"], dropna=False, sort=False):
         bacterium = rows["Bacteria"].iloc[0]
         bacterium_slug = _f2_slugify_bacteria_value(bacterium)
@@ -3752,21 +2034,10 @@ def _f2_apply_display_filters(
         if bacterium_slug in _F2_EXCLUDED_BACTERIA_SLUGS or cls_name in _F2_EXCLUDED_CLASSES:
             dropped_excluded += 1
             continue
-        if not _f2_class_has_display_potency(rows):
-            dropped_potency += 1
-            continue
         kept_indices.extend(rows.index.tolist())
 
     if dropped_excluded:
-        print(
-            f"  {figure_label}: excluded {dropped_excluded} "
-            "special-case organism/class cell(s)."
-        )
-    if dropped_potency:
-        print(
-            f"  {figure_label}: excluded {dropped_potency} organism/class cell(s) with no drug "
-            f"at baseline potency >= {_F2_DISPLAY_POTENCY_THRESHOLD:.2f}."
-        )
+        print(f"  Figure 2: excluded {dropped_excluded} special-case organism/class cell(s).")
 
     if not kept_indices:
         return rb.iloc[0:0].copy()
@@ -3793,334 +2064,31 @@ def _f2_is_valid_organism_label(v: object) -> bool:
     return set(compact) != {"-"}
 
 
-_F2_RESISTANCE_SETTINGS = {"hospital", "community"}
-
-
-def _f2_setting_benchmark_template(
+def make_figure_2_calibration_resistance_fit(
     agg: dict,
+    out_dir: Path,
     *,
-    figure_label: str,
-) -> pd.DataFrame:
-    """Return Figure 2 benchmark rows eligible for a setting-specific companion."""
-    rb = agg.get("resistance_benchmarks", pd.DataFrame())
-    if rb is None or rb.empty:
-        return pd.DataFrame()
-    required = {"Bacteria", "Drug", "Class", "Inf target (%)"}
-    if not required.issubset(rb.columns):
-        return pd.DataFrame()
-
-    rb = rb.copy()
-    if "Flags" in rb.columns:
-        rb = rb[
-            ~rb["Flags"].astype(str).str.contains("negligible", case=False, na=False)
-        ].copy()
-
-    # Parsed fixed-width summaries can lose a trailing Flags value when the
-    # preceding provenance fields are empty. Match Figure 2's effective row
-    # eligibility directly so such excluded drugs do not become zero-valued
-    # observations in the hospital/community class averages.
-    simulation_is_numeric = (
-        rb["Inf sim (%)"].apply(_first_numeric_value).notna()
-        if "Inf sim (%)" in rb.columns
-        else pd.Series(False, index=rb.index)
-    )
-    target_is_numeric = rb["Inf target (%)"].apply(_first_numeric_value).notna()
-    rb = rb.loc[simulation_is_numeric | target_is_numeric].copy()
-
-    rb = rb.loc[rb["Bacteria"].apply(_f2_is_valid_organism_label)].copy()
-    rb = _f2_apply_display_filters(rb, figure_label=figure_label)
-    return rb.drop_duplicates(subset=["Bacteria", "Drug"]).reset_index(drop=True)
-
-
-def _f2_setting_column_specs(
-    benchmark_rows: pd.DataFrame,
-    available_columns: set[str],
-    *,
-    setting: str,
-) -> list[tuple[int, str, str]]:
-    """Map benchmark rows to setting-specific denominator and numerator columns."""
-    if setting not in _F2_RESISTANCE_SETTINGS:
-        raise ValueError(f"Unsupported Figure 2 resistance setting: {setting!r}")
-    denominator_suffix = f"_currently_infected_{setting}_count"
-    numerator_marker = f"_infected_with_any_r_positive_{setting}_"
-    denominator_by_bacterium: dict[str, str] = {}
-    numerator_by_pair: dict[tuple[str, str], str] = {}
-
-    for column in available_columns:
-        if column.endswith(denominator_suffix):
-            raw_bacterium = column[: -len(denominator_suffix)]
-            denominator_by_bacterium[_f2_slugify_bacteria_value(raw_bacterium)] = column
-            continue
-        if numerator_marker not in column:
-            continue
-        raw_bacterium, raw_drug = column.split(numerator_marker, 1)
-        numerator_by_pair[
-            (
-                _f2_slugify_bacteria_value(raw_bacterium),
-                _f2_normalize_drug_slug(raw_drug),
-            )
-        ] = column
-
-    specs: list[tuple[int, str, str]] = []
-    for row_index, row in benchmark_rows.iterrows():
-        bacterium = _f2_slugify_bacteria_value(row.get("Bacteria"))
-        drug = _f2_normalize_drug_slug(row.get("Drug"))
-        denominator = denominator_by_bacterium.get(bacterium)
-        numerator = numerator_by_pair.get((bacterium, drug))
-        if denominator is not None and numerator is not None:
-            specs.append((int(row_index), denominator, numerator))
-    return specs
-
-
-def _f2a_hospital_column_specs(
-    benchmark_rows: pd.DataFrame,
-    available_columns: set[str],
-) -> list[tuple[int, str, str]]:
-    return _f2_setting_column_specs(
-        benchmark_rows,
-        available_columns,
-        setting="hospital",
-    )
-
-
-def _f2b_community_column_specs(
-    benchmark_rows: pd.DataFrame,
-    available_columns: set[str],
-) -> list[tuple[int, str, str]]:
-    return _f2_setting_column_specs(
-        benchmark_rows,
-        available_columns,
-        setting="community",
-    )
-
-
-def _f2_setting_benchmark_table_from_frame(
-    frame: pd.DataFrame,
-    benchmark_rows: pd.DataFrame,
-    *,
-    setting: str,
-    specs: list[tuple[int, str, str]] | None = None,
-) -> pd.DataFrame:
-    """
-    Replace Figure 2 simulation values with setting-specific resistance prevalence.
-
-    Numerators and denominators are summed over baseline-policy rows in the
-    2022-2025 calibration window, so each value is an active-infection
-    person-day prevalence for one bacterium-drug pair.
-    """
-    if frame.empty or benchmark_rows.empty or "time_in_years" not in frame.columns:
-        return pd.DataFrame()
-
-    if specs is None:
-        specs = _f2_setting_column_specs(
-            benchmark_rows,
-            set(frame.columns),
-            setting=setting,
-        )
-    if not specs:
-        return pd.DataFrame()
-
-    working = frame.copy()
-    if "policy_option" in working.columns:
-        policy = pd.to_numeric(working["policy_option"], errors="coerce")
-        working = working.loc[policy.eq(0)].copy()
-    years = _F1_SIM_EPOCH_YEAR + pd.to_numeric(
-        working["time_in_years"],
-        errors="coerce",
-    )
-    working = working.loc[(years >= 2022.0) & (years < 2026.0)].copy()
-    if working.empty:
-        return pd.DataFrame()
-
-    if uses_aligned_resistance_observations(working):
-        for _, denominator, numerator in specs:
-            validate_resistance_observation(
-                working, numerator, infected_col=denominator
-            )
-
-    output = benchmark_rows.copy()
-    output["Inf sim (%)"] = np.nan
-    if "Inf days" in output.columns:
-        output["Inf days"] = np.nan
-    if "Res days" in output.columns:
-        output["Res days"] = np.nan
-
-    denominator_totals: dict[str, float] = {}
-    for _, denominator, _ in specs:
-        if denominator not in denominator_totals:
-            denominator_totals[denominator] = float(
-                pd.to_numeric(working[denominator], errors="coerce").sum(min_count=1)
-            )
-
-    for row_index, denominator, numerator in specs:
-        denominator_total = denominator_totals[denominator]
-        numerator_total = float(
-            pd.to_numeric(working[numerator], errors="coerce").sum(min_count=1)
-        )
-        if (
-            not np.isfinite(denominator_total)
-            or denominator_total <= 0.0
-            or not np.isfinite(numerator_total)
-        ):
-            continue
-        output.at[row_index, "Inf sim (%)"] = 100.0 * numerator_total / denominator_total
-        if "Inf days" in output.columns:
-            output.at[row_index, "Inf days"] = denominator_total
-        if "Res days" in output.columns:
-            output.at[row_index, "Res days"] = numerator_total
-
-    return output
-
-
-def _f2a_hospital_benchmark_table_from_frame(
-    frame: pd.DataFrame,
-    benchmark_rows: pd.DataFrame,
-    specs: list[tuple[int, str, str]] | None = None,
-) -> pd.DataFrame:
-    return _f2_setting_benchmark_table_from_frame(
-        frame,
-        benchmark_rows,
-        setting="hospital",
-        specs=specs,
-    )
-
-
-def _f2b_community_benchmark_table_from_frame(
-    frame: pd.DataFrame,
-    benchmark_rows: pd.DataFrame,
-    specs: list[tuple[int, str, str]] | None = None,
-) -> pd.DataFrame:
-    return _f2_setting_benchmark_table_from_frame(
-        frame,
-        benchmark_rows,
-        setting="community",
-        specs=specs,
-    )
-
-
-def _f2_setting_benchmark_table_from_csv(
-    csv_path: Path,
-    benchmark_rows: pd.DataFrame,
-    *,
-    setting: str,
-) -> tuple[pd.DataFrame, str | None]:
-    available = _simulation_csv_columns(csv_path)
-    if available is None:
-        return pd.DataFrame(), f"{csv_path.name}: could not read the CSV header."
-    if "time_in_years" not in available:
-        return pd.DataFrame(), f"{csv_path.name}: missing time_in_years."
-
-    specs = _f2_setting_column_specs(
-        benchmark_rows,
-        available,
-        setting=setting,
-    )
-    if not specs:
-        return (
-            pd.DataFrame(),
-            f"{csv_path.name}: no {setting} bacterium-drug resistance columns matched Figure 2.",
-        )
-
-    usecols = {"time_in_years"}
-    if "policy_option" in available:
-        usecols.add("policy_option")
-    for _, denominator, numerator in specs:
-        usecols.add(denominator)
-        usecols.add(numerator)
-
-    try:
-        frame = _read_csv_selected(csv_path, usecols)
-    except (FileNotFoundError, ValueError, OSError) as exc:
-        return pd.DataFrame(), f"{csv_path.name}: {exc}"
-
-    table = _f2_setting_benchmark_table_from_frame(
-        frame,
-        benchmark_rows,
-        setting=setting,
-        specs=specs,
-    )
-    if table.empty or table["Inf sim (%)"].notna().sum() == 0:
-        return (
-            pd.DataFrame(),
-            f"{csv_path.name}: no {setting} infection-days in 2022-2025.",
-        )
-    return table.loc[table["Inf sim (%)"].notna()].copy(), None
-
-
-def _f2_setting_runs(
-    csv_paths: list[Path],
-    benchmark_rows: pd.DataFrame,
-    *,
-    setting: str,
-) -> tuple[list[dict], list[str]]:
-    runs: list[dict] = []
-    problems: list[str] = []
-    for csv_path in csv_paths:
-        table, problem = _f2_setting_benchmark_table_from_csv(
-            csv_path,
-            benchmark_rows,
-            setting=setting,
-        )
-        if problem is not None:
-            problems.append(problem)
-            continue
-        runs.append(
-            {
-                "meta": {
-                    "run_id": csv_path.stem,
-                    "source_file": csv_path.name,
-                },
-                "resistance_benchmarks": table,
-            }
-        )
-    return runs, problems
-
-
-def _make_figure_2_calibration_resistance_fit_legacy(agg: dict, out_dir: Path) -> None:
-    """
-    Create Figure 2: dynamic grid showing infection resistance calibration fit
-    for all bacteria present in the resistance_benchmarks data.
-
-    Each panel:
-      x-axis — drug classes present for that organism
-      y-axis — % resistant infections
-      Blue bar + error bars — simulation (median ± 5th–95th percentile range)
-      Orange bar           — calibration benchmark
-    """
-    rb = agg.get("resistance_benchmarks", pd.DataFrame())
-    if rb is None or rb.empty:
-        print("  F2: no resistance_benchmarks data — skipping figure.")
+    runs: list[dict] | None = None,
+    summary_mode: str | None = None,
+) -> None:
+    """Summarize per-run class comparisons in both uncertainty modes."""
+    mode = _f2_normalize_summary_mode(summary_mode or _f2_default_summary_mode())
+    if runs is None:
+        # Aggregated intervals cannot recover which drugs were paired in each run.
+        runs = [agg] if agg.get("n_runs", 1) == 1 else []
+    class_summary = _f2_class_comparisons(runs, mode)
+    stem = "Figure_2__calibration_resistance_fit_by_bacteria_drug_class"
+    title = "Figure 2. Calibration: resistance fit by bacterium and drug class"
+    if class_summary.empty:
+        message = "Figure 2 requires per-run resistance benchmarks with bacterium, class and drug labels."
+        fig, ax = plt.subplots(figsize=(10, 3))
+        _sf2_axis_placeholder(ax, title, message)
+        _save_figure(fig, out_dir, stem, title, message, [], status="unavailable")
         return
 
-    if "Flags" in rb.columns:
-        rb = rb[~rb["Flags"].astype(str).str.contains("negligible", case=False, na=False)].copy()
-    if rb.empty:
-        print("  Figure 2: no non-negligible resistance_benchmarks rows — skipping figure.")
-        return
+    print(f"  Figure 2: summary mode = {mode}.")
 
-    valid_organism_mask = rb["Bacteria"].apply(_f2_is_valid_organism_label)
-    if not bool(valid_organism_mask.all()):
-        skipped = sorted({str(v).strip() for v in rb.loc[~valid_organism_mask, "Bacteria"].dropna()})
-        print(
-            "  Figure 2: omitted non-organism resistance benchmark label(s): "
-            f"{', '.join(repr(v) for v in skipped)}."
-        )
-        rb = rb.loc[valid_organism_mask].copy()
-    if rb.empty:
-        print("  Figure 2: no plottable organism resistance_benchmarks rows — skipping figure.")
-        return
-
-    rb = _f2_apply_display_filters(rb)
-    if rb.empty:
-        print("  Figure 2: no rows remain after display potency/special-case filters — skipping figure.")
-        return
-
-    n_runs = agg.get("n_runs", 1)
-    sim_col = "Inf sim (%)"
-    tgt_col = "Inf target (%)"
-
-    # Build full organism list: priority order first, then remaining alphabetically.
-    all_organisms_in_data = sorted(rb["Bacteria"].dropna().unique().tolist())
+    all_organisms_in_data = sorted(class_summary["Bacteria"].dropna().unique().tolist())
     ordered = [o for o in _F2_ORGANISM_ORDER if o in all_organisms_in_data]
     ordered += sorted(o for o in all_organisms_in_data if o not in ordered)
 
@@ -4128,300 +2096,7 @@ def _make_figure_2_calibration_resistance_fit_legacy(agg: dict, out_dir: Path) -
     nrows = math.ceil(len(ordered) / ncols)
     fig_height = max(14, 3.8 * nrows)
     fig, axes = plt.subplots(nrows, ncols, figsize=(22, fig_height))
-    axes_flat = axes.flatten()
-
-    for panel_idx, organism in enumerate(ordered):
-        ax = axes_flat[panel_idx]
-        org_rows = rb[rb["Bacteria"] == organism].copy()
-
-        if org_rows.empty:
-            ax.text(0.5, 0.5, "No data", ha="center", va="center",
-                    transform=ax.transAxes, fontsize=9, color="#888")
-            org_escaped = organism.replace(" ", r"\ ")
-            ax.set_title(f"$\\it{{{org_escaped}}}$",
-                         fontsize=9, pad=4)
-            ax.axis("off")
-            continue
-
-        # Collect data per class in canonical order
-        classes_in_data = set(org_rows["Class"].dropna().unique())
-        ordered_classes = [c for c in _F2_CLASS_ORDER if c in classes_in_data]
-        # Append any unexpected classes alphabetically
-        extra = sorted(c for c in classes_in_data if c not in _F2_CLASS_ORDER)
-        ordered_classes += extra
-
-        bar_classes: list[str] = []
-        sim_meds:    list[float] = []
-        sim_los:     list[float] = []
-        sim_his:     list[float] = []
-        tgt_means:   list[float | None] = []
-
-        for cls in ordered_classes:
-            cls_rows = org_rows[org_rows["Class"] == cls]
-            sim_med, sim_lo, sim_hi, tgt = _class_summary(cls_rows, sim_col, tgt_col)
-            # Only include if we have at least sim OR target
-            if sim_med is None and tgt is None:
-                continue
-            bar_classes.append(cls)
-            sim_meds.append(sim_med if sim_med is not None else 0.0)
-            sim_los.append(sim_lo  if sim_lo  is not None else sim_meds[-1])
-            sim_his.append(sim_hi  if sim_hi  is not None else sim_meds[-1])
-            tgt_means.append(tgt)
-
-        if not bar_classes:
-            ax.text(0.5, 0.5, "No data", ha="center", va="center",
-                    transform=ax.transAxes, fontsize=9, color="#888")
-            org_escaped = organism.replace(" ", r"\ ")
-            ax.set_title(f"$\\it{{{org_escaped}}}$",
-                         fontsize=9, pad=4)
-            continue
-
-        x      = np.arange(len(bar_classes))
-        width  = 0.38
-        labels = [_F2_CLASS_SHORT.get(c, c) for c in bar_classes]
-
-        # Sim bars with error bars (asymmetric)
-        err_lo = np.clip(np.array(sim_meds) - np.array(sim_los), 0, None)
-        err_hi = np.clip(np.array(sim_his) - np.array(sim_meds), 0, None)
-        ax.bar(x - width / 2, sim_meds, width,
-               color=_F2_COLOUR_SIM, alpha=0.85, label="Simulation",
-               yerr=[err_lo, err_hi], capsize=2.5,
-               error_kw={"elinewidth": 0.8, "ecolor": "#0D47A1", "capthick": 0.8})
-
-        # Target bars (no error bar)
-        tgt_vals = [t if t is not None else 0.0 for t in tgt_means]
-        tgt_alpha = [1.0 if t is not None else 0.0 for t in tgt_means]
-        # Draw target bars, making bars with no target invisible
-        for i, (tv, ta) in enumerate(zip(tgt_vals, tgt_alpha)):
-            ax.bar(x[i] + width / 2, tv, width,
-                   color=_F2_COLOUR_TARGET, alpha=0.85 * ta, label=None)
-
-        ax.set_xticks(x)
-        ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=5.5)
-        ax.set_ylim(0, 105)
-        ax.set_ylabel("Resistance (%)", fontsize=7, labelpad=2)
-        ax.yaxis.set_tick_params(labelsize=6)
-        ax.axhline(y=100, color="#ccc", linewidth=0.4, linestyle="--")
-        ax.grid(axis="y", linewidth=0.35, alpha=0.5)
-        ax.spines[["top", "right"]].set_visible(False)
-
-        # Italicised title with genus abbreviation for long names
-        title_str = organism
-        ax.set_title(title_str, fontsize=8.5, fontstyle="italic", pad=3)
-
-    # Hide any unused panels
-    for idx in range(len(ordered), nrows * ncols):
-        axes_flat[idx].axis("off")
-
-    # Figure-level legend and title
-    sim_patch = mpatches.Patch(color=_F2_COLOUR_SIM,   alpha=0.85, label="Simulation")
-    tgt_patch = mpatches.Patch(
-        color=_F2_COLOUR_TARGET,
-        alpha=0.85,
-        label=_REVIEW_INFORMED_CALIBRATION_TARGET_LABEL,
-    )
-    ci_note   = (
-        f"Error bars: 5th–95th percentile across {n_runs} run{'s' if n_runs > 1 else ''}."
-        if n_runs > 1 else "Single run; no uncertainty interval shown."
-    )
-    fig.legend(
-        handles=[sim_patch, tgt_patch], loc="lower center",
-        ncol=2, fontsize=9, frameon=False, bbox_to_anchor=(0.5, 0.0),
-    )
-    fig.suptitle(
-        "Figure 2. Calibration: resistance fit by bacterium and drug class",
-        fontsize=11, fontweight="bold", y=1.01,
-    )
-    fig.text(0.5, -0.01, ci_note, ha="center", fontsize=7.5, color="#555")
-
-    fig.tight_layout(rect=[0, 0.04, 1, 1])
-
-    # Save PNG
-    fig_dir = out_dir / FIGURES_DIRNAME
-    fig_dir.mkdir(parents=True, exist_ok=True)
-    stem = "Figure_2__calibration_resistance_fit_by_bacteria_drug_class"
-    png_path = fig_dir / f"{stem}.png"
-    svg_path = fig_dir / f"{stem}.svg"
-    fig.savefig(png_path, dpi=150, bbox_inches="tight")
-    fig.savefig(svg_path, bbox_inches="tight")
-    plt.close(fig)
-    print(f"  Saved: {png_path}")
-    print(f"  Saved: {svg_path}")
-
-    # HTML wrapper
-    html_rel_img = f"{stem}.png"
-    html_rel_svg = f"{stem}.svg"
-    body  = _html_head("Figure 2. Calibration: Resistance Fit")
-    body += _back_link()
-    figure_note = (
-        "Each panel shows the simulated (blue) and calibration-benchmark (orange) "
-        "infection resistance percentage by drug class for one bacterium. "
-        "Simulation bars show the mean across all drugs in the class; "
-        f"error bars span the 5th–95th percentile range across {n_runs} accepted run"
-        f"{'s' if n_runs > 1 else ''}. "
-        "Classes without data for a given bacterium are omitted."
-    )
-    body += (
-        f"<img src='{html_rel_img}' alt='Figure 2' "
-        f"style='max-width:100%; border:1px solid #ddd; border-radius:4px;'>\n"
-    )
-    body += f"<p class='note'>Download: <a href='{html_rel_img}'>PNG</a> | <a href='{html_rel_svg}'>SVG</a></p>\n"
-    body += _html_footnotes([
-        _meta_footnote(agg),
-        figure_note,
-        "Drug class resistance within a panel is averaged across all specific drugs in that class.",
-        "Drugs flagged as negligible potency (baseline potency < 0.15) are excluded from class averages.",
-        f"Drug classes are shown only where at least one drug in the class has baseline potency >= "
-        f"{_F2_DISPLAY_POTENCY_THRESHOLD:.2f} for that bacterium.",
-        "Rifamycins and MDR Mycobacterium tuberculosis are omitted from this broad calibration figure "
-        "because they are special-case TB/rifampicin-resistance outputs rather than comparable "
-        "general drug-class calibration cells.",
-        "Eligible bacteria with resistance benchmark data in the simulation output are included. "
-        "IHME/WHO-ESKAPE priority bacteria are shown first, remainder alphabetically.",
-    ] + _RESISTANCE_TARGET_SOURCE_NOTES)
-    body += "</body></html>"
-    html_path = fig_dir / f"{stem}.html"
-    _save(html_path, body)
-
-
-# ---------------------------------------------------------------------------
-# Active Figure 2 implementation with selectable uncertainty summary
-# ---------------------------------------------------------------------------
-
-
-def _f2_global_class_slot_count(class_summary: pd.DataFrame) -> int:
-    """Return the largest displayed class count for any bacterium."""
-    if class_summary.empty or not {"Bacteria", "Class"}.issubset(class_summary.columns):
-        return 1
-    counts = class_summary.groupby("Bacteria")["Class"].nunique()
-    return max(1, int(counts.max())) if not counts.empty else 1
-
-
-def make_figure_2_calibration_resistance_fit(
-    agg: dict,
-    out_dir: Path,
-    *,
-    runs: list[dict] | None = None,
-    summary_mode: str | None = None,
-    figure_label: str = "Figure 2",
-    figure_title: str | None = None,
-    output_stem: str = "Figure_2__calibration_resistance_fit_by_bacteria_drug_class",
-    simulation_scope: str | None = None,
-    simulation_legend_prefix: str | None = None,
-    extra_footnotes: list[str] | None = None,
-    organism_subset: list[str] | None = None,
-    ncols: int = 4,
-    fixed_class_slots: bool = False,
-    paper_layout: bool = False,
-    show_overall_title: bool = True,
-) -> None:
-    """
-    Create Figure 2 with a selectable uncertainty summary.
-
-    Default mode preserves the existing median/range display from the
-    aggregated calibration summary. Mean-CI mode uses the per-run parsed
-    resistance benchmark tables to compute one class mean per run, then
-    plots the mean and a two-sided 95% t confidence interval.
-    """
-    mode = _f2_normalize_summary_mode(summary_mode or _f2_default_summary_mode())
-    n_runs = int(agg.get("n_runs", 1) or 1)
-    title = figure_title or (
-        f"{figure_label}. Calibration: resistance fit by bacterium and drug class"
-    )
-    sim_col = "Inf sim (%)"
-    tgt_col = "Inf target (%)"
-
-    class_summary = pd.DataFrame()
-    if mode == _F2_SUMMARY_MEAN_CI:
-        class_summary = _f2_build_mean_ci_class_table(runs, sim_col, tgt_col)
-        if class_summary.empty:
-            print(
-                f"  {figure_label}: mean-CI mode needs per-run "
-                "resistance_benchmarks data; "
-                "falling back to median/range mode."
-            )
-            mode = _F2_SUMMARY_MEDIAN_RANGE
-
-    if mode == _F2_SUMMARY_MEDIAN_RANGE:
-        rb = agg.get("resistance_benchmarks", pd.DataFrame())
-        if rb is None or rb.empty:
-            print(f"  {figure_label}: no resistance_benchmarks data - skipping figure.")
-            return
-
-        if "Flags" in rb.columns:
-            rb = rb[~rb["Flags"].astype(str).str.contains("negligible", case=False, na=False)].copy()
-        if rb.empty:
-            print(
-                f"  {figure_label}: no non-negligible resistance_benchmarks "
-                "rows - skipping figure."
-            )
-            return
-
-        valid_organism_mask = rb["Bacteria"].apply(_f2_is_valid_organism_label)
-        if not bool(valid_organism_mask.all()):
-            skipped = sorted({str(v).strip() for v in rb.loc[~valid_organism_mask, "Bacteria"].dropna()})
-            print(
-                f"  {figure_label}: omitted non-organism resistance benchmark label(s): "
-                f"{', '.join(repr(v) for v in skipped)}."
-            )
-            rb = rb.loc[valid_organism_mask].copy()
-        if rb.empty:
-            print(
-                f"  {figure_label}: no plottable organism resistance_benchmarks "
-                "rows - skipping figure."
-            )
-            return
-
-        rb = _f2_apply_display_filters(rb, figure_label=figure_label)
-        if rb.empty:
-            print(
-                f"  {figure_label}: no rows remain after display potency/special-case "
-                "filters - skipping figure."
-            )
-            return
-
-        class_summary = _f2_build_median_range_class_table(rb, sim_col, tgt_col)
-
-    if class_summary.empty:
-        print(
-            f"  {figure_label}: no plottable resistance_benchmarks class "
-            "summaries - skipping figure."
-        )
-        return
-
-    print(f"  {figure_label}: summary mode = {mode}.")
-
-    all_organisms_in_data = sorted(class_summary["Bacteria"].dropna().unique().tolist())
-    global_class_slots = _f2_global_class_slot_count(class_summary)
-    if organism_subset is not None:
-        ordered = [o for o in organism_subset if o in all_organisms_in_data]
-        missing = [o for o in organism_subset if o not in all_organisms_in_data]
-        if missing:
-            print(f"  {figure_label}: no usable rows for {', '.join(missing)}.")
-    else:
-        ordered = [o for o in _F2_ORGANISM_ORDER if o in all_organisms_in_data]
-        ordered += sorted(o for o in all_organisms_in_data if o not in ordered)
-    if not ordered:
-        print(f"  {figure_label}: no requested bacteria have plottable rows - skipping figure.")
-        return
-
-    ncols = max(1, int(ncols))
-    nrows = math.ceil(len(ordered) / ncols)
-    if paper_layout:
-        fig_width = 5.8 * ncols
-        fig_height = 4.2 * nrows
-    else:
-        fig_width = 5.5 * ncols
-        fig_height = max(14, 3.8 * nrows)
-    fig, axes = plt.subplots(nrows, ncols, figsize=(fig_width, fig_height))
     axes_flat = np.array(axes).flatten()
-
-    title_fontsize = 11 if paper_layout else 8.5
-    x_tick_fontsize = 7.5 if paper_layout else 5.5
-    y_tick_fontsize = 8 if paper_layout else 6
-    y_label_fontsize = 9.5 if paper_layout else 7
-    legend_fontsize = 10 if paper_layout else 9
-    note_fontsize = 8.5 if paper_layout else 7.5
 
     for panel_idx, organism in enumerate(ordered):
         ax = axes_flat[panel_idx]
@@ -4432,7 +2107,7 @@ def make_figure_2_calibration_resistance_fit(
                 0.5, 0.5, "No data", ha="center", va="center",
                 transform=ax.transAxes, fontsize=9, color="#888",
             )
-            ax.set_title(organism, fontsize=title_fontsize, fontstyle="italic", pad=4)
+            ax.set_title(organism, fontsize=8.5, fontstyle="italic", pad=3)
             ax.axis("off")
             continue
 
@@ -4440,508 +2115,97 @@ def make_figure_2_calibration_resistance_fit(
         ordered_classes = [c for c in _F2_CLASS_ORDER if c in classes_in_data]
         ordered_classes += sorted(c for c in classes_in_data if c not in _F2_CLASS_ORDER)
 
-        bar_classes: list[str] = []
-        sim_centers: list[float] = []
-        sim_los: list[float] = []
-        sim_his: list[float] = []
-        tgt_means: list[float | None] = []
-
-        for cls in ordered_classes:
-            cls_rows = org_rows[org_rows["Class"] == cls]
-            if cls_rows.empty:
-                continue
-            row = cls_rows.iloc[0]
-            sim = row.get("sim")
-            lo = row.get("lo")
-            hi = row.get("hi")
-            target = row.get("target")
-            sim_val = float(sim) if pd.notna(sim) else None
-            lo_val = float(lo) if pd.notna(lo) else sim_val
-            hi_val = float(hi) if pd.notna(hi) else sim_val
-            target_val = float(target) if pd.notna(target) else None
-
-            bar_classes.append(cls)
-            sim_centers.append(sim_val if sim_val is not None else np.nan)
-            sim_los.append(lo_val if lo_val is not None else sim_centers[-1])
-            sim_his.append(hi_val if hi_val is not None else sim_centers[-1])
-            tgt_means.append(target_val)
-
-        if not bar_classes:
-            ax.text(
-                0.5, 0.5, "No data", ha="center", va="center",
-                transform=ax.transAxes, fontsize=9, color="#888",
-            )
-            ax.set_title(organism, fontsize=title_fontsize, fontstyle="italic", pad=4)
-            continue
-
-        x = np.arange(len(bar_classes))
+        panel = org_rows.set_index("Class").loc[ordered_classes]
+        x = np.arange(len(panel))
+        labels = [_F2_CLASS_SHORT.get(c, c) for c in ordered_classes]
         width = 0.38
-        labels = [_F2_CLASS_SHORT.get(c, c) for c in bar_classes]
-
-        err_lo = np.clip(np.array(sim_centers) - np.array(sim_los), 0, None)
-        err_hi = np.clip(np.array(sim_his) - np.array(sim_centers), 0, None)
-        ax.bar(
-            x - width / 2,
-            sim_centers,
-            width,
-            color=_F2_COLOUR_SIM,
-            alpha=0.85,
-            label=None,
-            yerr=[err_lo, err_hi],
-            capsize=2.5,
-            error_kw={"elinewidth": 0.8, "ecolor": _F2_COLOUR_SIM_ERROR, "capthick": 0.8},
-        )
-
-        for i, target in enumerate(tgt_means):
-            if target is None:
-                ax.text(x[i], 2.0, "N/A", ha="center", va="bottom", fontsize=6, color="#666")
-            elif target == 0.0:
-                ax.plot(x[i] + width / 2, 0.0, marker="_", markersize=8, color=_F2_COLOUR_TARGET, clip_on=False)
-                ax.text(x[i] + width / 2, 2.0, "0%", ha="center", va="bottom", fontsize=6, color=_F2_COLOUR_TARGET)
+        for i, row in enumerate(panel.itertuples()):
+            left, right = i - width / 2, i + width / 2
+            if row.n_runs:
+                errors = None
+                if row.n_runs > 1:
+                    errors = [[max(0, row.sim - row.lo)], [max(0, row.hi - row.sim)]]
+                ax.bar(left, row.sim, width, color=_F2_COLOUR_SIM, alpha=0.85,
+                       yerr=errors, capsize=2, error_kw={"elinewidth": 0.8, "ecolor": "#0D47A1"})
+                ax.bar(right, row.target, width, color=_F2_COLOUR_TARGET, alpha=0.85)
+                if row.target == 0:
+                    ax.text(right, 1, "0%", ha="center", fontsize=5, rotation=90)
             else:
-                ax.bar(x[i] + width / 2, target, width, color=_F2_COLOUR_TARGET, alpha=0.85, label=None)
+                if pd.notna(row.simulation_only):
+                    ax.bar(left, row.simulation_only, width, color="#999999", alpha=0.85)
+                ax.text(right, 1, "N/A", ha="center", fontsize=5, rotation=90)
+            if (row.sim if row.n_runs else row.simulation_only) == 0:
+                ax.text(left, 1, "0%", ha="center", fontsize=5, rotation=90)
 
         ax.set_xticks(x)
-        ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=x_tick_fontsize)
-        if fixed_class_slots:
-            ax.set_xlim(-0.7, global_class_slots - 0.3)
+        ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=5.5)
         ax.set_ylim(0, 105)
-        ax.set_ylabel("Resistance (%)", fontsize=y_label_fontsize, labelpad=3)
-        ax.yaxis.set_tick_params(labelsize=y_tick_fontsize)
+        ax.set_ylabel("Resistance (%)", fontsize=7, labelpad=2)
+        ax.yaxis.set_tick_params(labelsize=6)
         ax.axhline(y=100, color="#ccc", linewidth=0.4, linestyle="--")
         ax.grid(axis="y", linewidth=0.35, alpha=0.5)
         ax.spines[["top", "right"]].set_visible(False)
-        ax.set_title(organism, fontsize=title_fontsize, fontstyle="italic", pad=4)
+        ax.set_title(organism, fontsize=8.5, fontstyle="italic", pad=3)
 
     for idx in range(len(ordered), nrows * ncols):
         axes_flat[idx].axis("off")
 
-    if simulation_legend_prefix:
-        statistic = "mean" if mode == _F2_SUMMARY_MEAN_CI else "median"
-        sim_label = f"{simulation_legend_prefix} {statistic}"
-    else:
-        sim_label = "Simulation mean" if mode == _F2_SUMMARY_MEAN_CI else "Simulation median"
-    sim_patch = mpatches.Patch(color=_F2_COLOUR_SIM, alpha=0.85, label=sim_label)
-    tgt_patch = mpatches.Patch(
-        color=_F2_COLOUR_TARGET,
-        alpha=0.85,
-        label=_REVIEW_INFORMED_CALIBRATION_TARGET_LABEL,
+    statistic = "mean" if mode == _F2_SUMMARY_MEAN_CI else "median"
+    interval = (
+        "approximate 95% t confidence interval, limited to 0–100%"
+        if mode == _F2_SUMMARY_MEAN_CI else "5th–95th percentile range"
     )
-    if mode == _F2_SUMMARY_MEAN_CI:
-        ci_note = (
-            "Error bars: 95% confidence interval for the mean across "
-            f"{n_runs} stochastic run{'s' if n_runs != 1 else ''}."
-        )
-    else:
-        ci_note = (
-            f"Error bars: aggregated 5th-95th percentile range across {n_runs} accepted run"
-            f"{'s' if n_runs != 1 else ''}."
-            if n_runs > 1 else "Single run; no uncertainty interval shown."
-        )
-
+    ci_note = f"Simulation error bars show the {interval} for classes with at least two paired runs."
     fig.legend(
-        handles=[sim_patch, tgt_patch],
-        loc="lower center",
-        ncol=2,
-        fontsize=legend_fontsize,
-        frameon=False,
-        bbox_to_anchor=(0.5, 0.0),
+        handles=[
+            mpatches.Patch(color=_F2_COLOUR_SIM, alpha=0.85, label="Paired simulation"),
+            mpatches.Patch(color=_F2_COLOUR_TARGET, alpha=0.85, label="Calibration benchmark"),
+            mpatches.Patch(color="#999999", alpha=0.85, label="Simulation only (no pair)"),
+        ],
+        loc="lower center", ncol=3, fontsize=9, frameon=False, bbox_to_anchor=(0.5, 0.0),
     )
-    if show_overall_title:
-        fig.suptitle(title, fontsize=11, fontweight="bold", y=1.01)
-    fig.text(0.5, -0.01, ci_note, ha="center", fontsize=note_fontsize, color="#555")
+    fig.suptitle(title, fontsize=11, fontweight="bold", y=1.01)
+    fig.text(0.5, -0.01, ci_note, ha="center", fontsize=7.5, color="#555")
     fig.tight_layout(rect=[0, 0.04, 1, 1])
 
-    fig_dir = out_dir / FIGURES_DIRNAME
-    fig_dir.mkdir(parents=True, exist_ok=True)
-    stem = output_stem
-    png_path = fig_dir / f"{stem}.png"
-    svg_path = fig_dir / f"{stem}.svg"
-    fig.savefig(png_path, dpi=150, bbox_inches="tight")
-    fig.savefig(svg_path, bbox_inches="tight")
-    plt.close(fig)
-    displayed_summary = class_summary.loc[class_summary["Bacteria"].isin(ordered)]
-    displayed_summary.to_csv(fig_dir / f"{stem}__class_comparison.csv", index=False)
-    print(f"  Saved: {png_path}")
-    print(f"  Saved: {svg_path}")
-
-    html_rel_img = f"{stem}.png"
-    html_rel_svg = f"{stem}.svg"
-    html_title = (
-        "Figure 2. Calibration: Resistance Fit"
-        if figure_label == "Figure 2" and figure_title is None
-        else title
-    )
-    body = _html_head(html_title)
-    body += _back_link()
-    if mode == _F2_SUMMARY_MEAN_CI:
-        if simulation_scope:
-            figure_note = (
-                "Each panel shows the simulated (burgundy) "
-                f"{simulation_scope} resistance percentage and the Figure 2 "
-                "review-informed calibration target (dark grey) by drug class for one "
-                "bacterium. "
-                "Simulation bars show the mean of run-level class means; error bars "
-                "show a two-sided 95% t confidence interval across stochastic runs. "
-                "Classes without usable simulation data are omitted."
-            )
-        else:
-            figure_note = (
-                "Each panel shows the simulated (burgundy) and review-informed calibration "
-                "target (dark grey) infection resistance percentage by drug class for one "
-                "bacterium. "
-                "Simulation bars show the mean of run-level class means; error bars show "
-                "a two-sided 95% t confidence interval across stochastic runs. "
-                "Classes without data for a given bacterium are omitted."
-            )
-    else:
-        if simulation_scope:
-            figure_note = (
-                "Each panel shows the simulated (burgundy) "
-                f"{simulation_scope} resistance percentage and the Figure 2 "
-                "review-informed calibration target (dark grey) by drug class for one "
-                "bacterium. "
-                "Simulation bars show the median of run-level class means; error bars "
-                "show the 5th-95th percentile range across stochastic runs. Classes "
-                "without usable simulation data are omitted."
-            )
-        else:
-            figure_note = (
-                "Each panel shows the simulated (burgundy) and review-informed calibration "
-                "target (dark grey) infection resistance percentage by drug class for one "
-                "bacterium. "
-                "Simulation bars show the mean across all drugs in the class using the "
-                "aggregated calibration-summary median; error bars retain the aggregated "
-                "5th-95th percentile range. Classes without data for a given bacterium "
-                "are omitted."
-            )
-    body += (
-        f"<img src='{html_rel_img}' alt='{figure_label}' "
-        f"style='max-width:100%; border:1px solid #ddd; border-radius:4px;'>\n"
-    )
-    body += f"<p class='note'>Download: <a href='{html_rel_img}'>PNG</a> | <a href='{html_rel_svg}'>SVG</a></p>\n"
-    organism_scope_note = (
-        "This part uses a presentational bacterial grouping for legibility; the grouping "
-        "does not define model strata. All eligible bacteria are retained across Figure "
-        "2i, Figure 2ii and Figure 2iii."
-        if organism_subset is not None
-        else "Eligible bacteria with resistance benchmark data in the simulation output are included. "
-        "IHME/WHO-ESKAPE priority bacteria are shown first, remainder alphabetically."
-    )
-    body += _html_footnotes([
-        _meta_footnote(agg),
-        figure_note,
-        (
-            _SIMULATION_MEAN_CI_FOOTNOTE
-            if mode == _F2_SUMMARY_MEAN_CI
-            else _SIMULATION_PERCENTILE_RANGE_FOOTNOTE
-        ),
-        _RESISTANCE_POINT_TARGET_FOOTNOTE,
-        (
-            f"{figure_label} summary mode: {mode}. To switch modes, edit "
-            "FIGURE2_SUMMARY_MODE in make_paper_tables.py."
-        ),
-        "Paired class averages use the same eligible drugs for simulation and reference within each run. Drugs with unassigned or excluded references do not enter either paired mean. N/A denotes an unavailable paired comparison; an explicit zero reference has a 0% label and baseline marker. Simulation-only class means are retained separately in the companion CSV.",
-        _resistance_comparison_note(agg),
-        "Drugs flagged as negligible potency (baseline potency < 0.15) are excluded from class averages.",
-        f"Drug classes are shown only where at least one drug in the class has baseline potency >= "
-        f"{_F2_DISPLAY_POTENCY_THRESHOLD:.2f} for that bacterium.",
-        "Rifamycins and MDR Mycobacterium tuberculosis are omitted from this broad calibration figure "
-        "because they are special-case TB/rifampicin-resistance outputs rather than comparable "
-        "general drug-class calibration cells.",
-        organism_scope_note,
-    ] + list(extra_footnotes or []) + _RESISTANCE_TARGET_SOURCE_NOTES)
-    body += "</body></html>"
-    html_path = fig_dir / f"{stem}.html"
-    _save(html_path, body)
-
-
-def make_figure_2_paper_parts(
-    agg: dict,
-    out_dir: Path,
-    *,
-    runs: list[dict] | None = None,
-    summary_mode: str | None = None,
-) -> None:
-    """Render the complete paper-facing resistance calibration as Figure 2i-2iii."""
-    configured = [
-        organism
-        for _, _, _, organisms in _F2_PAPER_PARTS
-        for organism in organisms
+    csv_path = out_dir / FIGURES_DIRNAME / f"{stem}__class_comparison.csv"
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    class_summary.to_csv(csv_path, index=False)
+    notes = [
+        "The paired bars use the same eligible drugs within each run. A drug needs both "
+        "a simulated percentage of resistant infection-days and a calibration benchmark. "
+        "We average the two columns separately over those drugs with equal weight per drug.",
+        f"Both bars show the {statistic} of the resulting run-level values. Each contributing "
+        "run has equal weight. The paired drugs may vary across runs. "
+        f"Run counts vary by class. The report received {len(runs)} input summaries.",
+        ci_note,
+        "N/A marks an unavailable comparison. Where no pair exists, a grey bar shows the "
+        "simulation across all available drugs. A zero is labelled 0%.",
+        "In the CSV, n_runs counts paired runs and paired_drugs lists their union. "
+        "The separate simulation_only column includes all simulated drugs, including those "
+        "without benchmarks. The simulation_runs column counts those contributing runs.",
+        "Rows flagged as negligible, rifamycins and MDR Mycobacterium tuberculosis are excluded.",
+        _F2_DISPLAY_NOTE,
+        *_RESISTANCE_TARGET_SOURCE_NOTES,
     ]
-    if len(configured) != len(set(configured)):
-        raise ValueError("Figure 2 paper groups contain a duplicated bacterium.")
-
-    benchmark_rows = agg.get("resistance_benchmarks", pd.DataFrame())
-    available: set[str] = set()
-    if benchmark_rows is not None and not benchmark_rows.empty and "Bacteria" in benchmark_rows.columns:
-        available = {
-            str(value)
-            for value in benchmark_rows["Bacteria"].dropna().unique()
-            if _f2_is_valid_organism_label(value)
-            and _f2_slugify_bacteria_value(value) not in _F2_EXCLUDED_BACTERIA_SLUGS
-        }
-    unassigned = sorted(available - set(configured))
-    if unassigned:
-        print(
-            "  Figure 2iii: assigning unclassified bacteria to the final paper part: "
-            + ", ".join(unassigned)
-        )
-
-    for part_index, (label, group_title, output_stem, group_organisms) in enumerate(
-        _F2_PAPER_PARTS
-    ):
-        organisms = list(group_organisms)
-        if part_index == len(_F2_PAPER_PARTS) - 1:
-            organisms.extend(unassigned)
-        make_figure_2_calibration_resistance_fit(
-            agg,
-            out_dir,
-            runs=runs,
-            summary_mode=summary_mode,
-            figure_label=label,
-            figure_title=(
-                f"{label}. Calibration: resistance fit by bacterium and drug class; "
-                f"{group_title.lower()}"
-            ),
-            output_stem=output_stem,
-            extra_footnotes=[f"This part displays {group_title.lower()}."],
-            organism_subset=organisms,
-            ncols=3,
-            fixed_class_slots=True,
-            paper_layout=True,
-            show_overall_title=False,
-        )
-
-
-def _make_figure_2_setting_resistance_fit(
-    agg: dict,
-    out_dir: Path,
-    csv_paths: list[Path],
-    *,
-    setting: str,
-    figure_label: str,
-    figure_title: str,
-    output_stem: str,
-    simulation_scope: str,
-    simulation_legend_prefix: str,
-    interpretation_note: str,
-    summary_mode: str | None = None,
-) -> None:
-    """Create a setting-specific active-infection companion to Figure 2."""
-    benchmark_rows = _f2_setting_benchmark_template(
-        agg,
-        figure_label=figure_label,
-    )
-    if benchmark_rows.empty:
-        print(
-            f"  {figure_label}: no eligible Figure 2 benchmark rows - skipping figure."
-        )
-        return
-    if not csv_paths:
-        print(f"  {figure_label}: no matching simulation CSVs - skipping figure.")
-        return
-
-    setting_runs, problems = _f2_setting_runs(
-        csv_paths,
-        benchmark_rows,
-        setting=setting,
-    )
-    for problem in problems:
-        print(f"  {figure_label}: {problem}")
-    if not setting_runs:
-        print(
-            f"  {figure_label}: no usable {setting} resistance runs - skipping figure."
-        )
-        return
-
-    setting_agg = aggregate(setting_runs)
-    setting_agg["meta"] = agg.get("meta", setting_agg.get("meta", {}))
-    setting_agg["comparison_reference"] = agg.get("comparison_reference", {})
-    setting_agg["n_runs"] = len(setting_runs)
-    n_runs = len(setting_runs)
-    print(
-        f"  {figure_label}: using {n_runs} matched simulation CSV"
-        f"{'s' if n_runs != 1 else ''}."
-    )
-
-    make_figure_2_calibration_resistance_fit(
-        setting_agg,
-        out_dir,
-        runs=setting_runs,
-        summary_mode=summary_mode,
-        figure_label=figure_label,
-        figure_title=figure_title,
-        output_stem=output_stem,
-        simulation_scope=simulation_scope,
-        simulation_legend_prefix=simulation_legend_prefix,
-        extra_footnotes=[
-            interpretation_note,
-            (
-                f"Confidence intervals use up to {n_runs} matched stochastic run"
-                f"{'s' if n_runs != 1 else ''}. A run "
-                f"with no {setting} active-infection days for a bacterium contributes "
-                "no simulation value for that bacterium."
-            ),
-        ],
-    )
-
-
-def make_figure_2a_hospital_resistance_fit(
-    agg: dict,
-    out_dir: Path,
-    csv_paths: list[Path],
-    *,
-    summary_mode: str | None = None,
-) -> None:
-    """Create the hospital active-infection companion to Figure 2."""
-    _make_figure_2_setting_resistance_fit(
-        agg,
-        out_dir,
-        csv_paths,
-        setting="hospital",
-        figure_label="Figure 2A",
-        figure_title=(
-            "Figure 2A. Review-informed calibration targets compared with resistance among "
-            "active-infection person-days while hospitalised, by bacterium and "
-            "drug class"
-        ),
-        output_stem="Figure_2A__hospital_resistance_fit_by_bacteria_drug_class",
-        simulation_scope="hospital active-infection",
-        simulation_legend_prefix="Hospital simulation",
-        interpretation_note=(
-            "Simulation values are the proportion of active-infection person-days "
-            "occurring while the individual was hospitalised for which any_r > 0. "
-            "Repeated days from the same infection episode contribute repeated "
-            "observations. Colonisation without active infection is excluded. The "
-            "benchmark values are unchanged from Figure 2 and are not "
-            "hospital-specific; the comparison is therefore diagnostic rather than "
-            "a separate hospital calibration."
-        ),
-        summary_mode=summary_mode,
-    )
-
-
-def make_figure_2b_community_resistance_fit(
-    agg: dict,
-    out_dir: Path,
-    csv_paths: list[Path],
-    *,
-    summary_mode: str | None = None,
-) -> None:
-    """Create the community active-infection companion to Figure 2."""
-    _make_figure_2_setting_resistance_fit(
-        agg,
-        out_dir,
-        csv_paths,
-        setting="community",
-        figure_label="Figure 2B",
-        figure_title=(
-            "Figure 2B. Review-informed calibration targets compared with resistance among "
-            "active-infection person-days while in the community, by bacterium "
-            "and drug class"
-        ),
-        output_stem="Figure_2B__community_resistance_fit_by_bacteria_drug_class",
-        simulation_scope="community active-infection",
-        simulation_legend_prefix="Community simulation",
-        interpretation_note=(
-            "Simulation values are the proportion of active-infection person-days "
-            "occurring while the individual was in the community for which any_r > 0. "
-            "Repeated days from the same infection episode contribute repeated "
-            "observations. Colonisation without active infection is excluded. The "
-            "benchmark values are unchanged from Figure 2 and are not "
-            "community-specific; the comparison is therefore diagnostic rather than "
-            "a separate community calibration."
-        ),
-        summary_mode=summary_mode,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Figure F3 - Calibration block scores
-# ---------------------------------------------------------------------------
-
-# Legacy calibration-score figure retained for reference only; not called by main().
-def make_f3_calibration_scores(agg: dict, out_dir: Path) -> None:
-    """
-    Figure F3: horizontal bar chart of calibration block scores.
-    Score ≤ 1.0 = accepted; > 1.0 = failed.
-    """
-    bs = agg.get("block_scores", pd.DataFrame())
-    n  = agg.get("n_runs", 1)
-    if bs is None or bs.empty:
-        print("  F3: no block_scores data — skipping.")
-        return
-    block_col = bs.columns[0]
-    score_col = next((c for c in bs.columns if c.lower() == "score"), None)
-    if score_col is None:
-        print("  F3: no 'Score' column — skipping.")
-        return
-    bs = bs[[block_col, score_col]].copy()
-    bs = _add_interval_columns(bs, score_col, "_score")
-    bs = bs.dropna(subset=["_score_med"]).sort_values("_score_med", ascending=True)
-    colors = ["#EF5350" if v > 1.0 else "#42A5F5" for v in bs["_score_med"]]
-    fig, ax = plt.subplots(figsize=(8, max(2.5, 0.7 * len(bs))))
-    err_lo, err_hi = _asymmetric_errors(bs, "_score")
-    bars = ax.barh(
-        range(len(bs)),
-        bs["_score_med"].values,
-        color=colors,
-        edgecolor="none",
-        height=0.6,
-        xerr=[err_lo, err_hi] if n > 1 else None,
-        error_kw={"elinewidth": 1.0, "ecolor": "#333", "capthick": 1.0, "capsize": 3},
-    )
-    ax.set_yticks(range(len(bs)))
-    ax.set_yticklabels(bs[block_col].values, fontsize=10)
-    ax.axvline(1.0, color="#333", linewidth=1.2, linestyle="--", alpha=0.8)
-    ax.set_xlabel("Block score (lower = better fit)", fontsize=10)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(axis="x", linewidth=0.4, alpha=0.5)
-    for bar, val in zip(bars, bs["_score_med"]):
-        ax.text(val + 0.02, bar.get_y() + bar.get_height() / 2,
-                f"{val:.3f}", va="center", ha="left", fontsize=9)
-    accepted = mpatches.Patch(color="#42A5F5", label="Score \u2264 1.0 (accepted)")
-    failed   = mpatches.Patch(color="#EF5350", label="Score > 1.0 (failed)")
-    thresh   = plt.Line2D([0], [0], color="#333", linewidth=1.2,
-                          linestyle="--", label="Acceptance threshold (1.0)")
-    ax.legend(handles=[accepted, failed, thresh], fontsize=8, frameon=False)
-    fig.suptitle("Figure F3 \u2014 Calibration block scores",
-                 fontsize=11, fontweight="bold")
-    fig.tight_layout()
     _save_figure(
-        fig, out_dir, "F3_calibration_scores",
-        "Figure F3 \u2014 Calibration Block Scores",
-        f"Normalised block scores for the accepted calibration run{'s' if n > 1 else ''} "
-        f"(n\u2009=\u2009{n}). Scores \u2264 1.0 (dashed line) indicate all targets within "
-        f"the block are within tolerance. Blue = accepted; red = failed. "
-        f"{'Error bars show 5th-95th percentile ranges across accepted runs.' if n > 1 else ''}",
-        [
-            "Block scores are normalised so that 1.0 represents the acceptance boundary. "
-            "A score below 1.0 means all targets in that calibration block are within the "
-            "specified absolute or relative tolerance.",
-            "The overall calibration score is the weighted sum across blocks. Calibration "
-            "is considered accepted when the overall weighted score \u2264 1.0.",
-        ],
+        fig, out_dir, stem, title, "Infection resistance by bacterium and drug class.", notes,
+        extra_html=f"<p><a href='{csv_path.name}'>Class comparisons and run counts (CSV)</a></p>",
+        status=(None if class_summary["n_runs"].any() else
+                "partial" if class_summary["simulation_runs"].any() else "no-values"),
     )
 
 
 # ---------------------------------------------------------------------------
-# Figure F4 — Headline metrics (figure version of T2)
+# Figure 1 — Headline metrics
 # ---------------------------------------------------------------------------
 
-def make_figure_1_calibration_headline_metrics(
-    agg: dict,
-    out_dir: Path,
-    *,
-    runs: list[dict] | None = None,
-) -> None:
+def make_figure_1_calibration_headline_metrics(agg: dict, out_dir: Path) -> None:
     """
     Figure 1: 4-panel grouped bar chart for headline calibration metrics
-    (figure version of Table T2).
     """
     hm = agg.get("headline_metrics", pd.DataFrame()).copy()
-    n = len(runs or []) or int(agg.get("n_runs", 1) or 1)
+    n  = agg.get("n_runs", 1)
     if hm is None or hm.empty:
         print("  F4: no headline_metrics data — skipping.")
         return
@@ -4952,14 +2216,6 @@ def make_figure_1_calibration_headline_metrics(
                        or "observed data" in c.lower()), None)
     if sim_col is None:
         return
-    simulation_ci = _run_section_mean_ci(
-        runs,
-        section="headline_metrics",
-        key_column="Metric",
-        value_column="Simulation",
-        key_normaliser=lambda value: _headline_range_key(value) or "",
-        lower_bound=0.0,
-    )
 
     wanted = [
         "infection deaths",
@@ -4990,21 +2246,12 @@ def make_figure_1_calibration_headline_metrics(
     if ncols == 1:
         axes = [axes]
 
+    has_values = False
     for idx, (_, row) in enumerate(hm.iterrows()):
         ax   = axes[idx]
         name = row[metric_col]
-        range_key = _headline_range_key(row.get("_raw_metric"))
         sim_p = _parse_resistance_val(row.get(sim_col))
-        if range_key in simulation_ci:
-            mean, lower, upper, _ = simulation_ci[range_key]
-            sim_p = (mean, lower, upper)
-
-        target_range = _target_range("headline", range_key) if range_key else None
-        tgt_p = (
-            (target_range[0], target_range[1], target_range[2])
-            if target_range is not None
-            else (_parse_resistance_val(row.get(tgt_col)) if tgt_col else None)
-        )
+        tgt_p = _parse_resistance_val(row.get(tgt_col)) if tgt_col else None
         if tgt_p is None and tgt_col:
             tgt_first = _first_numeric_value(row.get(tgt_col))
             if tgt_first is not None:
@@ -5012,73 +2259,44 @@ def make_figure_1_calibration_headline_metrics(
 
         vals, labels, colors, err_lo, err_hi = [], [], [], [], []
         if sim_p:
-            vals.append(sim_p[0]); labels.append("Simulation"); colors.append(_F2_COLOUR_SIM)
+            vals.append(sim_p[0]); labels.append("Simulation"); colors.append("#2196F3")
             err_lo.append(max(0, sim_p[0] - sim_p[1]))
             err_hi.append(max(0, sim_p[2] - sim_p[0]))
         if tgt_p:
-            vals.append(tgt_p[0])
-            labels.append("Review-informed\ncalibration target")
-            colors.append(_F2_COLOUR_TARGET)
-            err_lo.append(max(0, tgt_p[0] - tgt_p[1]))
-            err_hi.append(max(0, tgt_p[2] - tgt_p[0]))
-        if not vals:
+            vals.append(tgt_p[0]); labels.append("Target/\nobserved"); colors.append("#FF7043")
+            err_lo.append(0.0); err_hi.append(0.0)
+        if not np.isfinite(vals).any():
             ax.axis("off"); continue
 
+        has_values = True
         x = np.arange(len(vals))
-        ax.bar(x, vals, color=colors, width=0.55, edgecolor="none", alpha=0.85)
-        for bar_idx, (lower_error, upper_error) in enumerate(zip(err_lo, err_hi)):
-            if lower_error + upper_error <= 0:
-                continue
-            error_color = _F2_COLOUR_SIM_ERROR if labels[bar_idx] == "Simulation" else "#2F2F2F"
-            ax.errorbar(
-                [bar_idx],
-                [vals[bar_idx]],
-                yerr=[[lower_error], [upper_error]],
-                fmt="none",
-                color=error_color,
-                capsize=5,
-                linewidth=1.5,
-            )
+        ax.bar(x, vals, color=colors, width=0.55, edgecolor="none", alpha=0.88)
+        if sim_p and err_lo[0] + err_hi[0] > 0:
+            ax.errorbar([0], [vals[0]], yerr=[[err_lo[0]], [err_hi[0]]],
+                        fmt="none", color="#0D47A1", capsize=5, linewidth=1.5)
         ax.set_xticks(x)
         ax.set_xticklabels(labels, fontsize=9)
         for i, v in enumerate(vals):
-            ax.text(
-                i,
-                v * 1.04,
-                f"{v:.1f}",
-                ha="center",
-                va="bottom",
-                fontsize=9,
-                zorder=5,
-                bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.75, "pad": 0.3},
-            )
+            ax.text(i, v * 1.04, f"{v:.1f}", ha="center", va="bottom", fontsize=9)
         ax.set_title(name, fontsize=9.5, pad=5)
         ax.spines[["top", "right"]].set_visible(False)
         ax.grid(axis="y", linewidth=0.4, alpha=0.5)
         ax.set_ylabel("Value", fontsize=8)
 
+    fig.suptitle(
+        "Figure 1. Calibration: 2025 headline health and antibiotic-use metrics",
+        fontsize=11, fontweight="bold",
+    )
     fig.tight_layout()
-    run_window_note = (
-        "Simulation values summarise the 2022–2025 calibration window; totals are "
-        "annualised to yearly equivalents. Bars show means across "
-        f"{n} independent stochastic run{'s' if n != 1 else ''}."
-    )
-    uncertainty_note = (
-        f"Burgundy error bars show two-sided 95% t confidence intervals for simulation "
-        f"means across {n} independent stochastic run{'s' if n != 1 else ''}. "
-    )
-    uncertainty_note += (
-        "Dark-grey bars show review-informed calibration targets; their error bars show "
-        "published uncertainty intervals or review-informed plausible ranges, as documented "
-        "in the target registry."
-    )
     _save_figure(
         fig, out_dir, "Figure_1__calibration_headline_metrics",
-        "Figure 1. Headline health and antibiotic-use estimates",
-        uncertainty_note,
+        "Figure 1. Calibration: 2025 headline health and antibiotic-use metrics",
+        f"Simulation compared with target/observed estimates. Error bars show 5th\u201395th "
+        f"percentile range across {n} run{'s' if n > 1 else ''}."
+        if has_values else "The requested headline metrics contain no numeric observations.",
         _HEADLINE_TARGET_SOURCE_NOTES,
         agg=agg,
-        meta_footnote_override=run_window_note,
+        status=None if has_values else "no-values",
     )
 
 
@@ -5121,22 +2339,13 @@ _F5_AWARE: dict[str, str] = {
 }
 
 
-def _figure_3_display_class_name(value: object) -> str:
-    """Remove a trailing WHO ATC code while retaining meaningful qualifiers."""
-    return re.sub(r"\s*\(J[0-9A-Z]+\)\s*$", "", str(value).strip())
-
-
-def make_figure_3_calibration_drug_class_share(
-    agg: dict,
-    out_dir: Path,
-    *,
-    runs: list[dict] | None = None,
-) -> None:
+def make_figure_3_calibration_drug_class_share(agg: dict, out_dir: Path) -> None:
     """
     Figure 3: paired horizontal bars of drug-class share.
+    Bars coloured by WHO AWaRe category.
     """
     dc_raw = agg.get("drug_class_share", pd.DataFrame()).copy()
-    n = len(runs or []) or int(agg.get("n_runs", 1) or 1)
+    n  = agg.get("n_runs", 1)
     if dc_raw is None or dc_raw.empty:
         print("  F5: no drug_class_share data — skipping.")
         return
@@ -5154,351 +2363,87 @@ def make_figure_3_calibration_drug_class_share(
     plot_df = dc.copy()
 
     plot_df = _add_interval_columns(plot_df, sim_col, "_sim")
-    simulation_ci = _run_section_mean_ci(
-        runs,
-        section="drug_class_share",
-        key_column="Class",
-        value_column=sim_col,
-        lower_bound=0.0,
-        upper_bound=100.0,
-    )
-    for row_idx, row in plot_df.iterrows():
-        key = _normalise_target_range_key(row[class_col])
-        if key in simulation_ci:
-            mean, lower, upper, _ = simulation_ci[key]
-            plot_df.loc[row_idx, ["_sim_med", "_sim_lo", "_sim_hi"]] = [
-                mean,
-                lower,
-                upper,
-            ]
-
     if tgt_col:
         plot_df = _add_interval_columns(plot_df, tgt_col, "_tgt")
-    else:
-        plot_df["_tgt_med"] = np.nan
-        plot_df["_tgt_lo"] = np.nan
-        plot_df["_tgt_hi"] = np.nan
-    for row_idx, row in plot_df.iterrows():
-        target_range = _target_range("drug_class_share", row[class_col])
-        if target_range is None:
-            continue
-        plot_df.loc[row_idx, ["_tgt_med", "_tgt_lo", "_tgt_hi"]] = [
-            target_range[0],
-            target_range[1],
-            target_range[2],
-        ]
-
+    measures = ["_sim_med", "_tgt_med"] if tgt_col else ["_sim_med"]
+    if not np.isfinite(plot_df[measures].to_numpy(dtype=float)).any():
+        _save_figure(
+            None, out_dir, "Figure_3__calibration_drug_class_share",
+            "Figure 3. Calibration: 2025 antibiotic use by drug class",
+            "No numeric drug class shares are available.", [], status="no-values",
+        )
+        return
     sort_col = "_tgt_med" if tgt_col else "_sim_med"
     order = plot_df.sort_values(sort_col, ascending=True, na_position="first").index
     plot_df = plot_df.loc[order].reset_index(drop=True)
     dc = dc.loc[order].reset_index(drop=True)
     n_cls = len(plot_df)
-    fig, ax = plt.subplots(figsize=(10.5, max(5, 0.52 * n_cls)))
+    fig, ax = plt.subplots(figsize=(9, max(4, 0.45 * n_cls)))
     y     = np.arange(n_cls)
     bar_h = 0.36
+    sim_colors = [_F5_AWARE.get(str(c), "#78909C") for c in plot_df[class_col]]
     sim_err_lo, sim_err_hi = _asymmetric_errors(plot_df, "_sim")
     ax.barh(
         y + bar_h / 2,
         plot_df["_sim_med"].fillna(0),
         bar_h,
-        color=_F2_COLOUR_SIM,
+        color=sim_colors,
         alpha=0.85,
-        label="Simulation mean",
+        label="Simulation",
         xerr=[sim_err_lo, sim_err_hi] if n > 1 else None,
-        error_kw={
-            "elinewidth": 0.9,
-            "ecolor": _F2_COLOUR_SIM_ERROR,
-            "capthick": 0.9,
-            "capsize": 2.5,
-        },
+        error_kw={"elinewidth": 0.9, "ecolor": "#263238", "capthick": 0.9, "capsize": 2.5},
     )
-    if plot_df["_tgt_med"].notna().any():
-        tgt_err_lo, tgt_err_hi = _asymmetric_errors(plot_df, "_tgt")
-        ax.barh(
-            y - bar_h / 2,
-            plot_df["_tgt_med"].fillna(0),
-            bar_h,
-            color=_F2_COLOUR_TARGET,
-            alpha=0.85,
-            label=_REVIEW_INFORMED_CALIBRATION_TARGET_LABEL,
-            xerr=[tgt_err_lo, tgt_err_hi],
-            error_kw={
-                "elinewidth": 0.9,
-                "ecolor": "#2F2F2F",
-                "capthick": 0.9,
-                "capsize": 2.5,
-            },
-        )
+    if tgt_col:
+        ax.barh(y - bar_h / 2, plot_df["_tgt_med"].fillna(0), bar_h,
+                color="none", edgecolor="#444", linewidth=0.9, hatch="///",
+                label="Target (estimate)")
     ax.set_yticks(y)
-    display_labels = [
-        _figure_3_display_class_name(value) for value in plot_df[class_col].values
-    ]
-    ax.set_yticklabels(display_labels, fontsize=9)
-    ax.tick_params(axis="x", labelsize=9)
-    ax.set_xlabel("Share of active antibiotic drug exposure (%)", fontsize=11)
+    ax.set_yticklabels(plot_df[class_col].values, fontsize=7.5)
+    ax.set_xlabel("Share of active antibiotic drug exposure (%)", fontsize=10)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="x", linewidth=0.4, alpha=0.5)
-    sim_patch = mpatches.Patch(
-        color=_F2_COLOUR_SIM,
-        alpha=0.85,
-        label="Simulation mean",
-    )
-    estimate_patch = mpatches.Patch(
-        color=_F2_COLOUR_TARGET,
-        alpha=0.85,
-        label=_REVIEW_INFORMED_CALIBRATION_TARGET_LABEL,
-    )
-    handles = [sim_patch, estimate_patch]
-    ax.legend(
-        handles=handles,
-        fontsize=9,
-        frameon=False,
-        loc="lower right",
-    )
+    access_p  = mpatches.Patch(color="#4CAF50", alpha=0.85, label="Access")
+    watch_p   = mpatches.Patch(color="#FF9800", alpha=0.85, label="Watch")
+    reserve_p = mpatches.Patch(color="#F44336", alpha=0.85, label="Reserve")
+    other_p   = mpatches.Patch(color="#9E9E9E", alpha=0.85, label="Not classified")
+    tgt_p     = mpatches.Patch(facecolor="none", edgecolor="#444",
+                                hatch="///", label="Target (estimate)")
+    handles = [access_p, watch_p, reserve_p, other_p, tgt_p]
+    if n > 1:
+        handles.append(plt.Line2D([0], [0], color="#263238", linewidth=1.0,
+                                  label="Simulation 5th-95th percentile"))
+    ax.legend(handles=handles,
+              fontsize=7.5, frameon=False, loc="lower right")
+    fig.suptitle("Figure 3. Calibration: 2025 antibiotic use by drug class", fontsize=10, fontweight="bold")
     fig.tight_layout()
-    run_window_note = (
-        "Simulation values summarise the 2022–2025 calibration window. Bars show means "
-        f"across {n} independent stochastic run{'s' if n != 1 else ''}."
-    )
-    uncertainty_note = (
-        f"Burgundy error bars show two-sided 95% t confidence intervals for simulation "
-        f"means across {n} independent stochastic run{'s' if n != 1 else ''}. "
-    )
-    uncertainty_note += (
-        "Dark-grey bars show review-informed calibration targets; their error bars show "
-        "review-informed plausible ranges. "
-        "Shares use total active antibiotic drug-days across configured classes as the denominator."
-    )
     _save_figure(
         fig, out_dir, "Figure_3__calibration_drug_class_share",
-        "Figure 3. Antibiotic use by drug class",
-        uncertainty_note,
-        _DRUG_CLASS_TARGET_SOURCE_NOTES,
-        agg=agg,
-        meta_footnote_override=run_window_note,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Figure F6 — Bacteria infection calibration scatter (figure version of T4)
-# ---------------------------------------------------------------------------
-
-# Legacy infection-prevalence scatter; retained for reference, not called by main().
-def make_f6_bacteria_scatter(agg: dict, out_dir: Path) -> None:
-    """
-    Figure F6: scatter of simulated vs. target infection prevalence for all 42
-    organisms (calibration fit overview — figure version of Table T4).
-    """
-    bi = agg.get("bacteria_infections", pd.DataFrame()).copy()
-    n  = agg.get("n_runs", 1)
-    if bi is None or bi.empty:
-        print("  F6: no bacteria_infections data — skipping.")
-        return
-    bact_col = bi.columns[0]
-    tgt_col  = next((c for c in bi.columns
-                     if "infection" in c.lower()
-                     and ("target" in c.lower() or "observed" in c.lower())), None)
-    sim_col  = next((c for c in bi.columns
-                     if "infection simulation" in c.lower()
-                     or "infection sim" in c.lower()), None)
-    if tgt_col is None or sim_col is None:
-        print("  F6: cannot identify infection target/simulation columns — skipping.")
-        return
-    bi = _add_interval_columns(bi, tgt_col, "_tgt")
-    bi = _add_interval_columns(bi, sim_col, "_sim")
-    bi["_tgt"] = bi["_tgt_med"]
-    bi["_sim"] = bi["_sim_med"]
-    bi = bi.dropna(subset=["_tgt", "_sim"])
-    bi = bi[bi["_tgt"] > 0].copy()
-    if bi.empty:
-        print("  F6: no valid bacteria_infections rows after filtering — skipping.")
-        return
-    bi["_ratio"] = bi["_sim"] / bi["_tgt"]
-    raw_max = max(bi["_tgt"].max(), bi["_sim"].max())
-    if not np.isfinite(raw_max) or raw_max <= 0:
-        print("  F6: bacteria_infections values are NaN/Inf/zero — skipping.")
-        return
-    max_val = raw_max * 1.15
-    colors  = ["#EF5350" if r > 2.0
-               else "#FFA726" if r > 1.25
-               else "#42A5F5" if r < 0.5
-               else "#66BB6A"
-               for r in bi["_ratio"]]
-    fig, ax = plt.subplots(figsize=(8, 7))
-    tgt_err_lo, tgt_err_hi = _asymmetric_errors(bi, "_tgt")
-    sim_err_lo, sim_err_hi = _asymmetric_errors(bi, "_sim")
-    if n > 1:
-        ax.errorbar(
-            bi["_tgt"],
-            bi["_sim"],
-            xerr=[tgt_err_lo, tgt_err_hi],
-            yerr=[sim_err_lo, sim_err_hi],
-            fmt="none",
-            ecolor="#455A64",
-            elinewidth=0.7,
-            capsize=2.0,
-            alpha=0.55,
-            zorder=2,
-        )
-    ax.scatter(bi["_tgt"], bi["_sim"], c=colors, s=50,
-               edgecolors="white", linewidths=0.4, zorder=3)
-    ax.plot([0, max_val], [0, max_val], color="#555", linewidth=1.0,
-            linestyle="--", label="Perfect fit (y = x)", zorder=2)
-    ax.plot([0, max_val], [0, 2 * max_val], color="#FF9800", linewidth=0.7,
-            linestyle=":", alpha=0.7, label="\xd72 / \xf70.5 tolerance")
-    ax.plot([0, max_val / 2], [0, max_val], color="#FF9800", linewidth=0.7,
-            linestyle=":", alpha=0.7)
-    # Label outliers
-    for _, row in bi[(bi["_ratio"] > 2.0) | (bi["_ratio"] < 0.5)].iterrows():
-        parts = str(row[bact_col]).split()
-        abbr  = (parts[0][0] + ". " + " ".join(parts[1:])) if len(parts) > 1 else str(row[bact_col])
-        ax.annotate(abbr, (row["_tgt"], row["_sim"]),
-                    fontsize=6, xytext=(4, 2), textcoords="offset points",
-                    color="#333", clip_on=True)
-    ax.set_xlim(0, max_val)
-    ax.set_ylim(0, max_val)
-    ax.set_xlabel("Infection prevalence — target (% world population)", fontsize=10)
-    ax.set_ylabel("Infection prevalence — simulation (% world population)", fontsize=10)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(linewidth=0.35, alpha=0.5)
-    good_p   = mpatches.Patch(color="#66BB6A", label="0.5\xd7 \u2013 1.25\xd7 target")
-    over_p   = mpatches.Patch(color="#FFA726", label="1.25\xd7 \u2013 2\xd7 target")
-    way_over = mpatches.Patch(color="#EF5350", label=">2\xd7 target")
-    under_p  = mpatches.Patch(color="#42A5F5", label="<0.5\xd7 target")
-    ax.legend(handles=[good_p, over_p, way_over, under_p], fontsize=8, frameon=False)
-    fig.suptitle(
-        "Figure F6 \u2014 Bacterial infection prevalence: simulation vs. calibration target",
-        fontsize=10, fontweight="bold")
-    fig.tight_layout()
-    _save_figure(
-        fig, out_dir, "F6_bacteria_scatter",
-        "Figure F6 \u2014 Bacterial Infection Prevalence: Simulation vs. Calibration Target",
-        f"Each point represents one of 42 organisms. Dashed diagonal = perfect fit. "
-        f"Orange dotted lines = \xd72/\xf70.5 tolerance. "
-        f"Outliers (>2\xd7 or <0.5\xd7 target) labelled with abbreviated names. "
-        f"{'Error bars show 5th-95th percentile ranges across accepted runs. ' if n > 1 else ''}"
+        "Figure 3. Calibration: 2025 antibiotic use by drug class",
+        f"Bars coloured by WHO AWaRe category "
+        f"(green = Access, orange = Watch, red = Reserve). "
+        f"Simulation shares use total active antibiotic drug-days across configured classes as the denominator. "
+        f"Hatched outlines = global target/observed estimates. "
+        f"{'Error bars show simulation 5th-95th percentile ranges. ' if n > 1 else ''}"
         f"n\u2009=\u2009{n} run{'s' if n > 1 else ''}.",
-        ["Infection prevalence is the percentage of the world population with an active "
-         "infection from the specified organism on an average day during the "
-         "2022\u20132025 calibration window.",
-         "Figure version of Table T4."],
+        [
+            "WHO AWaRe classification: Access, Watch, Reserve (WHO 2023 AWaRe antibiotic book).",
+            "Class-level global shares are approximate calibration anchors and carry substantial uncertainty.",
+        ] + _DRUG_CLASS_TARGET_SOURCE_NOTES,
         agg=agg,
     )
 
 
 # ---------------------------------------------------------------------------
-# Figure F7 — Hospital vs. community resistance heatmap (figure version of T5)
+# Figure 4 — Infection deaths per organism
 # ---------------------------------------------------------------------------
 
-# Legacy hospital/community heatmap; retained for reference, not called by main().
-def make_f7_hc_resistance_heatmap(agg: dict, out_dir: Path) -> None:
-    """
-    Figure F7: heatmap of hospital vs. community acquisition and resistance rates
-    (figure version of Table T5).
-    """
-    srl = agg.get("serious_resistance_locus", pd.DataFrame())
-    ril = agg.get("resistance_incidence_locus", pd.DataFrame())
-    bi  = agg.get("bacteria_infections",       pd.DataFrame())
-    n   = agg.get("n_runs", 1)
-    if srl is None or srl.empty:
-        print("  F7: no serious_resistance_locus data — skipping.")
-        return
-    # Filter on the any-R structural benchmark (same as T5).
-    first_col = srl.columns[0]
-    summary_mask = srl[first_col].astype(str).str.match(
-        r"^\s*(-|Resistance Locus|Serious Resistance|Mean |H:C)", na=False)
-    srl = srl[~summary_mask].copy()
-    ril_c = pd.DataFrame()
-    if ril is not None and not ril.empty:
-        ril_mask = ril[ril.columns[0]].astype(str).str.match(
-            r"^\s*(-|Resistance Locus|Serious Resistance|Mean |H:C)", na=False
-        )
-        ril_c = ril[~ril_mask].copy()
-    target_col = "Target H:C ratio"
-    if target_col in ril_c.columns and "Bacteria" in ril_c.columns:
-        ril_c = _add_interval_columns(ril_c, target_col, "_target_hc")
-        ril_c[target_col] = ril_c["_target_hc_med"]
-        included_names = set(ril_c.loc[ril_c[target_col] > 1.0, "Bacteria"].astype(str))
-        srl = srl[srl["Bacteria"].astype(str).isin(included_names)].copy()
-    # Build merged matrix
-    keep_srl = ["Bacteria"] + [c for c in ["Hospital Serious-R (%)", "Community Serious-R (%)"]
-                                if c in srl.columns]
-    out = srl[keep_srl].copy()
-    if not ril_c.empty:
-        any_cols = ["Bacteria"] + [c for c in [
-            "Hospital Infections with Any Resistance (%)",
-            "Community Infections with Any Resistance (%)"] if c in ril_c.columns]
-        out = out.merge(ril_c[any_cols], on="Bacteria", how="left")
-    if bi is not None and not bi.empty and "Hospital Acquired (%)" in bi.columns:
-        out = out.merge(bi[["Bacteria", "Hospital Acquired (%)"]], on="Bacteria", how="left")
-    col_renames = {
-        "Hospital Acquired (%)":                        "Hosp\nacquired",
-        "Hospital Infections with Any Resistance (%)":  "Hosp\nany-R",
-        "Community Infections with Any Resistance (%)": "Comm\nany-R",
-        "Hospital Serious-R (%)":                       "Hosp\nserious-R",
-        "Community Serious-R (%)":                      "Comm\nserious-R",
-    }
-    out = out.rename(columns=col_renames)
-    value_cols = [v for v in col_renames.values() if v in out.columns]
-    for c in value_cols:
-        out = _add_interval_columns(out, c, f"_{c.replace(chr(10), '_').lower()}")
-        out[c] = out[f"_{c.replace(chr(10), '_').lower()}_med"]
-    matrix  = out[value_cols].values.astype(float)
-    yticks  = out["Bacteria"].values
-    fig_h   = max(5, 0.40 * len(yticks))
-    fig_w   = max(6, 1.85 * len(value_cols))
-    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
-    norm    = mcolors.Normalize(vmin=0, vmax=100)
-    im      = ax.imshow(matrix, cmap=plt.cm.YlOrRd, norm=norm, aspect="auto")
-    ax.set_xticks(range(len(value_cols)))
-    ax.set_xticklabels(value_cols, fontsize=9)
-    ax.set_yticks(range(len(yticks)))
-    ax.set_yticklabels(yticks, fontsize=7.5, fontstyle="italic")
-    ax.tick_params(top=True, bottom=False, labeltop=True, labelbottom=False)
-    for i in range(len(yticks)):
-        for j in range(len(value_cols)):
-            v = matrix[i, j]
-            if not np.isnan(v):
-                ax.text(j, i, f"{v:.0f}", ha="center", va="center",
-                        fontsize=6.5, color="white" if v > 55 else "black")
-    cbar = fig.colorbar(im, ax=ax, fraction=0.025, pad=0.02)
-    cbar.set_label("Percentage (%)", fontsize=8)
-    fig.suptitle(
-        "Figure F7 \u2014 Hospital vs. community resistance and acquisition rates",
-        fontsize=10, fontweight="bold", y=1.02)
-    fig.tight_layout()
-    _save_figure(
-        fig, out_dir, "F7_hc_resistance_heatmap",
-        "Figure F7 \u2014 Hospital vs. Community Resistance and Acquisition Rates",
-        "Figure version of Table T5. Colour scale: 0\u2013100%. "
-        "Only organisms with an expert-assigned any-R structural H:C benchmark > 1.0 are shown; "
-        "the benchmark is not a marker-drug serious-R target.",
-        ["Hosp/Comm any-R: percentage of new hospital/community-acquired infections "
-         "carrying any resistance mechanism.",
-         "Hosp/Comm serious-R: percentage with resistance to the marker drug for that organism "
-         "(e.g. meropenem for Gram-negatives, flucloxacillin for S. aureus).",
-         "Hosp acquired: percentage of new infections acquired during hospitalisation.",
-         "Figure version of Table T5."],
-        agg=agg,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Supplementary Figure FS1 — Infection deaths per organism (figure version of S1)
-# ---------------------------------------------------------------------------
-
-def make_figure_4_calibration_infection_deaths(
-    agg: dict,
-    out_dir: Path,
-    *,
-    runs: list[dict] | None = None,
-) -> None:
+def make_figure_4_calibration_infection_deaths(agg: dict, out_dir: Path) -> None:
     """
     Figure 4: horizontal bar chart of infection deaths per bacterium,
     simulation vs. target/observed estimate.
     """
     bm = agg.get("bacteria_mortality", pd.DataFrame()).copy()
-    n = len(runs or []) or int(agg.get("n_runs", 1) or 1)
+    n  = agg.get("n_runs", 1)
     if bm is None or bm.empty:
         print("  FS1: no bacteria_mortality data — skipping.")
         return
@@ -5521,49 +2466,23 @@ def make_figure_4_calibration_infection_deaths(
         bm = _add_interval_columns(bm, tgt_col, "_tgt")
         bm["_tgt"] = bm["_tgt_med"]
     else:
-        bm["_tgt_med"] = np.nan
-        bm["_tgt_lo"] = np.nan
-        bm["_tgt_hi"] = np.nan
         bm["_tgt"] = np.nan
     bm = _add_interval_columns(bm, sim_col, "_sim")
-
-    simulation_ci = _run_section_mean_ci(
-        runs,
-        section="bacteria_mortality",
-        key_column="Bacteria",
-        value_column=sim_col,
-        lower_bound=0.0,
-    )
-    for row_idx, row in bm.iterrows():
-        key = _normalise_target_range_key(row[bact_col])
-        if key in simulation_ci:
-            mean, lower, upper, _ = simulation_ci[key]
-            bm.loc[row_idx, ["_sim_med", "_sim_lo", "_sim_hi"]] = [
-                mean,
-                lower,
-                upper,
-            ]
-        target_range = _target_range("infection_deaths", key)
-        if target_range is not None:
-            bm.loc[row_idx, ["_tgt_med", "_tgt_lo", "_tgt_hi"]] = [
-                target_range[0],
-                target_range[1],
-                target_range[2],
-            ]
-        bm.loc[row_idx, bact_col] = re.sub(
-            r"\s+\*$",
-            "",
-            str(row[bact_col]).strip(),
-        )
-
-    bm["_tgt"] = bm["_tgt_med"]
     bm["_sim"] = bm["_sim_med"]
     bm = bm.dropna(subset=["_sim"])
     bm = bm[(bm["_tgt"].fillna(0) > 0) | (bm["_sim"].fillna(0) > 0)].copy()
+    if bm.empty:
+        _save_figure(
+            None, out_dir, "Figure_4__calibration_infection_deaths_by_bacteria",
+            "Figure 4. Calibration: 2025 infection deaths by bacterium",
+            "No bacterium with a simulated value has a positive simulated or target death count.",
+            [], status="unavailable",
+        )
+        return
     sort_key = "_tgt" if bm["_tgt"].notna().any() else "_sim"
     bm = bm.sort_values(sort_key, ascending=True, na_position="first")
     n_orgs = len(bm)
-    fig, ax = plt.subplots(figsize=(10.5, max(5, 0.52 * n_orgs)))
+    fig, ax = plt.subplots(figsize=(9, max(4, 0.42 * n_orgs)))
     y = np.arange(n_orgs)
     bar_h = 0.38
     sim_err_lo, sim_err_hi = _asymmetric_errors(bm, "_sim")
@@ -5571,64 +2490,33 @@ def make_figure_4_calibration_infection_deaths(
         y + bar_h / 2,
         bm["_sim"].fillna(0),
         bar_h,
-        color=_F2_COLOUR_SIM,
+        color="#2196F3",
         alpha=0.85,
-        label="Simulation mean",
+        label="Simulation",
         xerr=[sim_err_lo, sim_err_hi] if n > 1 else None,
-        error_kw={
-            "elinewidth": 0.9,
-            "ecolor": _F2_COLOUR_SIM_ERROR,
-            "capthick": 0.9,
-            "capsize": 2.5,
-        },
+        error_kw={"elinewidth": 0.9, "ecolor": "#0D47A1", "capthick": 0.9, "capsize": 2.5},
     )
     if bm["_tgt"].notna().any():
-        tgt_err_lo, tgt_err_hi = _asymmetric_errors(bm, "_tgt")
-        ax.barh(
-            y - bar_h / 2,
-            bm["_tgt"].fillna(0),
-            bar_h,
-            color=_F2_COLOUR_TARGET,
-            alpha=0.85,
-            label=_REVIEW_INFORMED_CALIBRATION_TARGET_LABEL,
-            xerr=[tgt_err_lo, tgt_err_hi],
-            error_kw={
-                "elinewidth": 0.9,
-                "ecolor": "#2F2F2F",
-                "capthick": 0.9,
-                "capsize": 2.5,
-            },
-        )
+        ax.barh(y - bar_h / 2, bm["_tgt"].fillna(0), bar_h,
+                color="#FF7043", alpha=0.85, label="Observed estimate")
     ax.set_yticks(y)
-    ax.set_yticklabels(bm[bact_col].values, fontsize=9, fontstyle="italic")
-    ax.tick_params(axis="x", labelsize=9)
-    ax.set_xlabel("Deaths (millions per year)", fontsize=11)
+    ax.set_yticklabels(bm[bact_col].values, fontsize=7.5, fontstyle="italic")
+    ax.set_xlabel("Deaths (millions per year)", fontsize=10)
     ax.legend(fontsize=9, frameon=False)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="x", linewidth=0.4, alpha=0.5)
+    fig.suptitle("Figure 4. Calibration: 2025 infection deaths by bacterium", fontsize=10, fontweight="bold")
     fig.tight_layout()
-    run_window_note = (
-        "Simulation values summarise the 2022–2025 calibration window and are scaled to "
-        "the global population and annualised to yearly equivalents. Bars show means "
-        f"across {n} independent stochastic run{'s' if n != 1 else ''}."
-    )
-    uncertainty_note = (
-        f"Burgundy error bars show two-sided 95% t confidence intervals for simulation "
-        f"means across {n} independent stochastic run{'s' if n != 1 else ''}. "
-    )
-    uncertainty_note += (
-        "Dark-grey bars show review-informed calibration targets; their error bars show "
-        "published GBD uncertainty intervals or review-informed plausible ranges. "
-        "Bacteria for which both values are zero are omitted; rows are sorted by the "
-        "review-informed calibration target where available, otherwise by the simulation."
-    )
     _save_figure(
         fig, out_dir, "Figure_4__calibration_infection_deaths_by_bacteria",
-        "Figure 4. Infection deaths by bacterium",
-        uncertainty_note,
-        _MORTALITY_TARGET_SOURCE_NOTES,
+        "Figure 4. Calibration: 2025 infection deaths by bacterium",
+        f"Bacteria with zero modelled deaths are omitted. Sorted by target/observed estimate "
+        f"where available, otherwise by simulation. "
+        f"{'Error bars show simulation 5th-95th percentile ranges. ' if n > 1 else ''}"
+        f"n\u2009=\u2009{n} run{'s' if n > 1 else ''}.",
+        ["Deaths are scaled to the global population using the run-specific population scale factor "
+         "and annualised to yearly equivalents."] + _MORTALITY_TARGET_SOURCE_NOTES,
         agg=agg,
-        meta_footnote_override=run_window_note,
     )
 
 
@@ -5636,18 +2524,13 @@ def make_figure_4_calibration_infection_deaths(
 # Supplementary Figure FS2 — Syndrome incidence (figure version of S2)
 # ---------------------------------------------------------------------------
 
-def make_figure_5_calibration_carriage_prevalence(
-    agg: dict,
-    out_dir: Path,
-    *,
-    runs: list[dict] | None = None,
-) -> None:
+def make_figure_5_calibration_carriage_prevalence(agg: dict, out_dir: Path) -> None:
     """
     Figure 5: horizontal bar chart of asymptomatic carriage prevalence by bacterium,
     simulation vs. target/observed estimate where available.
     """
     bi_raw = agg.get("bacteria_infections", pd.DataFrame()).copy()
-    n = len(runs or []) or int(agg.get("n_runs", 1) or 1)
+    n = agg.get("n_runs", 1)
     if bi_raw is None or bi_raw.empty:
         print("  Figure 5: no bacteria_infections data — skipping.")
         return
@@ -5676,38 +2559,6 @@ def make_figure_5_calibration_carriage_prevalence(
         bi = _add_interval_columns(bi, tgt_col, "_tgt")
     else:
         bi["_tgt_med"] = np.nan
-        bi["_tgt_lo"] = np.nan
-        bi["_tgt_hi"] = np.nan
-
-    simulation_ci = _run_section_mean_ci(
-        runs,
-        section="bacteria_infections",
-        key_column="Bacteria",
-        value_column=sim_col,
-        lower_bound=0.0,
-        upper_bound=100.0,
-    )
-    for row_idx, row in bi.iterrows():
-        key = _normalise_target_range_key(row[bact_col])
-        if key in simulation_ci:
-            mean, lower, upper, _ = simulation_ci[key]
-            bi.loc[row_idx, ["_sim_med", "_sim_lo", "_sim_hi"]] = [
-                mean,
-                lower,
-                upper,
-            ]
-        target_range = _target_range("carriage", key, scale=100.0)
-        if target_range is not None:
-            bi.loc[row_idx, ["_tgt_med", "_tgt_lo", "_tgt_hi"]] = [
-                target_range[0],
-                target_range[1],
-                target_range[2],
-            ]
-        bi.loc[row_idx, bact_col] = re.sub(
-            r"\s+\*$",
-            "",
-            str(row[bact_col]).strip(),
-        )
 
     bi = bi.dropna(subset=["_sim_med"]).copy()
     if bi.empty:
@@ -5718,7 +2569,7 @@ def make_figure_5_calibration_carriage_prevalence(
     bi = bi.sort_values(sort_col, ascending=True, na_position="first").reset_index(drop=True)
 
     n_bacteria = len(bi)
-    fig, ax = plt.subplots(figsize=(10.5, max(5, 0.52 * n_bacteria)))
+    fig, ax = plt.subplots(figsize=(9, max(4, 0.42 * n_bacteria)))
     y = np.arange(n_bacteria)
     bar_h = 0.38
     sim_err_lo, sim_err_hi = _asymmetric_errors(bi, "_sim")
@@ -5727,137 +2578,42 @@ def make_figure_5_calibration_carriage_prevalence(
         y + bar_h / 2,
         bi["_sim_med"].fillna(0),
         bar_h,
-        color=_F2_COLOUR_SIM,
-        alpha=0.85,
-        label="Simulation mean",
-        xerr=[sim_err_lo, sim_err_hi] if n > 1 else None,
-        error_kw={
-            "elinewidth": 0.9,
-            "ecolor": _F2_COLOUR_SIM_ERROR,
-            "capthick": 0.9,
-            "capsize": 2.5,
-        },
-    )
-    if bi["_tgt_med"].notna().any():
-        tgt_err_lo, tgt_err_hi = _asymmetric_errors(bi, "_tgt")
-        ax.barh(
-            y - bar_h / 2,
-            bi["_tgt_med"].fillna(0),
-            bar_h,
-            color=_F2_COLOUR_TARGET,
-            alpha=0.85,
-            label=_REVIEW_INFORMED_CALIBRATION_TARGET_LABEL,
-            xerr=[tgt_err_lo, tgt_err_hi],
-            error_kw={
-                "elinewidth": 0.9,
-                "ecolor": "#2F2F2F",
-                "capthick": 0.9,
-                "capsize": 2.5,
-            },
-        )
-
-    ax.set_yticks(y)
-    ax.set_yticklabels(bi[bact_col].values, fontsize=9, fontstyle="italic")
-    ax.tick_params(axis="x", labelsize=9)
-    ax.set_xlabel("Carriage prevalence (% of world population)", fontsize=11)
-    ax.legend(fontsize=9, frameon=False)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(axis="x", linewidth=0.4, alpha=0.5)
-    fig.tight_layout()
-
-    run_window_note = (
-        "Simulation values summarise the 2022–2025 calibration window. Bars show means "
-        f"across {n} independent stochastic run{'s' if n != 1 else ''}."
-    )
-    uncertainty_note = (
-        f"Burgundy error bars show two-sided 95% t confidence intervals for simulation "
-        f"means across {n} independent stochastic run{'s' if n != 1 else ''}. "
-    )
-    uncertainty_note += (
-        "Dark-grey bars show review-informed calibration targets; their error bars show "
-        "review-informed plausible ranges. "
-        "Zero estimates are retained where they represent design constraints; rows are "
-        "sorted by the review-informed calibration target where available, otherwise by "
-        "the simulation."
-    )
-
-    _save_figure(
-        fig,
-        out_dir,
-        "Figure_5__calibration_carriage_prevalence_by_bacteria",
-        "Figure 5. Carriage prevalence by bacterium",
-        uncertainty_note,
-        _CARRIAGE_TARGET_SOURCE_NOTES,
-        agg=agg,
-        meta_footnote_override=run_window_note,
-    )
-
-
-# Legacy simulation-only carriage builder retained for reference only; not called by main().
-def make_legacy_carriage_prevalence_simulation_only(agg: dict, out_dir: Path) -> None:
-    """
-    Figure 6: simulation-only asymptomatic carriage prevalence by bacterium.
-    """
-    bi_raw = agg.get("bacteria_infections", pd.DataFrame()).copy()
-    n = agg.get("n_runs", 1)
-    if bi_raw is None or bi_raw.empty:
-        print("  Figure 6: no bacteria_infections data - skipping.")
-        return
-
-    bi = _clean_df(bi_raw)
-    bact_col = bi.columns[0]
-    sim_col = next(
-        (c for c in bi.columns if "carriage" in c.lower() and "simulation" in c.lower() and "%" in c),
-        None,
-    )
-    if sim_col is None:
-        print("  Figure 6: no carriage simulation column found - skipping.")
-        return
-
-    bi = _add_interval_columns(bi, sim_col, "_sim")
-    bi = bi.dropna(subset=["_sim_med"]).copy()
-    if bi.empty:
-        print("  Figure 6: no valid carriage simulation values - skipping.")
-        return
-
-    bi = bi.sort_values("_sim_med", ascending=True, na_position="first").reset_index(drop=True)
-
-    n_bacteria = len(bi)
-    fig, ax = plt.subplots(figsize=(9, max(4, 0.42 * n_bacteria)))
-    y = np.arange(n_bacteria)
-    sim_err_lo, sim_err_hi = _asymmetric_errors(bi, "_sim")
-    ax.barh(
-        y,
-        bi["_sim_med"].fillna(0),
-        0.55,
         color="#2196F3",
         alpha=0.85,
         label="Simulation",
         xerr=[sim_err_lo, sim_err_hi] if n > 1 else None,
         error_kw={"elinewidth": 0.9, "ecolor": "#0D47A1", "capthick": 0.9, "capsize": 2.5},
     )
+    if bi["_tgt_med"].notna().any():
+        ax.barh(
+            y - bar_h / 2,
+            bi["_tgt_med"].fillna(0),
+            bar_h,
+            color="#FF7043",
+            alpha=0.85,
+            label="Target/observed estimate",
+        )
+
     ax.set_yticks(y)
     ax.set_yticklabels(bi[bact_col].values, fontsize=7.5, fontstyle="italic")
     ax.set_xlabel("Carriage prevalence (% of world population)", fontsize=10)
     ax.legend(fontsize=9, frameon=False)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="x", linewidth=0.4, alpha=0.5)
-    fig.suptitle("Figure 6. Prevalence of carriage by bacterium, 2022-2025", fontsize=10, fontweight="bold")
+    fig.suptitle("Figure 5. Calibration: 2025 prevalence of carriage by bacterium", fontsize=10, fontweight="bold")
     fig.tight_layout()
 
     _save_figure(
         fig,
         out_dir,
-        "Figure_6__carriage_prevalence_by_bacteria",
-        "Figure 6. Prevalence of carriage by bacterium, 2022-2025",
-        f"Simulation output for the 2022-2025 calibration window; target carriage values "
-        f"are not shown in this figure. "
+        "Figure_5__calibration_carriage_prevalence_by_bacteria",
+        "Figure 5. Calibration: 2025 prevalence of carriage by bacterium",
+        f"Horizontal paired bars show simulated asymptomatic carriage prevalence and "
+        f"target/observed estimates where available. "
         f"{'Error bars show simulation 5th-95th percentile ranges. ' if n > 1 else ''}"
-        f"n = {n} run{'s' if n > 1 else ''}.",
-        [
-            "Carriage prevalence is the percentage of the world population carrying the bacterium "
-            "asymptomatically in the modelled microbiome/carriage compartment."
-        ],
+        f"n\u2009=\u2009{n} run{'s' if n > 1 else ''}.",
+        ["Zero target/observed-estimate values are retained where they represent design zeros."]
+        + _CARRIAGE_TARGET_SOURCE_NOTES,
         agg=agg,
     )
 
@@ -5869,106 +2625,96 @@ _REGION_LABELS = {
     "north_america": "North America",
     "oceania": "Oceania",
     "south_america": "South America",
-    "home": "Home",
 }
 
-_REGION_ORDER = (
-    "africa",
-    "asia",
-    "europe",
-    "north_america",
-    "oceania",
-    "south_america",
-    "home",
-)
 
+def _figure_7_rows_from_simulation_csv(
+    csv_path: Path, *, problems: list[str] | None = None,
+) -> list[dict[str, object]]:
+    """Figure 8 uses daily regional deaths and population in the same baseline window."""
+    def report(reason: str) -> None:
+        if problems is not None:
+            problems.append(f"{csv_path.name}: {reason}.")
 
-def _figure_7_rows_from_simulation_csv(csv_path: Path) -> list[dict[str, object]]:
-    """
-    Compute all-age regional infection death rates from one simulation_summary CSV.
-
-    The rate is deaths from sepsis plus infection_non_sepsis per 100,000 alive
-    per year during calendar years 2022-2025 for baseline policy 0. Legacy
-    summaries without a policy column are treated as baseline. The denominator
-    is regional person-years alive, computed separately for each retained run.
-    """
-    columns = _simulation_csv_columns(csv_path)
-    if columns is None:
-        return []
-
-    if "time_in_years" not in columns:
-        return []
-
-    available_regions = [
-        region for region in _REGION_ORDER
-        if (
-            f"{region}_population" in columns
-            and f"{region}_deaths_sepsis" in columns
-            and f"{region}_deaths_infection_non_sepsis" in columns
-        )
+    causes = ("deaths_sepsis", "deaths_infection_non_sepsis")
+    measures = [f"{cause}_model_scope" for cause in causes]
+    measures.extend(
+        f"{region}_{field}" for region in _REGION_LABELS for field in ("population", *causes)
+    )
+    required = [
+        "simulation_summary_schema_version", "run_id", "time_step", "policy_option",
+        "regional_resistance_collected", *measures,
     ]
-    if not available_regions:
+    header = _simulation_csv_columns(csv_path)
+    if not header or not set(required).issubset(header):
+        report("missing required schema-6 regional observations or run metadata")
         return []
-
-    usecols = ["time_in_years"]
-    usecols.extend(column for column in ("run_id", "policy_option", "regional_resistance_collected") if column in columns)
-    for region in available_regions:
-        usecols.extend([
-            f"{region}_population",
-            f"{region}_deaths_sepsis",
-            f"{region}_deaths_infection_non_sepsis",
-        ])
-
+    if any(f"{name}.1" in header for name in required):
+        report("duplicate regional input columns")
+        return []
     try:
-        df = _read_csv_selected(csv_path, usecols)
-    except (FileNotFoundError, ValueError, OSError):
+        df = pd.read_csv(csv_path, usecols=required, dtype=str, na_filter=False, engine="c")
+    except (OSError, ValueError):
+        report("cannot read required regional observations")
         return []
 
-    if "policy_option" in df.columns:
-        df = df.loc[pd.to_numeric(df["policy_option"], errors="coerce").eq(0)].copy()
-    df["calendar_year"] = _F1_SIM_EPOCH_YEAR + pd.to_numeric(df["time_in_years"], errors="coerce")
-    df = df[(df["calendar_year"] >= 2022.0) & (df["calendar_year"] < 2026.0)].copy()
-    if df.empty:
+    # Use the integer day. The displayed elapsed years round daily steps to
+    # 0.002 or 0.003, so their median difference overstates person-years.
+    baseline = df.loc[df["policy_option"].str.strip().str.fullmatch(r"0+(\.0+)?", na=False)]
+    if baseline.empty or not baseline["time_step"].str.fullmatch(r"[0-9]{1,10}", na=False).all():
+        report("missing baseline observations or invalid model days")
+        return []
+    first = (2022 - _F1_SIM_EPOCH_YEAR) * 365
+    stop = (2026 - _F1_SIM_EPOCH_YEAR) * 365
+    days = baseline["time_step"].astype("int64")
+    selected = days.ge(first) & days.lt(stop)
+    if sorted(days[selected]) != list(range(first, stop)):
+        report("expected one baseline observation on each day of 2022–2025")
+        return []
+    window = baseline.loc[selected]
+    ids = window["run_id"]
+    if (ids.nunique() != 1 or not ids.str.fullmatch(r"[0-9]{1,7}", na=False).all()
+            or not 1 <= int(ids.iloc[0]) <= 1_000_000):
+        report("expected one valid baseline run ID")
+        return []
+    if not window["simulation_summary_schema_version"].eq("6").all():
+        report("schema 6 is required throughout the baseline window")
+        return []
+    if not window["regional_resistance_collected"].eq("1").all():
+        report("regional observations were not collected throughout the baseline window")
         return []
 
-    group_cols = ["run_id"] if "run_id" in df.columns else []
-    grouped = df.groupby(group_cols, dropna=False) if group_cols else [(csv_path.stem, df)]
+    counts: dict[str, list[int]] = {}
+    for name in measures:
+        if not window[name].str.fullmatch(r"[0-9]{1,20}", na=False).all():
+            report(f"missing or invalid count in {name}")
+            return []
+        counts[name] = [int(value) for value in window[name]]
+        if max(counts[name]) >= 2**64:
+            report(f"out-of-range count in {name}")
+            return []
+    for cause in causes:
+        regional = [counts[f"{region}_{cause}"] for region in _REGION_LABELS]
+        if [sum(day) for day in zip(*regional)] != counts[f"{cause}_model_scope"]:
+            report(f"regional {cause} do not reconcile with the daily headline counts")
+            return []
 
-    rows: list[dict[str, object]] = []
-    for run_key, run_df in grouped:
-        if "regional_resistance_collected" in run_df.columns:
-            collected = pd.to_numeric(run_df["regional_resistance_collected"], errors="coerce")
-            if not collected.eq(1).all():
-                # Uncollected days cannot be interpreted as zero observed deaths.
-                continue
-        time_values = pd.to_numeric(run_df["time_in_years"], errors="coerce").dropna().sort_values()
-        diffs = time_values.diff().dropna()
-        diffs = diffs[diffs > 0]
-        step_years = float(diffs.median()) if not diffs.empty else 1.0 / 365.0
-        if not np.isfinite(step_years) or step_years <= 0:
-            step_years = 1.0 / 365.0
-        for region in available_regions:
-            pop_col = f"{region}_population"
-            sepsis_col = f"{region}_deaths_sepsis"
-            non_sepsis_col = f"{region}_deaths_infection_non_sepsis"
-            population = pd.to_numeric(run_df[pop_col], errors="coerce")
-            deaths = (
-                pd.to_numeric(run_df[sepsis_col], errors="coerce").fillna(0)
-                + pd.to_numeric(run_df[non_sepsis_col], errors="coerce").fillna(0)
-            )
-            person_years = float(population.fillna(0).sum() * step_years)
-            infection_deaths = float(deaths.sum())
-            if person_years <= 0 or not np.isfinite(person_years):
-                continue
-            rows.append({
-                "source": csv_path.name,
-                "run": str(run_key),
-                "region": region,
-                "region_label": _REGION_LABELS.get(region, region.replace("_", " ").title()),
-                "rate": 100000.0 * infection_deaths / person_years,
-                "infection_deaths": infection_deaths,
-                "person_years": person_years,
-            })
+    rows = []
+    for region, label in _REGION_LABELS.items():
+        person_days = sum(counts[f"{region}_population"])
+        if not person_days:
+            report(f"{label} has no person-time in the baseline window")
+            continue
+        deaths = sum(sum(counts[f"{region}_{cause}"]) for cause in causes)
+        rows.append({
+            "source": csv_path.name,
+            "run": ids.iloc[0],
+            "region": region,
+            "region_label": label,
+            "rate": 100_000 * 365 * deaths / person_days,
+            "infection_deaths": deaths,
+            "person_years": person_days / 365,
+        })
     return rows
 
 
@@ -5977,8 +2723,16 @@ def make_figure_7_infection_death_rate_by_region(csv_paths: list[Path], out_dir:
     Figure 8: all-age regional infection death rates from simulation_summary CSVs.
     """
     rows: list[dict[str, object]] = []
+    problems: list[str] = []
+    n_runs = 0
     for csv_path in csv_paths:
-        rows.extend(_figure_7_rows_from_simulation_csv(csv_path))
+        run_rows = _figure_7_rows_from_simulation_csv(csv_path, problems=problems)
+        if run_rows:
+            rows.extend(run_rows)
+            n_runs += 1
+    if agg and len(csv_paths) < agg.get("n_runs", 0):
+        problems.append("Some snapshots have no matching simulation CSV.")
+    notes = [escape(problem) for problem in problems]
 
     title = "Figure 8. Infection death rate by region, 2022-2025"
     stem = "Figure_8__infection_death_rate_by_region"
@@ -5988,10 +2742,10 @@ def make_figure_7_infection_death_rate_by_region(csv_paths: list[Path], out_dir:
         ax.text(
             0.5,
             0.5,
-            "All-age regional infection death rates require baseline-policy observations\n"
-            "with regional death counts and population denominators for 2022-2025.\n\n"
-            "No eligible observations were available. Where collection is recorded,\n"
-            "it must be enabled throughout each run's selected window.",
+            "Figure 8. Infection death rate by region\n\n"
+            "No usable regional rates.\n"
+            "A complete baseline window, consistent regional infection deaths\n"
+            "and positive person-time are required.",
             ha="center",
             va="center",
             transform=ax.transAxes,
@@ -6006,62 +2760,44 @@ def make_figure_7_infection_death_rate_by_region(csv_paths: list[Path], out_dir:
             out_dir,
             stem,
             title,
-            "All-age regional infection death rates require baseline policy 0 observations, "
-            "regional infection-death counts and population denominators for 2022-2025. "
-            "No eligible observations were available. Where a collection marker is present, "
-            "it must equal 1 throughout the selected window; unavailable collection is not zero mortality. "
-            "Legacy summaries without a policy column are treated as baseline.",
-            [],
-            agg=agg,
+            "No usable regional infection death rates for 2022–2025.",
+            notes,
+            status="unavailable",
         )
         return
 
     rate_df = pd.DataFrame(rows)
-    summary_rows: list[dict[str, object]] = []
-    for (region, region_label), group in rate_df.groupby(
-        ["region", "region_label"],
-        sort=False,
-    ):
-        mean, ci_low, ci_high = _mean_ci95(
-            group["rate"].dropna().astype(float).tolist(),
-            lower_bound=0.0,
+    summary = (
+        rate_df.groupby(["region", "region_label"], as_index=False)["rate"]
+        .agg(
+            median="median",
+            p5=lambda s: float(np.percentile(s, 5)),
+            p95=lambda s: float(np.percentile(s, 95)),
+            n="count",
         )
-        if mean is None:
-            continue
-        summary_rows.append({
-            "region": region,
-            "region_label": region_label,
-            "mean": mean,
-            "ci_low": ci_low,
-            "ci_high": ci_high,
-            "n": int(group["rate"].notna().sum()),
-        })
-    summary = pd.DataFrame(summary_rows).sort_values("mean", ascending=True).reset_index(drop=True)
-    n_runs = int(rate_df[["source", "run"]].drop_duplicates().shape[0])
+    )
+    summary = summary.sort_values("median", ascending=True).reset_index(drop=True)
 
     fig, ax = plt.subplots(figsize=(8.5, max(3.5, 0.55 * len(summary))))
     y = np.arange(len(summary))
-    err_lo = np.clip(summary["mean"].to_numpy(float) - summary["ci_low"].to_numpy(float), 0, None)
-    err_hi = np.clip(summary["ci_high"].to_numpy(float) - summary["mean"].to_numpy(float), 0, None)
+    err_lo = np.clip(summary["median"].to_numpy(float) - summary["p5"].to_numpy(float), 0, None)
+    err_hi = np.clip(summary["p95"].to_numpy(float) - summary["median"].to_numpy(float), 0, None)
     ax.barh(
         y,
-        summary["mean"].to_numpy(float),
+        summary["median"].to_numpy(float),
         0.55,
-        color=_F2_COLOUR_SIM,
+        color="#546E7A",
         alpha=0.88,
         xerr=[err_lo, err_hi] if n_runs > 1 else None,
-        error_kw={
-            "elinewidth": 0.9,
-            "ecolor": _F2_COLOUR_SIM_ERROR,
-            "capthick": 0.9,
-            "capsize": 3,
-        },
+        error_kw={"elinewidth": 0.9, "ecolor": "#263238", "capthick": 0.9, "capsize": 3},
     )
     ax.set_yticks(y)
-    ax.set_yticklabels(summary["region_label"].values, fontsize=9)
-    ax.set_xlabel("Infection deaths per 100,000 alive per year", fontsize=10)
+    labels = [f"{label} (n={n})" for label, n in zip(summary["region_label"], summary["n"])]
+    ax.set_yticklabels(labels, fontsize=9)
+    ax.set_xlabel("Infection deaths per 100,000 person-years", fontsize=10)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="x", linewidth=0.4, alpha=0.5)
+    fig.suptitle(title + (" (partial results)" if problems else ""), fontsize=10.5, fontweight="bold")
     fig.tight_layout()
 
     _save_figure(
@@ -6069,16 +2805,18 @@ def make_figure_7_infection_death_rate_by_region(csv_paths: list[Path], out_dir:
         out_dir,
         stem,
         title,
-        f"Bars show mean baseline-policy infection deaths per 100,000 regional person-years during 2022-2025 "
-        f"across {n_runs} run{'s' if n_runs != 1 else ''}; error bars are two-sided 95% t confidence "
-        "intervals. Only policy 0 is included; legacy summaries without a policy column are treated as baseline. "
-        "Where a regional collection marker is present, it must equal 1 throughout each run's selected window. "
-        "Sepsis and non-sepsis infection deaths are included. "
-        "Their scope follows the source schema: schema 6 and later exclude deaths with only "
-        "H. pylori/MDR-TB contributors; schemas 1-5 retain the broader counts.",
-        [],
-        agg=agg,
-        meta_footnote_override="",
+        "Bars show median all-age rates for baseline policy 0 in 2022–2025. "
+        "Each region label gives its number of contributing runs. "
+        f"{'Error bars show 5th-95th percentile ranges across runs. ' if n_runs > 1 else ''}"
+        f"n = {n_runs} simulation run{'s' if n_runs > 1 else ''}.",
+        [
+            "Regional sepsis and non-sepsis infection deaths reconcile separately with the daily headline counts.",
+            "Each rate uses 100,000 times regional infection deaths divided by person-years. "
+            "Person-years equal the sum of daily regional living populations divided by 365.",
+            *notes,
+        ],
+        agg=agg if not problems else None,
+        status="partial" if problems else None,
     )
 
 
@@ -6105,24 +2843,24 @@ _F8_DETAILED_CONTEXT_COLUMNS: list[tuple[str, str]] = [
 ]
 
 _F8_CONTEXT_COLOURS: dict[str, str] = {
-    "Empiric": "#F4E2E7",
-    "Targeted": "#E5B7C4",
-    "Prophylaxis": "#D2849A",
-    "Other": "#76183B",
-    "Other: active asymptomatic infection": "#B64D6E",
-    "Other: no active infection": "#76183B",
-    "Unknown / legacy": "#300713",
+    "Empiric": "#4E79A7",
+    "Targeted": "#59A14F",
+    "Prophylaxis": "#F28E2B",
+    "Other": "#9C755F",
+    "Other: active asymptomatic infection": "#B07AA1",
+    "Other: no active infection": "#9C755F",
+    "Unknown / legacy": "#BAB0AC",
 }
 
 
 def _figure_8_placeholder(out_dir: Path, agg: dict | None, message: str) -> None:
-    title = "Figure 9. Antibiotic use by treatment context, 2022–2025"
+    title = "Figure 9. Antibiotic use by treatment context, 2025"
     stem = "Figure_9__antibiotic_use_by_treatment_context"
     fig, ax = plt.subplots(figsize=(9, 3.2))
     ax.text(
         0.5,
         0.5,
-        message,
+        f"{title}\n\n{message}",
         ha="center",
         va="center",
         transform=ax.transAxes,
@@ -6132,16 +2870,7 @@ def _figure_8_placeholder(out_dir: Path, agg: dict | None, message: str) -> None
     )
     ax.set_axis_off()
     fig.subplots_adjust(left=0.03, right=0.97, top=0.92, bottom=0.08)
-    _save_figure(
-        fig,
-        out_dir,
-        stem,
-        title,
-        message,
-        [],
-        agg=agg,
-        meta_footnote_override="",
-    )
+    _save_figure(fig, out_dir, stem, title, message, [], agg=agg, status="unavailable")
 
 
 def _simulation_year_series(df: pd.DataFrame) -> pd.Series:
@@ -6188,9 +2917,9 @@ def _figure_8_rows_from_simulation_csv(
         df = df[policy == 0].copy()
 
     df["simulation_year_for_f8"] = _simulation_year_series(df)
-    df = df[(df["simulation_year_for_f8"] >= 2022.0) & (df["simulation_year_for_f8"] < 2026.0)].copy()
+    df = df[(df["simulation_year_for_f8"] >= 2025.0) & (df["simulation_year_for_f8"] < 2026.0)].copy()
     if df.empty:
-        return [], f"{csv_path.name}: no baseline 2022–2025 rows available.", mode
+        return [], f"{csv_path.name}: no baseline 2025 rows available.", mode
 
     for _, column in context_columns:
         df[column] = pd.to_numeric(df[column], errors="coerce")
@@ -6210,7 +2939,7 @@ def _figure_8_rows_from_simulation_csv(
         if has_value:
             rows.append(row)
     if not rows:
-        return [], f"{csv_path.name}: context columns were present but contained no usable 2022–2025 values.", mode
+        return [], f"{csv_path.name}: context columns were present but contained no usable 2025 values.", mode
     return rows, None, mode
 
 
@@ -6219,7 +2948,7 @@ def make_figure_8_antibiotic_use_by_context(
     out_dir: Path,
     agg: dict | None = None,
 ) -> None:
-    title = "Figure 9. Antibiotic use by treatment context, 2022–2025"
+    title = "Figure 9. Antibiotic use by treatment context, 2025"
     stem = "Figure_9__antibiotic_use_by_treatment_context"
     missing_columns_message = (
         "Figure 9 requires simulation_summary CSV columns for antibiotic-use context. "
@@ -6275,31 +3004,21 @@ def make_figure_8_antibiotic_use_by_context(
         if saw_missing_required_columns:
             _figure_8_placeholder(out_dir, agg, missing_columns_message)
         else:
-            detail = " ".join(problems) if problems else "No usable 2022–2025 baseline context rows were found."
+            detail = " ".join(problems) if problems else "No usable 2025 baseline context rows were found."
             _figure_8_placeholder(out_dir, agg, detail)
         return
 
     df = pd.DataFrame(rows)
-    n_runs = int(df[["source", "run"]].drop_duplicates().shape[0])
     labels = [label for label, _ in context_columns]
-    context_summaries: dict[str, tuple[float | None, float | None, float | None]] = {
-        label: _mean_ci95(
-            pd.to_numeric(df[label], errors="coerce").dropna().astype(float).tolist(),
-            lower_bound=0.0,
-        )
-        for label in labels
-    }
-    means = [
-        float(context_summaries[label][0])
-        if context_summaries[label][0] is not None
-        else np.nan
-        for label in labels
-    ]
-    total_mean = float(np.nansum(means))
+    medians = [float(df[label].median(skipna=True)) for label in labels]
+    p5s = [float(np.nanpercentile(df[label], 5)) for label in labels]
+    p95s = [float(np.nanpercentile(df[label], 95)) for label in labels]
+    total_median = float(np.nansum(medians))
+    n_runs = int(df[["source", "run"]].drop_duplicates().shape[0])
 
-    fig, ax = plt.subplots(figsize=(9.5, 3.8))
+    fig, ax = plt.subplots(figsize=(9, 3.2))
     left = 0.0
-    for label, value in zip(labels, means):
+    for label, value in zip(labels, medians):
         safe_value = 0.0 if not np.isfinite(value) else value
         if label == "Unknown / legacy" and safe_value <= 0.0:
             continue
@@ -6311,8 +3030,8 @@ def make_figure_8_antibiotic_use_by_context(
             color=_F8_CONTEXT_COLOURS[label],
             label=label,
         )
-        if safe_value > 0.0 and total_mean > 0.0 and safe_value / total_mean >= 0.08:
-            pct = 100.0 * safe_value / total_mean
+        if safe_value > 0.0 and total_median > 0.0 and safe_value / total_median >= 0.08:
+            pct = 100.0 * safe_value / total_median
             ax.text(
                 left + safe_value / 2.0,
                 0,
@@ -6320,47 +3039,45 @@ def make_figure_8_antibiotic_use_by_context(
                 ha="center",
                 va="center",
                 fontsize=8,
-                color=_contrast_text_colour(_F8_CONTEXT_COLOURS[label]),
+                color="white",
                 fontweight="bold",
             )
         left += safe_value
 
     ax.set_yticks([])
-    ax.set_xlabel("People on antibiotics on an average day, 2022–2025 (millions)", fontsize=10)
-    ax.set_xlim(0, max(total_mean * 1.08, 0.1))
-    if total_mean > 0.0:
-        percentage_axis = ax.secondary_xaxis(
-            "top",
-            functions=(
-                lambda value: 100.0 * value / total_mean,
-                lambda percentage: total_mean * percentage / 100.0,
-            ),
-        )
-        percentage_axis.set_xticks(np.arange(0, 101, 20))
-        percentage_axis.set_xlabel("Percentage of people on antibiotics (%)", fontsize=10)
-        percentage_axis.tick_params(axis="x", labelsize=9)
+    ax.set_xlabel("People on antibiotics on an average day in 2025 (millions)", fontsize=10)
+    ax.set_xlim(0, max(total_median * 1.08, 0.1))
     ax.spines[["top", "right", "left"]].set_visible(False)
     ax.grid(axis="x", linewidth=0.4, alpha=0.5)
-    legend_handles, legend_labels = ax.get_legend_handles_labels()
-    fig.legend(
-        legend_handles,
-        legend_labels,
-        loc="lower center",
-        bbox_to_anchor=(0.5, 0.025),
-        ncol=3,
-        frameon=False,
-        fontsize=9,
-    )
-    fig.subplots_adjust(left=0.03, right=0.99, top=0.82, bottom=0.34)
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, -0.36), ncol=4, frameon=False, fontsize=9)
+    fig.suptitle(title, fontsize=10.5, fontweight="bold")
+    fig.tight_layout(rect=[0, 0.05, 1, 1])
+
+    table_rows = []
+    for label, value in zip(labels, medians):
+        safe_value = 0.0 if not np.isfinite(value) else value
+        table_rows.append({
+            "Context": label,
+            "People on antibiotics (millions)": f"{safe_value:.3f}",
+            "% of total": f"{(100.0 * safe_value / total_median):.1f}%" if total_median > 0.0 else "0.0%",
+        })
+    summary_table_html = "<h2>Figure 9 Summary</h2>\n" + _html_table(pd.DataFrame(table_rows))
+
+    interval_note = ""
+    if n_runs > 1:
+        intervals = [
+            f"{label}: {lo:.2f}-{hi:.2f}M"
+            for label, lo, hi in zip(labels, p5s, p95s)
+            if np.isfinite(lo) and np.isfinite(hi)
+        ]
+        interval_note = " Per-context 5th-95th percentile ranges: " + "; ".join(intervals) + "."
 
     footnotes = [
-        f"Segments show mean daily antibiotic users across {n_runs} run"
-        f"{'s' if n_runs != 1 else ''} under "
-        "the baseline policy during 2022–2025; percentages use the total across displayed contexts. "
-        "Category-specific 95% confidence intervals are not drawn on the cumulative stack.",
-        "Treatment context is fixed when a course starts; concurrent use is classified as "
-        "targeted, empiric, prophylaxis, other active infection, other no active infection, "
-        "then unknown/legacy.",
+        "Values are mean daily people on antibiotics during baseline-policy rows in calendar "
+        "year 2025, scaled to millions using the population scale factor from the matching "
+        "calibration_summary file.",
+        f"Stacked segments show medians across {n_runs} simulation run"
+        f"{'s' if n_runs > 1 else ''}.{interval_note}",
     ]
     if mode_note:
         footnotes.append(mode_note)
@@ -6370,61 +3087,33 @@ def make_figure_8_antibiotic_use_by_context(
         out_dir,
         stem,
         title,
-        "",
+        "Context is assigned when each antibiotic course starts and is retained until that "
+        "course stops. People taking multiple antibiotics are assigned to one category using "
+        "priority: targeted, empiric, prophylaxis, other active asymptomatic modelled bacterial "
+        "infection, other no active modelled infection, then unknown/legacy. 'Other: no active "
+        "modelled infection' is a proxy for non-bacterial, non-modelled, or background prescribing, "
+        "not a direct viral diagnosis. 'Unknown/legacy' indicates missing or legacy context labels "
+        "and should be near zero in new runs.",
         footnotes,
         agg=agg,
-        meta_footnote_override="",
+        extra_html=summary_table_html,
     )
 
 
-_COUNTERFACTUAL_DIAGNOSTIC_TITLE = (
-    "Planned analysis: counterfactual resistance-acquisition pathway comparisons"
-)
-_COUNTERFACTUAL_DIAGNOSTIC_STEM = "Diagnostic__resistance_pathway_counterfactuals"
-_COUNTERFACTUAL_DIAGNOSTIC_NOTE = (
-    "This planned analysis is intentionally shown as a placeholder. It requires a set "
+_F10_TITLE = "Figure 13. Counterfactual resistance-acquisition pathway comparisons"
+_F10_STEM = "Figure_13__resistance_pathway_counterfactuals"
+_F10_NOTE = (
+    "This planned comparison requires a set "
     "of counterfactual model runs in which resistance-acquisition or resistance-spread pathways "
     "are individually disabled or modified. The current baseline simulation_summary and "
     "calibration_summary files do not contain the required scenario comparisons."
 )
 
 
-def make_counterfactual_resistance_pathway_diagnostic(
+def make_figure_10_resistance_pathway_counterfactuals(
     out_dir: Path,
     agg: dict | None = None,
 ) -> None:
-    placeholder_text = (
-        "Planned counterfactual-analysis placeholder\n\n"
-        "This figure will compare resistance and health outcomes across counterfactual\n"
-        "model runs in which individual resistance-acquisition or resistance-spread\n"
-        "pathways are disabled or modified.\n\n"
-        "Required future inputs:\n"
-        "- baseline run with all pathways active\n"
-        "- pathway-ablation runs\n"
-        "- consistent run settings and calibration window\n"
-        "- agreed outcome metrics, such as any-R, serious-R,\n"
-        "  resistance-adjusted activity, antibiotic use, sepsis, and infection deaths\n\n"
-        "This figure will be completed after the counterfactual run set is defined\n"
-        "and generated."
-    )
-
-    fig, ax = plt.subplots(figsize=(10.5, 5.2))
-    ax.text(
-        0.5,
-        0.5,
-        placeholder_text,
-        ha="center",
-        va="center",
-        transform=ax.transAxes,
-        fontsize=11,
-        color="#333",
-        linespacing=1.35,
-        bbox=dict(boxstyle="round,pad=0.7", fc="#f7f8fa", ec="#b7c0cc"),
-    )
-    ax.set_axis_off()
-    fig.suptitle(_COUNTERFACTUAL_DIAGNOSTIC_TITLE, fontsize=11.5, fontweight="bold")
-    fig.subplots_adjust(left=0.03, right=0.97, top=0.88, bottom=0.08)
-
     planned_scenarios = pd.DataFrame([
         {
             "Planned scenario": "All pathways active",
@@ -6474,22 +3163,23 @@ def make_counterfactual_resistance_pathway_diagnostic(
     ])
     extra_html = "<h2>Planned Scenarios</h2>\n" + _html_table(planned_scenarios)
     footnotes = [
-        "The final analysis is intended to compare resistance and health outcomes across "
+        "The final Figure 13 is intended to compare resistance and health outcomes across "
         "dedicated counterfactual model runs with matched random seeds and run settings.",
         "No counterfactual results are displayed here, and no pathway-ablation settings are "
         "inferred from current calibration summaries or baseline simulation summaries.",
     ]
     _save_figure(
-        fig,
+        None,
         out_dir,
-        _COUNTERFACTUAL_DIAGNOSTIC_STEM,
-        _COUNTERFACTUAL_DIAGNOSTIC_TITLE,
-        _COUNTERFACTUAL_DIAGNOSTIC_NOTE,
+        _F10_STEM,
+        _F10_TITLE,
+        _F10_NOTE,
         footnotes,
         agg=agg,
         extra_html=extra_html,
+        status="planned",
     )
-    print("  Counterfactual diagnostic: placeholder for future resistance-pathway runs.")
+    print("  Figure 13 is planned. The report lists the proposed scenarios.")
 
 
 _F11_TITLE = "Figure 10. Underlying sepsis onset context and time to effective therapy, 2022\u20132025"
@@ -6562,26 +3252,26 @@ _F11_OPTIONAL_COLUMNS = (
     + [_F11_NO_EFFECTIVE_UNKNOWN_COLUMN[1]]
 )
 _F11_CONTEXT_COLOURS = {
-    "Targeted, effective": "#F4E2E7",
-    "Targeted, not effective": "#E7BCC8",
-    "Empiric, effective": "#D88FA3",
-    "Empiric, not effective": "#C3607E",
-    "Other / prophylaxis only": "#A73A60",
-    "No antibiotic active": "#74183B",
-    "Unknown / legacy": "#300713",
+    "Targeted, effective": "#2A9D8F",
+    "Targeted, not effective": "#D1495B",
+    "Empiric, effective": "#4C78A8",
+    "Empiric, not effective": "#F28E2B",
+    "Other / prophylaxis only": "#8D99AE",
+    "No antibiotic active": "#5C677D",
+    "Unknown / legacy": "#6D597A",
 }
 _F11_DELAY_COLOURS = {
-    "Effective on or before sepsis onset": "#F4E2E7",
-    "Effective later in the same model day": "#E9C5CF",
-    "1 day after onset": "#DDA6B6",
-    "2-3 days after onset": "#CF8299",
-    "4+ days after onset": "#BD5B7A",
-    "No effective therapy before resolution, death, or censoring": "#9D3158",
-    "No effective therapy before recovery": "#9D3158",
-    "No effective therapy before death": "#74183B",
-    "No effective therapy before censoring/end of episode": "#56102C",
-    "No effective therapy outcome unknown": "#41091E",
-    "Unknown / censored": "#300713",
+    "Effective on or before sepsis onset": "#2A9D8F",
+    "Effective later in the same model day": "#3A86FF",
+    "1 day after onset": "#59A14F",
+    "2-3 days after onset": "#EDC948",
+    "4+ days after onset": "#F28E2B",
+    "No effective therapy before resolution, death, or censoring": "#D1495B",
+    "No effective therapy before recovery": "#B56576",
+    "No effective therapy before death": "#D1495B",
+    "No effective therapy before censoring/end of episode": "#8D99AE",
+    "No effective therapy outcome unknown": "#7A7A7A",
+    "Unknown / censored": "#8D99AE",
 }
 
 
@@ -6590,7 +3280,7 @@ def _figure_11_placeholder(out_dir: Path, agg: dict | None, message: str) -> Non
     ax.text(
         0.5,
         0.5,
-        message,
+        f"{_F11_TITLE}\n\n{message}",
         ha="center",
         va="center",
         transform=ax.transAxes,
@@ -6600,16 +3290,7 @@ def _figure_11_placeholder(out_dir: Path, agg: dict | None, message: str) -> Non
     )
     ax.set_axis_off()
     fig.subplots_adjust(left=0.03, right=0.97, top=0.92, bottom=0.08)
-    _save_figure(
-        fig,
-        out_dir,
-        _F11_STEM,
-        _F11_TITLE,
-        message,
-        [],
-        agg=agg,
-        meta_footnote_override="",
-    )
+    _save_figure(fig, out_dir, _F11_STEM, _F11_TITLE, message, [], agg=agg, status="unavailable")
 
 
 def _figure_11_load_summary(csv_path: Path) -> tuple[pd.DataFrame | None, str | None]:
@@ -6688,8 +3369,8 @@ def _figure_11_delay_counts(df: pd.DataFrame) -> tuple[list[tuple[str, int]], bo
 
 def _figure_11_stacked_bar(
     ax,
-    counts: list[tuple[str, float]],
-    total: float,
+    counts: list[tuple[str, int]],
+    total: int,
     colours: dict[str, str],
     title: str,
 ) -> None:
@@ -6709,7 +3390,7 @@ def _figure_11_stacked_bar(
                 ha="center",
                 va="center",
                 fontsize=8,
-                color=_contrast_text_colour(color),
+                color="white",
                 fontweight="bold",
             )
         handles.append(mpatches.Patch(color=color, label=f"{label} ({pct:.1f}%)"))
@@ -6779,7 +3460,7 @@ def make_figure_11_sepsis_context_effective_therapy(
         return
 
     context_counts_all = _figure_11_counts_from_columns(df, _F11_CONTEXT_COLUMNS)
-    delay_counts_all, _no_effective_split_available, legacy_combined_present = (
+    delay_counts_all, no_effective_split_available, legacy_combined_present = (
         _figure_11_delay_counts(df)
     )
     context_total = sum(count for _, count in context_counts_all)
@@ -6794,94 +3475,114 @@ def make_figure_11_sepsis_context_effective_therapy(
         print("  Figure 10: placeholder (no baseline 2022-2025 aggregate sepsis counts).")
         return
 
-    run_group_columns = ["source_file"]
-    if "run_id" in df.columns:
-        run_group_columns.append("run_id")
-    run_groups = list(df.groupby(run_group_columns, dropna=False, sort=False))
-    n_runs = len(run_groups)
-
-    context_labels = [label for label, _ in context_counts_all]
-    delay_labels = [label for label, _ in delay_counts_all]
-    context_run_percentages: dict[str, list[float]] = {label: [] for label in context_labels}
-    delay_run_percentages: dict[str, list[float]] = {label: [] for label in delay_labels}
-    for _, run_df in run_groups:
-        run_context_counts = dict(_figure_11_counts_from_columns(run_df, _F11_CONTEXT_COLUMNS))
-        run_context_total = sum(run_context_counts.values())
-        if run_context_total > 0:
-            for label in context_labels:
-                context_run_percentages[label].append(
-                    100.0 * run_context_counts.get(label, 0) / run_context_total
-                )
-
-        run_delay_counts = dict(_figure_11_delay_counts(run_df)[0])
-        run_delay_total = sum(run_delay_counts.values())
-        if run_delay_total > 0:
-            for label in delay_labels:
-                delay_run_percentages[label].append(
-                    100.0 * run_delay_counts.get(label, 0) / run_delay_total
-                )
-
-    context_summaries = {
-        label: _mean_ci95(values, lower_bound=0.0, upper_bound=100.0)
-        for label, values in context_run_percentages.items()
-    }
-    delay_summaries = {
-        label: _mean_ci95(values, lower_bound=0.0, upper_bound=100.0)
-        for label, values in delay_run_percentages.items()
-    }
-    context_counts = [
-        (label, float(context_summaries[label][0]))
-        for label in context_labels
-        if context_summaries[label][0] is not None and float(context_summaries[label][0]) > 0.0
-    ]
-    delay_counts = [
-        (label, float(delay_summaries[label][0]))
-        for label in delay_labels
-        if delay_summaries[label][0] is not None and float(delay_summaries[label][0]) > 0.0
-    ]
-    context_plot_total = sum(value for _, value in context_counts)
-    delay_plot_total = sum(value for _, value in delay_counts)
+    context_counts = [(label, count) for label, count in context_counts_all if count]
+    delay_counts = [(label, count) for label, count in delay_counts_all if count]
+    threshold_note = "Effective therapy threshold: activity_r >= 0.500."
 
     fig, axes = plt.subplots(2, 1, figsize=(11.0, 4.9), sharex=True)
     _figure_11_stacked_bar(
         axes[0],
         context_counts,
-        context_plot_total,
+        context_total,
         _F11_CONTEXT_COLOURS,
         "A. Antibiotic context at underlying sepsis onset",
     )
     _figure_11_stacked_bar(
         axes[1],
         delay_counts,
-        delay_plot_total,
+        delay_total,
         _F11_DELAY_COLOURS,
         "B. Time from underlying sepsis onset to first effective therapy",
     )
-    fig.tight_layout(rect=[0, 0.02, 0.78, 1.0])
+    fig.suptitle(_F11_TITLE, fontsize=11, fontweight="bold")
+    fig.tight_layout(rect=[0, 0.02, 0.78, 0.96])
+
+    detail_rows: list[dict[str, object]] = []
+    for panel, counts, denominator in [
+        ("A. Antibiotic context at underlying sepsis onset", context_counts_all, context_total),
+        ("B. Time from underlying sepsis onset to first effective therapy", delay_counts_all, delay_total),
+    ]:
+        for label, count in counts:
+            pct = 100.0 * count / denominator if denominator else 0.0
+            note = threshold_note if panel.startswith("B.") or "effective" in label.lower() else ""
+            detail_rows.append({
+                "Panel": panel,
+                "Category": label,
+                "Count": f"{count:,}",
+                "Percent of panel denominator": f"{pct:.1f}%",
+                "Notes": note,
+            })
+
+    details = pd.DataFrame(detail_rows)
+    n_runs = int(df["run_id"].nunique()) if "run_id" in df.columns else len(csv_paths)
+    summary_html = (
+        "<div class='meta-box'>"
+        f"Panel A denominator: <strong>{context_total:,}</strong> incident sepsis onsets. "
+        f"Panel B denominator: <strong>{delay_total:,}</strong> sepsis episodes with an assigned delay bucket. "
+        f"Runs: <strong>{n_runs}</strong>. "
+        f"{threshold_note}"
+        " Counts are raw simulated sepsis-episode counts from the run(s); "
+        "percentages are the primary quantities for interpretation. Counts are not population-scaled."
+        "</div>\n"
+        "<h2>Figure 10 Details</h2>\n"
+        + _html_table(details)
+        + "<p class='note'>Recovery/resolution, death, and censoring categories are assigned only "
+        "for episodes that did not receive effective therapy before episode closure or end of observation.</p>\n"
+    )
 
     footnotes = [
-        f"Segments show mean run-level percentages across {n_runs} stochastic run"
-        f"{'s' if n_runs != 1 else ''} for baseline-policy sepsis episodes beginning in "
-        "2022-2025. Category-specific "
-        "95% confidence intervals are not drawn on the cumulative stacks.",
-        "Effective therapy means at least one active antibiotic has resistance-adjusted "
-        "activity_r >= 0.500; this output classification does not alter model dynamics.",
-        "'Later in the same model day' reflects update order, not an hour-level clinical delay.",
+        "Figure 10 reads only aggregate columns in simulation_summary_run#.csv; no event-level "
+        "sepsis CSV is required or produced.",
+        "Sepsis onset is the modelled onset of underlying sepsis physiology, not the time of "
+        "clinical recognition, healthcare presentation, or diagnosis. Some modelled sepsis "
+        "episodes occur in people who never reach care or whose sepsis is not clinically "
+        "recognised. \u2018No antibiotic active\u2019 means no active antibiotic in the model at "
+        "underlying sepsis onset; it should not be interpreted as failure to administer "
+        "antibiotics after recognised sepsis. Clinical recognition and attendance are modelled "
+        "separately from underlying sepsis onset. Timing is measured in model days, so "
+        "\u2018later in the same model day\u2019 is not a clinical hour-level delay.",
+        "Panel A uses course-start context labels in priority order: targeted, empiric, "
+        "other/prophylaxis, no active antibiotic, then unknown/legacy. Effective categories "
+        "mean at least one currently active antibiotic met the activity threshold for that bacterium.",
+        "Panel A classifies sepsis episodes by course-start treatment context at onset using priority "
+        "order. Panel B classifies whether any active antibiotic was effective by the specified activity "
+        "threshold, regardless of whether that antibiotic was empiric, targeted, prophylaxis, or "
+        "other/background.",
+        "Panel A counts are incremented on the timestep when a new sepsis episode begins. "
+        "The denominator is incident sepsis onsets in baseline-policy rows with onset years 2022-2025.",
+        "Panel B internally tracks each open sepsis episode until first effective therapy, resolution, "
+        "death, or censoring, then assigns the aggregate delay bucket back to that episode's sepsis-onset "
+        "timestep. The 2022-2025 filter is therefore also based on onset year.",
+        "Activity uses the model's existing resistance-adjusted activity_r stored for each "
+        "bacterium-drug pair. The Figure 10 threshold is output-only and does not change "
+        "treatment selection or infection dynamics.",
+        "Panel B separates antibiotics already effective at the pre-onset snapshot from therapy "
+        "that first becomes effective later in the same model day.",
+        "Because the model uses daily timesteps, 'later in the same model day' reflects event order "
+        "within the daily rule update and should not be interpreted as a precise sub-day clinical timestamp.",
     ]
     if legacy_combined_present:
         footnotes.append(
             "This run predates the no-effective-therapy outcome split; no-effective episodes are "
             "shown as one combined recovery/death/censoring category for legacy rows."
         )
+    elif no_effective_split_available:
+        footnotes.append(
+            "No-effective-therapy episodes are split by whether the episode closed by recovery, death, "
+            "or censoring/end of observation."
+        )
+    if problems:
+        footnotes.append("Some simulation summary CSVs were skipped: " + " ".join(problems[:3]))
+
     _save_figure(
         fig,
         out_dir,
         _F11_STEM,
         _F11_TITLE,
-        "",
+        "Baseline-policy sepsis-onset aggregate counts with onset years 2022-2025.",
         footnotes,
         agg=agg,
-        meta_footnote_override="",
+        extra_html=summary_html,
     )
     print(
         "  Figure 10: "
@@ -6894,8 +3595,8 @@ def make_figure_11_sepsis_context_effective_therapy(
 _F15_TITLE = "Figure 11. Resistance-adjusted antibiotic activity retained by bacterium, 2022–2025"
 _F15_STEM = "Figure_11__activity_retained_by_bacterium"
 _F15_REQUIRED_MESSAGE = (
-    "Figure 11 requires per-bacterium simulation_summary CSV columns ending in "
-    "_applied_activity_sum and _max_possible_applied_activity_sum."
+    "Figure 11 requires simulation_summary CSV columns for activity_r_sum_by_bacteria "
+    "and max_possible_activity_r_sum_by_bacteria."
 )
 
 _F15_KNOWN_BACTERIA_SLUGS = [
@@ -6949,7 +3650,7 @@ def _figure_15_placeholder(out_dir: Path, agg: dict | None, message: str) -> Non
     ax.text(
         0.5,
         0.5,
-        message,
+        f"{_F15_TITLE}\n\n{message}",
         ha="center",
         va="center",
         transform=ax.transAxes,
@@ -6959,16 +3660,7 @@ def _figure_15_placeholder(out_dir: Path, agg: dict | None, message: str) -> Non
     )
     ax.set_axis_off()
     fig.subplots_adjust(left=0.03, right=0.97, top=0.92, bottom=0.08)
-    _save_figure(
-        fig,
-        out_dir,
-        _F15_STEM,
-        _F15_TITLE,
-        message,
-        [],
-        agg=agg,
-        meta_footnote_override="",
-    )
+    _save_figure(fig, out_dir, _F15_STEM, _F15_TITLE, message, [], agg=agg, status="unavailable")
 
 
 def _figure_15_bacterium_label(slug: str) -> str:
@@ -7024,58 +3716,103 @@ def _figure_15_extend_array(values: np.ndarray, target_len: int) -> np.ndarray:
 
 def _figure_15_detect_activity_columns(
     columns: list[str],
-) -> tuple[dict[str, tuple[str, str]], list[str]]:
+) -> tuple[dict[str, tuple[str, str]], tuple[str, str] | None, list[str], bool, str]:
     column_set = set(columns)
     wide_pairs: dict[str, tuple[str, str]] = {}
     missing_denominator: list[str] = []
 
     for col in columns:
-        if col.endswith("_applied_activity_sum") and not col.endswith(
-            "_max_possible_applied_activity_sum"
+        if (
+            col.endswith("_activity_r_sum")
+            and not col.endswith("_activity_r_pure_sum")
+            and not col.endswith("_max_possible_activity_r_sum")
+            and not col.startswith("max_possible_")
         ):
-            slug = col[: -len("_applied_activity_sum")]
-            denom_col = f"{slug}_max_possible_applied_activity_sum"
+            slug = col[: -len("_activity_r_sum")]
+            denom_col = f"{slug}_max_possible_activity_r_sum"
             if denom_col in column_set:
                 wide_pairs[slug] = (col, denom_col)
             else:
                 missing_denominator.append(slug)
-    return wide_pairs, missing_denominator
+
+    prefix_patterns = [
+        ("activity_r_sum_by_bacteria__", "max_possible_activity_r_sum_by_bacteria__"),
+        ("activity_r_sum_by_bacteria_", "max_possible_activity_r_sum_by_bacteria_"),
+    ]
+    for num_prefix, denom_prefix in prefix_patterns:
+        for col in columns:
+            if num_prefix.endswith("_") and not num_prefix.endswith("__") and col.startswith(
+                "activity_r_sum_by_bacteria__"
+            ):
+                continue
+            if not col.startswith(num_prefix):
+                continue
+            slug = col[len(num_prefix):]
+            denom_col = f"{denom_prefix}{slug}"
+            if denom_col in column_set:
+                wide_pairs[slug] = (col, denom_col)
+            else:
+                missing_denominator.append(slug)
+
+    vector_pair = None
+    if (
+        "activity_r_sum_by_bacteria" in column_set
+        and "max_possible_activity_r_sum_by_bacteria" in column_set
+    ):
+        vector_pair = ("activity_r_sum_by_bacteria", "max_possible_activity_r_sum_by_bacteria")
+
+    pure_present = any(
+        col.endswith("_activity_r_pure_sum")
+        or col.endswith("_max_possible_activity_r_pure_sum")
+        or col in {
+            "activity_r_pure_sum_by_bacteria",
+            "max_possible_activity_r_pure_sum_by_bacteria",
+        }
+        for col in columns
+    )
+    detection = "wide per-bacterium suffix columns" if wide_pairs else "vector by-bacteria columns"
+    return wide_pairs, vector_pair, missing_denominator, pure_present, detection
 
 
 _FIGURE_15_ROWS_CACHE: dict[
     Path,
-    tuple[list[dict[str, object]], str | None, set[str]],
+    tuple[list[dict[str, object]], str | None, set[str], bool, str | None],
 ] = {}
 
 
 def _copy_figure_15_rows_result(
-    result: tuple[list[dict[str, object]], str | None, set[str]],
-) -> tuple[list[dict[str, object]], str | None, set[str]]:
-    rows, problem, no_denominator = result
-    return [dict(row) for row in rows], problem, set(no_denominator)
+    result: tuple[list[dict[str, object]], str | None, set[str], bool, str | None],
+) -> tuple[list[dict[str, object]], str | None, set[str], bool, str | None]:
+    rows, problem, no_denominator, saw_pure, detection = result
+    return [dict(row) for row in rows], problem, set(no_denominator), saw_pure, detection
 
 
 def _figure_15_rows_from_simulation_csv_uncached(
     csv_path: Path,
-) -> tuple[list[dict[str, object]], str | None, set[str]]:
+) -> tuple[list[dict[str, object]], str | None, set[str], bool, str | None]:
     columns = _simulation_csv_column_names(csv_path)
     if columns is None:
-        return [], f"{csv_path.name}: could not read simulation CSV header.", set()
+        return [], f"{csv_path.name}: could not read simulation CSV header.", set(), False, None
 
-    wide_pairs, missing_denominator = _figure_15_detect_activity_columns(columns)
-    if not wide_pairs:
-        return [], f"{csv_path.name}: missing applied-activity columns.", set()
+    wide_pairs, vector_pair, missing_denominator, pure_present, detection = (
+        _figure_15_detect_activity_columns(columns)
+    )
+    if not wide_pairs and vector_pair is None:
+        return [], f"{csv_path.name}: missing activity_r_sum/max_possible activity columns.", set(), pure_present, None
 
     optional = ["policy_option", "run_id", "simulation_year", "year", "time_in_years", "time_step"]
     wanted = set(optional)
-    for num_col, denom_col in wide_pairs.values():
-        wanted.add(num_col)
-        wanted.add(denom_col)
+    if wide_pairs:
+        for num_col, denom_col in wide_pairs.values():
+            wanted.add(num_col)
+            wanted.add(denom_col)
+    elif vector_pair is not None:
+        wanted.update(vector_pair)
 
     try:
         df = _read_csv_selected(csv_path, wanted)
     except (FileNotFoundError, ValueError, OSError) as exc:
-        return [], f"{csv_path.name}: could not load Figure 11 columns ({exc}).", set()
+        return [], f"{csv_path.name}: could not load Figure 11 columns ({exc}).", set(), pure_present, detection
 
     if "policy_option" in df.columns:
         policy = pd.to_numeric(df["policy_option"], errors="coerce")
@@ -7084,38 +3821,76 @@ def _figure_15_rows_from_simulation_csv_uncached(
     df["simulation_year_for_f15"] = _simulation_year_series(df)
     df = df[(df["simulation_year_for_f15"] >= 2022.0) & (df["simulation_year_for_f15"] < 2026.0)].copy()
     if df.empty:
-        return [], f"{csv_path.name}: no baseline-policy rows in 2022-2025.", set(missing_denominator)
+        return [], f"{csv_path.name}: no baseline-policy rows in 2022-2025.", set(missing_denominator), pure_present, detection
 
     grouped = df.groupby("run_id", dropna=False) if "run_id" in df.columns else [(csv_path.stem, df)]
     rows: list[dict[str, object]] = []
     no_denominator = set(missing_denominator)
 
-    for num_col, denom_col in wide_pairs.values():
-        df[num_col] = pd.to_numeric(df[num_col], errors="coerce")
-        df[denom_col] = pd.to_numeric(df[denom_col], errors="coerce")
-    for run_key, run_df in grouped:
-        for slug, (num_col, denom_col) in wide_pairs.items():
-            numerator = float(run_df[num_col].sum(skipna=True))
-            denominator = float(run_df[denom_col].sum(skipna=True))
-            if not np.isfinite(denominator) or denominator <= 0.0:
-                no_denominator.add(slug)
-                continue
-            rows.append({
-                "source": csv_path.name,
-                "run": str(run_key),
-                "bacterium_slug": slug,
-                "bacterium": _figure_15_bacterium_label(slug),
-                "mean_activity_r_percent": 100.0 * numerator / denominator,
-                "numerator_sum": numerator,
-                "denominator_sum": denominator,
-            })
+    if wide_pairs:
+        for num_col, denom_col in wide_pairs.values():
+            df[num_col] = pd.to_numeric(df[num_col], errors="coerce")
+            df[denom_col] = pd.to_numeric(df[denom_col], errors="coerce")
+        for run_key, run_df in grouped:
+            for slug, (num_col, denom_col) in wide_pairs.items():
+                numerator = float(run_df[num_col].sum(skipna=True))
+                denominator = float(run_df[denom_col].sum(skipna=True))
+                if not np.isfinite(denominator) or denominator <= 0.0:
+                    no_denominator.add(slug)
+                    continue
+                rows.append({
+                    "source": csv_path.name,
+                    "run": str(run_key),
+                    "bacterium_slug": slug,
+                    "bacterium": _figure_15_bacterium_label(slug),
+                    "mean_activity_r_percent": 100.0 * numerator / denominator,
+                    "numerator_sum": numerator,
+                    "denominator_sum": denominator,
+                    "detection": detection,
+                })
+    elif vector_pair is not None:
+        num_col, denom_col = vector_pair
+        for run_key, run_df in grouped:
+            numerator_sums = np.zeros(0, dtype=float)
+            denominator_sums = np.zeros(0, dtype=float)
+            for num_value, denom_value in zip(run_df[num_col], run_df[denom_col]):
+                numerator_values = np.array(_figure_15_parse_vector_cell(num_value), dtype=float)
+                denominator_values = np.array(_figure_15_parse_vector_cell(denom_value), dtype=float)
+                target_len = max(len(numerator_sums), len(numerator_values), len(denominator_values))
+                numerator_sums = _figure_15_extend_array(numerator_sums, target_len)
+                denominator_sums = _figure_15_extend_array(denominator_sums, target_len)
+                numerator_values = _figure_15_extend_array(numerator_values, target_len)
+                denominator_values = _figure_15_extend_array(denominator_values, target_len)
+                numerator_sums += np.nan_to_num(numerator_values, nan=0.0)
+                denominator_sums += np.nan_to_num(denominator_values, nan=0.0)
 
-    return rows, None, no_denominator
+            for idx, denominator in enumerate(denominator_sums):
+                slug = (
+                    _F15_KNOWN_BACTERIA_SLUGS[idx]
+                    if idx < len(_F15_KNOWN_BACTERIA_SLUGS)
+                    else f"bacterium_{idx + 1}"
+                )
+                if not np.isfinite(denominator) or denominator <= 0.0:
+                    no_denominator.add(slug)
+                    continue
+                numerator = float(numerator_sums[idx])
+                rows.append({
+                    "source": csv_path.name,
+                    "run": str(run_key),
+                    "bacterium_slug": slug,
+                    "bacterium": _figure_15_bacterium_label(slug),
+                    "mean_activity_r_percent": 100.0 * numerator / float(denominator),
+                    "numerator_sum": numerator,
+                    "denominator_sum": float(denominator),
+                    "detection": detection,
+                })
+
+    return rows, None, no_denominator, pure_present, detection
 
 
 def _figure_15_rows_from_simulation_csv(
     csv_path: Path,
-) -> tuple[list[dict[str, object]], str | None, set[str]]:
+) -> tuple[list[dict[str, object]], str | None, set[str], bool, str | None]:
     resolved = csv_path.resolve()
     if resolved not in _FIGURE_15_ROWS_CACHE:
         _FIGURE_15_ROWS_CACHE[resolved] = _figure_15_rows_from_simulation_csv_uncached(csv_path)
@@ -7133,9 +3908,17 @@ def make_figure_15_mean_activity_by_bacteria(
 
     rows: list[dict[str, object]] = []
     problems: list[str] = []
+    denominatorless: set[str] = set()
+    pure_present = False
+    detections: set[str] = set()
+
     for csv_path in csv_paths:
-        run_rows, problem, _no_denominator = _figure_15_rows_from_simulation_csv(csv_path)
+        run_rows, problem, no_denominator, saw_pure, detection = _figure_15_rows_from_simulation_csv(csv_path)
         rows.extend(run_rows)
+        denominatorless.update(no_denominator)
+        pure_present = pure_present or saw_pure
+        if detection:
+            detections.add(detection)
         if problem:
             problems.append(problem)
 
@@ -7147,51 +3930,36 @@ def make_figure_15_mean_activity_by_bacteria(
         return
 
     df = pd.DataFrame(rows)
-    summary_rows: list[dict[str, object]] = []
-    for (slug, bacterium), group in df.groupby(
-        ["bacterium_slug", "bacterium"],
-        sort=False,
-    ):
-        mean, ci_low, ci_high = _mean_ci95(
-            group["mean_activity_r_percent"].dropna().astype(float).tolist(),
-            lower_bound=0.0,
-            upper_bound=100.0,
-        )
-        if mean is None:
-            continue
-        summary_rows.append({
-            "bacterium_slug": slug,
-            "bacterium": bacterium,
-            "activity_mean": mean,
-            "activity_ci_low": ci_low,
-            "activity_ci_high": ci_high,
-            "n": int(group["mean_activity_r_percent"].notna().sum()),
-        })
+    included_slugs = set(df["bacterium_slug"].dropna().astype(str))
+    excluded_denominatorless = sorted(denominatorless - included_slugs)
     summary = (
-        pd.DataFrame(summary_rows)
-        .sort_values("activity_mean", ascending=True)
+        df.groupby(["bacterium_slug", "bacterium"], as_index=False)
+        .agg(
+            activity_median=("mean_activity_r_percent", "median"),
+            activity_p5=("mean_activity_r_percent", lambda s: float(np.nanpercentile(s, 5))),
+            activity_p95=("mean_activity_r_percent", lambda s: float(np.nanpercentile(s, 95))),
+            numerator_median=("numerator_sum", "median"),
+            denominator_median=("denominator_sum", "median"),
+            n=("mean_activity_r_percent", "count"),
+        )
+        .sort_values("activity_median", ascending=True)
         .reset_index(drop=True)
     )
     n_runs = int(df[["source", "run"]].drop_duplicates().shape[0])
 
     fig, ax = plt.subplots(figsize=(9, max(5.0, 0.34 * len(summary))))
     y = np.arange(len(summary))
-    means = summary["activity_mean"].to_numpy(float)
-    err_lo = np.clip(means - summary["activity_ci_low"].to_numpy(float), 0, None)
-    err_hi = np.clip(summary["activity_ci_high"].to_numpy(float) - means, 0, None)
+    medians = summary["activity_median"].to_numpy(float)
+    err_lo = np.clip(medians - summary["activity_p5"].to_numpy(float), 0, None)
+    err_hi = np.clip(summary["activity_p95"].to_numpy(float) - medians, 0, None)
     ax.barh(
         y,
-        means,
+        medians,
         0.58,
-        color=_F2_COLOUR_SIM,
+        color="#3F7F93",
         alpha=0.9,
         xerr=[err_lo, err_hi] if n_runs > 1 else None,
-        error_kw={
-            "elinewidth": 0.9,
-            "ecolor": _F2_COLOUR_SIM_ERROR,
-            "capthick": 0.9,
-            "capsize": 2.5,
-        },
+        error_kw={"elinewidth": 0.9, "ecolor": "#263238", "capthick": 0.9, "capsize": 2.5},
     )
     ax.set_yticks(y)
     ax.set_yticklabels(summary["bacterium"].values, fontsize=7.5, fontstyle="italic")
@@ -7200,31 +3968,110 @@ def make_figure_15_mean_activity_by_bacteria(
     ax.set_xlabel("Resistance-adjusted activity retained (% of no-resistance activity)", fontsize=10)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="x", linewidth=0.4, alpha=0.5)
+    fig.suptitle(_F15_TITLE, fontsize=10.5, fontweight="bold")
     fig.tight_layout()
 
+    denominator_total = float(summary["denominator_median"].sum())
+
+    def _fmt_activity(value: object) -> str:
+        return f"{float(value):.1f}" if pd.notna(value) and np.isfinite(float(value)) else "—"
+
+    def _fmt_share(value: object) -> str:
+        return f"{float(value):.2f}" if pd.notna(value) and np.isfinite(float(value)) else "—"
+
+    def _fmt_compact(value: object) -> str:
+        if value is None or pd.isna(value):
+            return "—"
+        value_f = float(value)
+        if not np.isfinite(value_f):
+            return "—"
+        return f"{value_f:.3g}"
+
+    denominator_table = summary.copy()
+    denominator_table["denominator_share_percent"] = (
+        100.0 * denominator_table["denominator_median"] / denominator_total
+        if denominator_total > 0.0
+        else np.nan
+    )
+    denominator_table["denominator_flag"] = np.where(
+        denominator_table["denominator_share_percent"] < 0.1,
+        "low denominator",
+        "",
+    )
+    denominator_table = pd.DataFrame({
+        "Bacterium": denominator_table["bacterium"],
+        "Activity retained (%)": denominator_table["activity_median"].map(_fmt_activity),
+        "Activity numerator": denominator_table["numerator_median"].map(_fmt_compact),
+        "No-resistance activity denominator": denominator_table["denominator_median"].map(_fmt_compact),
+        "Denominator share (%)": denominator_table["denominator_share_percent"].map(_fmt_share),
+        "Denominator flag": denominator_table["denominator_flag"],
+    })
+    lowest_names = summary.head(5)["bacterium"].tolist()
+    lowest_context = "this run" if n_runs == 1 else "these runs"
+    lowest_sentence = (
+        f"<p class='note'>The lowest retained-activity bacteria in {lowest_context} were: "
+        + ", ".join(lowest_names)
+        + ".</p>\n"
+        if lowest_names
+        else ""
+    )
+    extra_html = (
+        "<h2>Figure 11 Denominator Table</h2>\n"
+        + _html_table(denominator_table)
+        + lowest_sentence
+    )
+
     footnotes = [
-        "Activity retained is resistance-adjusted activity divided by the corresponding "
-        "no-resistance activity among treated active infections in 2022-2025.",
-        f"Bars show means across {n_runs} run{'s' if n_runs != 1 else ''}; error bars are two-sided 95% t "
-        "confidence intervals. Bacteria without a treatment-activity denominator are excluded.",
+        "Activity retained is calculated as sum(activity_r) divided by sum(max_possible_activity_r) "
+        "across baseline-policy rows in the 2022-2025 calibration window. The denominator "
+        "represents expected activity under the same drug exposure if resistance were absent. "
+        "The metric is weighted by actual antibiotic exposure and therefore can differ from "
+        "simple resistance prevalence. Low values indicate that the drugs being used for that "
+        "bacterium have little retained activity after resistance.",
+        "This is not an absolute measure of treatment adequacy, and it is not the percentage "
+        "of infections resistant. It measures resistance-related loss of activity conditional "
+        "on the antibiotics used.",
+        "Because this metric is weighted by drug exposure, organisms can have lower retained "
+        "activity than their simple resistance prevalence would suggest if treated person-days "
+        "are concentrated among resistant or poorly responding infections.",
+        "Bacteria with no treated-infection activity denominator are excluded from the plot "
+        "and denominator table.",
+        f"Source: matched simulation_summary_*.csv files. Values are medians across {n_runs} "
+        f"simulation run{'s' if n_runs > 1 else ''}; "
+        f"{'error bars show 5th-95th percentile ranges. ' if n_runs > 1 else 'no error bars are shown for a single run. '}",
     ]
+    if detections:
+        footnotes.append("Activity columns detected as: " + "; ".join(sorted(detections)) + ".")
+    if pure_present:
+        footnotes.append(
+            "Pure activity columns were present, but this figure uses the drug-exposure-weighted "
+            "activity metric rather than the pure potency-only metric."
+        )
+    if excluded_denominatorless:
+        labels = [_figure_15_bacterium_label(slug) for slug in excluded_denominatorless]
+        footnotes.append(
+            "Excluded due to no treated-infection activity denominator: "
+            + ", ".join(labels)
+            + "."
+        )
 
     _save_figure(
         fig,
         out_dir,
         _F15_STEM,
         _F15_TITLE,
-        "",
+        "Higher values mean better retained antibiotic activity; lower values mean resistance "
+        "is reducing the activity of the drugs being used for that bacterium.",
         footnotes,
         agg=agg,
-        meta_footnote_override="",
+        extra_html=extra_html,
     )
 
 
-_F19_TITLE = "Diagnostic: antibiotic exposure distribution by bacterium, 2022\u20132025"
-_F19_STEM = "Diagnostic__distribution_drug_use_by_bacteria"
+_F19_TITLE = "Figure 12. Antibiotic exposure distribution by bacterium, 2022\u20132025"
+_F19_STEM = "Figure_12__distribution_drug_use_by_bacteria"
 _F19_REQUIRED_MESSAGE = (
-    "The antibiotic-exposure diagnostic requires simulation_summary CSV output for "
+    "Figure 12 requires simulation_summary CSV output for "
     "currently_on_drug_by_bacteria_drug. Re-run the Rust simulation with full "
     "per-bacterium/per-drug summary content enabled, or provide simulation_summary "
     "files containing this field."
@@ -7418,6 +4265,7 @@ def _figure_19_placeholder(out_dir: Path, agg: dict | None, message: str) -> Non
             "'Other classes'.",
         ],
         agg=agg,
+        status="unavailable",
     )
 
 
@@ -7497,7 +4345,7 @@ def _figure_19_rows_from_simulation_csv(
     try:
         df = _read_csv_selected(csv_path, wanted)
     except (FileNotFoundError, ValueError, OSError) as exc:
-        return [], f"{csv_path.name}: could not load antibiotic-exposure columns ({exc}).", set(), detection
+        return [], f"{csv_path.name}: could not load Figure 12 columns ({exc}).", set(), detection
 
     if "policy_option" in df.columns:
         policy = pd.to_numeric(df["policy_option"], errors="coerce")
@@ -7543,13 +4391,13 @@ def _figure_19_rows_from_simulation_csv(
             if values
         ]
         if not parsed_lengths:
-            return [], f"{csv_path.name}: antibiotic-exposure vector contained no numeric values.", unmapped, detection
+            return [], f"{csv_path.name}: Figure 12 vector column contained no numeric values.", unmapped, detection
         vector_len = max(parsed_lengths)
         n_bacteria = len(_F15_KNOWN_BACTERIA_SLUGS)
         if vector_len % n_bacteria != 0:
             return (
                 [],
-                f"{csv_path.name}: antibiotic-exposure vector length {vector_len} is not divisible "
+                f"{csv_path.name}: Figure 12 vector length {vector_len} is not divisible "
                 f"by known bacteria count {n_bacteria}.",
                 unmapped,
                 detection,
@@ -7576,14 +4424,14 @@ def _figure_19_rows_from_simulation_csv(
 def _figure_19_activity_sort_values(csv_paths: list[Path]) -> dict[str, float]:
     rows: list[dict[str, object]] = []
     for csv_path in csv_paths:
-        run_rows, _, _ = _figure_15_rows_from_simulation_csv(csv_path)
+        run_rows, _, _, _, _ = _figure_15_rows_from_simulation_csv(csv_path)
         rows.extend(run_rows)
     if not rows:
         return {}
     df = pd.DataFrame(rows)
     return (
         df.groupby("bacterium_slug")["mean_activity_r_percent"]
-        .mean()
+        .median()
         .dropna()
         .to_dict()
     )
@@ -7640,7 +4488,6 @@ def make_figure_19_antibiotic_exposure_distribution(
         return
 
     count_df = pd.DataFrame(rows)
-    n_runs = int(count_df[["source", "run"]].drop_duplicates().shape[0])
     class_counts = (
         count_df.groupby(["source", "run", "bacterium_slug", "bacterium", "drug_class"], as_index=False)
         ["exposure_count"]
@@ -7679,7 +4526,7 @@ def make_figure_19_antibiotic_exposure_distribution(
 
     summary = (
         display_counts.groupby(["bacterium_slug", "bacterium", "display_class"], as_index=False)
-        .agg(share_percent=("share_percent", "mean"))
+        .agg(share_percent=("share_percent", "median"))
     )
     row_totals = summary.groupby("bacterium_slug")["share_percent"].transform("sum")
     summary["share_percent"] = np.where(
@@ -7692,18 +4539,18 @@ def make_figure_19_antibiotic_exposure_distribution(
         display_counts[["source", "run", "bacterium_slug", "bacterium", "denominator"]]
         .drop_duplicates()
         .groupby(["bacterium_slug", "bacterium"], as_index=False)
-        .agg(denominator_mean=("denominator", "mean"))
+        .agg(denominator_median=("denominator", "median"))
     )
     activity_sort = _figure_19_activity_sort_values(csv_paths)
     if activity_sort:
         denominators["_sort_activity"] = denominators["bacterium_slug"].map(activity_sort)
         denominators = denominators.sort_values(
-            ["_sort_activity", "denominator_mean"],
+            ["_sort_activity", "denominator_median"],
             ascending=[True, False],
             na_position="last",
         )
     else:
-        denominators = denominators.sort_values("denominator_mean", ascending=False)
+        denominators = denominators.sort_values("denominator_median", ascending=False)
     bacteria_order = denominators["bacterium_slug"].tolist()
 
     pivot = (
@@ -7760,15 +4607,16 @@ def make_figure_19_antibiotic_exposure_distribution(
     )
     denom_table = pd.DataFrame({
         "Bacterium": table_df["bacterium"],
-        "Mean antibiotic-exposure denominator": table_df["denominator_mean"].map(_figure_19_compact_count),
+        "Total antibiotic-exposure denominator": table_df["denominator_median"].map(_figure_19_compact_count),
         "Top drug class": table_df["top_class"].fillna("-"),
         "Top drug-class share (%)": table_df["top_share"].map(
             lambda v: f"{float(v):.1f}" if pd.notna(v) and np.isfinite(float(v)) else "-"
         ),
         "Number of displayed classes with nonzero exposure": table_df["nonzero_classes"].fillna(0).astype(int),
     })
-    extra_html = "<h2>Antibiotic Exposure Denominator Table</h2>\n" + _html_table(denom_table)
+    extra_html = "<h2>Figure 12 Denominator Table</h2>\n" + _html_table(denom_table)
 
+    n_runs = int(display_counts[["source", "run"]].drop_duplicates().shape[0])
     footnotes = [
         "Cells show the percentage distribution of active antibiotic exposure among people "
         "infected with each bacterium during the 2022-2025 calibration window. The numerator "
@@ -7778,8 +4626,8 @@ def make_figure_19_antibiotic_exposure_distribution(
         "bystander exposure from antibiotics used for other concurrent infections.",
         "Rows are normalised within bacterium and sum to 100% across displayed classes plus "
         "'Other classes'.",
-        f"Values are mean within-bacterium class shares across {n_runs} simulation run"
-        f"{'s' if n_runs != 1 else ''}; exposure counts are summed first within each run, "
+        f"Values are median within-bacterium class shares across {n_runs} simulation run"
+        f"{'s' if n_runs > 1 else ''}; exposure counts are summed first within each run, "
         "then converted to percentages.",
         "Drug-to-class mapping source: " + class_mapping_source + ".",
     ]
@@ -7788,7 +4636,7 @@ def make_figure_19_antibiotic_exposure_distribution(
     if activity_sort:
         footnotes.append("Rows are sorted by Figure 11 retained activity, lowest first.")
     else:
-        footnotes.append("Rows are sorted by mean antibiotic-exposure denominator, highest first.")
+        footnotes.append("Rows are sorted by median antibiotic-exposure denominator, highest first.")
     if unmapped:
         footnotes.append("Unmapped drugs assigned to 'Other / unmapped': " + ", ".join(sorted(unmapped)) + ".")
     if len(class_totals) > len(top_classes):
@@ -7809,28 +4657,23 @@ def make_figure_19_antibiotic_exposure_distribution(
 
 
 # ---------------------------------------------------------------------------
-# Supplementary Table S1. Infection outcomes by bacterium
+# Figure S8 and the accompanying infection outcomes table
 # ---------------------------------------------------------------------------
 
-_ST1_TITLE = "Supplementary Table S1. Infection outcomes by bacterium, 2022\u20132025"
-_ST1_STEM = "Supplementary_Table_S1__infection_outcomes_by_bacterium"
 _S8_TITLE = "Supplementary Figure S8. Infection outcome pathway by bacterium, 2022\u20132025"
 _S8_STEM = "Supplementary_Figure_S8__infection_outcome_pathway_by_bacterium"
 _ST1_REQUIRED_VECTOR_COLUMNS = [
-    "infection_acquisition_events_by_bacteria",
+    "new_active_infections_by_bacteria",
     "active_infection_days_by_bacteria",
-    "antibiotic_exposed_infection_days_by_bacteria",
-    "effective_antibiotic_exposed_infection_days_by_bacteria",
+    "treated_infection_days_by_bacteria",
+    "effective_treated_infection_days_by_bacteria",
     "infection_resolution_count_by_bacteria",
+    "sepsis_onset_count_by_bacteria",
     "infection_death_count_by_bacteria",
-]
-_ST1_REQUIRED_SEPSIS_COLUMNS = [
-    f"{slug}_sepsis_onset_events" for slug in _F15_KNOWN_BACTERIA_SLUGS
 ]
 _ST1_OPTIONAL_VECTOR_COLUMNS = [
     "drug_failure_count_by_bacteria",
 ]
-_ST1_VECTOR_COLUMNS = _ST1_REQUIRED_VECTOR_COLUMNS + _ST1_OPTIONAL_VECTOR_COLUMNS
 _ST1_REQUIRED_MESSAGE = (
     "Supplementary Figure S8 requires aggregate per-bacterium vector columns in "
     "simulation_summary_*.csv: " + ", ".join(_ST1_REQUIRED_VECTOR_COLUMNS) + ". "
@@ -7838,36 +4681,6 @@ _ST1_REQUIRED_MESSAGE = (
     "when available. Re-run the Rust simulation with the required aggregate observability "
     "fields to generate the real pathway figure."
 )
-
-
-def _supplementary_table_s1_placeholder(
-    out_dir: Path,
-    agg: dict | None,
-    message: str,
-    problems: list[str] | None = None,
-) -> None:
-    path = out_dir / TABLES_DIRNAME / f"{_ST1_STEM}.html"
-    body = _html_head(_ST1_TITLE)
-    body += _back_link()
-    body += f"<h1>{_ST1_TITLE}</h1>\n"
-    if agg is not None:
-        body += _meta_box(agg)
-    body += f"<p class='note'>{message}</p>\n"
-    body += "<h2>Required simulation_summary columns</h2>\n<ul>\n"
-    for column in [*_ST1_VECTOR_COLUMNS, *_ST1_REQUIRED_SEPSIS_COLUMNS]:
-        body += f"<li><code>{column}</code></li>\n"
-    body += "</ul>\n"
-    if problems:
-        body += "<h2>Parser notes</h2>\n<ul>\n"
-        for problem in problems[:8]:
-            body += f"<li>{problem}</li>\n"
-        body += "</ul>\n"
-    body += _html_footnotes([
-        _paper_schema_contract_note(),
-        "No supplementary-table-specific CSV or person-level output is required.",
-    ])
-    body += "</body></html>"
-    _save(path, body)
 
 
 def _st1_sum_vector_column(run_df: pd.DataFrame, column: str, target_len: int) -> np.ndarray:
@@ -7919,11 +4732,7 @@ def _st1_rows_from_simulation_csv(csv_path: Path) -> tuple[list[dict[str, object
         return [], f"{csv_path.name}: unable to read simulation summary CSV header."
 
     available = set(header)
-    missing = [
-        column
-        for column in [*_ST1_REQUIRED_VECTOR_COLUMNS, *_ST1_REQUIRED_SEPSIS_COLUMNS]
-        if column not in available
-    ]
+    missing = [column for column in _ST1_REQUIRED_VECTOR_COLUMNS if column not in available]
     if missing:
         return [], f"{csv_path.name}: missing columns {', '.join(missing)}."
     drug_failure_available = "drug_failure_count_by_bacteria" in available
@@ -7931,12 +4740,7 @@ def _st1_rows_from_simulation_csv(csv_path: Path) -> tuple[list[dict[str, object
     optional = ["policy_option", "run_id", "simulation_year", "year", "time_in_years", "time_step"]
     usecols = [
         column
-        for column in (
-            _ST1_REQUIRED_VECTOR_COLUMNS
-            + _ST1_REQUIRED_SEPSIS_COLUMNS
-            + _ST1_OPTIONAL_VECTOR_COLUMNS
-            + optional
-        )
+        for column in _ST1_REQUIRED_VECTOR_COLUMNS + _ST1_OPTIONAL_VECTOR_COLUMNS + optional
         if column in available
     ]
     try:
@@ -7960,13 +4764,6 @@ def _st1_rows_from_simulation_csv(csv_path: Path) -> tuple[list[dict[str, object
             column: _st1_sum_vector_column(run_df, column, target_len)
             for column in _ST1_REQUIRED_VECTOR_COLUMNS
         }
-        totals["sepsis_onset_events_by_bacteria"] = np.array(
-            [
-                pd.to_numeric(run_df[column], errors="coerce").sum(skipna=True)
-                for column in _ST1_REQUIRED_SEPSIS_COLUMNS
-            ],
-            dtype=float,
-        )
         if drug_failure_available:
             totals["drug_failure_count_by_bacteria"] = _st1_sum_vector_column(
                 run_df,
@@ -7985,14 +4782,12 @@ def _st1_rows_from_simulation_csv(csv_path: Path) -> tuple[list[dict[str, object
                 if b_idx < len(_F15_KNOWN_BACTERIA_SLUGS)
                 else f"bacterium_{b_idx + 1}"
             )
-            new_infections = float(totals["infection_acquisition_events_by_bacteria"][b_idx])
+            new_infections = float(totals["new_active_infections_by_bacteria"][b_idx])
             active_days = float(totals["active_infection_days_by_bacteria"][b_idx])
-            treated_days = float(totals["antibiotic_exposed_infection_days_by_bacteria"][b_idx])
-            effective_days = float(
-                totals["effective_antibiotic_exposed_infection_days_by_bacteria"][b_idx]
-            )
+            treated_days = float(totals["treated_infection_days_by_bacteria"][b_idx])
+            effective_days = float(totals["effective_treated_infection_days_by_bacteria"][b_idx])
             resolutions = float(totals["infection_resolution_count_by_bacteria"][b_idx])
-            sepsis_onsets = float(totals["sepsis_onset_events_by_bacteria"][b_idx])
+            sepsis_onsets = float(totals["sepsis_onset_count_by_bacteria"][b_idx])
             deaths = float(totals["infection_death_count_by_bacteria"][b_idx])
             drug_failures = float(totals["drug_failure_count_by_bacteria"][b_idx])
 
@@ -8100,22 +4895,22 @@ def _st1_build_summary(rows: list[dict[str, object]]) -> tuple[pd.DataFrame, int
 def _st1_detail_table_from_summary(summary: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({
         "Bacterium": summary["bacterium"],
-        "Infection acquisition events": summary["new_active_infections"].map(_st1_format_count),
+        "New active infections": summary["new_active_infections"].map(_st1_format_count),
         "Active infection-days": summary["active_infection_days"].map(_st1_format_count),
         "Treated infection-days": summary["treated_infection_days"].map(_st1_format_count),
         "Treated infection-days (% of active)": summary["treated_infection_percent"].map(_st1_format_percent),
         "Effective treated infection-days": summary["effective_treated_infection_days"].map(_st1_format_count),
         "Effective treated infection-days (% of treated)": summary["effective_treated_percent"].map(_st1_format_percent),
         "Infection resolutions": summary["infection_resolutions"].map(_st1_format_count),
-        "Resolution rate per 1,000 acquisition events": summary["resolution_rate_per_1000"].map(_st1_format_rate),
+        "Resolution rate per 1,000 new active infections": summary["resolution_rate_per_1000"].map(_st1_format_rate),
         "Drug / treatment failure events": summary["drug_failure_events"].map(_st1_format_count),
         "Failure rate per 1,000 treated infection-days": summary[
             "drug_failure_rate_per_1000_treated_days"
         ].map(_st1_format_rate),
         "Sepsis onsets": summary["sepsis_onsets"].map(_st1_format_count),
-        "Sepsis onset rate per 1,000 acquisition events": summary["sepsis_rate_per_1000"].map(_st1_format_rate),
+        "Sepsis onset rate per 1,000 new active infections": summary["sepsis_rate_per_1000"].map(_st1_format_rate),
         "Infection deaths": summary["infection_deaths"].map(_st1_format_count),
-        "Infection fatality per 1,000 acquisition events": summary["fatality_per_1000"].map(_st1_format_rate),
+        "Infection fatality per 1,000 new active infections": summary["fatality_per_1000"].map(_st1_format_rate),
         "Reliability flag": summary["reliability_flag"],
     })
 
@@ -8130,7 +4925,7 @@ def _s8_reliability_legend_html() -> str:
             "unstable rate",
         ],
         "Meaning": [
-            "Fewer than 100 acquisition events in the run-level median denominator.",
+            "Fewer than 100 new active infections in the run-level median denominator.",
             "Fewer than 100 treated infection-days in the run-level median denominator.",
             "Fewer than 20 sepsis-onset events in the run-level median numerator.",
             "Fewer than 20 infection-death events in the run-level median numerator.",
@@ -8166,16 +4961,14 @@ def _s8_placeholder(
         "Required simulation_summary field": _ST1_REQUIRED_VECTOR_COLUMNS,
     })
     extra_html = (
-        "<p class='note'>This placeholder replaces the prior standalone Supplementary Table S1 "
-        "layout. A model run with the required aggregate simulation_summary fields is needed "
-        "to render the pathway figure and detailed table.</p>\n"
+        "<p class='note'>The pathway chart and detailed table require the following aggregate fields.</p>\n"
         "<h2>Required fields</h2>\n"
         + _html_table(required)
     )
     if problems:
         extra_html += "<h2>Parser notes</h2>\n<ul>\n"
         for problem in problems[:10]:
-            extra_html += f"<li>{problem}</li>\n"
+            extra_html += f"<li>{escape(problem)}</li>\n"
         extra_html += "</ul>\n"
 
     _save_figure(
@@ -8184,12 +4977,10 @@ def _s8_placeholder(
         _S8_STEM,
         _S8_TITLE,
         message,
-        [
-            _paper_schema_contract_note(),
-            "No new model-output CSV file is required or produced.",
-        ],
+        [],
         agg=agg,
         extra_html=extra_html,
+        status="unavailable",
     )
     return {"generated": "placeholder", "bacteria_included": 0, "n_runs": 0}
 
@@ -8247,12 +5038,12 @@ def make_supplementary_figure_s8_infection_outcome_pathway(
     agg: dict | None = None,
 ) -> dict[str, object]:
     if not csv_paths:
-        print("  Supplementary Figure S8: placeholder (no simulation summary CSVs found).")
+        print("  Supplementary Figure S8: unavailable (no simulation summary CSV with the required columns).")
         return _s8_placeholder(
             out_dir,
             agg,
             _ST1_REQUIRED_MESSAGE,
-            ["No matching simulation_summary_*.csv files were found."],
+            ["No matching simulation_summary_*.csv file with all required columns was found."],
         )
 
     rows: list[dict[str, object]] = []
@@ -8286,7 +5077,7 @@ def make_supplementary_figure_s8_infection_outcome_pathway(
     )
 
     axes[0].barh(y, plot["new_active_infections"].to_numpy(dtype=float), height=0.58, color="#4E79A7", alpha=0.85)
-    axes[0].set_title("A. Infection acquisition events", loc="left", fontsize=9.2, fontweight="bold")
+    axes[0].set_title("A. New active infections", loc="left", fontsize=9.2, fontweight="bold")
     axes[0].set_xlabel("Raw simulated n", fontsize=8.1)
     axes[0].set_yticks(y)
     axes[0].set_yticklabels(plot["bacterium"].values, fontsize=6.5, fontstyle="italic")
@@ -8382,15 +5173,15 @@ def make_supplementary_figure_s8_infection_outcome_pathway(
         "Supplementary Table S1 layout. The detailed numeric Supplementary Table S1 content is "
         "preserved below the multipanel figure.</p>\n"
         "<p class='note'>Panel A provides denominator context for the pathway rates in this figure. "
-        "Supplementary Figure S6 focuses specifically on serious-R denominators, and "
-        "Figure 13 shows modelled annual infection incidence by bacterium.</p>\n"
+        "Supplementary Figure S6 focuses specifically on serious-R denominators, and Supplementary "
+        "Figure S7 compares active infection incidence with calibration targets.</p>\n"
         "<h2>Detailed infection outcome table</h2>\n"
         + _html_table(table)
         + _s8_reliability_legend_html()
     )
     note = (
         "Integrated pathway view of baseline-policy infection outcomes by bacterium; rows are sorted "
-        "by median infection deaths, then median acquisition events."
+        "by median infection deaths, then median new active infections."
     )
     footnotes = [
         "Values summarise baseline-policy infection outcomes by bacterium in the 2022-2025 window.",
@@ -8403,7 +5194,7 @@ def make_supplementary_figure_s8_infection_outcome_pathway(
         "Deaths are counted per pathogen involved; in polymicrobial cases, the same death can appear under more than one bacterium.",
         "Drug / treatment failure events use the existing model-defined failure-event semantics.",
         "Reliability flags mark small denominators and unstable rates.",
-        f"Metrics are calculated within each run first and displayed as medians across {n_runs} accepted simulation run{'s' if n_runs != 1 else ''}.",
+        f"Metrics are calculated within each run first and displayed as medians across {n_runs} simulation run{'s' if n_runs != 1 else ''}.",
         "Source: existing simulation_summary_*.csv aggregate columns only. No event-level or supplementary-output CSV file is required or produced.",
     ]
     if not has_drug_failure:
@@ -8420,6 +5211,7 @@ def make_supplementary_figure_s8_infection_outcome_pathway(
         footnotes,
         agg=agg,
         extra_html=extra_html,
+        status=None if has_drug_failure else "partial",
     )
     print(
         "  Supplementary Figure S8: real data; "
@@ -8435,141 +5227,6 @@ def make_supplementary_figure_s8_infection_outcome_pathway(
     }
 
 
-def make_supplementary_table_s1_infection_outcomes(
-    csv_paths: list[Path],
-    out_dir: Path,
-    agg: dict | None = None,
-) -> None:
-    if not csv_paths:
-        _supplementary_table_s1_placeholder(
-            out_dir,
-            agg,
-            _ST1_REQUIRED_MESSAGE,
-            ["No matching simulation_summary_*.csv files were found."],
-        )
-        print("  Supplementary Table S1: placeholder (no simulation summary CSVs found).")
-        return
-
-    rows: list[dict[str, object]] = []
-    problems: list[str] = []
-    for csv_path in csv_paths:
-        run_rows, problem = _st1_rows_from_simulation_csv(csv_path)
-        rows.extend(run_rows)
-        if problem:
-            problems.append(problem)
-
-    if not rows:
-        _supplementary_table_s1_placeholder(out_dir, agg, _ST1_REQUIRED_MESSAGE, problems)
-        if problems:
-            print("  Supplementary Table S1: placeholder; " + " ".join(problems[:3]))
-        else:
-            print("  Supplementary Table S1: placeholder (no usable rows).")
-        return
-
-    df = pd.DataFrame(rows)
-    n_runs = int(df[["source", "run"]].drop_duplicates().shape[0])
-    summary = (
-        df.groupby(["bacterium_slug", "bacterium"], as_index=False)
-        .agg(
-            new_active_infections=("new_active_infections", "median"),
-            active_infection_days=("active_infection_days", "median"),
-            treated_infection_days=("treated_infection_days", "median"),
-            effective_treated_infection_days=("effective_treated_infection_days", "median"),
-            effective_treated_percent=("effective_treated_percent", "median"),
-            infection_resolutions=("infection_resolutions", "median"),
-            resolution_rate_per_1000=("resolution_rate_per_1000", "median"),
-            drug_failure_events=("drug_failure_events", "median"),
-            drug_failure_rate_per_1000_treated_days=(
-                "drug_failure_rate_per_1000_treated_days",
-                "median",
-            ),
-            sepsis_onsets=("sepsis_onsets", "median"),
-            sepsis_rate_per_1000=("sepsis_rate_per_1000", "median"),
-            infection_deaths=("infection_deaths", "median"),
-            fatality_per_1000=("fatality_per_1000", "median"),
-        )
-    )
-    summary["reliability_flag"] = summary.apply(
-        lambda row: _st1_reliability_flags(
-            float(row["new_active_infections"]),
-            float(row["treated_infection_days"]),
-            float(row["sepsis_onsets"]),
-            float(row["infection_deaths"]),
-        ),
-        axis=1,
-    )
-    summary = summary.sort_values(
-        ["infection_deaths", "new_active_infections"],
-        ascending=[False, False],
-    ).reset_index(drop=True)
-
-    table = pd.DataFrame({
-        "Bacterium": summary["bacterium"],
-        "Infection acquisition events": summary["new_active_infections"].map(_st1_format_count),
-        "Active infection-days": summary["active_infection_days"].map(_st1_format_count),
-        "Treated infection-days": summary["treated_infection_days"].map(_st1_format_count),
-        "Effective treated infection-days": summary["effective_treated_infection_days"].map(_st1_format_count),
-        "Effective treated infection-days (% of treated)": summary["effective_treated_percent"].map(_st1_format_percent),
-        "Infection resolutions": summary["infection_resolutions"].map(_st1_format_count),
-        "Resolution rate per 1,000 acquisition events": summary["resolution_rate_per_1000"].map(_st1_format_rate),
-        "Drug / treatment failure events": summary["drug_failure_events"].map(_st1_format_count),
-        "Failure rate per 1,000 treated infection-days": summary[
-            "drug_failure_rate_per_1000_treated_days"
-        ].map(_st1_format_rate),
-        "Sepsis onsets": summary["sepsis_onsets"].map(_st1_format_count),
-        "Sepsis onset rate per 1,000 acquisition events": summary["sepsis_rate_per_1000"].map(_st1_format_rate),
-        "Infection deaths": summary["infection_deaths"].map(_st1_format_count),
-        "Infection fatality per 1,000 acquisition events": summary["fatality_per_1000"].map(_st1_format_rate),
-        "Reliability flag": summary["reliability_flag"],
-    })
-
-    body = _html_head(_ST1_TITLE)
-    body += _back_link()
-    body += f"<h1>{_ST1_TITLE}</h1>\n"
-    if agg is not None:
-        body += _meta_box(agg)
-    body += (
-        "<p class='note'>Baseline-policy rows with 2022 <= simulation year < 2026. "
-        f"Values are median run-level counts and rates across {n_runs} accepted simulation run"
-        f"{'s' if n_runs != 1 else ''}; each run is summed across the window before rates are calculated.</p>\n"
-    )
-    body += _html_table(table)
-    footnotes = [
-        "Supplementary Table S1 summarises baseline-policy infection outcomes by bacterium in the 2022-2025 window. "
-        "Counts are raw simulated counts unless otherwise stated. Rates are calculated from summed numerators and "
-        "denominators over the window within each run before cross-run summarisation.",
-        "Treatment exposure is counted while a person is infected with the bacterium and may include empiric therapy, "
-        "targeted therapy, combination therapy, and bystander antibiotic exposure from other concurrent infections.",
-        "Effective treated infection-days use the same resistance-adjusted activity threshold as Figure 10 / the sepsis "
-        "effective-therapy summary: activity_r >= 0.500.",
-        "Infection resolutions count immune-clearance plus drug-assisted-clearance resolution records, excluding death "
-        "as the episode-ending event.",
-        "Sepsis onsets use the same per-bacterium incident sepsis semantics as the sepsis effective-therapy summary: "
-        "a bacterium contributes on the timestep its sepsis episode begins while the infection is active.",
-        "Deaths are counted per pathogen involved. In polymicrobial cases, the same death can appear under more than "
-        "one bacterium, so the sum across bacteria can exceed the headline infection-death total.",
-        "Drug / treatment failure events are the model's existing day-5 post-drug-initiation failure events, aggregated "
-        "to bacterium. They are not inferred from ineffective treated infection-days.",
-        "Reliability flags mark rows with small denominators; rates in those rows should be interpreted cautiously.",
-        "Source: existing simulation_summary_run#.csv aggregate columns only. No event-level CSV is required or produced.",
-        _meta_footnote(agg) if agg is not None else "",
-    ]
-    if n_runs == 1:
-        footnotes.append("Single run: no cross-run interval is shown.")
-    else:
-        footnotes.append("Intervals are omitted to keep the supplementary table readable; displayed values are medians.")
-    if problems:
-        footnotes.append("Some simulation summary CSVs were skipped: " + " ".join(problems[:3]))
-    body += _html_footnotes([note for note in footnotes if note])
-    body += "</body></html>"
-    _save(out_dir / TABLES_DIRNAME / f"{_ST1_STEM}.html", body)
-    print(
-        "  Supplementary Table S1: "
-        f"{len(table)} bacterium row{'s' if len(table) != 1 else ''} from "
-        f"{n_runs} run{'s' if n_runs != 1 else ''}."
-    )
-
-
 # ---------------------------------------------------------------------------
 # Supplementary Table S2. Detailed bacterium-drug resistance benchmarks
 # ---------------------------------------------------------------------------
@@ -8582,14 +5239,8 @@ _ST2_REQUIRED_COLUMNS = [
     "Class",
     "Inf sim (%)",
     "Inf target (%)",
-    "Inf provenance",
-    "Inf source",
-    "Inf rationale",
     "Avg sim (%)",
     "Avg target (%)",
-    "Avg provenance",
-    "Avg source",
-    "Avg rationale",
     "Micro sim (%)",
     "Inf days",
     "Res days",
@@ -8599,8 +5250,7 @@ _ST2_REQUIRED_COLUMNS = [
 _ST2_PLACEHOLDER_MESSAGE = (
     "Supplementary Table S2 requires the 'Resistance Benchmarks (percent resistant)' table "
     "in calibration_summary_*.txt, including Bacteria, Drug, Class, Inf sim (%), Inf target (%), "
-    "Inf provenance/source/rationale, Avg sim (%), Avg target (%), Avg provenance/source/rationale, "
-    "Micro sim (%), Inf days, Res days, Carrier days, and Flags."
+    "Avg sim (%), Avg target (%), Micro sim (%), Inf days, Res days, Carrier days, and Flags."
 )
 _ST2_MISSING_SENTINELS = {"", "-", "---", "\u2014", "NaN", "nan", "N/A", "None", "none"}
 
@@ -8643,19 +5293,6 @@ def _st2_first_nonmissing(values: pd.Series) -> float:
     if arr.size == 0:
         return np.nan
     return float(arr[0])
-
-
-def _st2_first_nonmissing_text(values: pd.Series) -> str:
-    for value in values:
-        text = _st2_text(value)
-        if text:
-            return text
-    return ""
-
-
-def _st2_text_inconsistent(values: pd.Series) -> bool:
-    distinct = {_st2_text(value) for value in values if _st2_text(value)}
-    return len(distinct) > 1
 
 
 def _st2_target_inconsistent(values: pd.Series) -> bool:
@@ -8738,11 +5375,11 @@ def _st2_derived_flags(row: pd.Series) -> str:
     if "negligible potency" in original:
         flags.append("negligible potency")
     if not np.isfinite(_st2_numeric(row.get("inf_target"))):
-        flags.append("infection-resistance benchmark not assigned")
+        flags.append("missing infection-resistance target")
     if not np.isfinite(_st2_numeric(row.get("inf_sim_median"))):
         flags.append("missing infection-resistance simulation")
     if not np.isfinite(_st2_numeric(row.get("avg_target"))):
-        flags.append("average resistant-level benchmark not assigned")
+        flags.append("missing average resistant-level target")
     if "no resistant infections" in original or (np.isfinite(res_days) and res_days <= 0):
         flags.append("no resistant infections for average metric")
     if "low resistant sample" in original:
@@ -8759,7 +5396,7 @@ def _st2_derived_flags(row: pd.Series) -> str:
     if "expanded window" in original:
         flags.append("expanded window")
     if bool(row.get("target_inconsistent", False)):
-        flags.append("benchmark value varied across runs")
+        flags.append("target value varied across runs")
 
     seen: set[str] = set()
     unique = [flag for flag in flags if not (flag in seen or seen.add(flag))]
@@ -8793,14 +5430,8 @@ def _st2_rows_from_runs(runs: list[dict]) -> tuple[pd.DataFrame, list[str], list
                 "Class": _st2_text(source_row.get("Class")),
                 "Inf sim (%)": _st2_numeric(source_row.get("Inf sim (%)")),
                 "Inf target (%)": _st2_numeric(source_row.get("Inf target (%)")),
-                "Inf provenance": _st2_text(source_row.get("Inf provenance")),
-                "Inf source": _st2_text(source_row.get("Inf source")),
-                "Inf rationale": _st2_text(source_row.get("Inf rationale")),
                 "Avg sim (%)": _st2_numeric(source_row.get("Avg sim (%)")),
                 "Avg target (%)": _st2_numeric(source_row.get("Avg target (%)")),
-                "Avg provenance": _st2_text(source_row.get("Avg provenance")),
-                "Avg source": _st2_text(source_row.get("Avg source")),
-                "Avg rationale": _st2_text(source_row.get("Avg rationale")),
                 "Micro sim (%)": _st2_numeric(source_row.get("Micro sim (%)")),
                 "Inf days": _st2_numeric(source_row.get("Inf days")),
                 "Res days": _st2_numeric(source_row.get("Res days")),
@@ -8831,16 +5462,10 @@ def _st2_summarise_rows(raw: pd.DataFrame) -> pd.DataFrame:
             "inf_sim_p5": _st2_percentile(group["Inf sim (%)"], 5),
             "inf_sim_p95": _st2_percentile(group["Inf sim (%)"], 95),
             "inf_target": inf_target,
-            "inf_provenance": _st2_first_nonmissing_text(group["Inf provenance"]),
-            "inf_source": _st2_first_nonmissing_text(group["Inf source"]),
-            "inf_rationale": _st2_first_nonmissing_text(group["Inf rationale"]),
             "avg_sim_median": _st2_median(group["Avg sim (%)"]),
             "avg_sim_p5": _st2_percentile(group["Avg sim (%)"], 5),
             "avg_sim_p95": _st2_percentile(group["Avg sim (%)"], 95),
             "avg_target": avg_target,
-            "avg_provenance": _st2_first_nonmissing_text(group["Avg provenance"]),
-            "avg_source": _st2_first_nonmissing_text(group["Avg source"]),
-            "avg_rationale": _st2_first_nonmissing_text(group["Avg rationale"]),
             "micro_sim_median": _st2_median(group["Micro sim (%)"]),
             "micro_sim_p5": _st2_percentile(group["Micro sim (%)"], 5),
             "micro_sim_p95": _st2_percentile(group["Micro sim (%)"], 95),
@@ -8852,12 +5477,6 @@ def _st2_summarise_rows(raw: pd.DataFrame) -> pd.DataFrame:
             "target_inconsistent": (
                 _st2_target_inconsistent(group["Inf target (%)"])
                 or _st2_target_inconsistent(group["Avg target (%)"])
-                or _st2_text_inconsistent(group["Inf provenance"])
-                or _st2_text_inconsistent(group["Inf source"])
-                or _st2_text_inconsistent(group["Inf rationale"])
-                or _st2_text_inconsistent(group["Avg provenance"])
-                or _st2_text_inconsistent(group["Avg source"])
-                or _st2_text_inconsistent(group["Avg rationale"])
             ),
         }
         record["infection_resistance_delta_pp"] = _st2_delta(
@@ -8893,11 +5512,8 @@ def _st2_display_table(summary: pd.DataFrame, multiple_runs: bool) -> pd.DataFra
                 lambda row: _st2_format_interval(row["inf_sim_p5"], row["inf_sim_p95"]),
                 axis=1,
             ),
-            "Infection resistance calibration benchmark (%)": summary["inf_target"].map(_st2_format_number),
-            "Infection benchmark provenance class": summary["inf_provenance"],
-            "Infection benchmark source ID": summary["inf_source"],
-            "Infection benchmark rationale ID": summary["inf_rationale"],
-            "Infection resistance difference, median simulation minus benchmark (pp)": summary[
+            "Infection resistance target (%)": summary["inf_target"].map(_st2_format_number),
+            "Infection resistance difference, median simulation minus target (pp)": summary[
                 "infection_resistance_delta_pp"
             ].map(_st2_format_number),
             "Absolute infection-resistance difference (pp)": summary[
@@ -8908,11 +5524,8 @@ def _st2_display_table(summary: pd.DataFrame, multiple_runs: bool) -> pd.DataFra
                 lambda row: _st2_format_interval(row["avg_sim_p5"], row["avg_sim_p95"]),
                 axis=1,
             ),
-            "Average resistant level expert-assigned model benchmark (%)": summary["avg_target"].map(_st2_format_number),
-            "Average-level benchmark provenance class": summary["avg_provenance"],
-            "Average-level benchmark source ID": summary["avg_source"],
-            "Average-level benchmark rationale ID": summary["avg_rationale"],
-            "Average resistant-level difference, median simulation minus benchmark (pp)": summary[
+            "Average resistant level target (%)": summary["avg_target"].map(_st2_format_number),
+            "Average resistant-level difference, median simulation minus target (pp)": summary[
                 "avg_resistant_level_delta_pp"
             ].map(_st2_format_number),
             "Microbiome/carriage resistance simulation median (%)": summary["micro_sim_median"].map(_st2_format_number),
@@ -8933,22 +5546,16 @@ def _st2_display_table(summary: pd.DataFrame, multiple_runs: bool) -> pd.DataFra
         "Drug": summary["drug"],
         "Drug class": summary["drug_class"],
         "Infection resistance, simulation (%)": summary["inf_sim_median"].map(_st2_format_number),
-        "Infection resistance, calibration benchmark (%)": summary["inf_target"].map(_st2_format_number),
-        "Infection benchmark provenance class": summary["inf_provenance"],
-        "Infection benchmark source ID": summary["inf_source"],
-        "Infection benchmark rationale ID": summary["inf_rationale"],
-        "Infection resistance difference, simulation minus benchmark (pp)": summary[
+        "Infection resistance, target (%)": summary["inf_target"].map(_st2_format_number),
+        "Infection resistance difference, simulation minus target (pp)": summary[
             "infection_resistance_delta_pp"
         ].map(_st2_format_number),
         "Absolute infection-resistance difference (pp)": summary[
             "abs_infection_resistance_delta_pp"
         ].map(_st2_format_number),
         "Average resistant level, simulation (%)": summary["avg_sim_median"].map(_st2_format_number),
-        "Average resistant level, expert-assigned model benchmark (%)": summary["avg_target"].map(_st2_format_number),
-        "Average-level benchmark provenance class": summary["avg_provenance"],
-        "Average-level benchmark source ID": summary["avg_source"],
-        "Average-level benchmark rationale ID": summary["avg_rationale"],
-        "Average resistant-level difference, simulation minus benchmark (pp)": summary[
+        "Average resistant level, target (%)": summary["avg_target"].map(_st2_format_number),
+        "Average resistant-level difference, simulation minus target (pp)": summary[
             "avg_resistant_level_delta_pp"
         ].map(_st2_format_number),
         "Microbiome/carriage resistance, simulation (%)": summary["micro_sim_median"].map(_st2_format_number),
@@ -8981,8 +5588,7 @@ def _st2_largest_differences_table(summary: pd.DataFrame) -> pd.DataFrame:
         "Drug": eligible["drug"],
         "Drug class": eligible["drug_class"],
         "Infection resistance simulation (%)": eligible["inf_sim_median"].map(_st2_format_number),
-        "Infection resistance calibration benchmark (%)": eligible["inf_target"].map(_st2_format_number),
-        "Benchmark provenance class": eligible["inf_provenance"],
+        "Infection resistance target (%)": eligible["inf_target"].map(_st2_format_number),
         "Difference (pp)": eligible["infection_resistance_delta_pp"].map(_st2_format_number),
         "Absolute difference (pp)": eligible["abs_infection_resistance_delta_pp"].map(_st2_format_number),
         "Flags": eligible["original_flags"],
@@ -8992,9 +5598,9 @@ def _st2_largest_differences_table(summary: pd.DataFrame) -> pd.DataFrame:
 def _st2_flag_legend_html() -> str:
     legend = pd.DataFrame([
         ("negligible potency", "Baseline potency was too low for the benchmark row to be meaningful."),
-        ("infection-resistance benchmark not assigned", "No infection-resistance calibration benchmark was assigned to the row."),
+        ("missing infection-resistance target", "No infection-resistance target value was encoded for the row."),
         ("missing infection-resistance simulation", "The simulation infection-resistance metric was not defined or calculable."),
-        ("average resistant-level benchmark not assigned", "No expert-assigned model benchmark was assigned to the average resistant-level metric."),
+        ("missing average resistant-level target", "No target value was encoded for the average resistant-level metric."),
         ("no resistant infections for average metric", "Average resistant level is not meaningful because no resistant infection-days were observed."),
         ("low resistant sample", "Resistant infection-days were below 50 or the original summary flagged a low sample."),
         ("low infection-days", "Infection-days were below 100."),
@@ -9002,7 +5608,7 @@ def _st2_flag_legend_html() -> str:
         ("missing microbiome denominator", "Carrier-days were missing, so microbiome/carriage resistance is not interpretable."),
         ("missing carrier-days", "Carrier-day denominator was missing."),
         ("expanded window", "The original calibration summary flagged an expanded observation window."),
-        ("benchmark value varied across runs", "Benchmark values or provenance metadata differed across supplied calibration summaries; the first non-missing entry is displayed."),
+        ("target value varied across runs", "Targets differed across supplied calibration summaries; the first non-missing target is displayed."),
         ("no caveat", "No derived caveat was added."),
     ], columns=["Derived flag", "Meaning"])
     return "<h2>Flag Legend</h2>\n" + _html_table(legend)
@@ -9014,19 +5620,16 @@ def _st2_notes_html(multiple_runs: bool, missing_columns: list[str], target_inco
         "calibration_summary_*.txt is an internal diagnostic file and is not required to interpret this page.",
         "Values refer to the shared calibration window reported in the source calibration summaries.",
         "Infection resistance simulation (%) is the simulated percentage of infection-days for the bacterium-drug combination classified as resistant.",
-        "Infection resistance calibration benchmark (%) is an evidence-informed comparison value, not a direct harmonised surveillance estimate.",
-        "Average resistant-level comparison values are expert-assigned model benchmarks for mean any_r conditional on any_r > 0; they are not MIC values or direct surveillance estimates.",
-        "Provenance, source, and rationale identifiers follow the selected versioned resistance target set and its source registry; the comparison version is recorded separately from original run provenance. Excluded numerical severity assumptions remain in the overlay audit but do not enter displayed residuals.",
-        "Evidence-quality weights have not been assigned and do not enter the score. The displayed score weighting is a model-design choice, not evidence-derived confidence.",
+        "Infection resistance target (%) is the target or benchmark value used for calibration comparison where available.",
         "Average resistant level is summarised among resistant positives where defined; rows with no resistant infections do not have a meaningful average resistant level.",
         "Microbiome resistance simulation (%) describes simulated resistance in the microbiome/carriage reservoir and is not clinical isolate resistance.",
         "Infection-days, resistant infection-days, and carrier-days are the denominators used for infection resistance, average resistant-level, and microbiome-resistance summaries respectively.",
         "Flags are copied from the calibration summary and supplemented with simple display reliability flags.",
         "Rows flagged as negligible potency correspond to bacterium-drug combinations where baseline potency was too low for the benchmark to be meaningful.",
-        "Missing values indicate that a benchmark was not assigned or that the simulated metric was not defined or calculable for that bacterium-drug combination.",
+        "Missing values indicate that the metric was not defined, not targeted, or not calculable for that bacterium-drug combination.",
         "This table is detailed calibration support. It should not be interpreted as an independent surveillance dataset.",
-        "Legacy bacterium-level source notes do not recover a citation and compatible observation definition for each individual prevalence cell.",
-        "Rows excluded from the largest-differences summary because simulation or benchmark values are missing are still retained in the full table.",
+        "Detailed bibliographic source attribution for each target value is not encoded in the generated calibration outputs and is therefore not shown here.",
+        "Rows excluded from the largest-differences summary because simulation or target values are missing are still retained in the full table.",
     ]
     if multiple_runs:
         notes.append(
@@ -9039,8 +5642,8 @@ def _st2_notes_html(multiple_runs: bool, missing_columns: list[str], target_inco
         notes.append("Missing expected source columns in at least one parsed table: " + ", ".join(missing_columns) + ".")
     if target_inconsistency_count:
         notes.append(
-            f"{target_inconsistency_count} row{'s' if target_inconsistency_count != 1 else ''} had benchmark values or provenance metadata that varied across runs; "
-            "the first non-missing entry is displayed and the row is flagged."
+            f"{target_inconsistency_count} row{'s' if target_inconsistency_count != 1 else ''} had target values that varied across runs; "
+            "the first non-missing target is displayed and the row is flagged."
         )
     return _html_footnotes(notes)
 
@@ -9056,11 +5659,11 @@ def _st2_meta_box(agg: dict | None, stats: dict[str, object]) -> str:
         f"<strong>Bacterium-drug rows:</strong> {stats['n_rows']:,}",
         f"<strong>Bacteria:</strong> {stats['n_bacteria']:,}",
         f"<strong>Drugs:</strong> {stats['n_drugs']:,}",
-        f"<strong>Rows with infection simulation and benchmark:</strong> {stats['n_complete_inf']:,}",
+        f"<strong>Rows with infection simulation and target:</strong> {stats['n_complete_inf']:,}",
         f"<strong>Negligible potency rows:</strong> {stats['n_negligible']:,}",
         f"<strong>Low resistant-sample rows:</strong> {stats['n_low_resistant_sample']:,}",
     ]
-    return "<div class='meta-box'>" + " &nbsp;|&nbsp; ".join(parts) + "</div>\n" + "<p>" + _resistance_comparison_note(agg) + "</p>\n"
+    return "<div class='meta-box'>" + " &nbsp;|&nbsp; ".join(parts) + "</div>\n"
 
 
 def _st2_placeholder(
@@ -9069,7 +5672,7 @@ def _st2_placeholder(
     message: str,
     problems: list[str] | None = None,
 ) -> None:
-    body = _html_head(_ST2_TITLE)
+    body = _html_head(_ST2_TITLE, status="unavailable")
     body += _back_link()
     body += f"<h1>{_ST2_TITLE}</h1>\n"
     if agg is not None:
@@ -9126,7 +5729,7 @@ def make_supplementary_table_s2_resistance_benchmarks(
     body += f"<h1>{_ST2_TITLE}</h1>\n"
     body += (
         "<p class='subtitle'>Detailed bacterium-drug resistance benchmark rows parsed "
-        "from accepted calibration summaries.</p>\n"
+        "from the supplied calibration summaries.</p>\n"
     )
     body += _st2_meta_box(agg, stats)
     if missing_columns:
@@ -9207,7 +5810,7 @@ def _sf1_placeholder(out_dir: Path, agg: dict | None, message: str) -> None:
     )
     ax.set_axis_off()
     fig.subplots_adjust(left=0.03, right=0.97, top=0.92, bottom=0.08)
-    _save_figure(fig, out_dir, _SF1_STEM, _SF1_TITLE, message, [], agg=agg)
+    _save_figure(fig, out_dir, _SF1_STEM, _SF1_TITLE, message, [], agg=agg, status="unavailable")
 
 
 def _sf1_rows_from_simulation_csv(csv_path: Path) -> tuple[list[dict[str, object]], str | None]:
@@ -9322,6 +5925,16 @@ def make_supplementary_figure_s1_potential_activity_retained(
             print("  Supplementary Figure S1: placeholder (no usable rows).")
         return
 
+    _render_sf1_rows(rows, problems, out_dir, agg)
+
+
+def _render_sf1_rows(
+    rows: list[dict[str, object]],
+    problems: list[str],
+    out_dir: Path,
+    agg: dict | None = None,
+) -> None:
+    """Render already collected activity rows from the selected runs."""
     df = pd.DataFrame(rows)
     per_run_overall = (
         df.groupby(["source", "run", "year"], as_index=False)[["numerator", "denominator"]]
@@ -9547,7 +6160,7 @@ def _sf2_placeholder(out_dir: Path, agg: dict | None, message: str) -> None:
     fig, ax = plt.subplots(figsize=(10, 3.8))
     _sf2_axis_placeholder(ax, _SF2_TITLE, message)
     fig.subplots_adjust(left=0.03, right=0.97, top=0.88, bottom=0.08)
-    _save_figure(fig, out_dir, _SF2_STEM, _SF2_TITLE, message, [], agg=agg)
+    _save_figure(fig, out_dir, _SF2_STEM, _SF2_TITLE, message, [], agg=agg, status="unavailable")
 
 
 def _sf2_panel_a_rows_from_runs(
@@ -9919,6 +6532,7 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
         footnotes,
         agg=agg,
         extra_html=extra_html,
+        status="partial" if panel_a.empty or class_summary.empty else None,
     )
     status = "real data"
     if panel_a.empty or class_summary.empty:
@@ -9939,12 +6553,12 @@ _SF3_REQUIRED_MESSAGE = (
 _SF3_REQUIRED_COLUMNS = [
     "carrier_at_risk_person_days_by_bacteria",
     "non_carrier_at_risk_person_days_by_bacteria",
-    "infection_acquisition_events_in_preexisting_carriers_by_bacteria",
-    "infection_acquisition_events_in_preexisting_non_carriers_by_bacteria",
+    "new_infections_in_carriers_by_bacteria",
+    "new_infections_in_non_carriers_by_bacteria",
 ]
 _SF3_ANY_R_COLUMNS = [
-    "infection_acquisition_events_with_any_r_in_preexisting_carriers_by_bacteria",
-    "infection_acquisition_events_with_any_r_in_preexisting_non_carriers_by_bacteria",
+    "new_any_r_infections_in_carriers_by_bacteria",
+    "new_any_r_infections_in_non_carriers_by_bacteria",
 ]
 
 
@@ -9952,7 +6566,7 @@ def _sf3_placeholder(out_dir: Path, agg: dict | None, message: str) -> None:
     fig, ax = plt.subplots(figsize=(10, 3.8))
     _sf2_axis_placeholder(ax, _SF3_TITLE, message)
     fig.subplots_adjust(left=0.03, right=0.97, top=0.88, bottom=0.08)
-    _save_figure(fig, out_dir, _SF3_STEM, _SF3_TITLE, message, [], agg=agg)
+    _save_figure(fig, out_dir, _SF3_STEM, _SF3_TITLE, message, [], agg=agg, status="unavailable")
 
 
 def _sf3_vector_cell_to_array(value: object, target_len: int) -> np.ndarray:
@@ -10051,25 +6665,17 @@ def _sf3_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
                 group, "non_carrier_at_risk_person_days_by_bacteria", target_len
             )
             carrier_events = _sf3_sum_vector_column(
-                group,
-                "infection_acquisition_events_in_preexisting_carriers_by_bacteria",
-                target_len,
+                group, "new_infections_in_carriers_by_bacteria", target_len
             )
             non_carrier_events = _sf3_sum_vector_column(
-                group,
-                "infection_acquisition_events_in_preexisting_non_carriers_by_bacteria",
-                target_len,
+                group, "new_infections_in_non_carriers_by_bacteria", target_len
             )
             if has_any_r:
                 carrier_any_r_events = _sf3_sum_vector_column(
-                    group,
-                    "infection_acquisition_events_with_any_r_in_preexisting_carriers_by_bacteria",
-                    target_len,
+                    group, "new_any_r_infections_in_carriers_by_bacteria", target_len
                 )
                 non_carrier_any_r_events = _sf3_sum_vector_column(
-                    group,
-                    "infection_acquisition_events_with_any_r_in_preexisting_non_carriers_by_bacteria",
-                    target_len,
+                    group, "new_any_r_infections_in_non_carriers_by_bacteria", target_len
                 )
             else:
                 carrier_any_r_events = np.full(target_len, np.nan)
@@ -10308,7 +6914,7 @@ def make_supplementary_figure_s3_carrier_vs_non_carrier_incidence(
         "Carriers are people with microbiome/carriage presence for the bacterium and no active "
         "infection with that bacterium at the start of the timestep. Non-carriers have no "
         "microbiome/carriage presence and no active infection with that bacterium. Incident "
-        "events are successful infection acquisitions occurring later in that timestep.",
+        "infections are new active infections occurring later in that timestep.",
         "Rates use at-risk person-years as the denominator. People already actively infected "
         "with the bacterium are excluded from both carrier and non-carrier denominators for that bacterium.",
         "This figure is a structural diagnostic of the carriage-to-infection pathway. It should "
@@ -10328,6 +6934,7 @@ def make_supplementary_figure_s3_carrier_vs_non_carrier_incidence(
     if problems:
         footnotes.append("Parser notes: " + " ".join(problems[:4]))
 
+    has_rates = np.isfinite(summary[["carrier_rate", "non_carrier_rate"]].to_numpy(float)).any()
     _save_figure(
         fig,
         out_dir,
@@ -10337,6 +6944,7 @@ def make_supplementary_figure_s3_carrier_vs_non_carrier_incidence(
         footnotes,
         agg=agg,
         extra_html=extra_html,
+        status=None if has_rates or summary["rate_ratio"].gt(0).any() else "table-only",
     )
     print(
         "  Supplementary Figure S3: real data; "
@@ -10345,24 +6953,16 @@ def make_supplementary_figure_s3_carrier_vs_non_carrier_incidence(
     )
 
 
-_SF4_TITLE = "Figure 12. Modelled resistance mechanisms by bacterium, 2022\u20132025"
-_SF4_STEM = "Figure_12__modelled_resistance_mechanisms_by_bacterium"
+_SF4_TITLE = "Supplementary Figure SX. Modelled resistance mechanisms by bacterium, 2022\u20132025"
+_SF4_STEM = "Supplementary_Figure_SX__modelled_resistance_mechanisms_by_bacterium"
 _SF4_REQUIRED_MESSAGE = (
-    "Figure 12 requires simulation_summary aggregate columns for active "
+    "Supplementary Figure SX requires simulation_summary aggregate columns for active "
     "infection-days by bacterium and exact per-bacterium/per-ResistanceMechanism active "
     "infection-day counts named <bacterium>_infected_with_<mechanism>."
 )
-_SF4_HEATMAP_COLOURS = (
-    "#FFF7F9",
-    "#F4E2E7",
-    "#D88FA3",
-    "#C3607E",
-    "#A73A60",
-    "#74183B",
-    "#300713",
-)
 
-# Keep this mapping aligned with resistance_mechanism_family_idx() in src/simulation/simulation.rs.
+# These display groups describe the historical mechanism names. A name alone
+# does not establish that the native writer measured the corresponding field.
 _SF4_MECHANISM_FAMILIES: list[dict[str, object]] = [
     {
         "slug": "beta_lactamase_esbl_or_broad",
@@ -10374,7 +6974,7 @@ _SF4_MECHANISM_FAMILIES: list[dict[str, object]] = [
             "ResistanceMechanism::EnzymeEsblShv",
             "ResistanceMechanism::TargetSitePbp2aMecA",
             "ResistanceMechanism::EnzymeBlaZ",
-            "ResistanceMechanism::EnzymeNarrowSpectrumGramNegativePenicillinase",
+            "ResistanceMechanism::EnzymeTem1",
             "ResistanceMechanism::MutationPbpMosaic",
         ],
         "notes": "Includes ESBL enzymes and broad beta-lactam target/penicillinase mechanisms.",
@@ -10404,14 +7004,14 @@ _SF4_MECHANISM_FAMILIES: list[dict[str, object]] = [
     },
     {
         "slug": "porin_loss",
-        "label": "Porin / siderophore uptake",
-        "short_label": "Porin /\nuptake",
+        "label": "Porin loss",
+        "short_label": "Porin\nloss",
         "variants": [
             "ResistanceMechanism::PorinLossOmpk35_36",
             "ResistanceMechanism::PorinLossOprd",
-            "ResistanceMechanism::MutationSiderophoreUptake",
+            "ResistanceMechanism::GlobalPorinLoss",
         ],
-        "notes": "Specific porin-loss mechanisms and reduced cefiderocol siderophore uptake.",
+        "notes": "Specific and global porin-loss mechanisms.",
     },
     {
         "slug": "efflux",
@@ -10475,9 +7075,8 @@ _SF4_MECHANISM_FAMILIES: list[dict[str, object]] = [
         "variants": [
             "ResistanceMechanism::ProtectionTetM",
             "ResistanceMechanism::EffluxTetAbc",
-            "ResistanceMechanism::Mutation16sRrnaTetracycline",
         ],
-        "notes": "Ribosomal protection, tetracycline efflux, and 16S rRNA target mutation.",
+        "notes": "Ribosomal protection and tetracycline efflux.",
     },
     {
         "slug": "folate_pathway",
@@ -10531,8 +7130,9 @@ _SF4_MECHANISM_FAMILIES: list[dict[str, object]] = [
         "variants": [
             "ResistanceMechanism::TargetSiteVanA",
             "ResistanceMechanism::TargetSiteVanB",
+            "ResistanceMechanism::AsYetUnknown",
         ],
-        "notes": "Compact bucket for glycopeptide target mechanisms.",
+        "notes": "Compact bucket for glycopeptide targets and calibration placeholder mechanisms.",
     },
 ]
 
@@ -10564,7 +7164,7 @@ _SF4_EXACT_MECHANISMS: list[dict[str, str]] = [
     {"variant": "ResistanceMechanism::ModificationMcr1", "slug": "modification_mcr_1", "label": "mcr-1"},
     {"variant": "ResistanceMechanism::MutationPolymyxinRegulatory", "slug": "mutation_polymyxin_regulatory", "label": "polymyxin regulatory"},
     {"variant": "ResistanceMechanism::GlobalEffluxPump", "slug": "global_efflux_pump", "label": "global efflux pump"},
-    {"variant": "ResistanceMechanism::MutationSiderophoreUptake", "slug": "mutation_siderophore_uptake", "label": "siderophore uptake"},
+    {"variant": "ResistanceMechanism::GlobalPorinLoss", "slug": "global_porin_loss", "label": "global porin loss"},
     {"variant": "ResistanceMechanism::MutationFolatePathway", "slug": "mutation_folate_pathway", "label": "folate pathway"},
     {"variant": "ResistanceMechanism::MutationNitroreductase", "slug": "mutation_nitroreductase", "label": "nitroreductase"},
     {"variant": "ResistanceMechanism::EnzymeFos", "slug": "enzyme_fos", "label": "Fos enzyme"},
@@ -10575,7 +7175,7 @@ _SF4_EXACT_MECHANISMS: list[dict[str, str]] = [
     {"variant": "ResistanceMechanism::ProtectionTetM", "slug": "protection_tet_m", "label": "tetM protection"},
     {"variant": "ResistanceMechanism::EnzymeAacAph", "slug": "enzyme_aac_aph", "label": "AAC/APH"},
     {"variant": "ResistanceMechanism::EnzymeBlaZ", "slug": "enzyme_bla_z", "label": "blaZ"},
-    {"variant": "ResistanceMechanism::EnzymeNarrowSpectrumGramNegativePenicillinase", "slug": "enzyme_narrow_spectrum_gram_negative_penicillinase", "label": "narrow-spectrum Gram-negative penicillinase"},
+    {"variant": "ResistanceMechanism::EnzymeTem1", "slug": "enzyme_tem_1", "label": "TEM-1"},
     {"variant": "ResistanceMechanism::EnzymeMphA", "slug": "enzyme_mph_a", "label": "mphA"},
     {"variant": "ResistanceMechanism::EnzymeOxaAcinetobacter", "slug": "enzyme_oxa_acinetobacter", "label": "Acinetobacter OXA"},
     {"variant": "ResistanceMechanism::Mutation23sRrna", "slug": "mutation_23s_rrna", "label": "23S rRNA macrolide"},
@@ -10583,12 +7183,33 @@ _SF4_EXACT_MECHANISMS: list[dict[str, str]] = [
     {"variant": "ResistanceMechanism::EffluxTetAbc", "slug": "efflux_tet_abc", "label": "TetABC efflux"},
     {"variant": "ResistanceMechanism::MutationPbpMosaic", "slug": "mutation_pbp_mosaic", "label": "PBP mosaic"},
     {"variant": "ResistanceMechanism::EffluxMtrCde", "slug": "efflux_mtr_cde", "label": "MtrCDE efflux"},
-    {"variant": "ResistanceMechanism::Mutation16sRrnaTetracycline", "slug": "mutation_16s_rrna_tetracycline", "label": "16S rRNA tetracycline"},
+    {"variant": "ResistanceMechanism::AsYetUnknown", "slug": "as_yet_unknown", "label": "as-yet-unknown"},
 ]
 
 
-def _sf4_family_column(slug: str) -> str:
-    return f"infection_days_with_mechanism_family_{slug}_by_bacteria"
+def _sf4_family_lookup() -> dict[str, dict[str, str]]:
+    lookup: dict[str, dict[str, str]] = {}
+    for family in _SF4_MECHANISM_FAMILIES:
+        for variant in family["variants"]:
+            lookup[str(variant)] = {
+                "family": str(family["label"]),
+                "notes": str(family["notes"]),
+            }
+    return lookup
+
+
+def _sf4_mechanism_definitions_table_html() -> str:
+    family_lookup = _sf4_family_lookup()
+    rows: list[dict[str, str]] = []
+    for mechanism in _SF4_EXACT_MECHANISMS:
+        info = family_lookup.get(str(mechanism["variant"]), {})
+        rows.append({
+            "Mechanism enum variant": str(mechanism["variant"]),
+            "Short display label": str(mechanism["label"]),
+            "Broad interpretive family": info.get("family", "\u2014"),
+            "Notes": info.get("notes", "\u2014"),
+        })
+    return "<h2>ResistanceMechanism variant definitions</h2>\n" + _html_table(pd.DataFrame(rows))
 
 
 def _sf4_placeholder(out_dir: Path, agg: dict | None, message: str) -> dict[str, object]:
@@ -10596,8 +7217,9 @@ def _sf4_placeholder(out_dir: Path, agg: dict | None, message: str) -> dict[str,
     _sf2_axis_placeholder(ax, _SF4_TITLE, message)
     fig.subplots_adjust(left=0.03, right=0.97, top=0.88, bottom=0.08)
     footnotes = [
-        "Figure 12 requires exact per-bacterium resistance-mechanism active infection-day "
-        "counts; grouped mechanism-family columns are not substituted.",
+        "A real Supplementary Figure SX requires aggregate simulation_summary_*.csv fields with exact "
+        "per-bacterium/per-ResistanceMechanism active infection-day counts.",
+        "Grouped mechanism-family columns are not used as a fallback for the SX heatmap.",
     ]
     _save_figure(
         fig,
@@ -10607,7 +7229,8 @@ def _sf4_placeholder(out_dir: Path, agg: dict | None, message: str) -> dict[str,
         message,
         footnotes,
         agg=agg,
-        meta_footnote_override="",
+        extra_html=_sf4_mechanism_definitions_table_html(),
+        status="unavailable",
     )
     return {"generated": "placeholder", "bacteria_included": 0, "mechanisms_included": 0}
 
@@ -10649,15 +7272,7 @@ def _sf4_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
         "infection_days_with_any_resistance_mechanism_by_bacteria",
         *exact_columns,
     ]
-    optional = [
-        SUMMARY_SCHEMA_VERSION_COLUMN,
-        "policy_option",
-        "run_id",
-        "simulation_year",
-        "year",
-        "time_in_years",
-        "time_step",
-    ]
+    optional = ["policy_option", "run_id", "simulation_year", "year", "time_in_years", "time_step"]
     any_new_active_available = False
 
     if not csv_paths:
@@ -10679,14 +7294,12 @@ def _sf4_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             )
             continue
 
-        new_active_available = "infection_acquisition_events_by_bacteria" in header_set
+        new_active_available = "new_active_infections_by_bacteria" in header_set
         any_new_active_available = any_new_active_available or new_active_available
         wanted = [
             column
             for column in dict.fromkeys(
-                required
-                + optional
-                + (["infection_acquisition_events_by_bacteria"] if new_active_available else [])
+                required + optional + (["new_active_infections_by_bacteria"] if new_active_available else [])
             )
             if column in header_set
         ]
@@ -10696,7 +7309,6 @@ def _sf4_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
         try:
             chunk_iter = pd.read_csv(csv_path, usecols=wanted, chunksize=4000)
             for chunk in chunk_iter:
-                _validate_paper_summary_frame(chunk, source=csv_path)
                 if chunk.empty:
                     continue
                 if "policy_option" in chunk.columns:
@@ -10738,7 +7350,7 @@ def _sf4_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
                     if new_active_available:
                         state["new_active"] = state["new_active"] + _sf4_sum_vector_column(
                             group,
-                            "infection_acquisition_events_by_bacteria",
+                            "new_active_infections_by_bacteria",
                             target_len,
                         )
                     try:
@@ -10788,11 +7400,11 @@ def _sf4_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
     return rows, problems, any_new_active_available
 
 
-def _sf4_mean_numeric(values: pd.Series) -> float:
+def _sf4_median_numeric(values: pd.Series) -> float:
     numeric = pd.to_numeric(values, errors="coerce").dropna().to_numpy(dtype=float)
     if len(numeric) == 0:
         return np.nan
-    return float(np.nanmean(numeric))
+    return float(np.nanmedian(numeric))
 
 
 def _sf4_reliability_flag(row: dict[str, object]) -> str:
@@ -10835,17 +7447,17 @@ def _sf4_summarise(rows: list[dict[str, object]]) -> pd.DataFrame:
         record: dict[str, object] = {
             "bacterium_idx": int(bacterium_idx),
             "bacterium": str(bacterium),
-            "active_infection_days": _sf4_mean_numeric(group["active_infection_days"]),
-            "new_active_infections": _sf4_mean_numeric(group["new_active_infections"]),
+            "active_infection_days": _sf4_median_numeric(group["active_infection_days"]),
+            "new_active_infections": _sf4_median_numeric(group["new_active_infections"]),
             "new_active_infections_available": bool(group["new_active_infections_available"].any()),
-            "any_mechanism_days": _sf4_mean_numeric(group["any_mechanism_days"]),
-            "any_mechanism_percent": _sf4_mean_numeric(group["any_mechanism_percent"]),
+            "any_mechanism_days": _sf4_median_numeric(group["any_mechanism_days"]),
+            "any_mechanism_percent": _sf4_median_numeric(group["any_mechanism_percent"]),
             "n_runs": int(run_pairs.shape[0]),
         }
         for mechanism in _SF4_EXACT_MECHANISMS:
             slug = str(mechanism["slug"])
-            record[f"{slug}_days"] = _sf4_mean_numeric(group[f"{slug}_days"])
-            record[f"{slug}_percent"] = _sf4_mean_numeric(group[f"{slug}_percent"])
+            record[f"{slug}_days"] = _sf4_median_numeric(group[f"{slug}_days"])
+            record[f"{slug}_percent"] = _sf4_median_numeric(group[f"{slug}_percent"])
         record["reliability_flag"] = _sf4_reliability_flag(record)
         records.append(record)
     summary = pd.DataFrame(records)
@@ -10854,6 +7466,26 @@ def _sf4_summarise(rows: list[dict[str, object]]) -> pd.DataFrame:
         ascending=[False, False],
         na_position="last",
     ).reset_index(drop=True)
+
+
+def _sf4_format_percent(value: object) -> str:
+    if value is None or pd.isna(value):
+        return "\u2014"
+    value_f = float(value)
+    if not np.isfinite(value_f):
+        return "\u2014"
+    if value_f > 0.0 and value_f < 0.1:
+        return f"{value_f:.3f}"
+    return f"{value_f:.1f}"
+
+
+def _sf4_format_count(value: object) -> str:
+    if value is None or pd.isna(value):
+        return "\u2014"
+    value_f = float(value)
+    if not np.isfinite(value_f):
+        return "\u2014"
+    return f"{int(np.rint(value_f)):,}"
 
 
 def _sf4_axis_short_label(label: str) -> str:
@@ -10872,7 +7504,7 @@ def _sf4_axis_short_label(label: str) -> str:
     return replacements.get(label, label.replace(" ", "\n", 1))
 
 
-def make_figure_12_resistance_mechanisms_by_bacterium(
+def make_supplementary_figure_s4_resistance_mechanisms_by_bacterium(
     csv_paths: list[Path],
     out_dir: Path,
     agg: dict | None = None,
@@ -10883,7 +7515,7 @@ def make_figure_12_resistance_mechanisms_by_bacterium(
         message = _SF4_REQUIRED_MESSAGE
         if problems:
             message += " Parser notes: " + " ".join(problems[:3])
-        print("  Figure 12: placeholder (required exact mechanism fields missing).")
+        print("  Supplementary Figure SX: placeholder (required exact mechanism fields missing).")
         return _sf4_placeholder(out_dir, agg, message)
 
     mechanism_slugs = [str(mechanism["slug"]) for mechanism in _SF4_EXACT_MECHANISMS]
@@ -10899,50 +7531,78 @@ def make_figure_12_resistance_mechanisms_by_bacterium(
     fig_height = max(9.0, 2.0 + 0.24 * len(summary))
     fig_width = max(18.0, 0.42 * len(mechanism_slugs))
     fig, ax = plt.subplots(figsize=(fig_width, fig_height), constrained_layout=True)
-    cmap = mcolors.LinearSegmentedColormap.from_list(
-        "amr_burgundy",
-        _SF4_HEATMAP_COLOURS,
-    )
+    cmap = plt.cm.YlOrRd.copy()
     cmap.set_bad("#F2F2F2")
     image = ax.imshow(heatmap, aspect="auto", cmap=cmap, vmin=0.0, vmax=vmax)
     ax.set_xticks(np.arange(len(mechanism_labels)))
-    ax.set_xticklabels(
-        [_sf4_axis_short_label(label) for label in mechanism_labels],
-        rotation=70,
-        ha="right",
-        fontsize=8.0,
-    )
+    ax.set_xticklabels([_sf4_axis_short_label(label) for label in mechanism_labels], rotation=70, ha="right", fontsize=6.2)
     ax.set_yticks(np.arange(len(summary)))
-    ax.set_yticklabels(summary["bacterium"].values, fontsize=8.5, fontstyle="italic")
-    ax.set_xlabel("Resistance mechanism", fontsize=11)
+    ax.set_yticklabels(summary["bacterium"].values, fontsize=6.8, fontstyle="italic")
+    ax.set_title(
+        "Exact ResistanceMechanism prevalence among active infection-days",
+        loc="left",
+        fontsize=10.5,
+        fontweight="bold",
+    )
+    ax.set_xlabel("ResistanceMechanism enum variant", fontsize=9)
+    ax.set_ylabel("Bacterium", fontsize=9)
     cbar = fig.colorbar(image, ax=ax, shrink=0.72)
-    cbar.set_label("% of active infection-days", fontsize=10.5)
-    cbar.ax.tick_params(labelsize=9)
+    cbar.set_label("% of active infection-days", fontsize=8.5)
+    fig.suptitle(_SF4_TITLE, fontsize=11, fontweight="bold")
+
+    table_data: dict[str, object] = {
+        "Bacterium": summary["bacterium"],
+    }
+    if bool(summary["new_active_infections_available"].any()):
+        table_data["New active infections"] = summary["new_active_infections"].map(_sf4_format_count)
+    table_data["Active infection-days"] = summary["active_infection_days"].map(_sf4_format_count)
+    table_data["Infection-days with any recorded resistance mechanism"] = summary[
+        "any_mechanism_days"
+    ].map(_sf4_format_count)
+    table_data["Any recorded mechanism (%)"] = summary["any_mechanism_percent"].map(_sf4_format_percent)
+    for mechanism in _SF4_EXACT_MECHANISMS:
+        slug = str(mechanism["slug"])
+        label = str(mechanism["label"])
+        table_data[f"{label} (%)"] = summary[f"{slug}_percent"].map(_sf4_format_percent)
+    table_data["Reliability flag"] = summary["reliability_flag"]
+    table_data["Runs contributing"] = summary["n_runs"].astype(int).astype(str)
+
+    extra_html = "<h2>Exact mechanism prevalence by bacterium</h2>\n"
+    extra_html += _html_table(pd.DataFrame(table_data))
+    extra_html += _sf4_mechanism_definitions_table_html()
 
     n_runs = int(max(summary["n_runs"].max(), 1))
     footnotes = [
-        f"Cells show the arithmetic mean across {n_runs} independent stochastic run"
-        f"{'s' if n_runs != 1 else ''} of the percentage of baseline-policy active infection-days "
-        "in 2022\u20132025 carrying each exact modelled resistance-mechanism variant. "
-        "Columns are non-exclusive.",
-        "Active infection-days are repeated observations within infection episodes, not "
-        "independent clinical isolates; this is internal model state, not genomic-surveillance data.",
-        "The colour scale is capped at the 95th percentile of positive cells to preserve "
-        "contrast; larger values use the darkest colour.",
+        "This figure shows modelled, biologically motivated resistance-mechanism state in the simulation. It is not an externally observed genomic surveillance estimate.",
+        "Mechanisms are the exact ResistanceMechanism enum variants used by the model, not grouped mechanism families.",
+        "Percentages are calculated among active infection-days for each bacterium in the 2022-2025 baseline-policy window.",
+        "Active infection-days are repeated model observations within infection episodes, not independent clinical isolates.",
+        "Mechanism columns are not mutually exclusive; one infection-day can carry more than one mechanism.",
+        "Mechanism state can arise through the model's resistance pathways, including acquisition from circulating profiles, microbiome/carriage inheritance, HGT where allowed, environmental or ratchet floors, and de novo emergence under drug pressure.",
+        "The figure is intended as model-transparency output. The primary resistance calibration result remains the phenotypic bacterium-drug benchmark shown in Figure 2 and Supplementary Table S2.",
+        "Rare bacteria may have small incident infection denominators even when active infection-days are nonzero; those rows should be interpreted cautiously.",
+        f"Percentages are calculated within each run first and shown as medians across {n_runs} simulation "
+        f"run{'s' if n_runs != 1 else ''}; intervals are omitted to keep the heatmap readable.",
+        "Reliability flags identify rows with low active infection-days, low or moderate incident infection denominators, sparse exact mechanism counts, or unavailable incident denominators.",
     ]
+    if not any_new_active_available:
+        footnotes.append("new_active_infections_by_bacteria was unavailable; incident infection denominator flags were therefore unavailable.")
+    if problems:
+        footnotes.append("Parser notes: " + " ".join(problems[:4]))
 
     _save_figure(
         fig,
         out_dir,
         _SF4_STEM,
         _SF4_TITLE,
-        "",
+        "Baseline-policy exact resistance-mechanism prevalence among active infection-days.",
         footnotes,
         agg=agg,
-        meta_footnote_override="",
+        extra_html=extra_html,
+        status=None if finite_values.size else "table-only",
     )
     print(
-        "  Figure 12: real data; "
+        "  Supplementary Figure SX: real data; "
         f"{len(summary)} bacterium row{'s' if len(summary) != 1 else ''}, "
         f"{len(_SF4_EXACT_MECHANISMS)} exact mechanism columns, "
         f"new active infection denominators {'available' if any_new_active_available else 'unavailable'}."
@@ -10959,18 +7619,15 @@ def make_figure_12_resistance_mechanisms_by_bacterium(
 _SF5_TITLE = "Supplementary Figure S5. Diagnostic testing and targeted-treatment cascade, 2022\u20132025"
 _SF5_STEM = "Supplementary_Figure_S5__diagnostic_testing_targeted_treatment_cascade"
 _SF5_COLLECTION_ENABLED_COLUMN = "diagnostic_cascade_collection_enabled"
-_SF5_REQUIRED_MESSAGE = (
-    "Supplementary Figure S5 requires diagnostic-cascade collection to be enabled and "
-    "simulation_summary aggregate columns for eligible symptomatic infections, bacterial "
-    "identification, result-ready AST, targeted treatment, and effective targeted treatment."
-)
+_SF5_SCHEMA_COLUMN = "simulation_summary_schema_version"
+_SF5_REQUIRED_MESSAGE = "S5 requires a schema-6 simulation summary with diagnostic-cascade collection enabled."
 _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "eligible",
         "parent": None,
         "label": "Eligible symptomatic infection",
         "column": "diagnostic_cascade_eligible_symptomatic_infections",
-        "definition": "First model day when an active bacterium-specific infection is symptomatic and eligible for diagnostic testing logic.",
+        "definition": "An active symptomatic infection qualifies for available testing after the identification delay.",
     },
     {
         "key": "id",
@@ -10984,35 +7641,33 @@ _SF5_STAGES: list[dict[str, str | None]] = [
         "parent": "id",
         "label": "AST result available",
         "column": "diagnostic_cascade_resistance_testing_done",
-        "definition": "The model's bacterium-specific antimicrobial susceptibility/resistance test has completed and its result is available.",
+        "definition": "Antimicrobial susceptibility testing (AST) has produced a result for the identified bacterium.",
     },
     {
         "key": "targeted",
         "parent": "id",
         "label": "Targeted antibiotic treatment started",
         "column": "diagnostic_cascade_targeted_treatment_started",
-        "definition": "A genuinely new targeted-context antibiotic course is selected while the bacterium is in the active identified-bacteria selection set.",
+        "definition": "The bacterium was active and identified when a genuinely new targeted course was selected.",
     },
     {
         "key": "effective",
         "parent": "targeted",
         "label": "Effective targeted antibiotic treatment started",
         "column": "diagnostic_cascade_effective_targeted_treatment_started",
-        "definition": "After an attributed targeted-course start, an active targeted-context antibiotic reaches activity_r >= 0.500 for the bacterium; the effective drug need not be the newly selected drug.",
+        "definition": "After a targeted start, a current targeted drug reaches applied activity of at least 0.500 for this bacterium.",
     },
 ]
+_SF5_BY_KEY = {stage["key"]: stage for stage in _SF5_STAGES}
 _SF5_SETTINGS = [
     ("Overall", ""),
-    ("Community-onset / cascade-entry", "_community"),
-    ("Hospital-onset / cascade-entry", "_hospital"),
+    ("Community at entry", "_community"),
+    ("Hospital at entry", "_hospital"),
 ]
 
 
 def _sf5_stage_columns_for_suffix(suffix: str) -> list[str]:
-    return [f"{str(stage['column'])}{suffix}" for stage in _SF5_STAGES]
-
-
-_SF5_STAGE_BY_KEY = {str(stage["key"]): stage for stage in _SF5_STAGES}
+    return [f"{stage['column']}{suffix}" for stage in _SF5_STAGES]
 
 
 def _sf5_definitions_table_html() -> str:
@@ -11025,7 +7680,6 @@ def _sf5_definitions_table_html() -> str:
             "Stage prerequisites",
             "Resistance testing stage",
             "Effective targeted therapy",
-            "Treatment attribution",
             "Timing semantics",
             "Organism exclusions",
             "Exclusions and caveats",
@@ -11035,12 +7689,11 @@ def _sf5_definitions_table_html() -> str:
             "Baseline-policy cascade-entry years 2022-2025, using rows from simulation_summary_run#.csv.",
             "Aggregate simulation_summary_run#.csv columns only; calibration_summary_*.txt is not reader-facing for this figure.",
             "Hospital status is captured at cascade entry. Community means not hospitalized; hospital means hospitalized.",
-            "Identification requires eligibility; AST-result availability and targeted treatment each require identification; effective targeted treatment requires targeted treatment.",
-            "The Rust flag records completion of resistance/susceptibility testing and result availability.",
-            "After an attributed targeted-course start, any active targeted-context antibiotic with resistance-adjusted activity_r >= 0.500 for the bacterium.",
-            "The targeted stage requires a genuinely new course and snapshots all active identified bacteria supplied to that selection decision. Inclusion means the bacterium was considered by selection, not that it uniquely caused the drug choice. Later effectiveness is regimen-level and is not restricted to the newly selected drug.",
+            "Identification requires eligibility. Both AST results and targeted starts require identification. Effective targeted therapy requires a targeted start.",
+            "AST result availability records completion of resistance/susceptibility testing.",
+            "A genuinely new course is attributed to the active identified bacteria considered at selection. Effectiveness is not restricted to the newly selected drug.",
             "All downstream stages are assigned back to the episode's cascade-entry timestep/year. The model uses daily timesteps, so same-day order is not a precise sub-day clinical timestamp.",
-            "The diagnostic-cascade aggregate excludes H. pylori. T. pallidum remains included.",
+            "The diagnostic cascade excludes H. pylori. T. pallidum remains included.",
             "Counts are raw simulated counts. Episodes that resolve, die, or are censored before a later stage remain in the earlier-stage denominator and are not imputed into later stages.",
         ],
     })
@@ -11051,12 +7704,6 @@ def _sf5_stage_definition_table_html() -> str:
     stages = pd.DataFrame({
         "Cascade stage": [str(stage["label"]) for stage in _SF5_STAGES],
         "simulation_summary column": [str(stage["column"]) for stage in _SF5_STAGES],
-        "Prerequisite stage": [
-            "\u2014"
-            if stage["parent"] is None
-            else str(_SF5_STAGE_BY_KEY[str(stage["parent"])]["label"])
-            for stage in _SF5_STAGES
-        ],
         "Definition": [str(stage["definition"]) for stage in _SF5_STAGES],
     })
     return "<h2>Stage Definitions</h2>\n" + _html_table(stages)
@@ -11068,33 +7715,29 @@ def _sf5_placeholder(out_dir: Path, agg: dict | None, message: str) -> None:
     fig.subplots_adjust(left=0.03, right=0.97, top=0.88, bottom=0.08)
     footnotes = [
         "Supplementary Figure S5 is generated from aggregate simulation_summary_run#.csv columns only.",
-        "The paper-output build accepts only the current versioned simulation-summary schema.",
+        "Missing, disabled or inconsistent observations cannot establish a cascade.",
     ]
     _save_figure(
         fig,
         out_dir,
         _SF5_STEM,
         _SF5_TITLE,
-        message,
+        escape(message),
         footnotes,
         agg=agg,
         extra_html=_sf5_stage_definition_table_html() + _sf5_definitions_table_html(),
+        status="unavailable",
     )
 
 
-def _sf5_percent(numerator: float, denominator: float) -> float:
-    if not np.isfinite(numerator) or not np.isfinite(denominator) or denominator <= 0.0:
-        return np.nan
-    return 100.0 * float(numerator) / float(denominator)
+def _sf5_percent(numerator: int, denominator: int) -> float:
+    return 100 * numerator / denominator if denominator else np.nan
 
 
 def _sf5_format_count(value: object) -> str:
     if value is None or pd.isna(value):
         return "\u2014"
-    value_f = float(value)
-    if not np.isfinite(value_f):
-        return "\u2014"
-    return f"{int(np.rint(value_f)):,}"
+    return f"{value:,}"
 
 
 def _sf5_format_percent(value: object) -> str:
@@ -11106,148 +7749,51 @@ def _sf5_format_percent(value: object) -> str:
     return f"{value_f:.1f}"
 
 
-def _sf5_reliability_flag(
-    eligible: float,
-    count: float,
-    prerequisite_count: float | None,
-    prerequisite_stage: str | None,
-) -> str:
+def _sf5_reliability_flag(eligible: int, prerequisite: int | None) -> str:
     flags: list[str] = []
-    if not np.isfinite(eligible) or eligible <= 0.0:
+    if eligible == 0:
         flags.append("zero eligible denominator")
     elif eligible < 100.0:
         flags.append("low eligible denominator")
-    if (
-        prerequisite_count is not None
-        and np.isfinite(prerequisite_count)
-        and np.isfinite(count)
-        and count > prerequisite_count
-    ):
-        label = prerequisite_stage or "declared prerequisite"
-        flags.append(f"hierarchy violation: count exceeds prerequisite {label}")
+    if prerequisite == 0:
+        flags.append("zero prerequisite denominator")
     return "; ".join(flags)
 
 
-def _sf5_collection_enabled_value(value: object) -> bool | None:
-    if isinstance(value, (bool, np.bool_)):
-        return bool(value)
-    if isinstance(value, (int, np.integer)) and int(value) in (0, 1):
-        return bool(value)
-    if isinstance(value, (float, np.floating)):
-        value_f = float(value)
-        if np.isfinite(value_f) and value_f in (0.0, 1.0):
-            return bool(int(value_f))
-        return None
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in {"true", "1"}:
-            return True
-        if normalized in {"false", "0"}:
-            return False
-    return None
-
-
-def _sf5_collection_status(series: pd.Series) -> tuple[bool | None, str | None]:
-    parsed: list[bool] = []
-    invalid: list[str] = []
-    for value in series.tolist():
-        enabled = _sf5_collection_enabled_value(value)
-        if enabled is None:
-            invalid.append(repr(value))
-        else:
-            parsed.append(enabled)
-    if invalid:
-        examples = ", ".join(dict.fromkeys(invalid[:3]))
-        return None, (
-            f"{_SF5_COLLECTION_ENABLED_COLUMN} contains malformed value(s): {examples}. "
-            "Expected true/false or 1/0."
-        )
-    statuses = set(parsed)
-    if len(statuses) != 1:
-        return None, (
-            f"{_SF5_COLLECTION_ENABLED_COLUMN} is inconsistent within the run "
-            "(both enabled and disabled rows are present)."
-        )
-    return statuses.pop(), None
-
-
-def _sf5_validated_count_frame(
-    group: pd.DataFrame,
-    stage_columns: list[str],
-) -> tuple[pd.DataFrame | None, list[str]]:
-    numeric = pd.DataFrame(index=group.index)
-    problems: list[str] = []
-    for column in stage_columns:
-        raw = group[column]
-        parsed = pd.to_numeric(raw, errors="coerce")
-        values = np.asarray(parsed, dtype=float)
-        malformed = ~np.isfinite(values)
-        negative = np.isfinite(values) & (values < 0.0)
-        fractional = np.isfinite(values) & (values >= 0.0) & (values != np.floor(values))
-
-        for mask, description in (
-            (malformed, "malformed or non-finite"),
-            (negative, "negative"),
-            (fractional, "fractional"),
-        ):
-            if mask.any():
-                examples = ", ".join(
-                    dict.fromkeys(repr(value) for value in raw.loc[mask].tolist())
-                )
-                problems.append(f"{column} contains {description} count value(s): {examples}")
-
-        if not (malformed | negative | fractional).any():
-            numeric[column] = [int(value) for value in values]
-
-    if problems:
-        return None, problems
-    return numeric, []
-
-
-def _sf5_snapshot_problems(
-    counts_by_setting: dict[str, dict[str, int]],
-    context: str,
-) -> list[str]:
-    problems: list[str] = []
-    overall = counts_by_setting["Overall"]
-    community = counts_by_setting["Community-onset / cascade-entry"]
-    hospital = counts_by_setting["Hospital-onset / cascade-entry"]
+def _sf5_totals(group: pd.DataFrame, columns: list[str]) -> dict[str, int]:
+    """Validate each unsigned count and entry day before summing with Python integers."""
+    counts = pd.DataFrame(index=group.index)
+    for column in columns:
+        tokens = group[column]
+        if not tokens.str.fullmatch(r"[0-9]{1,20}", na=False).all():
+            raise ValueError(f"{column} requires an unsigned decimal integer on every row")
+        values = [int(token) for token in tokens]
+        if max(values) >= 2**64:
+            raise ValueError(f"{column} exceeds the unsigned count range")
+        counts[column] = pd.Series(values, index=group.index, dtype=object)
 
     for stage in _SF5_STAGES:
-        key = str(stage["key"])
-        split_total = community[key] + hospital[key]
-        if overall[key] != split_total:
-            problems.append(
-                f"{context}: {stage['label']} overall count {overall[key]} does not equal "
-                f"community + hospital ({community[key]} + {hospital[key]} = {split_total})"
-            )
-
-    for setting_label, _ in _SF5_SETTINGS:
-        counts = counts_by_setting[setting_label]
-        for stage in _SF5_STAGES:
-            parent_key = stage["parent"]
-            if parent_key is None:
-                continue
-            key = str(stage["key"])
-            parent = _SF5_STAGE_BY_KEY[str(parent_key)]
-            if counts[key] > counts[str(parent_key)]:
-                problems.append(
-                    f"{context}: {setting_label} {stage['label']} count {counts[key]} exceeds "
-                    f"prerequisite {parent['label']} count {counts[str(parent_key)]} "
-                    f"({key} requires {parent_key})"
-                )
-    return problems
+        column = stage["column"]
+        if (counts[column] != counts[f"{column}_community"] + counts[f"{column}_hospital"]).any():
+            raise ValueError(f"{stage['label']} does not equal community + hospital")
+        if stage["parent"] is None:
+            continue
+        parent = _SF5_BY_KEY[stage["parent"]]
+        for setting, suffix in _SF5_SETTINGS:
+            if (counts[f"{column}{suffix}"] > counts[f"{parent['column']}{suffix}"]).any():
+                raise ValueError(f"{setting} {stage['label']} exceeds prerequisite {parent['label']}")
+    return {column: sum(values) for column, values in counts.items()}
 
 
 def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]], list[str]]:
     rows: list[dict[str, object]] = []
     problems: list[str] = []
-    required = ["time_in_years", "policy_option", _SF5_COLLECTION_ENABLED_COLUMN] + [
+    stage_columns = [
         column
         for _, suffix in _SF5_SETTINGS
         for column in _sf5_stage_columns_for_suffix(suffix)
     ]
-    optional = ["run_id", "simulation_year", "year", "time_step"]
+    required = ["time_in_years", "policy_option", _SF5_SCHEMA_COLUMN, _SF5_COLLECTION_ENABLED_COLUMN, *stage_columns]
 
     for csv_path in csv_paths:
         header = _simulation_csv_column_names(csv_path)
@@ -11259,9 +7805,13 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             problems.append(f"{csv_path.name}: missing {', '.join(missing[:4])}.")
             continue
 
-        wanted = set(required + optional)
+        wanted = required + (["run_id"] if "run_id" in header else [])
+        if any(f"{name}.1" in header for name in wanted):
+            problems.append(f"{csv_path.name}: duplicate S5 input columns.")
+            continue
         try:
-            df = _read_csv_selected(csv_path, wanted)
+            # Read literal tokens. Inferred floats can erase fractions or change large integers.
+            df = pd.read_csv(csv_path, usecols=wanted, dtype=str, na_filter=False, engine="c")
         except (FileNotFoundError, ValueError, OSError) as exc:
             problems.append(f"{csv_path.name}: could not read required S5 columns ({exc}).")
             continue
@@ -11269,141 +7819,75 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             problems.append(f"{csv_path.name}: simulation CSV has no rows.")
             continue
 
-        if "policy_option" in df.columns:
-            policy = pd.to_numeric(df["policy_option"], errors="coerce")
-            df = df[policy.eq(0)].copy()
+        if not df[_SF5_SCHEMA_COLUMN].eq("6").all():
+            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 6.")
+            continue
+        run_id = csv_path.stem
+        if "run_id" in df.columns:
+            ids = df["run_id"].str.lstrip("0")
+            valid_ids = ids.str.fullmatch(r"([1-9][0-9]{0,5}|1000000)", na=False)
+            if not valid_ids.all() or ids.nunique() != 1:
+                problems.append(f"{csv_path.name}: expected one run_id from 1 to 1000000 on all rows.")
+                continue
+            run_id = ids.iloc[0]
+
+        policy = df["policy_option"]
         years = _simulation_year_series(df)
-        df = df[(years >= 2022.0) & (years < 2026.0)].copy()
+        valid_policy = policy.str.fullmatch(r"[0-9]+", na=False)
+        if not valid_policy.all() or years.isna().any() or not np.isfinite(years).all():
+            problems.append(f"{csv_path.name}: invalid policy or entry year.")
+            continue
+        df = df[policy.str.fullmatch(r"0+") & (years >= 2022.0) & (years < 2026.0)]
         if df.empty:
             problems.append(f"{csv_path.name}: no baseline-policy cascade-entry rows in 2022-2025.")
             continue
-        if "run_id" not in df.columns:
-            df["run_id"] = csv_path.stem
 
-        for run_id, group in df.groupby("run_id", dropna=False):
-            run_context = f"{csv_path.name}, run {run_id}"
-            collection_enabled, collection_problem = _sf5_collection_status(
-                group[_SF5_COLLECTION_ENABLED_COLUMN]
+        context = f"{csv_path.name} run {run_id}"
+        enabled = df[_SF5_COLLECTION_ENABLED_COLUMN].str.strip().str.lower()
+        if not enabled.isin(["1", "true"]).all():
+            problems.append(
+                f"{context}: diagnostic-cascade collection is unavailable "
+                f"({_SF5_COLLECTION_ENABLED_COLUMN} must be enabled on every selected row)."
             )
-            if collection_problem is not None:
-                problems.append(f"{run_context}: {collection_problem}")
-                continue
-            if collection_enabled is False:
-                problems.append(
-                    f"{run_context}: diagnostic-cascade collection is unavailable "
-                    f"({_SF5_COLLECTION_ENABLED_COLUMN}=false)."
-                )
-                continue
-
-            all_stage_columns = [
-                column
-                for _, suffix in _SF5_SETTINGS
-                for column in _sf5_stage_columns_for_suffix(suffix)
-            ]
-            numeric, numeric_problems = _sf5_validated_count_frame(group, all_stage_columns)
-            if numeric is None:
-                problems.append(
-                    f"{run_context}: invalid diagnostic-cascade count data: "
-                    + "; ".join(numeric_problems[:4])
-                )
-                continue
-
-            row_hierarchy_problems: list[str] = []
-            for row_index in numeric.index:
-                row_counts = {
-                    setting_label: {
-                        str(stage["key"]): int(
-                            numeric.at[row_index, f"{str(stage['column'])}{suffix}"]
-                        )
-                        for stage in _SF5_STAGES
-                    }
-                    for setting_label, suffix in _SF5_SETTINGS
-                }
-                row_hierarchy_problems.extend(
-                    _sf5_snapshot_problems(row_counts, f"CSV row {row_index + 2}")
-                )
-            if row_hierarchy_problems:
-                problems.append(
-                    f"{run_context}: invalid diagnostic-cascade hierarchy: "
-                    + "; ".join(row_hierarchy_problems[:4])
-                )
-                continue
-
-            counts_by_setting = {
-                setting_label: {
-                    str(stage["key"]): sum(
-                        int(value)
-                        for value in numeric[f"{str(stage['column'])}{suffix}"].tolist()
-                    )
-                    for stage in _SF5_STAGES
-                }
-                for setting_label, suffix in _SF5_SETTINGS
-            }
-            aggregate_problems = _sf5_snapshot_problems(
-                counts_by_setting, "filtered run aggregate"
-            )
-            if aggregate_problems:
-                problems.append(
-                    f"{run_context}: invalid diagnostic-cascade hierarchy: "
-                    + "; ".join(aggregate_problems[:4])
-                )
-                continue
-
-            for setting_label, suffix in _SF5_SETTINGS:
-                counts = counts_by_setting[setting_label]
-                eligible = counts["eligible"]
-                for stage_idx, stage in enumerate(_SF5_STAGES):
-                    key = str(stage["key"])
-                    parent_key = stage["parent"]
-                    count = counts[key]
-                    prerequisite_count = (
-                        None if parent_key is None else counts[str(parent_key)]
-                    )
-                    prerequisite_stage = (
-                        None
-                        if parent_key is None
-                        else str(_SF5_STAGE_BY_KEY[str(parent_key)]["label"])
-                    )
-                    rows.append({
-                        "source": csv_path.name,
-                        "run": str(run_id),
-                        "setting": setting_label,
-                        "stage_idx": stage_idx,
-                        "stage": str(stage["label"]),
-                        "definition": str(stage["definition"]),
-                        "count": count,
-                        "eligible_denominator": eligible,
-                        "parent_key": parent_key,
-                        "prerequisite_stage": prerequisite_stage,
-                        "prerequisite_denominator": (
-                            np.nan if prerequisite_count is None else prerequisite_count
-                        ),
-                        "pct_of_eligible": _sf5_percent(count, eligible),
-                        "pct_of_prerequisite_stage": (
-                            np.nan
-                            if prerequisite_count is None
-                            else _sf5_percent(count, prerequisite_count)
-                        ),
-                        "reliability_flag": _sf5_reliability_flag(
-                            eligible,
-                            count,
-                            prerequisite_count,
-                            prerequisite_stage,
-                        ),
-                    })
+            continue
+        try:
+            totals = _sf5_totals(df, stage_columns)
+        except ValueError as exc:
+            problems.append(f"{context}: {exc}.")
+            continue
+        for setting_label, suffix in _SF5_SETTINGS:
+            counts = {stage["key"]: totals[f"{stage['column']}{suffix}"] for stage in _SF5_STAGES}
+            eligible = counts["eligible"]
+            for stage_idx, stage in enumerate(_SF5_STAGES):
+                count = counts[stage["key"]]
+                parent = stage["parent"]
+                denominator = counts.get(parent)
+                rows.append({
+                    "source": csv_path.name,
+                    "run": str(run_id),
+                    "setting": setting_label,
+                    "stage_idx": stage_idx,
+                    "stage": str(stage["label"]),
+                    "definition": str(stage["definition"]),
+                    "count": count,
+                    "eligible_denominator": eligible,
+                    "parent_key": parent,
+                    "prerequisite_stage": _SF5_BY_KEY[parent]["label"] if parent else "—",
+                    "prerequisite_denominator": np.nan if denominator is None else denominator,
+                    "pct_of_eligible": _sf5_percent(count, eligible),
+                    "pct_of_prerequisite_stage": (
+                        np.nan if denominator is None else _sf5_percent(count, denominator)
+                    ),
+                    "reliability_flag": _sf5_reliability_flag(eligible, denominator),
+                })
     return rows, problems
-
-
-def _sf5_median(series: pd.Series) -> float:
-    values = pd.to_numeric(series, errors="coerce").to_numpy(float)
-    finite = values[np.isfinite(values)]
-    return np.nan if finite.size == 0 else float(np.median(finite))
 
 
 def _sf5_summarise(rows: list[dict[str, object]]) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()
-    df = pd.DataFrame(rows)
+    # Preserve exact counts beside missing prerequisites, including medians ending in .5.
+    df = pd.DataFrame(rows, dtype=object)
     records: list[dict[str, object]] = []
     for (setting, stage_idx, stage), group in df.groupby(
         ["setting", "stage_idx", "stage"], dropna=False
@@ -11413,15 +7897,15 @@ def _sf5_summarise(rows: list[dict[str, object]]) -> pd.DataFrame:
             "stage_idx": int(stage_idx),
             "stage": str(stage),
             "definition": str(group["definition"].iloc[0]),
-            "count": _sf5_median(group["count"]),
-            "eligible_denominator": _sf5_median(group["eligible_denominator"]),
-            "parent_key": group["parent_key"].iloc[0],
             "prerequisite_stage": group["prerequisite_stage"].iloc[0],
-            "prerequisite_denominator": _sf5_median(group["prerequisite_denominator"]),
-            "pct_of_eligible": _sf5_median(group["pct_of_eligible"]),
-            "pct_of_prerequisite_stage": _sf5_median(group["pct_of_prerequisite_stage"]),
-            "n_runs": int(group["run"].nunique()),
+            "n_runs": len(group),  # Repeat files can share a numeric run ID.
         }
+        for field in ("count", "eligible_denominator", "prerequisite_denominator"):
+            values = group[field].dropna()
+            record[field] = np.nan if values.empty else median(Decimal(int(v)) for v in values)
+        for field in ("pct_of_eligible", "pct_of_prerequisite_stage"):
+            values = group[field].dropna()
+            record[field] = np.nan if values.empty else median(values)
         flags = sorted(
             {
                 str(flag)
@@ -11440,13 +7924,15 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
     agg: dict | None = None,
 ) -> None:
     rows, problems = _sf5_rows_from_csvs(csv_paths)
+    if agg and len(csv_paths) < agg.get("n_runs", 0):
+        problems.append("Some snapshots have no matching simulation CSV.")
     summary = _sf5_summarise(rows)
     if summary.empty:
         message = _SF5_REQUIRED_MESSAGE
         if problems:
-            message += " Parser notes: " + " ".join(problems[:3])
+            message += " " + " ".join(problems[:3])
         _sf5_placeholder(out_dir, agg, message)
-        print("  Supplementary Figure S5: placeholder (diagnostic-cascade data unavailable or invalid).")
+        print(f"  Supplementary Figure S5 unavailable. {message}")
         return
 
     overall = summary[summary["setting"] == "Overall"].sort_values("stage_idx")
@@ -11470,21 +7956,16 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
     stage_labels = [str(stage["label"]) for stage in _SF5_STAGES]
     x = np.arange(len(stage_labels))
     width = 0.36
-    colours = {
-        "Community-onset / cascade-entry": "#4C78A8",
-        "Hospital-onset / cascade-entry": "#F28E2B",
-    }
-    for offset_idx, setting_label in enumerate(
-        ["Community-onset / cascade-entry", "Hospital-onset / cascade-entry"]
-    ):
+    colours = ("#4C78A8", "#F28E2B")
+    for offset_idx, (setting_label, _) in enumerate(_SF5_SETTINGS[1:]):
         setting_rows = by_setting[by_setting["setting"] == setting_label].sort_values("stage_idx")
         values = setting_rows["pct_of_eligible"].to_numpy(float)
         axes[1].bar(
             x + (offset_idx - 0.5) * width,
             values,
             width=width,
-            label=setting_label.split(" / ")[0],
-            color=colours[setting_label],
+            label=setting_label,
+            color=colours[offset_idx],
         )
     axes[1].set_xticks(x)
     axes[1].set_xticklabels(stage_labels, rotation=35, ha="right", fontsize=8)
@@ -11494,16 +7975,18 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
     axes[1].spines[["top", "right"]].set_visible(False)
     axes[1].grid(axis="y", linewidth=0.35, alpha=0.45)
     axes[1].legend(frameon=False, fontsize=8)
-    fig.suptitle(_SF5_TITLE, fontsize=11, fontweight="bold")
+    title = _SF5_TITLE + (" (partial results)" if problems else "")
+    fig.suptitle(title, fontsize=11, fontweight="bold")
 
     overall_table = pd.DataFrame({
         "Stage": overall["stage"],
         "Definition": overall["definition"],
         "Raw simulated count": overall["count"].map(_sf5_format_count),
         "% of eligible episodes": overall["pct_of_eligible"].map(_sf5_format_percent),
-        "% of prerequisite stage": overall["pct_of_prerequisite_stage"].map(_sf5_format_percent),
-        "Prerequisite stage": overall["prerequisite_stage"].fillna("\u2014"),
+        "Eligible denominator": overall["eligible_denominator"].map(_sf5_format_count),
+        "Prerequisite stage": overall["prerequisite_stage"],
         "Prerequisite denominator": overall["prerequisite_denominator"].map(_sf5_format_count),
+        "% of prerequisite stage": overall["pct_of_prerequisite_stage"].map(_sf5_format_percent),
         "Reliability flag": overall["reliability_flag"],
     })
     setting_table = pd.DataFrame({
@@ -11511,10 +7994,10 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
         "Stage": by_setting["stage"],
         "Raw simulated count": by_setting["count"].map(_sf5_format_count),
         "% of setting-specific eligible episodes": by_setting["pct_of_eligible"].map(_sf5_format_percent),
-        "% of prerequisite stage": by_setting["pct_of_prerequisite_stage"].map(_sf5_format_percent),
-        "Prerequisite stage": by_setting["prerequisite_stage"].fillna("\u2014"),
-        "Prerequisite denominator": by_setting["prerequisite_denominator"].map(_sf5_format_count),
         "Eligible denominator": by_setting["eligible_denominator"].map(_sf5_format_count),
+        "Prerequisite stage": by_setting["prerequisite_stage"],
+        "Prerequisite denominator": by_setting["prerequisite_denominator"].map(_sf5_format_count),
+        "% of prerequisite stage": by_setting["pct_of_prerequisite_stage"].map(_sf5_format_percent),
         "Reliability flag": by_setting["reliability_flag"],
     })
     extra_html = "<h2>Overall Cascade</h2>\n" + _html_table(overall_table)
@@ -11524,34 +8007,33 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
 
     n_runs = int(max(summary["n_runs"].max(), 1))
     footnotes = [
-        "Denominator: eligible symptomatic bacterium-specific infection episodes entering the diagnostic cascade under baseline policy with cascade-entry years 2022-2025.",
-        "Counts are raw simulated counts. When multiple runs are supplied, counts and percentages are calculated within each run first and shown as medians across runs.",
+        "Bars show percentages of eligible episodes. Tables also show percentages relative to the named prerequisite.",
+        "Counts and percentages are medians of per-run values. A dash marks an inapplicable or undefined value. Percentages omit runs with a zero denominator.",
         "All stages after eligibility are assigned back to the episode's cascade-entry timestep/year, so the 2022-2025 filter is based on cascade-entry year.",
         "Community and hospital groups use hospital status at cascade entry; community means not hospitalized and hospital means hospitalized.",
-        "Stage percentages use the declared prerequisite: identification uses eligible episodes; AST-result availability and targeted treatment use identified episodes; effective targeted treatment uses targeted treatment.",
-        "The resistance-testing stage records completed AST/resistance testing with a result available.",
-        "The targeted stage requires a genuinely new targeted-context course and includes only bacteria in the active identified selection set captured when that course was selected; active-course reselection emits no start event.",
-        "Effective targeted therapy means that, after an attributed targeted start, any active targeted-context antibiotic reaches activity_r >= 0.500 for the bacterium. The effective drug is not necessarily the newly selected drug.",
+        "AST results and targeted starts are separate branches after bacterial identification.",
         "The model uses daily timesteps, so same-model-day ordering is not a precise sub-day clinical timestamp.",
         "Data source: aggregate simulation_summary_run#.csv fields only. calibration_summary_*.txt is not used as a reader-facing substitute for this figure.",
-        "The diagnostic-cascade aggregate excludes H. pylori and includes T. pallidum.",
-        f"Values shown are medians across {n_runs} simulation run{'s' if n_runs != 1 else ''}.",
+        f"S5 includes {n_runs} simulation run{'s' if n_runs != 1 else ''}.",
     ]
     if problems:
-        footnotes.append("Parser notes: " + " ".join(problems[:4]))
+        footnotes.append(" ".join(escape(problem) for problem in problems))
 
+    has_percentages = summary["pct_of_eligible"].notna().any()
     _save_figure(
         fig,
         out_dir,
         _SF5_STEM,
         _SF5_TITLE,
-        "Diagnostic testing and targeted-treatment cascade from aggregate simulation summary columns.",
+        "Diagnostic testing and targeted-treatment cascade from aggregate simulation summary columns."
+        if has_percentages else "No eligible episodes. Counts are shown below, but percentages are undefined.",
         footnotes,
-        agg=agg,
+        agg=agg if not problems else None,
         extra_html=extra_html,
+        status=("partial" if problems else None) if has_percentages else "table-only",
     )
     print(
-        "  Supplementary Figure S5: real data; "
+        "  Supplementary Figure S5: "
         f"{len(overall)} overall stage row{'s' if len(overall) != 1 else ''} "
         f"from {n_runs} run{'s' if n_runs != 1 else ''}."
     )
@@ -11563,14 +8045,13 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
 
 _SF6_TITLE = "Supplementary Figure S6. New active infection denominators by bacterium, 2022\u20132025"
 _SF6_STEM = "Supplementary_Figure_S6__new_active_infection_denominators_by_bacterium"
-_SF6_TOTAL_COLUMN = "infection_acquisition_events_by_bacteria"
-_SF6_HOSPITAL_REGIONS = _F6_HOSPITAL_REGIONS
+_SF6_TOTAL_COLUMN = "new_active_infections_by_bacteria"
 _SF6_REQUIRED_MESSAGE = (
     "Supplementary Figure S6 requires total, hospital, and community new active "
     "infection denominators by bacterium for the 2022-2025 serious-R window. "
-    "The total denominator column is infection_acquisition_events_by_bacteria; "
+    "The total denominator column is new_active_infections_by_bacteria; "
     "hospital/community denominators are derived from existing per-region "
-    "infection_acquisition_events_hospital columns."
+    "newly_infected_hospital columns when available."
 )
 _SF6_SPECIAL_ORGANISM_NOTES = {
     "mdr_mycobacterium_tuberculosis": (
@@ -11617,10 +8098,10 @@ def _sf6_placeholder(
             "infection denominators by bacterium for the 2022-2025 serious-R window.",
             "calibration_summary_*.txt is an internal diagnostic file and is not required "
             "to interpret this reader-facing page.",
-            _paper_schema_contract_note(),
         ],
         agg=agg,
         extra_html=extra_html,
+        status="unavailable",
     )
 
 
@@ -11733,9 +8214,9 @@ def _sf6_serious_r_context(calibration_paths: list[Union[str, Path]]) -> pd.Data
     return pd.DataFrame({
         "bacterium_key": summary["bacterium"].map(_sf6_bacterium_key),
         "Marker drug(s)": summary["marker_drugs"],
-        "Overall serious-R (%)": summary["overall_mean"],
-        "Hospital serious-R (%)": summary["hospital_mean"],
-        "Community serious-R (%)": summary["community_mean"],
+        "Overall serious-R (%)": summary["overall_median"],
+        "Hospital serious-R (%)": summary["hospital_median"],
+        "Community serious-R (%)": summary["community_median"],
     })
 
 
@@ -11940,10 +8421,7 @@ def make_supplementary_figure_s6_new_active_infection_denominators(
             out_dir,
             agg,
             _SF6_REQUIRED_MESSAGE,
-            [
-                "No matching simulation_summary_*.csv files with "
-                "infection_acquisition_events_by_bacteria were found."
-            ],
+            ["No matching simulation_summary_*.csv files with new_active_infections_by_bacteria were found."],
         )
         print("  Supplementary Figure S6: placeholder (no matching denominator CSVs).")
         return {"generated": "placeholder", "bacteria_included": 0, "n_runs": 0}
@@ -12004,7 +8482,7 @@ def make_supplementary_figure_s6_new_active_infection_denominators(
         ax_total,
         plot_summary["total_new_active_infections_median"].fillna(0).astype(float).tolist(),
     )
-    ax_total.set_title("A. Total infection acquisition events", fontsize=9.5, fontweight="bold")
+    ax_total.set_title("A. Total new active infections", fontsize=9.5, fontweight="bold")
     ax_total.set_xlabel("Raw simulated n, 2022-2025", fontsize=8.8)
     ax_total.set_yticks(y)
     ax_total.set_yticklabels(plot_summary["bacterium"].values, fontsize=7.1, fontstyle="italic")
@@ -12144,13 +8622,13 @@ def make_supplementary_figure_s6_new_active_infection_denominators(
         table_df = pd.DataFrame({
             "Bacterium": summary["bacterium"],
             "Serious-R marker drug(s)": summary["Marker drug(s)"],
-            "Total acquisition events, raw simulated n": summary[
+            "Total new active infections, raw simulated n": summary[
                 "total_new_active_infections_median"
             ].map(_sf6_format_count),
-            "Hospital-acquired events, raw simulated n": summary[
+            "Hospital new active infections, raw simulated n": summary[
                 "hospital_new_active_infections_median"
             ].map(_sf6_format_count),
-            "Community-acquired events, raw simulated n": summary[
+            "Community new active infections, raw simulated n": summary[
                 "community_new_active_infections_median"
             ].map(_sf6_format_count),
         })
@@ -12179,16 +8657,16 @@ def make_supplementary_figure_s6_new_active_infection_denominators(
         extra_html += "</ul>\n"
 
     run_note = (
-        f"Counts are summarised across {n_runs} accepted runs; displayed values are "
+        f"Counts are summarised across {n_runs} runs; displayed values are "
         "run-level medians and intervals are 5th-95th percentiles."
         if n_runs > 1
         else "Counts are from the supplied run."
     )
     footnotes = [
-        "Counts are summarised over baseline-policy infection-acquisition events in the 2022-2025 calibration window.",
+        "Counts are summarised over baseline-policy new active infections in the 2022-2025 calibration window.",
         "Data source: aggregate model outputs parsed into paper_tables. calibration_summary_*.txt is not required to interpret this page.",
         "Counts are raw simulated bacterium-specific new active infection events and are provided to interpret bacterium-specific serious-R percentages.",
-        "Hospital and community strata use the acquisition event's care-setting snapshot: hospital-acquired events are hospital, and all other acquisition events are community. Figure 7 serious-R stock percentages use current hospital/community infected-stock denominators; this page shows acquisition-event denominators and labels that distinction directly.",
+        "Hospital and community new-infection strata use the infection_hospital_acquired event flag exported by the model: hospital-acquired events are hospital, and all other new active infections are community. The existing Figure 7 serious-R percentages preferentially use current hospital/community infected-stock denominators when those stock-split columns are available; this page shows new active infection event denominators for interpretability and labels that distinction directly.",
         "Counts are raw simulated n values, not population-scaled incidence estimates.",
         "Small denominators can make serious-R percentages unstable; apparent 0% or 100% serious-R values should be interpreted cautiously when denominators are sparse.",
         "Serious-R is a model-defined marker-drug resistance endpoint and is not a directly observed surveillance category.",
@@ -12206,6 +8684,7 @@ def make_supplementary_figure_s6_new_active_infection_denominators(
         footnotes,
         agg=agg,
         extra_html=extra_html,
+        status=None if has_hospital else "partial",
     )
     generated_status = "real data" if has_hospital else "partial data"
     print(
@@ -12222,20 +8701,24 @@ def make_supplementary_figure_s6_new_active_infection_denominators(
 
 
 # ---------------------------------------------------------------------------
-# Figure 13. Active infection incidence by bacterium
+# Supplementary Figure S7. Active infection incidence by bacterium
 # ---------------------------------------------------------------------------
 
 _SF7_TITLE = (
-    "Figure 13. Modelled annual infection incidence by bacterium, 2022\u20132025"
+    "Supplementary Figure S7. Active infection incidence by bacterium: "
+    "simulation versus target, 2022\u20132025"
 )
-_SF7_STEM = "Figure_13__active_infection_incidence_by_bacterium"
+_SF7_STEM = "Supplementary_Figure_S7__active_infection_incidence_by_bacterium"
 _SF7_REQUIRED_MESSAGE = (
-    "Figure 13 requires the Bacteria Burden Benchmarks infection "
-    "table in calibration_summary_*.txt, including Bacteria and Infection simulation (%)."
+    "Supplementary Figure S7 requires the Bacteria Burden Benchmarks infection "
+    "table in calibration_summary_*.txt, including Bacteria, Infection target "
+    "(%), and Infection simulation (%)."
 )
 
 
-def _sf7_placeholder(out_dir: Path, agg: dict | None, message: str) -> dict[str, object]:
+def _sf7_placeholder(
+    out_dir: Path, agg: dict | None, message: str, *, status: str = "unavailable",
+) -> dict[str, object]:
     fig, ax = plt.subplots(figsize=(10, 3.8))
     ax.text(
         0.5,
@@ -12257,11 +8740,9 @@ def _sf7_placeholder(out_dir: Path, agg: dict | None, message: str) -> dict[str,
         _SF7_STEM,
         _SF7_TITLE,
         message,
-        [
-            "The placeholder is generated so the paper-output build remains complete "
-            "when older calibration summaries lack the required burden-benchmark columns.",
-        ],
+        [],
         agg=agg,
+        status=status,
     )
     return {"generated": "placeholder", "bacteria_included": 0}
 
@@ -12279,6 +8760,37 @@ def _sf7_find_column(columns: pd.Index, exact: str, include: list[str], exclude:
     return None
 
 
+def _sf7_format_percent(value: object) -> str:
+    parsed = _first_numeric_value(value)
+    if parsed is None or not np.isfinite(parsed):
+        return "\u2014"
+    value_f = float(parsed)
+    if value_f == 0:
+        return "0"
+    if abs(value_f) < 0.01:
+        return f"{value_f:.4f}"
+    if abs(value_f) < 1:
+        return f"{value_f:.3f}"
+    return f"{value_f:.2f}"
+
+
+def _sf7_format_interval(lo: object, hi: object) -> str:
+    lo_text = _sf7_format_percent(lo)
+    hi_text = _sf7_format_percent(hi)
+    if lo_text == "\u2014" or hi_text == "\u2014":
+        return "\u2014"
+    return f"{lo_text}-{hi_text}"
+
+
+def _sf7_format_ratio(value: object) -> str:
+    if value is None or pd.isna(value):
+        return "\u2014"
+    value_f = float(value)
+    if not np.isfinite(value_f):
+        return "\u2014"
+    return f"{value_f:.2f}"
+
+
 def _sf7_axis_label(value: float, _pos: int) -> str:
     if value == 0:
         return "0"
@@ -12289,80 +8801,64 @@ def _sf7_axis_label(value: float, _pos: int) -> str:
     return f"{value:.1f}".rstrip("0").rstrip(".")
 
 
-def _sf7_run_mean_table(runs: list[dict]) -> pd.DataFrame:
-    records: list[dict[str, object]] = []
-    for run_idx, run in enumerate(runs):
-        bi = run.get("bacteria_infections", pd.DataFrame())
-        if bi is None or bi.empty:
-            continue
-        bacterium_col = "Bacteria" if "Bacteria" in bi.columns else str(bi.columns[0])
-        simulation_col = _sf7_find_column(
-            bi.columns,
-            "Infection simulation (%)",
-            ["infection", "simulation", "%"],
-            ["hospital", "carriage", "<5", "65+"],
-        )
-        if simulation_col is None:
-            continue
-        for _, row in bi[[bacterium_col, simulation_col]].iterrows():
-            value = _first_numeric_value(row[simulation_col])
-            if value is None or not np.isfinite(value):
-                continue
-            label = re.sub(r"\s*\*$", "", str(row[bacterium_col]).strip()).strip()
-            key = _normalise_target_range_key(label)
-            if not key:
-                continue
-            records.append({
-                "_run": run_idx,
-                "_key": key,
-                "_label": label,
-                "_simulation_value": float(value),
-            })
-
-    if not records:
-        return pd.DataFrame()
-    per_run = (
-        pd.DataFrame(records)
-        .groupby(["_run", "_key"], as_index=False)
-        .agg(
-            _label=("_label", "first"),
-            _simulation_value=("_simulation_value", "mean"),
-        )
-    )
-    return (
-        per_run.groupby("_key", as_index=False)
-        .agg(
-            _label=("_label", "first"),
-            _simulation_mean=("_simulation_value", "mean"),
-            _runs_contributing=("_run", "nunique"),
-        )
-    )
-
-
-def make_figure_13_active_infection_incidence(
+def make_supplementary_figure_s7_active_infection_incidence(
     agg: dict,
     out_dir: Path,
-    runs: list[dict] | None = None,
 ) -> dict[str, object]:
-    n_runs = len(runs) if runs is not None else int(agg.get("n_runs", 1) or 1)
-    if runs is None:
-        if n_runs == 1:
-            runs = [{"bacteria_infections": agg.get("bacteria_infections", pd.DataFrame())}]
-        else:
-            message = (
-                "Figure 13 requires individual parsed calibration runs to calculate an "
-                "arithmetic mean across runs."
-            )
-            print("  Figure 13: placeholder (individual runs unavailable).")
-            return _sf7_placeholder(out_dir, agg, message)
+    bi = agg.get("bacteria_infections", pd.DataFrame()).copy()
+    n_runs = int(agg.get("n_runs", 1) or 1)
+    if bi is None or bi.empty:
+        print("  Supplementary Figure S7: placeholder (no bacteria burden table).")
+        return _sf7_placeholder(out_dir, agg, _SF7_REQUIRED_MESSAGE)
 
-    work = _sf7_run_mean_table(runs)
+    bacterium_col = "Bacteria" if "Bacteria" in bi.columns else str(bi.columns[0])
+    target_col = _sf7_find_column(
+        bi.columns,
+        "Infection target (%)",
+        ["infection", "target", "%"],
+        ["hospital", "carriage", "<5", "65+"],
+    )
+    simulation_col = _sf7_find_column(
+        bi.columns,
+        "Infection simulation (%)",
+        ["infection", "simulation", "%"],
+        ["hospital", "carriage", "<5", "65+"],
+    )
+    if target_col is None or simulation_col is None:
+        missing = []
+        if target_col is None:
+            missing.append("Infection target (%)")
+        if simulation_col is None:
+            missing.append("Infection simulation (%)")
+        message = _SF7_REQUIRED_MESSAGE + " Missing: " + ", ".join(missing) + "."
+        print("  Supplementary Figure S7: placeholder (missing infection columns).")
+        return _sf7_placeholder(out_dir, agg, message)
+
+    work = bi[[bacterium_col, target_col, simulation_col]].copy()
+    work = _add_interval_columns(work, target_col, "_target")
+    work = _add_interval_columns(work, simulation_col, "_simulation")
+    work = work.dropna(subset=["_target_med", "_simulation_med"], how="any").copy()
     if work.empty:
-        print("  Figure 13: placeholder (no numeric infection rows).")
-        return _sf7_placeholder(out_dir, agg, "No numeric simulation incidence rows were found.")
+        print("  Supplementary Figure S7: placeholder (no numeric infection rows).")
+        return _sf7_placeholder(
+            out_dir, agg, "No numeric target/simulation infection rows were found.", status="no-values",
+        )
+
+    work["_ratio"] = np.where(
+        work["_target_med"].astype(float) > 0.0,
+        work["_simulation_med"].astype(float) / work["_target_med"].astype(float),
+        np.nan,
+    )
+    work["_difference"] = work["_simulation_med"].astype(float) - work["_target_med"].astype(float)
+    work["_label"] = work[bacterium_col].astype(str).str.strip()
+    work["_summary_flag"] = np.where(
+        work["_label"].str.endswith("*"),
+        "simulation >2x or <0.5x target in calibration summary",
+        "\u2014",
+    )
     work = work.sort_values(
-        ["_simulation_mean", "_label"],
-        ascending=[False, True],
+        ["_target_med", "_simulation_med", "_label"],
+        ascending=[False, False, True],
         na_position="last",
     ).reset_index(drop=True)
 
@@ -12371,22 +8867,51 @@ def make_figure_13_active_infection_incidence(
     fig_height = max(6.5, 2.2 + 0.28 * len(plot))
     fig, ax = plt.subplots(figsize=(10.4, fig_height))
 
-    simulation_values = plot["_simulation_mean"].to_numpy(dtype=float)
+    for idx, row in plot.iterrows():
+        target = float(row["_target_med"])
+        simulation = float(row["_simulation_med"])
+        if np.isfinite(target) and np.isfinite(simulation):
+            ax.plot([target, simulation], [idx, idx], color="#b0bec5", linewidth=0.85, zorder=1)
+
+    target_values = plot["_target_med"].to_numpy(dtype=float)
+    simulation_values = plot["_simulation_med"].to_numpy(dtype=float)
+    target_mask = np.isfinite(target_values)
     simulation_mask = np.isfinite(simulation_values)
 
     ax.scatter(
-        simulation_values[simulation_mask],
-        y[simulation_mask],
-        s=28,
-        color=_F2_COLOUR_SIM,
-        edgecolors=_F2_COLOUR_SIM,
-        linewidths=0.4,
+        target_values[target_mask],
+        y[target_mask] - 0.11,
+        marker="D",
+        s=25,
+        color="#FF7043",
+        edgecolors="white",
+        linewidths=0.35,
+        label="Target",
         zorder=3,
+    )
+
+    sim_err_low, sim_err_high = _asymmetric_errors(plot, "_simulation")
+    xerr = None
+    if n_runs > 1:
+        xerr = np.vstack([sim_err_low[simulation_mask], sim_err_high[simulation_mask]])
+    ax.errorbar(
+        simulation_values[simulation_mask],
+        y[simulation_mask] + 0.11,
+        xerr=xerr,
+        fmt="o",
+        markersize=4.5,
+        color="#1565C0",
+        ecolor="#1565C0",
+        elinewidth=0.75,
+        capsize=2.2 if n_runs > 1 else 0,
+        linestyle="none",
+        label="Simulation median" if n_runs > 1 else "Simulation",
+        zorder=4,
     )
 
     finite_values = [
         float(value)
-        for value in simulation_values.tolist()
+        for value in [*target_values.tolist(), *simulation_values.tolist()]
         if np.isfinite(float(value)) and float(value) >= 0.0
     ]
     positive_values = [value for value in finite_values if value > 0.0]
@@ -12398,8 +8923,8 @@ def make_figure_13_active_infection_incidence(
             linthresh = max(min_value, max_value / 10_000.0)
             ax.set_xscale("symlog", linthresh=linthresh, linscale=0.8)
             axis_note = (
-                "The x-axis uses a symmetric log scale near zero because modelled "
-                "incidence spans several orders of magnitude across bacteria."
+                "The x-axis uses a symmetric log scale near zero because target "
+                "infection percentages vary by several orders of magnitude across bacteria."
             )
         ax.set_xlim(left=0.0, right=max_value * 1.25)
     else:
@@ -12408,354 +8933,88 @@ def make_figure_13_active_infection_incidence(
     ax.xaxis.set_major_formatter(mticker.FuncFormatter(_sf7_axis_label))
     ax.set_yticks(y)
     ax.set_yticklabels(plot["_label"].values, fontsize=7.1, fontstyle="italic")
-    ax.set_xlabel("Annual infection acquisitions per 100 population", fontsize=9.5)
+    ax.set_xlabel("Active infection incidence (% of world population)", fontsize=9.5)
+    ax.set_title(_SF7_TITLE, fontsize=10.8, fontweight="bold", pad=10)
     ax.grid(axis="x", linewidth=0.4, alpha=0.45)
+    ax.legend(fontsize=8.2, frameon=False, loc="lower right")
     ax.spines[["top", "right"]].set_visible(False)
     fig.tight_layout()
 
-    contributing = pd.to_numeric(work["_runs_contributing"], errors="coerce").dropna()
-    if n_runs > 1 and not contributing.empty and bool((contributing == n_runs).all()):
-        interval_note = f"Points show arithmetic means across {n_runs} independent stochastic runs."
-    elif n_runs > 1 and not contributing.empty:
-        interval_note = (
-            "Points show arithmetic means across available runs "
-            f"({int(contributing.min())}\u2013{int(contributing.max())} per bacterium; {n_runs} supplied)."
-        )
-    else:
-        interval_note = "Points show the supplied stochastic simulation run."
-    if axis_note:
-        interval_note += " " + axis_note
+    table_cols: dict[str, object] = {
+        "Bacterium": work["_label"],
+        "Infection target (%)": work["_target_med"].map(_sf7_format_percent),
+        "Infection simulation, median (%)": work["_simulation_med"].map(_sf7_format_percent),
+    }
+    if n_runs > 1:
+        table_cols["Infection simulation, 5th-95th (%)"] = [
+            _sf7_format_interval(lo, hi)
+            for lo, hi in zip(work["_simulation_lo"], work["_simulation_hi"])
+        ]
+    table_cols["Simulation/target ratio"] = work["_ratio"].map(_sf7_format_ratio)
+    table_cols["Simulation minus target (percentage points)"] = work["_difference"].map(_sf7_format_percent)
+    table_cols["Calibration summary flag"] = work["_summary_flag"]
+    table_df = pd.DataFrame(table_cols)
+
+    extra_html = (
+        "<h2>Active infection incidence by bacterium</h2>\n"
+        + _html_table(table_df)
+    )
+    interval_note = (
+        "Simulation points are medians across the supplied calibration summaries; horizontal "
+        "error bars show 5th-95th percentiles."
+        if n_runs > 1
+        else "Simulation points are from the supplied calibration summary."
+    )
     footnotes = [
-        "For each bacterium, incidence is the number of modelled infection-acquisition "
-        "events during 2022\u20132025, annualised and divided by the mean simulated population; "
-        "values are shown per 100 population.",
+        "Data source: Bacteria Burden Benchmarks \u2014 Infections & Carriage in "
+        "calibration_summary_*.txt. This figure displays Infection target (%) and "
+        "Infection simulation (%) only.",
+        "The plotted values are calibration-summary active-infection percentages by "
+        "bacterium. No new model-output CSV files are used.",
         interval_note,
+        "Asterisks in bacterium labels are carried over from the calibration summary and "
+        "indicate simulated infection rates greater than 2x or less than 0.5x the target.",
     ]
+    if axis_note:
+        footnotes.append(axis_note)
 
     _save_figure(
         fig,
         out_dir,
         _SF7_STEM,
         _SF7_TITLE,
-        "",
+        "Target and simulated active-infection incidence by bacterium from the "
+        "Bacteria Burden Benchmarks infection table.",
         footnotes,
         agg=agg,
-        meta_footnote_override="",
+        extra_html=extra_html,
     )
     print(
-        "  Figure 13: real data; "
+        "  Supplementary Figure S7: real data; "
         f"{len(work)} bacteria included from {n_runs} calibration summary "
         f"{'files' if n_runs != 1 else 'file'}."
     )
     return {"generated": "real data", "bacteria_included": len(work), "n_runs": n_runs}
 
 
-# ---------------------------------------------------------------------------
-# Figure 14. Annual infection deaths by region and age group
-# ---------------------------------------------------------------------------
-
-_F14_TITLE = "Figure 14. Annual infection deaths by region and age group, 2022\u20132025"
-_F14_STEM = "Figure_14__infection_deaths_by_region_and_age"
-_F14_PANELS = (
-    ("Region", "infection_deaths_by_region", tuple(label for _, label in REGIONS)),
-    ("Age Group", "infection_deaths_by_age", tuple(label for _, label in AGE_GROUPS)),
-)
-
-
-def _figure_14_run_counts(runs: list[dict]) -> tuple[pd.DataFrame, list[str]]:
-    """Read paired, headline-scope annual counts without rescaling report values.
-
-    Historical summaries can contain numeric tables with identical headings but
-    a broader mortality scope. Require schema 6 and the paper's shared window,
-    and include a run only when both complete partitions reconcile.
-    """
-    records: list[dict[str, object]] = []
-    problems: list[str] = []
-    raw_column = "Simulated deaths (window)"
-    annual_column = "Annual deaths (scaled)"
-    for run_idx, run in enumerate(runs):
-        meta = run.get("meta", {})
-        source = meta.get("source_file", meta.get("run_id", f"Run {run_idx + 1}"))
-        try:
-            schema = _reported_calibration_schema(meta)
-            if schema is None or schema < 6:
-                raise ValueError(
-                    "exact headline-scope breakdowns require schema 6 or later; "
-                    "rebuild and rerun with regional collection enabled, then regenerate "
-                    "the calibration summary"
-                )
-            year = _first_numeric_value(meta.get("target_year"))
-            duration = _first_numeric_value(meta.get("window_duration"))
-            if year != 2025 or duration != 4.0:
-                raise ValueError("a 2022-2025 calibration summary with a reported four-year duration is required")
-            scale = _first_numeric_value(meta.get("scale_factor"))
-            if scale is None or not np.isfinite(scale) or scale <= 0:
-                raise ValueError("a positive finite population scale factor is required")
-
-            run_records: list[dict[str, object]] = []
-            totals: list[tuple[float, float]] = []
-            for dimension, section, labels in _F14_PANELS:
-                table = run.get(section)
-                required = [dimension, raw_column, annual_column]
-                if table is None or table.empty or not set(required).issubset(table.columns):
-                    raise ValueError(
-                        f"{dimension} death-count table is unavailable; regenerate the "
-                        "calibration summary from a schema-6 run with regional collection enabled"
-                    )
-                observation = str(table.attrs.get("observation_window", ""))
-                if not re.fullmatch(
-                    r"2022\s*[-\u2013]\s*2025(?: calibration window)?;\s*baseline policy 0\.?",
-                    observation.strip(),
-                ):
-                    raise ValueError(f"{dimension} observation window must specify 2022-2025 and baseline policy 0")
-                if table.columns.duplicated().any():
-                    raise ValueError(f"{dimension} death-count table has duplicate columns")
-                work = table[required].copy()
-                work[dimension] = work[dimension].astype(str).str.strip()
-                if work[dimension].duplicated().any() or set(work[dimension]) != {*labels, "Total"}:
-                    raise ValueError(f"{dimension} death-count groups are incomplete or duplicated")
-                work = work.set_index(dimension)
-                for column in (raw_column, annual_column):
-                    work[column] = pd.to_numeric(
-                        work[column].astype(str).str.replace(",", "", regex=False), errors="coerce"
-                    )
-                    if not (np.isfinite(work[column]) & work[column].ge(0)).all():
-                        raise ValueError(f"{dimension} death counts must be finite and non-negative")
-                if not work[raw_column].mod(1).eq(0).all():
-                    raise ValueError(f"{dimension} simulated death counts must be integers")
-                # The report prints duration to two decimals, scale to four,
-                # and annual counts to whole people. Validate within that
-                # rounding envelope without replacing its annual values.
-                min_annual = work[raw_column] * max(0, scale - 0.00005) / (duration + 0.005)
-                max_annual = work[raw_column] * (scale + 0.00005) / (duration - 0.005)
-                if ((work[annual_column] < min_annual - 0.5) |
-                        (work[annual_column] > max_annual + 0.5)).any():
-                    raise ValueError(f"{dimension} annual death counts do not match the reported population scaling")
-                counts = work.loc[list(labels)]
-                raw_total = float(work.at["Total", raw_column])
-                annual_total = float(work.at["Total", annual_column])
-                if counts[raw_column].sum() != raw_total:
-                    raise ValueError(f"{dimension} simulated death counts do not sum to Total")
-                # Each displayed annual count, including Total, is rounded to
-                # the nearest person; permit only the resulting rounding error.
-                if abs(counts[annual_column].sum() - annual_total) > (len(labels) + 1) * 0.5:
-                    raise ValueError(f"{dimension} annual death counts do not sum to Total")
-                totals.append((raw_total, annual_total))
-                run_records.extend(
-                    {"run": run_idx, "panel": dimension, "group": label,
-                     "annual_deaths": float(counts.at[label, annual_column])}
-                    for label in labels
-                )
-            if totals[0][0] != totals[1][0] or abs(totals[0][1] - totals[1][1]) > 1.0:
-                raise ValueError("regional and age-group death totals do not reconcile")
-            headline = run.get("headline_metrics")
-            if headline is not None and {"Metric", "Simulation"}.issubset(headline.columns):
-                values = headline.loc[
-                    headline["Metric"].map(_headline_range_key).eq("infection_deaths_millions"),
-                    "Simulation",
-                ]
-                if len(values) == 1:
-                    millions = _first_numeric_value(values.iloc[0])
-                    if (millions is None or not np.isfinite(millions) or
-                            abs(totals[0][1] - millions * 1e6) > 5000.5):
-                        raise ValueError("death-count Total does not match the rounded headline infection deaths")
-        except ValueError as exc:
-            problems.append(f"{source}: {exc}.")
-            continue
-        records.extend(run_records)
-    return pd.DataFrame(records, columns=["run", "panel", "group", "annual_deaths"]), problems
-
-
-def make_figure_14_infection_deaths_by_region_age(
-    runs: list[dict], out_dir: Path, agg: dict | None = None,
-) -> dict[str, object]:
-    """Plot two partitions of the same annual, world-scaled infection deaths."""
-    counts, problems = _figure_14_run_counts(runs)
-    n_runs = int(counts["run"].nunique())
-    summary_rows = []
-    for (panel, group), values in counts.groupby(["panel", "group"], sort=False):
-        mean, lower, upper = _mean_ci95(values["annual_deaths"].tolist())
-        summary_rows.append({
-            "Panel": panel, "Group": group, "Mean annual deaths": mean,
-            "95% CI (lower)": lower, "95% CI (upper)": upper, "Runs": n_runs,
-        })
-    summary = pd.DataFrame(summary_rows)
-
-    fig, axes = plt.subplots(1, 2, figsize=(12.5, 5.2))
-    fig.suptitle(_F14_TITLE, fontsize=12, fontweight="bold", y=0.98)
-    for ax, (dimension, _, labels), panel_title in zip(
-        axes, _F14_PANELS, ("(i) By region", "(ii) By age group"),
-    ):
-        ax.set_title(panel_title, loc="left", fontsize=11, fontweight="bold", pad=14)
-        if counts.empty:
-            ax.text(
-                0.5, 0.5,
-                "Exact infection-death counts unavailable.\n\n"
-                "Requires a schema-6 simulation run\nwith regional collection enabled,\n"
-                "followed by a new calibration summary.\n\n"
-                "Both complete breakdowns are required\nfor the 2022\u20132025 window.",
-                ha="center", va="center", transform=ax.transAxes,
-                fontsize=10, color="#555", linespacing=1.6,
-            )
-            ax.set_axis_off()
-            continue
-        work = summary.loc[summary["Panel"].eq(dimension)].set_index("Group").loc[list(labels)]
-        mean = work["Mean annual deaths"].to_numpy(float) / 1e6
-        lower = work["95% CI (lower)"].to_numpy(float) / 1e6
-        upper = work["95% CI (upper)"].to_numpy(float) / 1e6
-        y = np.arange(len(labels))
-        ax.barh(
-            y, mean, height=0.6, color=_F2_COLOUR_SIM, zorder=3,
-            xerr=[mean - lower, upper - mean] if n_runs > 1 else None,
-            error_kw={"ecolor": _F2_COLOUR_SIM_ERROR, "elinewidth": 1, "capsize": 3},
-        )
-        for position, value, high in zip(y, mean, upper):
-            ax.annotate(f"{value:.3f}", (high, position), xytext=(5, 0),
-                        textcoords="offset points", va="center", fontsize=8)
-        ax.set_yticks(y, labels, fontsize=9)
-        ax.invert_yaxis()
-        # The common linear scale lets the two absolute-count partitions be
-        # compared directly. Preserve an intelligible axis for an all-zero run.
-        max_upper = float(summary["95% CI (upper)"].max()) / 1e6
-        ax.set_xlim(0, max_upper * 1.23 if max_upper > 0 else 1)
-        ax.xaxis.set_major_formatter(mticker.StrMethodFormatter("{x:g}"))
-        ax.set_xlabel("Annual infection deaths (millions)", fontsize=9)
-        ax.grid(axis="x", linewidth=0.4, alpha=0.45, zorder=0)
-        ax.spines[["top", "right"]].set_visible(False)
-    fig.tight_layout(rect=(0, 0.03, 1, 0.93), w_pad=3)
-
-    if n_runs > 1:
-        note = (
-            f"Bars show arithmetic means across {n_runs} runs; error bars show two-sided "
-            "95% Student-t confidence intervals for the mean, with lower bounds limited "
-            "to zero. These intervals describe simulation variability, not uncertainty "
-            "in model assumptions or parameters."
-        )
-    elif n_runs == 1:
-        note = "Bars show one simulation run; no between-run confidence interval is estimated."
-    else:
-        note = "No supplied run has both complete, exact headline-scope infection-death breakdowns."
-    note += f" Both panels use the same {n_runs} of {len(runs)} supplied runs."
-    footnotes = [
-        "Counts come from the Infection Death Counts by Region and by Age Group tables "
-        "in each calibration summary, for baseline policy 0 during 2022\u20132025. Window "
-        "counts have already been annualised using the reported window duration and multiplied by the headline "
-        "world-population scale factor. The axes express these annual counts in millions.",
-        "Infection deaths combine sepsis and non-sepsis infection deaths, counting each "
-        "person once. Background and drug-toxicity deaths are excluded. The organism "
-        "scope matches the headline: deaths with only H. pylori or MDR-TB contributors "
-        "are excluded; a concurrent eligible contributor keeps a death in scope.",
-        "Panel (i) uses effective region at the start of the death day, including travel. "
-        "Panel (ii) uses age at death: 0\u20135, 6\u201314, 15\u201349, 50\u201379 and 80+ years.",
-        "Each panel partitions the same deaths and sums to the mean headline total "
-        "for the included runs, subject to calibration-summary display rounding. "
-        "The two panels should not be added together. These are infection-death counts, "
-        "not AMR-attributable deaths or the all-cause bacterium-associated death counts.",
-        "Schemas 1\u20135 stored broader age and regional mortality counts under the same "
-        "column names; those counts cannot recover the exact headline-scope breakdowns "
-        "and are excluded. Missing breakdowns are never plotted as zero.",
-    ]
-    extra_html = ""
-    if not summary.empty:
-        display = summary.copy()
-        for column in ("Mean annual deaths", "95% CI (lower)", "95% CI (upper)"):
-            display[column] = display[column].map(lambda value: f"{value:,.0f}")
-        if n_runs == 1:
-            display[["95% CI (lower)", "95% CI (upper)"]] = "\u2014"
-        extra_html = "<h2>Annual death counts</h2>\n" + _html_table(display)
-        sources = [
-            runs[index].get("meta", {}).get("source_file", f"Run {index + 1}")
-            for index in counts["run"].unique()
-        ]
-        footnotes.append("Included summaries: " + "; ".join(html.escape(str(s)) for s in sources) + ".")
-    if problems:
-        extra_html += "<h2>Excluded inputs</h2>\n<ul>" + "".join(
-            f"<li>{html.escape(problem)}</li>" for problem in problems
-        ) + "</ul>\n"
-    _save_figure(
-        fig, out_dir, _F14_STEM, _F14_TITLE, note, footnotes,
-        agg=agg, extra_html=extra_html, meta_footnote_override="",
-    )
-    status = "real data" if n_runs else "placeholder"
-    print(f"  Figure 14: {status}; {n_runs} of {len(runs)} runs included.")
-    return {"generated": status, "n_runs": n_runs, "excluded_runs": len(problems)}
-
-
-_F20_TITLE = (
-    "Figure 7. Serious resistance among active-infection person-days while "
-    "hospitalised and in the community, 2022\u20132025"
-)
+_F20_TITLE = "Figure 7. Serious-R by hospital and community, 2022\u20132025"
+_F20_STEM = "Figure_7__serious_r_by_hospital_community"
 _F20_REQUIRED_MESSAGE = (
     "Figure 7 requires the Serious Resistance Locus table in calibration_summary_*.txt, "
     "including hospital and community serious-R percentages."
-)
-_F20_COMMUNITY_COLOUR = "#D8A0B2"
-_F20_COMMUNITY_ERROR_COLOUR = "#B5657C"
-_F20_HOSPITAL_COLOUR = _F2_COLOUR_SIM
-_F20_HOSPITAL_ERROR_COLOUR = "#B66A82"
-_F20_CONNECTOR_COLOUR = "#D8CDD1"
-_F7_PAPER_STEM = "Figure_7__serious_r_by_hospital_community"
-_F7_PAPER_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = tuple(
-    (group_title, bacteria)
-    for _, group_title, _, bacteria in _F2_PAPER_PARTS
-)
-_F7_LEGACY_STEMS = (
-    "Figure_7i__serious_r_gram_positive",
-    "Figure_7ii__serious_r_enteric_gram_negative",
-    "Figure_7iii__serious_r_other_bacteria",
 )
 _F20_VALUE_COLUMNS = [
     "Overall Serious-R (%)",
     "Hospital Serious-R (%)",
     "Community Serious-R (%)",
     "Sim H:C ratio",
-    "Infection Acquisition Events",
+    "Target H:C ratio",
+    "Total New Infections",
 ]
 
 
-_F20_NUMBER_TOKEN = (
-    r"(?:[-+]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|"
-    r"NaN|nan|---|\u2014|-)"
-)
-_F20_TABLE_ROW_PATTERN = re.compile(
-    rf"^(?P<prefix>.+?)\s+"
-    rf"(?P<events>{_F20_NUMBER_TOKEN})\s+"
-    rf"(?P<overall>{_F20_NUMBER_TOKEN})\s+"
-    rf"(?P<hospital>{_F20_NUMBER_TOKEN})\s+"
-    rf"(?P<community>{_F20_NUMBER_TOKEN})\s+"
-    rf"(?P<ratio>{_F20_NUMBER_TOKEN})$"
-)
-
-
-def _figure_20_parse_table_row(line: str) -> dict[str, object] | None:
-    """Parse one fixed-width serious-R row without relying on two-space gaps.
-
-    Pandas can leave only one space between a long bacterium name and its marker
-    drug. Parsing the numeric fields from the right keeps those rows intact.
-    """
-    match = _F20_TABLE_ROW_PATTERN.match(line.strip())
-    if match is None:
-        return None
-
-    prefix = match.group("prefix").strip()
-    name_and_marker = re.split(r"\s{2,}", prefix, maxsplit=1)
-    if len(name_and_marker) == 2:
-        bacterium, marker_drugs = name_and_marker
-    else:
-        fallback = prefix.rsplit(maxsplit=1)
-        if len(fallback) != 2:
-            return None
-        bacterium, marker_drugs = fallback
-
-    return {
-        "Bacteria": bacterium.strip(),
-        "Marker drug(s)": marker_drugs.strip(),
-        "Infection Acquisition Events": match.group("events"),
-        "Overall Serious-R (%)": match.group("overall"),
-        "Hospital Serious-R (%)": match.group("hospital"),
-        "Community Serious-R (%)": match.group("community"),
-        "Sim H:C ratio": match.group("ratio"),
-    }
+def _figure_20_split_row(line: str) -> list[str]:
+    return re.split(r"\s{2,}", line.strip())
 
 
 def _figure_20_parse_number(value: object) -> float:
@@ -12803,6 +9062,10 @@ def _figure_20_parse_calibration_summary(path: Union[str, Path]) -> tuple[pd.Dat
             ("mean_overall_serious_r", r"Mean overall serious-R:\s*([0-9.+\-eE]+)%"),
             ("mean_hospital_serious_r", r"Mean hospital serious-R:\s*([0-9.+\-eE]+)%"),
             ("mean_community_serious_r", r"Mean community serious-R:\s*([0-9.+\-eE]+)%"),
+            (
+                "hc_fit_weighted",
+                r"H:C fit \|ln\(sim/target\)\|, infection-weighted:\s*([0-9.+\-eE]+)",
+            ),
         ]
         for key, pattern in patterns:
             match = re.search(pattern, stripped)
@@ -12814,33 +9077,38 @@ def _figure_20_parse_calibration_summary(path: Union[str, Path]) -> tuple[pd.Dat
 
     header_idx: int | None = None
     for idx in range(table_title_idx + 1, len(lines)):
-        if "Bacteria" in lines[idx] and "Marker drug(s)" in lines[idx]:
+        parts = _figure_20_split_row(lines[idx])
+        if "Bacteria" in parts and "Marker drug(s)" in parts:
             header_idx = idx
             break
     if header_idx is None:
         return pd.DataFrame(), summary
 
-    rows: list[dict[str, object]] = []
+    headers = _figure_20_split_row(lines[header_idx])
+    rows: list[list[str]] = []
     for line in lines[header_idx + 1:]:
         stripped = line.strip()
         if not stripped:
             break
-        parsed_row = _figure_20_parse_table_row(line)
-        if parsed_row is None:
+        parts = _figure_20_split_row(line)
+        if len(parts) < 3:
             break
-        rows.append(parsed_row)
+        while len(parts) < len(headers):
+            parts.append("")
+        rows.append(parts[:len(headers)])
 
     if not rows:
-        return pd.DataFrame(columns=["Bacteria", "Marker drug(s)", *_F20_VALUE_COLUMNS]), summary
+        return pd.DataFrame(columns=headers), summary
 
-    df = pd.DataFrame(rows)
+    df = pd.DataFrame(rows, columns=headers)
     required_columns = {
         "Bacteria",
         "Marker drug(s)",
-        "Infection Acquisition Events",
+        "Total New Infections",
         "Hospital Serious-R (%)",
         "Community Serious-R (%)",
         "Sim H:C ratio",
+        "Target H:C ratio",
     }
     if not required_columns.issubset(df.columns):
         return pd.DataFrame(), summary
@@ -12851,8 +9119,8 @@ def _figure_20_parse_calibration_summary(path: Union[str, Path]) -> tuple[pd.Dat
         df["Overall Serious-R (%)"] = np.nan
     if "Marker drug(s)" not in df.columns:
         df["Marker drug(s)"] = ""
-    if "Infection Acquisition Events" in df.columns:
-        df = df[df["Infection Acquisition Events"] > 0].copy()
+    if "Total New Infections" in df.columns:
+        df = df[df["Total New Infections"] > 0].copy()
     else:
         df = pd.DataFrame()
     if df.empty:
@@ -12876,11 +9144,20 @@ def _figure_20_summarise_rows(rows: pd.DataFrame) -> tuple[pd.DataFrame, list[st
             for value in group["Marker drug(s)"].dropna().tolist()
             if str(value).strip()
         ]
+        target_values = group["Target H:C ratio"].dropna().astype(float).tolist()
+        target_first = target_values[0] if target_values else np.nan
+        if len({round(v, 8) for v in target_values if np.isfinite(v)}) > 1:
+            notes.append(
+                f"Target H:C ratio varied across runs for {group['Bacterium display'].iloc[0]}; "
+                "the first non-missing target value is shown."
+            )
+
         row: dict[str, object] = {
             "bacterium_key": key,
             "bacterium": group["Bacterium display"].iloc[0],
             "marker_drugs": marker_values[0] if marker_values else "\u2014",
             "n_runs": int(group["source_file"].nunique()),
+            "target_hc_ratio": target_first,
             "missing_hospital_any_run": bool(group["Hospital Serious-R (%)"].isna().any()),
             "missing_community_any_run": bool(group["Community Serious-R (%)"].isna().any()),
         }
@@ -12890,29 +9167,29 @@ def _figure_20_summarise_rows(rows: pd.DataFrame) -> tuple[pd.DataFrame, list[st
             ("Hospital Serious-R (%)", "hospital"),
             ("Community Serious-R (%)", "community"),
             ("Sim H:C ratio", "sim_hc_ratio"),
-            ("Infection Acquisition Events", "total_new_infections"),
+            ("Total New Infections", "total_new_infections"),
         ]:
             values = group[source_col].dropna().astype(float).to_numpy()
-            upper_bound = 100.0 if prefix in {"overall", "hospital", "community"} else None
-            mean, ci_low, ci_high = _mean_ci95(
-                values.tolist(),
-                lower_bound=0.0,
-                upper_bound=upper_bound,
-            )
-            row[f"{prefix}_mean"] = mean if mean is not None else np.nan
-            row[f"{prefix}_ci_low"] = ci_low if ci_low is not None else np.nan
-            row[f"{prefix}_ci_high"] = ci_high if ci_high is not None else np.nan
+            if len(values) == 0:
+                row[f"{prefix}_median"] = np.nan
+                row[f"{prefix}_p5"] = np.nan
+                row[f"{prefix}_p95"] = np.nan
+            else:
+                row[f"{prefix}_median"] = float(np.nanmedian(values))
+                row[f"{prefix}_p5"] = float(np.nanpercentile(values, 5))
+                row[f"{prefix}_p95"] = float(np.nanpercentile(values, 95))
         summary_rows.append(row)
 
     summary = pd.DataFrame(summary_rows)
-    summary["hospital_community_gap"] = (
-        summary["hospital_mean"] - summary["community_mean"]
+    summary["_overall_sort"] = summary["overall_median"].fillna(-1.0)
+    summary = (
+        summary.sort_values(
+            ["_overall_sort", "total_new_infections_median"],
+            ascending=[False, False],
+        )
+        .drop(columns=["_overall_sort"])
+        .reset_index(drop=True)
     )
-    summary = summary.sort_values(
-        ["hospital_community_gap", "hospital_mean", "total_new_infections_mean"],
-        ascending=[False, False, False],
-        na_position="last",
-    ).reset_index(drop=True)
     return summary, notes
 
 
@@ -12924,16 +9201,53 @@ def _figure_20_format_ratio(value: object) -> str:
     return f"{float(value):.2f}" if pd.notna(value) and np.isfinite(float(value)) else "\u2014"
 
 
-def _figure_20_placeholder(
-    out_dir: Path,
-    agg: dict | None,
-    message: str,
-) -> None:
+def _figure_20_format_count(value: object) -> str:
+    if value is None or pd.isna(value):
+        return "\u2014"
+    value_f = float(value)
+    if not np.isfinite(value_f):
+        return "\u2014"
+    return f"{value_f:,.0f}"
+
+
+def _figure_20_summary_box(summary_values: list[dict[str, float]], n_runs: int) -> str:
+    if not summary_values:
+        return ""
+    parts: list[str] = []
+    labels = [
+        ("mean_overall_serious_r", "overall", ".1f", "%"),
+        ("mean_hospital_serious_r", "hospital", ".1f", "%"),
+        ("mean_community_serious_r", "community", ".1f", "%"),
+        ("hc_fit_weighted", "H:C fit |ln(sim/target)|", ".2f", ""),
+    ]
+    for key, label, fmt, suffix in labels:
+        values = [
+            float(item[key])
+            for item in summary_values
+            if key in item and np.isfinite(float(item[key]))
+        ]
+        if not values:
+            continue
+        value = float(np.nanmedian(values))
+        parts.append(f"{label} {value:{fmt}}{suffix}")
+    if not parts:
+        return ""
+    scope = "this run" if n_runs == 1 else f"{n_runs} runs (median summary values)"
+    return (
+        "<div class='meta-box'><strong>Mean serious-R in "
+        + scope
+        + ":</strong> "
+        + ", ".join(parts)
+        + ".</div>\n"
+    )
+
+
+def _figure_20_placeholder(out_dir: Path, agg: dict | None, message: str) -> None:
     fig, ax = plt.subplots(figsize=(10, 3.8))
     ax.text(
         0.5,
         0.5,
-        message,
+        f"{_F20_TITLE}\n\n{message}",
         ha="center",
         va="center",
         transform=ax.transAxes,
@@ -12946,235 +9260,20 @@ def _figure_20_placeholder(
     _save_figure(
         fig,
         out_dir,
-        _F7_PAPER_STEM,
+        _F20_STEM,
         _F20_TITLE,
         message,
-        [],
+        [
+            "Serious-R is defined using the bacterium-specific marker drug(s) listed in "
+            "the calibration summary. Hospital and community percentages are calculated "
+            "among new active infections in the 2022-2025 calibration window. Missing "
+            "hospital or community points indicate that the corresponding denominator was "
+            "unavailable or zero in the summary.",
+            "This figure uses serious-R marker resistance, not any-R. It should not be read "
+            "as resistance to all drugs.",
+        ],
         agg=agg,
-    )
-
-
-def _figure_20_normalise_bacterium(value: object) -> str:
-    return re.sub(r"\s+", " ", str(value or "").strip().lower())
-
-
-def _figure_20_order_grouped_rows(summary: pd.DataFrame) -> pd.DataFrame:
-    """Arrange Figure 7 in the same groups and within-group order as Figure 2."""
-    if summary.empty:
-        return summary.copy()
-
-    work = summary.copy()
-    work["_group_key"] = work["bacterium"].map(_figure_20_normalise_bacterium)
-    ordered_parts: list[pd.DataFrame] = []
-    assigned_keys: set[str] = set()
-
-    for group_title, bacteria in _F7_PAPER_GROUPS:
-        for bacterium in bacteria:
-            key = _figure_20_normalise_bacterium(bacterium)
-            matches = work[work["_group_key"] == key].copy()
-            if matches.empty:
-                continue
-            matches["_group_title"] = group_title
-            ordered_parts.append(matches)
-            assigned_keys.add(key)
-
-    unassigned = work[~work["_group_key"].isin(assigned_keys)].copy()
-    if not unassigned.empty:
-        unassigned = unassigned.sort_values("bacterium", kind="stable")
-        unassigned["_group_title"] = _F7_PAPER_GROUPS[-1][0]
-        ordered_parts.append(unassigned)
-
-    if not ordered_parts:
-        return work.iloc[0:0].drop(columns=["_group_key"])
-    return pd.concat(ordered_parts, ignore_index=True).drop(columns=["_group_key"])
-
-
-def _figure_20_remove_legacy_outputs(out_dir: Path) -> None:
-    figure_dir = out_dir / FIGURES_DIRNAME
-    removed = 0
-    for stem in _F7_LEGACY_STEMS:
-        for suffix in (".html", ".png", ".svg"):
-            path = figure_dir / f"{stem}{suffix}"
-            if path.exists():
-                path.unlink()
-                removed += 1
-    if removed:
-        print(f"  Removed {removed} obsolete split Figure 7 files.")
-
-
-def _figure_20_render_grouped(
-    summary: pd.DataFrame,
-    out_dir: Path,
-    *,
-    n_runs: int,
-    agg: dict | None,
-) -> None:
-    plot_summary = _figure_20_order_grouped_rows(summary).reset_index(drop=True)
-
-    y = np.zeros(len(plot_summary), dtype=float)
-    group_headers: list[tuple[str, float]] = []
-    separators: list[float] = []
-    cursor = 0.0
-    grouped_indices = list(plot_summary.groupby("_group_title", sort=False).groups.items())
-    for group_index, (group_title, row_indices) in enumerate(grouped_indices):
-        group_headers.append((group_title, cursor))
-        cursor += 0.85
-        for row_index in row_indices:
-            y[int(row_index)] = cursor
-            cursor += 1.0
-        if group_index < len(grouped_indices) - 1:
-            separators.append(cursor - 0.35)
-            cursor += 0.75
-
-    fig_height = max(10.0, 2.0 + 0.27 * len(plot_summary) + 0.55 * len(group_headers))
-    fig, ax = plt.subplots(figsize=(11.2, fig_height))
-
-    for idx, row in plot_summary.iterrows():
-        hospital = row["hospital_mean"]
-        community = row["community_mean"]
-        if pd.notna(hospital) and pd.notna(community):
-            ax.plot(
-                [float(community), float(hospital)],
-                [y[idx], y[idx]],
-                color=_F20_CONNECTOR_COLOUR,
-                linewidth=1.6,
-                alpha=0.95,
-                zorder=1,
-            )
-
-    def _plot_metric(
-        prefix: str,
-        label: str,
-        colour: str,
-        error_colour: str,
-        marker: str,
-    ) -> None:
-        values = plot_summary[f"{prefix}_mean"].astype(float).to_numpy()
-        mask = np.isfinite(values)
-        if not mask.any():
-            return
-        xerr = None
-        if n_runs > 1:
-            ci_low = plot_summary[f"{prefix}_ci_low"].astype(float).to_numpy()
-            ci_high = plot_summary[f"{prefix}_ci_high"].astype(float).to_numpy()
-            err_low = np.where(
-                np.isfinite(ci_low),
-                np.clip(values - ci_low, 0.0, None),
-                0.0,
-            )
-            err_high = np.where(
-                np.isfinite(ci_high),
-                np.clip(ci_high - values, 0.0, None),
-                0.0,
-            )
-            xerr = np.vstack([err_low[mask], err_high[mask]])
-        ax.errorbar(
-            values[mask],
-            y[mask],
-            xerr=xerr,
-            fmt=marker,
-            markersize=6.5,
-            color=colour,
-            markeredgecolor=colour,
-            ecolor=error_colour,
-            elinewidth=1.25,
-            capsize=3.0 if n_runs > 1 else 0,
-            linestyle="none",
-            label=label,
-            zorder=3,
-        )
-
-    _plot_metric(
-        "community",
-        "Community",
-        _F20_COMMUNITY_COLOUR,
-        _F20_COMMUNITY_ERROR_COLOUR,
-        "o",
-    )
-    _plot_metric(
-        "hospital",
-        "Hospital",
-        _F20_HOSPITAL_COLOUR,
-        _F20_HOSPITAL_ERROR_COLOUR,
-        "D",
-    )
-
-    ax.set_yticks(y)
-    ax.set_yticklabels(plot_summary["bacterium"].values, fontsize=9, fontstyle="italic")
-    for group_title, header_y in group_headers:
-        ax.text(
-            0.0,
-            header_y,
-            group_title,
-            transform=ax.get_yaxis_transform(),
-            ha="left",
-            va="center",
-            fontsize=10,
-            fontweight="bold",
-            color="#333333",
-        )
-    for separator_y in separators:
-        ax.axhline(separator_y, color="#D8D8D8", linewidth=0.8, zorder=0)
-    ax.tick_params(axis="x", labelsize=9)
-    ax.set_xlim(0, 100)
-    ax.set_ylim(-0.55, max(cursor - 0.2, 1.0))
-    ax.invert_yaxis()
-    ax.set_xlabel("Active-infection person-days with serious-R (%)", fontsize=11)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(axis="x", linewidth=0.4, alpha=0.5)
-    ax.legend(
-        fontsize=9.5,
-        frameon=False,
-        loc="lower center",
-        bbox_to_anchor=(0.5, 1.01),
-        ncol=2,
-    )
-    fig.tight_layout()
-
-    details = pd.DataFrame({
-        "Group": plot_summary["_group_title"],
-        "Bacterium": plot_summary["bacterium"],
-        "Serious-R marker drug": plot_summary["marker_drugs"],
-        "Overall serious-R mean (%)": plot_summary["overall_mean"].map(_figure_20_format_percent),
-        "Hospital serious-R mean (%)": plot_summary["hospital_mean"].map(_figure_20_format_percent),
-        "Community serious-R mean (%)": plot_summary["community_mean"].map(_figure_20_format_percent),
-        "Mean H:C ratio": plot_summary["sim_hc_ratio_mean"].map(_figure_20_format_ratio),
-    })
-    extra_html = "<h2>Figure 7 details</h2>\n" + _html_table(details)
-
-    run_note = (
-        f"Points show means across {n_runs} independent stochastic run"
-        f"{'s' if n_runs != 1 else ''}; "
-        "horizontal error bars show two-sided 95% t confidence intervals for those means."
-    )
-    denominator_note = (
-        "Simulation values are the proportion of active-infection person-days in each current "
-        "care location for which any_r > 0 for the bacterium-specific serious-R marker drug. "
-        "Repeated days from the same infection contribute repeated observations; colonisation "
-        "without active infection is excluded. Hospital classification means that the individual "
-        "was hospitalised on that day and does not imply hospital acquisition."
-    )
-    marker_note = (
-        "Serious-R is a descriptive marker-drug measure and should not be interpreted as "
-        "resistance to every drug. Marker drugs are listed in the accompanying details table."
-    )
-    grouping_note = (
-        "Bacteria use the same three presentational groups and within-group ordering as Figure 2; "
-        "the groups do not define model strata."
-    )
-    meta_note = (
-        "Simulation values summarise the baseline policy during the 2022\u20132025 calibration window."
-    )
-    _save_figure(
-        fig,
-        out_dir,
-        _F7_PAPER_STEM,
-        _F20_TITLE,
-        denominator_note,
-        [run_note, marker_note, grouping_note],
-        agg=agg,
-        extra_html=extra_html,
-        meta_footnote_override=meta_note,
+        status="unavailable",
     )
 
 
@@ -13194,10 +9293,8 @@ def make_figure_20_serious_r_by_hospital_community(
 
     if not parsed_frames:
         _figure_20_placeholder(out_dir, agg, _F20_REQUIRED_MESSAGE)
-        _figure_20_remove_legacy_outputs(out_dir)
         return {
             "generated": "placeholder",
-            "panels_generated": 1,
             "bacteria_included": 0,
             "n_runs": 0,
             "missing_hospital_or_community_rows": 0,
@@ -13205,13 +9302,11 @@ def make_figure_20_serious_r_by_hospital_community(
         }
 
     all_rows = pd.concat(parsed_frames, ignore_index=True)
-    summary, _notes = _figure_20_summarise_rows(all_rows)
+    summary, target_notes = _figure_20_summarise_rows(all_rows)
     if summary.empty:
         _figure_20_placeholder(out_dir, agg, _F20_REQUIRED_MESSAGE)
-        _figure_20_remove_legacy_outputs(out_dir)
         return {
             "generated": "placeholder",
-            "panels_generated": 1,
             "bacteria_included": 0,
             "n_runs": int(all_rows["source_file"].nunique()),
             "missing_hospital_or_community_rows": 0,
@@ -13223,25 +9318,133 @@ def make_figure_20_serious_r_by_hospital_community(
         (
             summary["missing_hospital_any_run"]
             | summary["missing_community_any_run"]
-            | summary["hospital_mean"].isna()
-            | summary["community_mean"].isna()
+            | summary["hospital_median"].isna()
+            | summary["community_median"].isna()
         ).sum()
     )
 
-    _figure_20_render_grouped(summary, out_dir, n_runs=n_runs, agg=agg)
-    _figure_20_remove_legacy_outputs(out_dir)
+    plot_summary = summary.iloc[::-1].reset_index(drop=True)
+    y = np.arange(len(plot_summary))
+    fig_height = max(6.0, 2.2 + 0.34 * len(plot_summary))
+    fig, ax = plt.subplots(figsize=(10.5, fig_height))
+
+    for idx, row in plot_summary.iterrows():
+        hospital = row["hospital_median"]
+        community = row["community_median"]
+        if pd.notna(hospital) and pd.notna(community):
+            ax.plot(
+                [float(community), float(hospital)],
+                [idx, idx],
+                color="#b0bec5",
+                linewidth=0.9,
+                alpha=0.65,
+                zorder=1,
+            )
+
+    def _plot_metric(prefix: str, label: str, color: str, marker: str) -> None:
+        values = plot_summary[f"{prefix}_median"].astype(float).to_numpy()
+        mask = np.isfinite(values)
+        if not mask.any():
+            return
+        xerr = None
+        if n_runs > 1:
+            p5 = plot_summary[f"{prefix}_p5"].astype(float).to_numpy()
+            p95 = plot_summary[f"{prefix}_p95"].astype(float).to_numpy()
+            err_low = np.where(np.isfinite(p5), np.clip(values - p5, 0.0, None), 0.0)
+            err_high = np.where(np.isfinite(p95), np.clip(p95 - values, 0.0, None), 0.0)
+            xerr = np.vstack([err_low[mask], err_high[mask]])
+        ax.errorbar(
+            values[mask],
+            y[mask],
+            xerr=xerr,
+            fmt=marker,
+            markersize=5.5,
+            color=color,
+            ecolor=color,
+            elinewidth=0.8,
+            capsize=2.5 if n_runs > 1 else 0,
+            linestyle="none",
+            label=label,
+            zorder=3,
+        )
+
+    _plot_metric("community", "Community Serious-R (%)", "#2A9D8F", "o")
+    _plot_metric("hospital", "Hospital Serious-R (%)", "#C65D00", "D")
+
+    ax.set_yticks(y)
+    ax.set_yticklabels(plot_summary["bacterium"].values, fontsize=7.5, fontstyle="italic")
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("Serious-R among new active infections (%)", fontsize=10)
+    ax.set_ylabel("Bacteria", fontsize=10)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(axis="x", linewidth=0.4, alpha=0.5)
+    ax.legend(fontsize=8.5, frameon=False, loc="lower right")
+    fig.suptitle(_F20_TITLE, fontsize=10.5, fontweight="bold")
+    fig.tight_layout()
+
+    details = pd.DataFrame({
+        "Bacterium": summary["bacterium"],
+        "Marker drug(s)": summary["marker_drugs"],
+        "Total new infections": summary["total_new_infections_median"].map(_figure_20_format_count),
+        "Overall serious-R (%)": summary["overall_median"].map(_figure_20_format_percent),
+        "Hospital serious-R (%)": summary["hospital_median"].map(_figure_20_format_percent),
+        "Community serious-R (%)": summary["community_median"].map(_figure_20_format_percent),
+        "Sim H:C ratio": summary["sim_hc_ratio_median"].map(_figure_20_format_ratio),
+        "Target H:C ratio": summary["target_hc_ratio"].map(_figure_20_format_ratio),
+    })
+
+    summary_box = _figure_20_summary_box(parsed_summaries, n_runs)
+    s6_link = (
+        "<p class='note'>For the raw new active infection denominator counts used to "
+        "interpret bacterium-specific serious-R estimates, see "
+        "<a href='Supplementary_Figure_S6__new_active_infection_denominators_by_bacterium.html'>"
+        "Supplementary Figure S6</a>.</p>\n"
+    )
+    extra_html = summary_box + s6_link + "<h2>Figure 7 Details</h2>\n" + _html_table(details)
+
+    run_note = (
+        f"Values are medians across {n_runs} calibration summary file"
+        f"{'s' if n_runs > 1 else ''}; horizontal intervals show 5th-95th percentile ranges. "
+        "Total new infections in the table is the median across runs."
+        if n_runs > 1
+        else "Values are taken directly from the supplied calibration summary file."
+    )
+    footnotes = [
+        "Serious-R is defined using the bacterium-specific marker drug(s) listed in the "
+        "calibration summary. Hospital and community percentages are calculated among new "
+        "active infections in the 2022-2025 calibration window. Missing hospital or community "
+        "points indicate that the corresponding denominator was unavailable or zero in the summary.",
+        "This figure uses serious-R marker resistance, not any-R. It should not be read as "
+        "resistance to all drugs.",
+        run_note,
+    ]
+    if target_notes:
+        footnotes.extend(target_notes)
+
+    has_points = np.isfinite(summary[["hospital_median", "community_median"]].to_numpy(float)).any()
+    _save_figure(
+        fig,
+        out_dir,
+        _F20_STEM,
+        _F20_TITLE,
+        "Horizontal paired-dot plot of hospital-associated and community-associated serious-R "
+        "percentages from the Serious Resistance Locus calibration-summary table."
+        if has_points else "No hospital or community percentages are available. See the table below.",
+        footnotes,
+        agg=agg,
+        extra_html=extra_html,
+        status=None if has_points else "table-only",
+    )
 
     print(
         "  Figure 7: "
         f"{len(summary)} bacteria included from {n_runs} calibration summary file"
         f"{'s' if n_runs > 1 else ''}; "
-        "one grouped paper figure generated; "
         f"{missing_rows} row{'s' if missing_rows != 1 else ''} had missing hospital or community values; "
         f"summary block {'parsed' if parsed_summaries else 'not found'}."
     )
     return {
         "generated": "real data",
-        "panels_generated": 1,
         "bacteria_included": len(summary),
         "n_runs": n_runs,
         "missing_hospital_or_community_rows": missing_rows,
@@ -13249,478 +9452,235 @@ def make_figure_20_serious_r_by_hospital_community(
     }
 
 
-# Legacy supplementary/additional figures below are retained for reference only;
-# they are not called by main().
-def make_fs2_syndrome_bars(agg: dict, out_dir: Path) -> None:
-    """
-    Figure FS2: horizontal bar chart of syndrome incidence per 100,000
-    (figure version of Supplementary Table S2).
-    """
-    si = agg.get("syndrome_incidence", pd.DataFrame()).copy()
-    n  = agg.get("n_runs", 1)
-    if si is None or si.empty:
-        print("  FS2: no syndrome_incidence data — skipping.")
-        return
-    first_col = si.columns[0]
-    si = si[si[first_col].astype(str).str.upper() != "TOTAL"].copy()
-    inc_col = next((c for c in si.columns if "incidence" in c.lower()), None)
-    if inc_col is None:
-        return
-    si = _add_interval_columns(si, inc_col, "_inc")
-    si[inc_col] = si["_inc_med"]
-    si = si.dropna(subset=[inc_col]).sort_values(inc_col, ascending=True)
-    share_col = next((c for c in si.columns if "share" in c.lower()), None)
-    if share_col:
-        si = _add_interval_columns(si, share_col, "_share")
-        si[share_col] = si["_share_med"]
-    tab_colors = plt.cm.tab10(np.linspace(0, 0.9, len(si)))
-    fig, ax = plt.subplots(figsize=(8, max(3, 0.55 * len(si))))
-    inc_err_lo, inc_err_hi = _asymmetric_errors(si, "_inc")
-    ax.barh(
-        range(len(si)),
-        si[inc_col].values,
-        color=tab_colors,
-        edgecolor="none",
-        height=0.6,
-        xerr=[inc_err_lo, inc_err_hi] if n > 1 else None,
-        error_kw={"elinewidth": 0.9, "ecolor": "#333", "capthick": 0.9, "capsize": 2.5},
-    )
-    ax.set_yticks(range(len(si)))
-    ax.set_yticklabels(si[first_col].values, fontsize=9)
-    ax.set_xlabel("Incidence per 100,000 population per year", fontsize=10)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(axis="x", linewidth=0.4, alpha=0.5)
-    for i, v in enumerate(si[inc_col].values):
-        ax.text(v + max(si[inc_col].max() * 0.01, 5),
-                i, f"{v:.0f}", va="center", ha="left", fontsize=8)
-    fig.suptitle("Figure FS2 \u2014 Syndrome incidence: simulated annual rates",
-                 fontsize=10, fontweight="bold")
-    fig.tight_layout()
-    _save_figure(
-        fig, out_dir, "FS2_syndrome_bars",
-        "Figure FS2 \u2014 Syndrome Incidence: Simulated Annual Rates",
-        f"Figure version of Supplementary Table S2. "
-        f"{'Error bars show 5th-95th percentile ranges across accepted runs. ' if n > 1 else ''}"
-        f"n\u2009=\u2009{n} run{'s' if n > 1 else ''}.",
-        ["Syndrome incidence is the simulated annual rate per 100,000 population during "
-         "the 2022\u20132025 calibration window.",
-         "No external calibration targets are defined for individual syndromes; the "
-         "distribution is an emergent product of organism-specific infection rates and "
-         "syndrome-assignment probabilities.",
-         "Figure version of Supplementary Table S2."],
-        subfolder="supplementary",
-        agg=agg,
-    )
-
-
 # ---------------------------------------------------------------------------
-# Supplementary Figure FS3 — Resistance by acquisition route (figure version of S3)
+# Figure 14. Infection deaths by region and age group
 # ---------------------------------------------------------------------------
 
-def make_fs3_resistance_scatter(agg: dict, out_dir: Path) -> None:
-    """
-    Figure FS3: scatter of hospital any-R% vs. community any-R% per organism
-    (figure version of Supplementary Table S3).
-    """
-    ril = agg.get("resistance_incidence_locus", pd.DataFrame())
-    n   = agg.get("n_runs", 1)
-    if ril is None or ril.empty:
-        print("  FS3: no resistance_incidence_locus data — skipping.")
-        return
-    first_col = ril.columns[0]
-    summary_mask = ril[first_col].astype(str).str.match(
-        r"^\s*(-|Resistance Locus|Serious Resistance|Mean |H:C)", na=False)
-    ril = ril[~summary_mask].copy()
-    hosp_col = next((c for c in ril.columns
-                     if "hospital" in c.lower() and "%" in c
-                     and "total" not in c.lower()), None)
-    comm_col = next((c for c in ril.columns
-                     if "community" in c.lower() and "%" in c
-                     and "total" not in c.lower()), None)
-    if hosp_col is None or comm_col is None:
-        print("  FS3: cannot find hospital/community resistance columns — skipping.")
-        return
-    ril = _add_interval_columns(ril, hosp_col, "_hosp")
-    ril = _add_interval_columns(ril, comm_col, "_comm")
-    ril[hosp_col] = ril["_hosp_med"]
-    ril[comm_col] = ril["_comm_med"]
-    ril = ril.dropna(subset=[hosp_col, comm_col])
-    if ril.empty:
-        print("  FS3: no valid resistance rows after filtering — skipping.")
-        return
-    raw_max = max(ril[hosp_col].max(), ril[comm_col].max())
-    if not np.isfinite(raw_max) or raw_max <= 0:
-        print("  FS3: resistance values are NaN/Inf/zero — skipping.")
-        return
-    max_val = raw_max * 1.12
-    fig, ax = plt.subplots(figsize=(8, 7))
-    ax.fill_between([0, max_val], [0, max_val], [max_val, max_val],
-                    alpha=0.05, color="#5C6BC0")
-    comm_err_lo, comm_err_hi = _asymmetric_errors(ril, "_comm")
-    hosp_err_lo, hosp_err_hi = _asymmetric_errors(ril, "_hosp")
-    if n > 1:
-        ax.errorbar(
-            ril[comm_col],
-            ril[hosp_col],
-            xerr=[comm_err_lo, comm_err_hi],
-            yerr=[hosp_err_lo, hosp_err_hi],
-            fmt="none",
-            ecolor="#455A64",
-            elinewidth=0.7,
-            capsize=2.0,
-            alpha=0.55,
-            zorder=2,
-        )
-    ax.scatter(ril[comm_col], ril[hosp_col], s=52,
-               color="#5C6BC0", edgecolors="white", linewidths=0.4, zorder=3, alpha=0.85)
-    ax.plot([0, max_val], [0, max_val], color="#555", linewidth=1.0, linestyle="--",
-            label="Hospital = community", zorder=2)
-    for _, row in ril.iterrows():
-        parts = str(row[first_col]).split()
-        abbr  = (parts[0][0] + ". " + " ".join(parts[1:])) if len(parts) > 1 else str(row[first_col])
-        ax.annotate(abbr, (row[comm_col], row[hosp_col]),
-                    fontsize=6, xytext=(3, 2), textcoords="offset points",
-                    color="#333", clip_on=True)
-    ax.set_xlim(0, max_val)
-    ax.set_ylim(0, max_val)
-    ax.set_xlabel("Community-acquired new infections with any resistance (%)", fontsize=10)
-    ax.set_ylabel("Hospital-acquired new infections with any resistance (%)", fontsize=10)
-    ax.legend(fontsize=9, frameon=False)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(linewidth=0.35, alpha=0.5)
-    ax.text(max_val * 0.55, max_val * 0.88,
-            "Higher hospital\nresistance \u2191", fontsize=8.5,
-            color="#5C6BC0", alpha=0.7, ha="center")
-    fig.suptitle(
-        "Figure FS3 \u2014 Resistance by acquisition route: hospital vs. community",
-        fontsize=10, fontweight="bold")
-    fig.tight_layout()
-    _save_figure(
-        fig, out_dir, "FS3_resistance_scatter",
-        "Figure FS3 \u2014 Resistance by Acquisition Route: Hospital vs. Community",
-        f"Each point is one organism. Points above the dashed diagonal carry higher resistance "
-        f"in hospital-acquired than community-acquired infections (blue shaded region). "
-        f"{'Error bars show 5th-95th percentile ranges across accepted runs. ' if n > 1 else ''}"
-        f"n\u2009=\u2009{n} run{'s' if n > 1 else ''}.",
-        ["Each axis shows the percentage of new infections of that organism carrying any "
-         "resistance mechanism, averaged across all drugs with non-negligible potency for "
-         "that organism.",
-         "Figure version of Supplementary Table S3."],
-        subfolder="supplementary",
-        agg=agg,
-    )
+_F14_TITLE = "Figure 14. Annual infection deaths by region and age group, 2022–2025"
+_F14_STEM = "Figure_14__infection_deaths_by_region_and_age"
+_F14_PANELS = (
+    (
+        "Region",
+        "infection_deaths_by_region",
+        ("North America", "South America", "Africa", "Asia", "Europe", "Oceania"),
+    ),
+    (
+        "Age Group",
+        "infection_deaths_by_age",
+        ("0-5", "6-14", "15-49", "50-79", "80+"),
+    ),
+)
 
 
-# ---------------------------------------------------------------------------
-# Additional Figure FA1 — Infection vs. carriage ecology (42 organisms)
-# ---------------------------------------------------------------------------
+def _figure_14_run_counts(runs: list[dict]) -> tuple[pd.DataFrame, list[str]]:
+    """Admit complete versioned partitions from one source/build lineage."""
 
-def make_fa1_infection_carriage(agg: dict, out_dir: Path) -> None:
-    """
-    Figure FA1 (additional): scatter/bubble of simulated infection prevalence vs.
-    carriage prevalence for all 42 organisms, bubble-sized by infection deaths.
-    Shows the pathogen ecology spectrum from obligate invaders to pure colonisers.
-    """
-    bi  = agg.get("bacteria_infections", pd.DataFrame()).copy()
-    bm  = agg.get("bacteria_mortality",  pd.DataFrame()).copy()
-    n   = agg.get("n_runs", 1)
-    if bi is None or bi.empty:
-        return
-    bact_col = bi.columns[0]
-    inf_col  = next((c for c in bi.columns if "infection simulation" in c.lower()), None)
-    carr_col = next((c for c in bi.columns if "carriage simulation" in c.lower()), None)
-    if inf_col is None or carr_col is None:
-        print("  FA1: infection/carriage simulation columns not found — skipping.")
-        return
-    bi = _add_interval_columns(bi, inf_col, "_inf")
-    bi = _add_interval_columns(bi, carr_col, "_carr")
-    bi[inf_col] = bi["_inf_med"]
-    bi[carr_col] = bi["_carr_med"]
-    df = bi[[bact_col, inf_col, carr_col]].dropna(subset=[inf_col, carr_col]).copy()
-    if df.empty:
-        print("  FA1: no valid infection/carriage rows after filtering — skipping.")
-        return
-    if not bm.empty:
-        death_col = next((c for c in bm.columns
-                          if "simulation" in c.lower() and "death" in c.lower()), None)
-        if death_col:
-            bm = _add_interval_columns(bm, death_col, "_death")
-            bm[death_col] = bm["_death_med"]
-            df = df.merge(bm[[bm.columns[0], death_col]],
-                          left_on=bact_col, right_on=bm.columns[0], how="left")
-            df["_deaths"] = df[death_col].fillna(0)
-        else:
-            df["_deaths"] = 0.0
+    if __package__:
+        from .parse_calibration import validate_scoped_death_identity
     else:
-        df["_deaths"] = 0.0
-    max_d = df["_deaths"].max()
-    df["_size"] = 20 + (df["_deaths"] / max_d * 600 if max_d > 0 else 0)
-    # Colour by infection:carriage ratio (capped to finite range)
-    df["_ratio"] = np.where(df[carr_col] > 0, df[inf_col] / df[carr_col], 100.0)
-    log_ratio = np.clip(np.log10(df["_ratio"].clip(lower=1e-4)), -2, 2)
-    max_v = max(df[inf_col].max(), df[carr_col].max()) * 1.2
-    if not np.isfinite(max_v) or max_v <= 0:
-        print("  FA1: infection/carriage values are NaN/Inf/zero — skipping.")
-        return
-    fig, ax = plt.subplots(figsize=(9.5, 8))
-    sc = ax.scatter(
-        df[carr_col], df[inf_col],
-        s=df["_size"], c=log_ratio,
-        cmap="RdYlGn_r", vmin=-2, vmax=2,
-        alpha=0.82, edgecolors="white", linewidths=0.5, zorder=3,
+        from parse_calibration import validate_scoped_death_identity
+
+    records: list[dict[str, object]] = []
+    problems: list[str] = []
+    lineages: set[tuple[str, str]] = set()
+    raw_column = "Simulated deaths (window)"
+    annual_column = "Annual deaths (scaled)"
+    for run_index, run in enumerate(runs):
+        meta = run.get("meta", {})
+        source = str(meta.get("source_file", meta.get("run_id", f"Run {run_index + 1}")))
+        try:
+            validate_scoped_death_identity(meta)
+            source_commit = meta["scoped_death_source_commit"]
+            binary_sha256 = meta["scoped_death_binary_sha256"]
+            window = str(meta.get("scoped_death_observation_window", "")).rstrip(".")
+            if window != "2022-2025; baseline policy 0":
+                raise ValueError("the shared 2022-2025 baseline window is required")
+            target_year = _first_numeric_value(meta.get("target_year"))
+            duration = _first_numeric_value(meta.get("window_duration"))
+            scale = _first_numeric_value(meta.get("scale_factor"))
+            if target_year != 2025 or duration != 4.0:
+                raise ValueError("a reported four-year 2022-2025 calibration window is required")
+            if scale is None or not np.isfinite(scale) or scale <= 0:
+                raise ValueError("a positive finite population scale factor is required")
+
+            run_records: list[dict[str, object]] = []
+            totals: list[tuple[float, float]] = []
+            for dimension, section, labels in _F14_PANELS:
+                table = run.get(section, pd.DataFrame())
+                required = [dimension, raw_column, annual_column]
+                if table is None or table.empty or list(table.columns) != required:
+                    raise ValueError(f"{dimension} scoped-death table is unavailable or incomplete")
+                work = table.set_index(dimension)
+                if work.index.duplicated().any() or list(work.index) != [*labels, "Total"]:
+                    raise ValueError(f"{dimension} scoped-death axes are incomplete or reordered")
+                for column in (raw_column, annual_column):
+                    work[column] = pd.to_numeric(work[column], errors="coerce")
+                    if not (np.isfinite(work[column]) & work[column].ge(0)).all():
+                        raise ValueError(f"{dimension} death counts must be finite and non-negative")
+                if not work[raw_column].eq(np.floor(work[raw_column])).all():
+                    raise ValueError(f"{dimension} simulated death counts must be integers")
+                minimum = work[raw_column] * max(0.0, scale - 0.00005) / (duration + 0.005)
+                maximum = work[raw_column] * (scale + 0.00005) / (duration - 0.005)
+                if ((work[annual_column] < minimum - 0.5) | (work[annual_column] > maximum + 0.5)).any():
+                    raise ValueError(f"{dimension} annual counts do not match reported scaling")
+                groups = work.loc[list(labels)]
+                raw_total = float(work.at["Total", raw_column])
+                annual_total = float(work.at["Total", annual_column])
+                if float(groups[raw_column].sum()) != raw_total:
+                    raise ValueError(f"{dimension} raw counts do not sum to Total")
+                if abs(float(groups[annual_column].sum()) - annual_total) > (len(labels) + 1) * 0.5:
+                    raise ValueError(f"{dimension} annual counts do not sum to Total")
+                totals.append((raw_total, annual_total))
+                run_records.extend(
+                    {
+                        "run": run_index,
+                        "panel": dimension,
+                        "group": label,
+                        "annual_deaths": float(groups.at[label, annual_column]),
+                    }
+                    for label in labels
+                )
+            if totals[0][0] != totals[1][0] or abs(totals[0][1] - totals[1][1]) > 1.0:
+                raise ValueError("regional and age-group totals do not reconcile")
+            headline = run.get("headline_metrics", pd.DataFrame())
+            if not headline.empty and {"Metric", "Simulation"}.issubset(headline.columns):
+                values = headline.loc[
+                    headline["Metric"].astype(str).str.contains("infection deaths", case=False),
+                    "Simulation",
+                ]
+                if len(values) == 1:
+                    millions = _first_numeric_value(values.iloc[0])
+                    if millions is None or abs(totals[0][1] - millions * 1e6) > 5000.5:
+                        raise ValueError("scoped-death total does not match the rounded S98 headline")
+            lineages.add((source_commit, binary_sha256))
+            records.extend(run_records)
+        except ValueError as error:
+            problems.append(f"{source}: {error}.")
+
+    if len(lineages) > 1:
+        problems.append("Supplied scoped-death summaries use mixed source/executable lineages.")
+        records = []
+    return pd.DataFrame(records, columns=["run", "panel", "group", "annual_deaths"]), problems
+
+
+def make_figure_14_infection_deaths_by_region_age(
+    runs: list[dict], out_dir: Path, agg: dict | None = None,
+) -> dict[str, object]:
+    counts, problems = _figure_14_run_counts(runs)
+    n_runs = int(counts["run"].nunique()) if not counts.empty else 0
+    summaries: list[dict[str, object]] = []
+    for (panel, group), values in counts.groupby(["panel", "group"], sort=False):
+        observed = values["annual_deaths"].to_numpy(dtype=float)
+        mean = float(np.mean(observed))
+        if len(observed) > 1:
+            half = _f2_t_critical_975(len(observed)) * float(np.std(observed, ddof=1)) / math.sqrt(len(observed))
+            lower, upper = max(0.0, mean - half), mean + half
+        else:
+            lower = upper = mean
+        summaries.append({
+            "Panel": panel,
+            "Group": group,
+            "Mean annual deaths": mean,
+            "95% CI (lower)": lower,
+            "95% CI (upper)": upper,
+            "Runs": n_runs,
+        })
+    summary = pd.DataFrame(summaries)
+
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 5.2))
+    fig.suptitle(_F14_TITLE, fontsize=12, fontweight="bold", y=0.98)
+    for axis, (dimension, _, labels), panel_title in zip(
+        axes, _F14_PANELS, ("(i) By region", "(ii) By age group"),
+    ):
+        axis.set_title(panel_title, loc="left", fontsize=11, fontweight="bold", pad=14)
+        if counts.empty:
+            axis.text(
+                0.5,
+                0.5,
+                "Exact scoped infection-death counts unavailable.\n\n"
+                "Requires both complete versioned partitions\n"
+                "for the 2022–2025 baseline window.",
+                ha="center",
+                va="center",
+                transform=axis.transAxes,
+                fontsize=10,
+                color="#555",
+                linespacing=1.6,
+            )
+            axis.set_axis_off()
+            continue
+        work = summary.loc[summary["Panel"].eq(dimension)].set_index("Group").loc[list(labels)]
+        mean = work["Mean annual deaths"].to_numpy(dtype=float) / 1e6
+        lower = work["95% CI (lower)"].to_numpy(dtype=float) / 1e6
+        upper = work["95% CI (upper)"].to_numpy(dtype=float) / 1e6
+        positions = np.arange(len(labels))
+        axis.barh(
+            positions,
+            mean,
+            height=0.6,
+            color=_F2_COLOUR_SIM,
+            zorder=3,
+            xerr=[mean - lower, upper - mean] if n_runs > 1 else None,
+            error_kw={"ecolor": "#174a73", "elinewidth": 1, "capsize": 3},
+        )
+        for position, value, high in zip(positions, mean, upper):
+            axis.annotate(
+                f"{value:.3f}",
+                (high, position),
+                xytext=(5, 0),
+                textcoords="offset points",
+                va="center",
+                fontsize=8,
+            )
+        axis.set_yticks(positions, labels, fontsize=9)
+        axis.invert_yaxis()
+        maximum = float(summary["95% CI (upper)"].max()) / 1e6
+        axis.set_xlim(0, maximum * 1.23 if maximum > 0 else 1)
+        axis.xaxis.set_major_formatter(mticker.StrMethodFormatter("{x:g}"))
+        axis.set_xlabel("Annual infection deaths (millions)", fontsize=9)
+        axis.grid(axis="x", linewidth=0.4, alpha=0.45, zorder=0)
+        axis.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout(rect=(0, 0.03, 1, 0.93), w_pad=3)
+
+    note = (
+        f"Both panels use the same {n_runs} of {len(runs)} supplied runs. "
+        + (
+            "Bars show arithmetic means and two-sided Student-t 95% confidence intervals."
+            if n_runs > 1
+            else "A single admitted run has no between-run confidence interval."
+            if n_runs == 1
+            else "No supplied run has both complete exact partitions."
+        )
     )
-    cbar = fig.colorbar(sc, ax=ax, fraction=0.030, pad=0.02)
-    cbar.set_label("log\u2081\u2080(infection / carriage ratio)", fontsize=8)
-    cbar.set_ticks([-2, -1, 0, 1, 2])
-    cbar.set_ticklabels(["0.01\xd7", "0.1\xd7", "1\xd7", "10\xd7", "100\xd7"])
-    ax.plot([0, max_v], [0, max_v], color="#888", linewidth=0.8, linestyle="--",
-            label="Infection = carriage prevalence", zorder=2)
-    for _, row in df.iterrows():
-        parts = str(row[bact_col]).split()
-        abbr  = (parts[0][0] + ". " + " ".join(parts[1:])) if len(parts) > 1 else str(row[bact_col])
-        ax.annotate(abbr, (row[carr_col], row[inf_col]),
-                    fontsize=5.5, xytext=(3, 2), textcoords="offset points",
-                    color="#333", clip_on=True)
-    ax.set_xlim(0, max_v)
-    ax.set_ylim(0, max_v)
-    ax.set_xscale("symlog", linthresh=0.005)
-    ax.set_yscale("symlog", linthresh=0.005)
-    ax.set_xlabel("Carriage prevalence — simulation (% world population)", fontsize=10)
-    ax.set_ylabel("Infection prevalence — simulation (% world population)", fontsize=10)
-    ax.legend(fontsize=9, frameon=False)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(linewidth=0.35, alpha=0.4)
-    # Size legend
-    if max_d > 0:
-        for deaths_val, label in [(0.1, "0.1 M"), (0.5, "0.5 M"), (2.0, "2 M")]:
-            size = 20 + deaths_val / max_d * 600
-            ax.scatter([], [], s=size, color="#888", alpha=0.5, label=f"Deaths: {label}/yr")
-        ax.legend(fontsize=7.5, frameon=False, loc="upper left")
-    fig.suptitle(
-        "Figure FA1 \u2014 Infection vs. carriage ecology across 42 organisms",
-        fontsize=10, fontweight="bold")
-    fig.tight_layout()
+    footnotes = [
+        "Counts use the verified native Full partition or an admitted scoped-death companion for the 2022–2025 baseline window. Raw counts are annualised once using the headline population scale.",
+        "Each person counts once in one effective current region and one death-day age group. Background, toxicity, excluded-only H. pylori and excluded-only MDR-TB deaths are outside this numerator.",
+        "Both panels partition the same S98 deaths. Adding them would count each person twice. Overlapping bacterium-associated death counts are separate.",
+    ]
+    extra_html = ""
+    if not summary.empty:
+        display = summary.copy()
+        for column in ("Mean annual deaths", "95% CI (lower)", "95% CI (upper)"):
+            display[column] = display[column].map(lambda value: f"{value:,.0f}")
+        if n_runs == 1:
+            display[["95% CI (lower)", "95% CI (upper)"]] = "—"
+        extra_html = "<h2>Annual death counts</h2>\n" + _html_table(display)
+    if problems:
+        extra_html += "<h2>Excluded inputs</h2>\n<ul>" + "".join(
+            f"<li>{escape(problem)}</li>" for problem in problems
+        ) + "</ul>\n"
     _save_figure(
-        fig, out_dir, "FA1_infection_carriage",
-        "Figure FA1 \u2014 Infection vs. Carriage Ecology Across 42 Organisms",
-        "Each point is one organism; bubble area is proportional to simulated annual "
-        "infection deaths. Colour: red = infection >> carriage (obligate/invasive pathogens); "
-        "green = carriage >> infection (mainly commensals). Both axes are symmetric log scale.",
-        ["Points above the dashed diagonal have higher infection than carriage prevalence, "
-         "characteristic of invasive obligate pathogens (e.g. Neisseria gonorrhoeae, "
-         "Neisseria meningitidis, Mycobacterium tuberculosis).",
-         "Points below the diagonal have higher carriage than infection prevalence, "
-         "characteristic of opportunistic commensals (e.g. E. coli, S. epidermidis, "
-         "Bacteroides fragilis).",
-         "Bubble area is proportional to simulated infection deaths. Organisms with zero "
-         "deaths are shown at a fixed minimum size.",
-         "This figure is not derived from an existing table; it provides a cross-organism "
-         "ecological overview of the simulated pathogen landscape."],
-        agg=agg,
+        fig,
+        out_dir,
+        _F14_STEM,
+        _F14_TITLE,
+        note,
+        footnotes,
+        agg=agg if not problems else None,
+        extra_html=extra_html,
+        status=("partial" if problems else None) if n_runs else "no-eligible-runs",
     )
-
-
-# ---------------------------------------------------------------------------
-# Additional Figure FA2 — Age distribution of infections and deaths
-# ---------------------------------------------------------------------------
-
-def make_fa2_age_distribution(agg: dict, out_dir: Path) -> None:
-    """
-    Figure FA2 (additional): stacked horizontal bars showing the simulated
-    age distribution (<5 yr, 5–64 yr, ≥65 yr) of infections and deaths
-    for all 42 organisms.
-    """
-    bi  = agg.get("bacteria_infections", pd.DataFrame()).copy()
-    bm  = agg.get("bacteria_mortality",  pd.DataFrame()).copy()
-    n   = agg.get("n_runs", 1)
-
-    bact_inf  = bi.columns[0]  if not bi.empty else None
-    u5_inf    = next((c for c in bi.columns if "<5"   in c and "infection" in c.lower()), None) \
-                if not bi.empty else None
-    o65_inf   = next((c for c in bi.columns if "65+"  in c and "infection" in c.lower()
-                      or "65" in c and "infection" in c.lower()), None) \
-                if not bi.empty else None
-    bact_mort = bm.columns[0]  if not bm.empty else None
-    u5_mort   = next((c for c in bm.columns if "<5"   in c and "mortalit" in c.lower()), None) \
-                if not bm.empty else None
-    o65_mort  = next((c for c in bm.columns if "65+"  in c and "mortalit" in c.lower()
-                      or "65" in c and "mortalit" in c.lower()), None) \
-                if not bm.empty else None
-
-    if u5_inf is None and u5_mort is None:
-        print("  FA2: no age-distribution columns found — skipping.")
-        return
-
-    def _plot_age(ax, df, bc, u5c, o65c, title, xlabel):
-        if df is None or df.empty or u5c is None or o65c is None:
-            ax.text(0.5, 0.5, "No data", ha="center", va="center",
-                    transform=ax.transAxes, fontsize=11, color="#888")
-            ax.set_title(title, fontsize=10); return
-        df = df.copy()
-        df[u5c]  = pd.to_numeric(df[u5c],  errors="coerce").fillna(0)
-        df[o65c] = pd.to_numeric(df[o65c], errors="coerce").fillna(0)
-        df["_mid"] = (100 - df[u5c] - df[o65c]).clip(lower=0)
-        df = df.sort_values(u5c, ascending=True)
-        y = np.arange(len(df))
-        ax.barh(y, df[u5c].values,   0.6, color="#42A5F5", label="<5 years")
-        ax.barh(y, df["_mid"].values, 0.6, left=df[u5c].values,
-                color="#66BB6A", label="5\u201364 years")
-        ax.barh(y, df[o65c].values,  0.6,
-                left=(df[u5c] + df["_mid"]).values,
-                color="#FF7043", label="\u226565 years")
-        ax.set_yticks(y)
-        ax.set_yticklabels(df[bc].values, fontsize=6.5, fontstyle="italic")
-        ax.set_xlabel(xlabel, fontsize=9)
-        ax.axvline(100, color="#aaa", linewidth=0.5, linestyle="--")
-        ax.set_xlim(0, 105)
-        ax.spines[["top", "right"]].set_visible(False)
-        ax.set_title(title, fontsize=10, fontweight="bold")
-        ax.legend(fontsize=8, frameon=False, loc="lower right")
-
-    n_orgs = max(len(bi) if not bi.empty else 0,
-                 len(bm) if not bm.empty else 0)
-    fig, axes = plt.subplots(1, 2, figsize=(14, max(5, 0.33 * n_orgs)))
-    _plot_age(axes[0], bi, bact_inf,  u5_inf,  o65_inf,
-              "(A) Age distribution of infections",
-              "Share of infections in age group (%)")
-    _plot_age(axes[1], bm, bact_mort, u5_mort, o65_mort,
-              "(B) Age distribution of deaths",
-              "Share of deaths in age group (%)")
-    fig.suptitle(
-        "Figure FA2 \u2014 Age distribution of bacterial infections and deaths by organism",
-        fontsize=10, fontweight="bold")
-    fig.tight_layout()
-    _save_figure(
-        fig, out_dir, "FA2_age_distribution",
-        "Figure FA2 \u2014 Age Distribution of Bacterial Infections and Deaths",
-        f"Stacked bars showing the simulated proportion of infections (left panel) and deaths "
-        f"(right panel) in the <5, 5\u201364, and \u226565 age groups, for each of 42 organisms. "
-        f"Sorted by percentage in the under-5 age group. n\u2009=\u2009{n} run{'s' if n > 1 else ''}.",
-        ["Values are percentages of that organism\u2019s total infections or deaths "
-         "attributable to each age group, during the 2022\u20132025 calibration window.",
-         "The \u20185\u201364 years\u2019 bar is derived as 100% minus the <5 and \u226565 shares.",
-         "This figure is not derived from an existing table; it provides an age-structured "
-         "overview of infection and mortality burden across all modelled organisms."],
-        agg=agg,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Index page
-# ---------------------------------------------------------------------------
-
-def make_legacy_index(agg: dict, out_dir: Path) -> None:
-    m  = agg.get("meta", {})
-    n  = agg.get("n_runs", 1)
-    cs = agg.get("calibration_score", {})
-
-    body  = _html_head("Paper Tables — AMR Simulation")
-    body += "<h1>Paper Tables — AMR Simulation Calibration</h1>\n"
-    body += f"<p class='note'>Accepted runs: {n}</p>\n"
-
-    body += "<h2>Main manuscript tables</h2>\n<ul>\n"
-    for fname, label, desc in [
-        ("main/T1_model_summary.html",
-         "Table 1 \u2014 Model summary",
-         "Individual-based model design: scope, biological detail, calibration approach, and counterfactual"),
-        ("main/T2_headline_metrics.html",
-         "Table 2 — Headline calibration metrics",
-         "4 headline metrics + calibration block scores"),
-        ("main/T3_drug_class_share.html",
-         "Table 3 — Drug class share",
-         "28 antibiotic classes: simulation vs. global use targets"),
-        ("main/T4_bacteria_burden.html",
-         "Table 4 — Bacterial infection &amp; carriage prevalence",
-         "42 organisms: infection%, carriage%"),
-        ("main/T5_resistance_fit.html",
-         "Table 5 — Hospital vs. community resistance by organism",
-         "Organisms with any-R structural H:C benchmark &gt; 1: hospital-acquired%, any-R%, serious-R% by locus"),
-        ("main/T6_amr_attributable_deaths_PLACEHOLDER.html",
-         "Table 6 — AMR-attributable deaths",
-         "Placeholder — requires completed counterfactual runs"),
-    ]:
-        body += f"<li><a href='{fname}'><strong>{label}</strong></a> — {desc}</li>\n"
-    body += "</ul>\n"
-
-    body += "<h2>Main manuscript figures</h2>\n<ul>\n"
-    for fname, label, desc in [
-        ("main/F1_resistance_trend.html",
-         "Figure F1 \u2014 Proportion of new infections with any resistance, 1930\u20132025",
-         "Historical resistance trend: mean + 90% interval across accepted runs"),
-        ("main/F2_resistance_fit.html",
-         "Figure F2 \u2014 Resistance calibration fit by organism",
-         "Multi-panel bar chart: simulated vs. calibration-benchmark infection resistance "
-         "by drug class for IHME-priority pathogens"),
-        ("main/F3_calibration_scores.html",
-         "Figure F3 \u2014 Calibration block scores",
-         "Horizontal bar chart: normalised block scores vs. acceptance threshold (1.0)"),
-        ("main/F4_headline_metrics.html",
-         "Figure F4 \u2014 Headline calibration metrics: simulation vs. target",
-         "4-panel grouped bars (simulation vs. target) for headline calibration metrics; figure version of T2"),
-        ("main/F5_drug_class_share.html",
-         "Figure F5 \u2014 Antibiotic use by drug class: simulation vs. global estimates",
-         "Horizontal paired bars comparing simulation with review-informed estimates; figure version of T3"),
-        ("main/F6_bacteria_scatter.html",
-         "Figure F6 \u2014 Bacterial infection prevalence: simulation vs. calibration target",
-         "Scatter plot of simulated vs. target infection % for all 42 organisms; figure version of T4"),
-        ("main/F7_hc_resistance_heatmap.html",
-         "Figure F7 \u2014 Hospital vs. community resistance and acquisition rates",
-         "Heatmap of hospital/community resistance and acquisition rates; figure version of T5"),
-    ]:
-        body += f"<li><a href='{fname}'><strong>{label}</strong></a> \u2014 {desc}</li>\n"
-    body += "</ul>\n"
-
-    body += "<h2>Supplementary tables</h2>\n<ul>\n"
-    for fname, label, desc in [
-        ("supplementary/S1_infection_deaths.html",
-         "S1 — Infection deaths per organism",
-         "42 organisms: deaths target and simulation (millions/year)"),
-        ("supplementary/S2_syndrome_incidence.html",
-         "S2 — Syndrome incidence",
-         "Simulated annual incidence per 100,000 population by syndrome"),
-        ("supplementary/S3_resistance_by_acquisition_route.html",
-         "S3 — Percentage of new infections with resistance by organism and hospital status",
-         "Hospital-acquired vs. community-acquired new infections carrying any resistance"),
-        ("supplementary/S4_resistance_benchmarks.html",
-         "S4 — Full resistance benchmarks per organism",
-         "All non-negligible organism × drug combinations: infection and carriage resistance"),
-    ]:
-        body += f"<li><a href='{fname}'><strong>{label}</strong></a> \u2014 {desc}</li>\n"
-    body += "</ul>\n"
-
-    body += "<h2>Supplementary figures</h2>\n<ul>\n"
-    for fname, label, desc in [
-        ("supplementary/FS1_mortality_bars.html",
-         "Figure FS1 \u2014 Infection deaths per organism: simulation vs. observed estimate",
-         "Horizontal paired bars sorted by burden; figure version of S1"),
-        ("supplementary/FS2_syndrome_bars.html",
-         "Figure FS2 \u2014 Syndrome incidence: simulated annual rates",
-         "Horizontal bar chart of syndrome incidence per 100,000; figure version of S2"),
-        ("supplementary/FS3_resistance_scatter.html",
-         "Figure FS3 \u2014 Resistance by acquisition route: hospital vs. community",
-         "Scatter of hospital any-R% vs. community any-R% per organism; figure version of S3"),
-    ]:
-        body += f"<li><a href='{fname}'><strong>{label}</strong></a> \u2014 {desc}</li>\n"
-    body += "</ul>\n"
-
-    body += "<h2>Additional figures</h2>\n<ul>\n"
-    for fname, label, desc in [
-        ("main/FA1_infection_carriage.html",
-         "Figure FA1 \u2014 Infection vs. carriage ecology across 42 organisms",
-         "Bubble chart: infection% vs. carriage%, sized by deaths, coloured by infection:carriage ratio"),
-        ("main/FA2_age_distribution.html",
-         "Figure FA2 \u2014 Age distribution of bacterial infections and deaths",
-         "Stacked bars: <5, 5\u201364, \u226565 age-group shares of infections and deaths for all 42 organisms"),
-    ]:
-        body += f"<li><a href='{fname}'><strong>{label}</strong></a> \u2014 {desc}</li>\n"
-    body += "</ul>\n"
-    body += "</body></html>"
-    _save(out_dir / "index.html", body)
-
-
-# ---------------------------------------------------------------------------
-# Focused paper-output index
-# ---------------------------------------------------------------------------
+    return {"generated": "real data" if n_runs else "placeholder", "n_runs": n_runs, "excluded_runs": len(problems)}
 
 def _index_existing_link_items(
     out_dir: Path,
@@ -13729,32 +9689,42 @@ def _index_existing_link_items(
 ) -> str:
     body = ""
     for fname, label in items:
-        if (out_dir / fname).exists():
-            body += f"<li><a href='{fname}'><strong>{label}</strong></a></li>\n"
+        page = out_dir / fname
+        if page.is_file():
+            # The status tag precedes the title, even for large tables.
+            with page.open("rb") as source:
+                header = source.read(512).partition(b"<title>")[0]
+            status = next(
+                (text for key, text in _PAGE_STATUS.items() if _status_tag(key).encode() in header),
+                None,
+            )
+            badge = f"<strong>{status}</strong> · " if status else ""
+            body += f"<li>{badge}<a href='{fname}'><strong>{label}</strong></a></li>\n"
         else:
-            print(f"  Index: skipped missing output {fname}")
+            if fname.startswith("Figures/"):
+                body += f"<li><strong>Unavailable</strong> · {escape(label)} (no report page)</li>\n"
+            print(f"  Index: missing output {fname}")
     if not body:
         body = f"<li><em>{empty_message}</em></li>\n"
     return body
 
 
-def make_index(
-    agg: dict,
-    out_dir: Path,
-    *,
-    build_provenance: str = "",
-    legacy_without_sf5: bool = False,
-) -> None:
+def make_index(agg: dict, out_dir: Path) -> None:
     n = agg.get("n_runs", 1)
 
     body  = _html_head("Paper Outputs — AMR Simulation")
-    body += "<h1>Paper outputs — AMR Simulation Calibration</h1>\n"
-    body += f"<p class='note'>Accepted runs: {n}</p>\n"
-    if build_provenance:
-        body += _paper_build_provenance_html(
-            build_provenance,
-            legacy_without_sf5=legacy_without_sf5,
+    body += "<h1>AMR simulation results</h1>\n"
+    body += "<p>These comparisons do not fit parameters or establish predictive accuracy.</p>\n"
+    body += f"<p class='note'>Runs included: {n}</p>\n"
+    meta = agg.get("meta", {})
+    if meta.get("summary_reference_set"):
+        body += "<p>V3 has not been scientifically calibrated.</p>\n"
+        body += (
+            f"<p>Reference set <code>{escape(meta['summary_reference_set'])}</code><br>"
+            f"Manifest SHA-256 <code>{escape(meta['reference_manifest_sha256'])}</code></p>\n"
         )
+    else:
+        body += "<p>These snapshots do not identify a reference set. Check the original run records before comparing results.</p>\n"
 
     body += "<h2>Tables</h2>\n<ul>\n"
     body += (
@@ -13783,49 +9753,36 @@ def make_index(
         [
             (
                 "Figures/Figure_1__calibration_headline_metrics.html",
-                "Figure 1. Headline health and antibiotic-use estimates",
+                "Figure 1. Calibration: 2025 headline health and antibiotic-use metrics",
             ),
             (
-                "Figures/Figure_2i__calibration_resistance_gram_positive.html",
-                "Figure 2i. Resistance calibration: Gram-positive bacteria",
-            ),
-            (
-                "Figures/Figure_2ii__calibration_resistance_enteric_gram_negative.html",
-                "Figure 2ii. Resistance calibration: Enterobacterales and other enteric "
-                "Gram-negative bacteria",
-            ),
-            (
-                "Figures/Figure_2iii__calibration_resistance_other_bacteria.html",
-                "Figure 2iii. Resistance calibration: other Gram-negative, anaerobic and "
-                "atypical bacteria",
-            ),
-            (
-                "Figures/Figure_2A__hospital_resistance_fit_by_bacteria_drug_class.html",
-                "Diagnostic companion: resistance among active-infection person-days while hospitalised",
-            ),
-            (
-                "Figures/Figure_2B__community_resistance_fit_by_bacteria_drug_class.html",
-                "Diagnostic companion: resistance among active-infection person-days while in the community",
+                "Figures/Figure_2__calibration_resistance_fit_by_bacteria_drug_class.html",
+                "Figure 2. Calibration: resistance fit by bacterium and drug class",
             ),
             (
                 "Figures/Figure_3__calibration_drug_class_share.html",
-                "Figure 3. Antibiotic use by drug class",
+                "Figure 3. Calibration: 2025 antibiotic use by drug class",
             ),
             (
                 "Figures/Figure_4__calibration_infection_deaths_by_bacteria.html",
-                "Figure 4. Infection deaths by bacterium",
+                "Figure 4. Calibration: 2025 infection deaths by bacterium",
             ),
             (
                 "Figures/Figure_5__calibration_carriage_prevalence_by_bacteria.html",
-                "Figure 5. Carriage prevalence by bacterium",
+                "Figure 5. Calibration: 2025 prevalence of carriage by bacterium",
+            ),
+            ("Figures/Figure_6A__resistance_trends.html", "Figure 6A. Resistance trends"),
+            (
+                "Figures/Figure_6B__resistance_trends_by_bacterium.html",
+                "Figure 6B. Resistance trends by bacterium",
             ),
             (
-                "Figures/Figure_6__resistance_trends_by_bacterium.html",
-                "Figure 6. Resistance trends by bacterium",
+                "Figures/Figure_6C__serious_r_trends_by_bacterium.html",
+                "Figure 6C. Serious-R trends by bacterium",
             ),
             (
                 "Figures/Figure_7__serious_r_by_hospital_community.html",
-                "Figure 7. Serious resistance while hospitalised and in the community",
+                "Figure 7. Serious-R by hospital and community, 2022\u20132025",
             ),
             (
                 "Figures/Figure_8__infection_death_rate_by_region.html",
@@ -13833,7 +9790,7 @@ def make_index(
             ),
             (
                 "Figures/Figure_9__antibiotic_use_by_treatment_context.html",
-                "Figure 9. Antibiotic use by treatment context, 2022–2025",
+                "Figure 9. Antibiotic use by treatment context, 2025",
             ),
             (
                 "Figures/Figure_10__sepsis_context_effective_therapy.html",
@@ -13845,12 +9802,12 @@ def make_index(
                 "Figure 11. Resistance-adjusted antibiotic activity retained by bacterium, 2022\u20132025",
             ),
             (
-                "Figures/Figure_12__modelled_resistance_mechanisms_by_bacterium.html",
-                "Figure 12. Modelled resistance mechanisms by bacterium, 2022\u20132025",
+                "Figures/Figure_12__distribution_drug_use_by_bacteria.html",
+                "Figure 12. Antibiotic exposure distribution by bacterium, 2022\u20132025",
             ),
             (
-                "Figures/Figure_13__active_infection_incidence_by_bacterium.html",
-                "Figure 13. Modelled annual infection incidence by bacterium, 2022\u20132025",
+                "Figures/Figure_13__resistance_pathway_counterfactuals.html",
+                "Figure 13. Counterfactual resistance-acquisition pathway comparisons",
             ),
             (f"Figures/{_F14_STEM}.html", _F14_TITLE),
         ],
@@ -13887,6 +9844,11 @@ def make_index(
                 "2022\u20132025",
             ),
             (
+                "Figures/Supplementary_Figure_S7__active_infection_incidence_by_bacterium.html",
+                "Supplementary Figure S7. Active infection incidence by bacterium: "
+                "simulation versus target, 2022\u20132025",
+            ),
+            (
                 "Figures/Supplementary_Figure_S8__infection_outcome_pathway_by_bacterium.html",
                 "Supplementary Figure S8. Infection outcome pathway by bacterium, "
                 "2022\u20132025",
@@ -13900,12 +9862,9 @@ def make_index(
         out_dir,
         [
             (
-                "Figures/Figure_6A_old__resistance_trends.html",
-                "Old Figure 6A diagnostic. Overall resistance trends",
-            ),
-            (
-                "Figures/Figure_6C_old__serious_r_trends_by_bacterium.html",
-                "Old Figure 6C diagnostic. Serious-R trends by bacterium",
+                "Figures/Supplementary_Figure_SX__modelled_resistance_mechanisms_by_bacterium.html",
+                "Supplementary Figure SX. Modelled resistance mechanisms by bacterium, "
+                "2022\u20132025",
             ),
         ],
         "No supplementary diagnostic figures were generated.",
@@ -13919,132 +9878,162 @@ def make_index(
 # Entry point
 # ---------------------------------------------------------------------------
 
-def main(input_args: list[str]) -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(LEGACY_WITHOUT_SF5_FLAG, action="store_true")
-    parser.add_argument("--resistance-target-set", type=Path, default=RESISTANCE_TARGETS_PATH,
-                        help="Verified comparison target set; replaces embedded resistance targets (default: v2).")
-    parser.add_argument("--resistance-only", action="store_true",
-                        help="Build only affected resistance comparisons, retaining the supplied runs.")
-    parser.add_argument("--out-dir", type=Path, help="Comparison output directory; resistance-only defaults to a version-labelled directory.")
-    parser.add_argument("paths", nargs="+")
-    args = parser.parse_args(input_args)
-    legacy_without_sf5 = args.legacy_without_sf5
-    path_args = args.paths
+def make_calibration_target_range_registry(agg: dict, out_dir: Path) -> None:
+    ranges = agg.get("calibration_target_ranges", pd.DataFrame())
+    if not isinstance(ranges, pd.DataFrame) or ranges.empty:
+        return
+    body = _html_head("Calibration target plausible ranges")
+    body += "<h1>Calibration target plausible ranges</h1>\n"
+    body += (
+        "<p class='note'>Display-only table of explicitly supplied valid ranges; "
+        "these bounds do not enter calibration scores or acceptance gates. Targets "
+        "not listed remain point-only because no range was supplied. Target ranges "
+        "and simulation run-to-run uncertainty are distinct quantities.</p>\n"
+    )
+    body += _html_table(ranges)
+    body += "</body></html>"
+    _save(out_dir / RANGE_PAGE, body)
 
-    # Expand any glob patterns
-    paths: list[Path] = []
-    seen_paths: set[Path] = set()
-    for arg in path_args:
-        candidates = [_resolve_project_path(item) for item in glob.glob(arg)]
-        if not candidates and not Path(arg).is_absolute():
-            candidates = [Path(item) for item in glob.glob(str(REPO_ROOT / arg))]
-        if not candidates:
-            candidate = _resolve_project_path(arg)
-            if candidate.exists():
-                candidates.append(candidate)
 
-        if not candidates:
-            print(f"  Warning: no file found for '{arg}'")
-            continue
-
-        for candidate in candidates:
-            resolved = candidate.resolve()
-            if resolved in seen_paths:
-                continue
-            seen_paths.add(resolved)
-            paths.append(candidate)
-
-    if not paths:
-        print("No input files found.")
+def _parse_arguments(input_args: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Generate paper tables and figures from calibration snapshots.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("paths", nargs="+", help="Calibration snapshot file or glob")
+    parser.add_argument(
+        "--out-dir", action="append", metavar="DIR",
+        help="New or empty directory. By default, update generated files under paper_tables_v3/.",
+    )
+    parser.add_argument(
+        "--target-ranges", action="append", metavar="FILE",
+        help="Display a target range registry. Requires --point-targets.",
+    )
+    parser.add_argument(
+        "--point-targets", action="append", metavar="FILE",
+        help="Point targets corresponding to --target-ranges.",
+    )
+    if not input_args:
+        print("Usage: python -m amr_simulation_output_analysis.make_paper_tables "
+              "<calibration_summary_*.txt> [...]")
         sys.exit(1)
 
+    for arg in input_args:
+        option = arg.partition("=")[0]
+        if option in {"--legacy-without-sf5", "--resistance-target-set", "--resistance-only"}:
+            parser.error(f"{option} is not supported by this version of the paper generator")
+    args = parser.parse_intermixed_args(input_args)
+    for option in ("out_dir", "target_ranges", "point_targets"):
+        values = getattr(args, option)
+        if values is not None:
+            if len(values) != 1 or not values[0].strip():
+                parser.error(f"--{option.replace('_', '-')} requires exactly one nonempty path")
+            setattr(args, option, Path(values[0]))
+    if (args.target_ranges is None) != (args.point_targets is None):
+        raise ValueError("--target-ranges and --point-targets must be supplied together")
+    return args
+
+
+def _resolve_snapshots(patterns: list[str]) -> list[Path]:
+    """Fail the whole request when any pattern or file is invalid."""
+    paths: list[Path] = []
+    seen_paths: set[Path] = set()
+    for pattern in patterns:
+        literal = _resolve_project_path(pattern)
+        candidates = [literal] if literal.exists() else sorted(map(Path, glob.glob(pattern)))
+        if not candidates and not Path(pattern).is_absolute():
+            candidates = sorted(map(Path, glob.glob(str(REPO_ROOT / pattern))))
+        if not candidates:
+            raise ValueError(f"No input file matches {pattern!r}")
+        for candidate in candidates:
+            if not candidate.is_file():
+                raise ValueError(f"Expected a calibration snapshot file: {candidate}")
+            resolved = candidate.resolve()
+            if resolved not in seen_paths:
+                paths.append(candidate)
+                seen_paths.add(resolved)
+    return paths
+
+
+def _check_snapshot_set(paths: list[Path], runs: list[dict]) -> None:
+    """Validate standalone inputs before aggregating or publishing any files.
+
+    Earlier snapshots lack provenance. Keep those separate from versioned
+    inputs. The isolated Job Runner renderers only receive a single run and
+    do not import the standalone reference reader.
+    """
+    if __package__:
+        from . import report_inputs
+    else:
+        import report_inputs
+
+    keys = set()
+    for path, run in zip(paths, runs, strict=True):
+        meta = run["meta"]
+        year = meta.get("target_year", "")
+        # The figures and captions use the 2022–2025 reporting window.
+        if year != "2025":
+            raise ValueError(f"These figures require a 2025 calibration snapshot: {path}")
+        keys.add((meta.get("summary_reference_set"), meta.get("reference_manifest_sha256")))
+    if len(keys) != 1:
+        raise ValueError("Use snapshots with the same target year and reference set in each report.")
+    definition, digest = keys.pop()
+    if definition is None and digest is None:
+        report_inputs.reject_unversioned_matrix(REPO_ROOT)
+        return
+    references = report_inputs.load_report_inputs(REPO_ROOT)
+    if (definition, digest) != (references.definition, report_inputs.MANIFEST_SHA256):
+        raise ValueError("The snapshot reference set is incomplete or differs from this model revision.")
+
+
+def main(input_args: list[str]) -> None:
+    args = _parse_arguments(input_args)
+    out = args.out_dir if args.out_dir is not None else OUT_DIR
+    explicit = args.out_dir is not None
+    _check_destination(out, explicit=explicit)
+    paths = _resolve_snapshots(args.paths)
     print(f"Parsing {len(paths)} calibration file(s)...")
     runs = parse_files(paths)
-    runs = _overlay_resistance_references(runs, _resolve_project_path(args.resistance_target_set))
-    agg  = aggregate(runs)
-    agg["comparison_reference"] = runs[0]["comparison_reference"]
-    n    = len(runs)
-    print(f"  -> {n} run(s) parsed and aggregated.")
-
-    # Auto-discover matching simulation_summary CSVs for simulation-output figures.
-    csv_paths = _discover_f1_simulation_csvs(paths)
+    _check_snapshot_set(paths, runs)
     csv_runs_with_scale = _discover_simulation_csvs_with_scale(paths)
-    all_discovered_csvs = _unique_csv_paths(
-        [*csv_paths, *(csv_path for csv_path, _ in csv_runs_with_scale)]
-    )
-    try:
-        _validate_reported_calibration_schemas(
-            runs,
-            allow_legacy=legacy_without_sf5,
+    agg = aggregate(runs)
+    if args.target_ranges is not None:
+        target_year = int(float(agg["meta"]["target_year"]))
+        expected_points = load_expected_points(_resolve_project_path(args.point_targets))
+        agg["calibration_target_ranges"] = load_target_ranges(
+            _resolve_project_path(args.target_ranges), expected_year=target_year,
+            expected_points=expected_points,
         )
-        csv_schema_versions = _preflight_simulation_csv_schemas(
-            all_discovered_csvs,
-            allow_legacy=legacy_without_sf5,
-        )
-    except SimulationSummarySchemaError as exc:
-        print(f"  [ERROR] Paper-output schema preflight failed: {exc}")
-        if not legacy_without_sf5:
-            print(
-                "  To build unaffected outputs from a schema 1/2 summary while omitting "
-                f"Supplementary Figure S5, rerun with {LEGACY_WITHOUT_SF5_FLAG}."
-            )
-        sys.exit(2)
+    print(f"  -> {len(runs)} run(s) parsed and aggregated.")
 
-    if args.resistance_only:
-        version = agg["comparison_reference"]["target_set_version"]
-        out = _resolve_project_path(args.out_dir) if args.out_dir else REPO_ROOT / f"paper_tables_{version}"
-        if out.resolve() == OUT_DIR.resolve():
-            raise ValueError("Use a separate version-labelled output directory for resistance-only comparisons.")
-        out.mkdir(parents=True, exist_ok=True)
-        build_provenance = _paper_build_provenance_text(paths, runs, csv_schema_versions, legacy_without_sf5=legacy_without_sf5, resistance_only=True)
-        build_provenance += "\nOutput scope: resistance comparisons only; original calibration scores are not recomputed.\n"
-        _save(out / "build_provenance.txt", build_provenance)
-        _write_resistance_comparison_audit(runs, out)
-        with _legacy_non_sf5_schema_validation(legacy_without_sf5):
-            make_supplementary_table_s2_resistance_benchmarks(runs, out, agg=agg)
-            make_figure_2_paper_parts(agg, out, runs=runs, summary_mode=FIGURE2_SUMMARY_MODE)
-            make_figure_2a_hospital_resistance_fit(agg, out, csv_paths, summary_mode=FIGURE2_SUMMARY_MODE)
-            make_figure_2b_community_resistance_fit(agg, out, csv_paths, summary_mode=FIGURE2_SUMMARY_MODE)
-        pages = sorted(out.glob("Tables/*.html")) + sorted(out.glob("Figures/*.html"))
-        index_body = _html_head(f"Resistance comparison: {version}")
-        index_body += f"<h1>Resistance comparison: {html.escape(version)}</h1>"
-        index_body += "<p>Existing runs compared with the selected reference set; no simulation or recalibration was performed.</p>"
-        index_body += "<ul>" + "".join(f"<li><a href='{page.relative_to(out).as_posix()}'>{html.escape(page.stem)}</a></li>" for page in pages) + "</ul>"
-        index_body += "<p><a href='resistance_reference_overlay_audit.csv'>Reference overlay audit</a> | <a href='resistance_class_membership_audit.csv'>Class membership and aggregate effects</a> | <a href='resistance_comparison_provenance.json'>Run and comparison provenance</a></p>"
-        index_body += "<pre>" + html.escape(build_provenance) + "</pre></body></html>"
-        _save(out / "index.html", index_body)
-        return
+    # A renderer may discover invalid data late. Keep the last usable report
+    # intact until every requested renderer has finished.
+    out.parent.mkdir(parents=True, exist_ok=True)
+    print(f"\nGenerating paper outputs in {out.absolute()} ...")
+    with TemporaryDirectory(dir=out.parent, prefix=".paper-") as temporary:
+        staged = Path(temporary)
+        _render_report(paths, runs, agg, staged, csv_runs_with_scale)
+        _publish_report(staged, out, explicit=explicit)
+    print(f"\nDone. Open {out / 'index.html'} to browse paper outputs.")
 
-    if legacy_without_sf5:
-        print(
-            "  [WARN] Legacy paper compatibility is enabled. Supplementary Figure S5 "
-            "will be omitted from the entire build."
-        )
-        if csv_schema_versions:
-            for csv_path, version in csv_schema_versions.items():
-                status = summary_schema_status(version)
-                print(f"         {csv_path}: schema {version} ({status})")
-        else:
-            print("         No matching simulation-summary CSVs were discovered.")
 
+def _render_report(
+    paths: list[Path], runs: list[dict], agg: dict, out: Path,
+    csv_runs_with_scale: list[tuple[Path, float | None]],
+) -> None:
+    csv_paths = [csv for csv, _scale in csv_runs_with_scale]
     if csv_paths:
-        supplementary_csv_figures = "S1, S3, S6, and S8"
-        if not legacy_without_sf5:
-            supplementary_csv_figures = "S1, S3, S5, S6, and S8"
         print(
-            f"  Found {len(csv_paths)} simulation CSV(s) for Figures 2A, 2B, 6A, 6B, 8, 9, 10, 11, and 12, "
-            f"and Supplementary Figures {supplementary_csv_figures}. "
-            "Supplementary Table S2, Figures 13 and 14, and Supplementary Figure S2 use calibration summary tables."
+            f"  Found {len(csv_paths)} simulation CSV(s) for Figures 6A, 6B, 8, 9, 10, 11, 12, "
+            "Supplementary Figures S1, S3, S5, S6, and S8, "
+            "and diagnostic Supplementary Figure SX. "
+            "Supplementary Table S2 and Supplementary Figures S2 and S7 use calibration summary tables."
         )
     else:
-        supplementary_csv_figures = "S1, S3, S6, and S8"
-        if not legacy_without_sf5:
-            supplementary_csv_figures = "S1, S3, S5, S6, and S8"
         print(
-            "  No matching simulation CSVs found; Figures 2A, 2B, 6A, 6B, 8, 9, 10, 11, and 12, and "
-            f"Supplementary Figures {supplementary_csv_figures} may render as placeholders. "
-            "Supplementary Table S2, Figures 13 and 14, and Supplementary Figure S2 use calibration summary tables."
+            "  No matching simulation CSVs found; Figures 6A, 6B, 8, 9, 10, 11, 12, and "
+            "Supplementary Figures S1, S3, S5, S6, S8, and diagnostic SX may render as placeholders. "
+            "Supplementary Table S2 and Supplementary Figures S2 and S7 use calibration summary tables."
         )
 
     st1_csv_paths = _filter_simulation_csvs_with_columns(
@@ -14062,109 +10051,52 @@ def main(input_args: list[str]) -> None:
         _SF3_REQUIRED_COLUMNS,
         "Supplementary Figure S3",
     )
-    figure_12_csv_paths = csv_paths
-    sf5_csv_paths: list[Path] = []
-    if not legacy_without_sf5:
-        sf5_required_columns = [
-            column
-            for _, suffix in _SF5_SETTINGS
-            for column in _sf5_stage_columns_for_suffix(suffix)
-        ]
-        sf5_csv_paths = _filter_simulation_csvs_with_columns(
-            csv_paths,
-            [
-                "time_in_years",
-                "policy_option",
-                _SF5_COLLECTION_ENABLED_COLUMN,
-                *sf5_required_columns,
-            ],
-            "Supplementary Figure S5",
-        )
+    sf4_csv_paths = csv_paths
     sf6_csv_paths = _filter_simulation_csvs_with_columns(
         csv_paths,
         [_SF6_TOTAL_COLUMN],
         "Supplementary Figure S6",
     )
 
-    out = _resolve_project_path(args.out_dir) if args.out_dir else OUT_DIR
-    build_provenance = _paper_build_provenance_text(
-        paths,
-        runs,
-        csv_schema_versions,
-        legacy_without_sf5=legacy_without_sf5,
-    )
-    print(f"\nGenerating paper outputs in {out.absolute()} ...")
     _prepare_output_dirs(out)
-    _save(out / "build_provenance.txt", build_provenance)
-    _write_resistance_comparison_audit(runs, out)
-    with _legacy_non_sf5_schema_validation(legacy_without_sf5):
-        make_t1(out)
-        make_supplementary_table_s2_resistance_benchmarks(runs, out, agg=agg)
-        make_figure_1_calibration_headline_metrics(agg, out, runs=runs)
-        make_figure_2_paper_parts(
-            agg,
-            out,
-            runs=runs,
-            summary_mode=FIGURE2_SUMMARY_MODE,
-        )
-        make_figure_2a_hospital_resistance_fit(
-            agg,
-            out,
-            csv_paths,
-            summary_mode=FIGURE2_SUMMARY_MODE,
-        )
-        make_figure_2b_community_resistance_fit(
-            agg,
-            out,
-            csv_paths,
-            summary_mode=FIGURE2_SUMMARY_MODE,
-        )
-        make_figure_3_calibration_drug_class_share(agg, out, runs=runs)
-        make_figure_4_calibration_infection_deaths(agg, out, runs=runs)
-        make_figure_5_calibration_carriage_prevalence(agg, out, runs=runs)
-        make_supplementary_figure_s1_potential_activity_retained(sf1_csv_paths, out, agg=agg)
-        make_supplementary_figure_s2_microbiome_resistance_reservoir(runs, out, agg=agg)
-        make_supplementary_figure_s3_carrier_vs_non_carrier_incidence(sf3_csv_paths, out, agg=agg)
-        if not legacy_without_sf5:
-            # SF5 always retains the strict current-schema contract, even if a
-            # caller requested compatibility mode for the other outputs.
-            with _legacy_non_sf5_schema_validation(False):
-                make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
-                    sf5_csv_paths,
-                    out,
-                    agg=agg,
-                )
-        make_supplementary_figure_s6_new_active_infection_denominators(
-            sf6_csv_paths,
-            paths,
-            out,
-            agg=agg,
-        )
-        make_supplementary_figure_s8_infection_outcome_pathway(st1_csv_paths, out, agg=agg)
-        make_figure_6_resistance_trend(csv_paths, out)
-        make_figure_6b_resistance_trend_by_bacterium(csv_paths, out)
-        make_figure_6c_serious_r_trend_by_bacterium(csv_paths, out)
-        make_figure_20_serious_r_by_hospital_community(paths, out, agg=agg)
-        make_figure_7_infection_death_rate_by_region(csv_paths, out, agg=agg)
-        make_figure_8_antibiotic_use_by_context(csv_runs_with_scale, out, agg=agg)
-        make_figure_11_sepsis_context_effective_therapy(csv_paths, out, agg=agg)
-        make_figure_15_mean_activity_by_bacteria(csv_paths, out, agg=agg)
-        make_figure_12_resistance_mechanisms_by_bacterium(
-            figure_12_csv_paths,
-            out,
-            agg=agg,
-        )
-        make_figure_13_active_infection_incidence(agg, out, runs=runs)
-        make_figure_14_infection_deaths_by_region_age(runs, out, agg=agg)
-        make_index(
-            agg,
-            out,
-            build_provenance=build_provenance,
-            legacy_without_sf5=legacy_without_sf5,
-        )
-
-    print(f"\nDone. Open {out / 'index.html'} to browse paper outputs.")
+    make_t1(out)
+    make_calibration_target_range_registry(agg, out)
+    make_supplementary_table_s2_resistance_benchmarks(runs, out, agg=agg)
+    make_figure_1_calibration_headline_metrics(agg, out)
+    print(f"  Figure 2: {_F2_DISPLAY_NOTE}")
+    make_figure_2_calibration_resistance_fit(
+        agg,
+        out,
+        runs=runs,
+        summary_mode=FIGURE2_SUMMARY_MODE,
+    )
+    make_figure_3_calibration_drug_class_share(agg, out)
+    make_figure_4_calibration_infection_deaths(agg, out)
+    make_figure_5_calibration_carriage_prevalence(agg, out)
+    make_supplementary_figure_s1_potential_activity_retained(sf1_csv_paths, out, agg=agg)
+    make_supplementary_figure_s2_microbiome_resistance_reservoir(runs, out, agg=agg)
+    make_supplementary_figure_s3_carrier_vs_non_carrier_incidence(sf3_csv_paths, out, agg=agg)
+    make_supplementary_figure_s4_resistance_mechanisms_by_bacterium(sf4_csv_paths, out, agg=agg)
+    make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(csv_paths, out, agg=agg)
+    make_supplementary_figure_s6_new_active_infection_denominators(sf6_csv_paths, paths, out, agg=agg)
+    make_supplementary_figure_s7_active_infection_incidence(agg, out)
+    make_supplementary_figure_s8_infection_outcome_pathway(st1_csv_paths, out, agg=agg)
+    make_figure_6_resistance_trend(csv_paths, out)
+    make_figure_6b_resistance_trend_by_bacterium(csv_paths, out)
+    make_figure_6c_serious_r_trend_by_bacterium(csv_paths, out)
+    make_figure_20_serious_r_by_hospital_community(paths, out, agg=agg)
+    make_figure_7_infection_death_rate_by_region(csv_paths, out, agg=agg)
+    make_figure_8_antibiotic_use_by_context(csv_runs_with_scale, out, agg=agg)
+    make_figure_11_sepsis_context_effective_therapy(csv_paths, out, agg=agg)
+    make_figure_15_mean_activity_by_bacteria(csv_paths, out, agg=agg)
+    make_figure_19_antibiotic_exposure_distribution(csv_paths, out, agg=agg)
+    make_figure_10_resistance_pathway_counterfactuals(out, agg=agg)
+    make_figure_14_infection_deaths_by_region_age(runs, out, agg=agg)
+    make_index(agg, out)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError) as error:
+        sys.exit(f"Paper tables: {error}")

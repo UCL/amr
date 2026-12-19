@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""
-Grouped summary plots for AMR simulation analysis.
-"""
+"""Grouped AMR figures 1–12 for the selected simulation and policies."""
 
 import gc
 from copy import copy
+
 import numpy as np
 import pandas as pd
 import matplotlib
@@ -15,12 +14,13 @@ from matplotlib.lines import Line2D
 from pathlib import Path
 from typing import Optional
 
-from ..utils import safe_divide, setup_logging, coerce_policy_identifier
+# Import from the modular system
+from ..utils import activity_pairs, safe_divide, normalize_policy_identifier_list, coerce_policy_identifier
 from ..config import PlotConfig
-from ..policy import iter_policy_frames, policy_ids, rolling_by_trajectory, select_policy_rows
+from ..plot_provenance import check_run_rows, single_policy_plot_rows
 from ..calibration_summary import (
     get_resistance_benchmark_table,
-    _filter_resistance_rows_for_fit,
+    _infection_benchmark_pairs,
     _canonicalize_bacteria_slug,
     _normalize_drug_slug,
     _slugify_value,
@@ -35,51 +35,10 @@ def _grouped_figure_path(fig_number: int, config: PlotConfig, run_identifier: Op
     return config.output_dir / f"grouped_figure_{fig_number}{suffix}{extension}"
 
 def create_grouped_plots(df, config=None, run_identifier: Optional[str] = None):
-    """Overlay selected policy lines and export stacked figures separately by policy."""
-    if config is None:
-        config = PlotConfig()
-    if not getattr(config, 'grouped_plots', True):
-        return
-
-    selected = select_policy_rows(df, getattr(config, 'policies_to_plot', None))
-    if selected.empty:
-        return
-
-    stacked_figures = (5, 8, 9)
-    selected_stacks = {
-        number for number in stacked_figures
-        if getattr(config, f'create_grouped_figure_{number}', False)
-    }
-    if selected_stacks and 'run_id' in selected:
-        runs_per_policy = selected.groupby(policy_ids(selected))['run_id'].nunique(dropna=False)
-        if runs_per_policy.gt(1).any():
-            raise ValueError("Stacked figures require one run per policy; select one run before plotting")
-    policy_count = selected['policy_option'].nunique() if 'policy_option' in selected else 1
-    if policy_count > 1 and selected_stacks:
-        overlay_config = copy(config)
-        for number in stacked_figures:
-            setattr(overlay_config, f'create_grouped_figure_{number}', False)
-        if any(getattr(overlay_config, f'create_grouped_figure_{number}', False)
-               for number in range(1, 13)):
-            _render_grouped_plots(selected, overlay_config, run_identifier)
-
-        for policy, frame in iter_policy_frames(selected):
-            policy_config = copy(config)
-            policy_config.output_dir = Path(config.output_dir) / f'policy_{policy}'
-            policy_config.policies_to_plot = [policy]
-            for number in range(1, 13):
-                setattr(policy_config, f'create_grouped_figure_{number}', number in selected_stacks)
-            _render_grouped_plots(frame, policy_config, run_identifier)
-    else:
-        if policy_count == 1:
-            # Stacks need chronological rows even when there is only one policy.
-            _, selected = next(iter_policy_frames(selected))
-        _render_grouped_plots(selected, config, run_identifier)
-
-
-def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None):
     """
-    Create grouped plots, each file containing 4 subplots.
+    Create grouped plots for a single run. With multiple policies, stacked
+    figures go into policy-specific subdirectories. Other figures overlay
+    distinct policy lines at the usual output path.
     
     Args:
         df: DataFrame with simulation data
@@ -94,10 +53,58 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
         # Respect caller configuration even if this function is invoked directly
         return
     
-    # Policy series are plotted separately below, so no full-frame gap rows are needed.
+    check_run_rows(df)
     if not isinstance(df.index, pd.RangeIndex) or (len(df.index) > 0 and df.index[0] != 0):
         df = df.reset_index(drop=True)
 
+    if "policy_option" not in df or df["policy_option"].nunique(dropna=False) <= 1:
+        return _render_grouped_plots(single_policy_plot_rows(df), config, run_identifier)
+
+    # Historical CSVs can interleave policies. Sort the narrow time series
+    # once and reuse its row indices across the wide benchmark columns.
+    policies = pd.to_numeric(df["policy_option"], errors="coerce")
+    if policies.isna().any() or not (np.isfinite(policies) & policies.eq(np.floor(policies))).all():
+        raise ValueError("Expected integer policy identifiers")
+    df = df.copy(deep=False)
+    df["policy_option"] = policies
+    requested = normalize_policy_identifier_list(getattr(config, "policies_to_plot", None))
+    if requested is not None:
+        selected = policies.isin(requested)
+        if not selected.any():
+            raise ValueError(f"Requested policies are absent from the data: {requested}")
+        if not selected.all():
+            df = df.loc[selected].reset_index(drop=True)
+
+    clock = "time_step" if "time_step" in df else "time_in_years"
+    times = pd.to_numeric(df[clock])
+    if times.isna().any() or not np.isfinite(times).all():
+        raise ValueError(f"Expected finite {clock} values for policy ordering")
+    times = times.sort_values(kind="stable")
+    policy_rows = {int(key): part.index for key, part in times.groupby(df["policy_option"])}
+    if len(policy_rows) == 1:
+        rows = next(iter(policy_rows.values()))
+        return _render_grouped_plots(df.loc[rows].reset_index(drop=True), config, run_identifier)
+
+    # Stacked areas require a single history. Keep the V1 policy folders
+    # for these figures and overlay the other figures at the usual path.
+    stacked = {5, 8, 9}
+    enabled = {i for i in range(1, 13) if getattr(config, f"create_grouped_figure_{i}")}
+    if enabled - stacked:
+        overlay = copy(config)
+        for i in stacked:
+            setattr(overlay, f"create_grouped_figure_{i}", False)
+        _render_grouped_plots(df, overlay, run_identifier, policy_rows.values())
+    if enabled & stacked:
+        separate = copy(config)
+        for i in enabled - stacked:
+            setattr(separate, f"create_grouped_figure_{i}", False)
+        for policy, rows in policy_rows.items():
+            separate.output_dir = config.output_dir / f"policy_{policy}"
+            separate.policies_to_plot = [policy]
+            _render_grouped_plots(df.loc[rows].reset_index(drop=True), separate, run_identifier)
+
+
+def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
     # Get plot settings from config
     SMOOTHING_WINDOW_DAYS = getattr(config, 'smoothing_window_days', 1095)
     PLOT_DPI = config.dpi
@@ -127,14 +134,10 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
         1: ':',  # Policy 1 as dotted
         2: '--',  # Policy 2 as dashed
     }
-    POLICIES_TO_PLOT = (
-        df['policy_option'].dropna().unique().tolist() if 'policy_option' in df.columns else []
-    )
-
-    def smooth(values, window=SMOOTHING_WINDOW_DAYS, *, operation='mean', center=True):
-        return rolling_by_trajectory(
-            df, values, window, operation=operation, center=center, min_periods=1,
-        )
+    raw_policy_setting = getattr(config, 'policies_to_plot', None)
+    normalized_policy_setting = normalize_policy_identifier_list(raw_policy_setting)
+    allow_extra_policies = normalized_policy_setting is None
+    POLICIES_TO_PLOT = normalized_policy_setting or [0, 1, 2]
 
     def _policy_linestyle(policy_value):
         """Resolve requested linestyle for a policy identifier."""
@@ -189,25 +192,25 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             policy_col = df['policy_option']
             available_policies = policy_col.dropna().unique().tolist()
             groups = []
-            for policy_value in sorted(POLICIES_TO_PLOT, key=_policy_sort_key):
+            for policy_value in POLICIES_TO_PLOT:
                 if policy_value in available_policies:
                     mask = policy_col == policy_value
                     groups.append((policy_value, mask))
 
+            if allow_extra_policies:
+                extra_policies = [
+                    value for value in available_policies if value not in POLICIES_TO_PLOT
+                ]
+                for policy_value in sorted(extra_policies, key=_policy_sort_key):
+                    mask = policy_col == policy_value
+                    groups.append((policy_value, mask))
+
+            if not groups:
+                groups = [(None, None)]  # None mask means use all rows
         else:
             groups = [(None, None)]
 
-        if 'run_id' in df.columns:
-            trajectory_groups = []
-            for policy_value, mask in groups:
-                policy_mask = mask if mask is not None else pd.Series(True, index=df.index)
-                for run_id in df.loc[policy_mask, 'run_id'].unique():
-                    run_mask = df['run_id'].isna() if pd.isna(run_id) else df['run_id'] == run_id
-                    trajectory_groups.append((policy_value, policy_mask & run_mask))
-            groups = trajectory_groups
-
         label_used = False
-        labeled_policies = set()
         plotted = False
 
         for policy_value, mask in groups:
@@ -238,16 +241,14 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             if already_smoothed:
                 series_to_plot = values
             else:
-                series_to_plot = rolling_by_trajectory(
-                    segment, values, SMOOTHING_WINDOW_DAYS, min_periods=1, center=True,
+                series_to_plot = (
+                    pd.Series(values)
+                    .rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True)
+                    .mean()
                 )
 
             if separate_policy_labels and policy_value is not None:
-                line_label = (
-                    f"{label or value_col or 'Series'} – {_policy_label(policy_value)}"
-                    if policy_value not in labeled_policies else None
-                )
-                labeled_policies.add(policy_value)
+                line_label = f"{label or value_col or 'Series'} – {_policy_label(policy_value)}"
             else:
                 line_label = label if not label_used else None
 
@@ -298,13 +299,11 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
         running_total.loc[~valid_mask] = np.nan
         return running_total
 
-    # Generate figures based on individual configuration settings
     if config.create_grouped_figure_1:
-        # --- Group 1 ---
         fig1, axes1 = plt.subplots(2, 2, figsize=(FIG_W, FIG_H))
         axes1 = axes1.flatten()
-        fig1.suptitle('Figure 1: Population, Sepsis Incidence, Hospitalization, Resistance', fontsize=16, fontweight='bold', y=0.95)
-        
+        fig1.suptitle('Figure 1: Population, Sepsis Onsets, Hospitalization, Resistance', fontsize=16, fontweight='bold', y=0.95)
+
         # 1. Living Population Over Time
         if 'total_population' in df.columns:
             if plot_segmented_series(
@@ -324,13 +323,16 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             axes1[0].text(0.5, 0.5, 'Population data not available', ha='center', va='center')
             axes1[0].set_axis_off()
         
-        # 2. Daily Sepsis Incidence Rate (separate lines for each bacteria)
-        sepsis_cols = [col for col in df.columns if col.endswith('_sepsis_onset_events')]
+        # 2. Daily sepsis onset proxy by bacterium.
+        onset = '_sepsis_onset_events'
+        if not any(col.endswith(onset) for col in df.columns):
+            onset = '_new_sepsis_cases'
+        sepsis_cols = [col for col in df.columns if col.endswith(onset)]
         if sepsis_cols:
             # Get all bacteria with their total new sepsis cases
             bacteria_totals = []
             for col in sepsis_cols:
-                bacteria_name = col.replace('_sepsis_onset_events', '')
+                bacteria_name = col.removesuffix(onset)
                 total_cases = df[col].sum()
                 bacteria_totals.append((bacteria_name, total_cases, col))
             
@@ -349,47 +351,38 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 extra_colors2 = cm.tab20c(np.linspace(0, 1, n_bacteria-40))
                 colors = np.vstack([colors, extra_colors2])
             
-            # Plot separate line for each bacteria (all of them)
-            plotted_count = 0
             for i, (bacteria_name, total_cases, col) in enumerate(bacteria_totals):
                 current_infected_col = f"{bacteria_name}_currently_infected"
                 current_sepsis_col = f"{bacteria_name}_number_with_sepsis"
                 
                 if all(c in df.columns for c in [current_infected_col, current_sepsis_col]):
-                    # Calculate at-risk population and incidence rate for this bacteria
-                    at_risk = df[current_infected_col] - df[current_sepsis_col]
-                    incidence_rate = safe_divide(df[col], at_risk)
+                    # Keep the V1 proxy. End-of-day sepsis flags can include
+                    # fading infections absent from the active infection count.
+                    difference = df[current_infected_col] - df[current_sepsis_col]
+                    onset_ratio = safe_divide(df[col], difference.where(difference > 0))
 
                     # Clean bacteria name for legend
                     clean_name = bacteria_name.replace('_', ' ').title()
-                    plotted_line = plot_segmented_series(
+                    plot_segmented_series(
                         axes1[1],
-                        series=pd.Series(incidence_rate, index=df.index),
+                        series=onset_ratio,
                         color=colors[i % len(colors)],
                         label=f"{clean_name} ({total_cases})",
                         separate_policy_labels=False,
                     )
-                    if plotted_line:
-                        plotted_count += 1
-            
-            axes1[1].set_title('Daily Sepsis Incidence Rate\\n(all bacteria)')
-            axes1[1].set_ylabel('New sepsis cases per person-day')
-            axes1[1].set_ylim(bottom=0)  # Start y-axis at 0
+
+        axes1[1].set_title('Daily sepsis onset proxy by bacterium\nDenominator = active infections − sepsis flags')
+        if axes1[1].lines:
+            axes1[1].set_ylabel('Onsets / positive difference')
+            axes1[1].set_ylim(bottom=0)
             axes1[1].ticklabel_format(style='scientific', axis='y', scilimits=(-4, -4))
-            
-            # Use smaller font and put legend outside plot area to handle many lines
-            axes1[1].legend(bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=6, 
-                           ncol=1, framealpha=0.9)
+            axes1[1].legend(bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=6,
+                            ncol=1, framealpha=0.9)
             axes1[1].grid(True, alpha=0.3)
-            
-            total_new_sepsis = sum(df[col].sum() for _, _, col in bacteria_totals)
-            print(f"Total new sepsis cases across all bacteria: {total_new_sepsis}")
-            print(f"Showing all {plotted_count} bacteria with sepsis cases")
         else:
-            axes1[1].text(0.5, 0.5, 'Sepsis incidence data not available', ha='center', va='center')
-            axes1[1].set_title('Daily Sepsis Incidence Rate\\n(by bacteria)')
+            axes1[1].text(0.5, 0.5, 'No valid sepsis onset ratios', ha='center', va='center')
             axes1[1].set_axis_off()
-            
+
         # 3. Hospitalized & Immunosuppressed as Proportions
         hospital_series = safe_divide(df['number_in_hospital'], df['total_population'], default=np.nan)
         immunosuppressed_series = safe_divide(df['number_severely_immunosuppressed'], df['total_population'], default=np.nan)
@@ -416,7 +409,8 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             axes1[2].text(0.5, 0.5, 'Hospitalization data not available', ha='center', va='center')
             axes1[2].set_axis_off()
         
-        # 4. Proportion with Resistance Among Currently Infected (excluding MDR-TB)
+        # Resistance and clinical infection counts have different organism
+        # coverage. Their ratio is descriptive and can legitimately exceed one.
         if 'resistance_among_infected' in df.columns:
             if plot_segmented_series(
                 axes1[3],
@@ -424,9 +418,17 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 color='purple',
                 label='Resistance Among Infected',
             ):
-                axes1[3].set_title('Proportion with bacteria that has\nresistance to any drug (excl. MDR-TB)')
-                axes1[3].set_ylabel('Proportion')
-                axes1[3].set_ylim(bottom=0, top=1.0)
+                tb_columns = {
+                    'mdr_mycobacterium_tuberculosis_currently_infected',
+                    'mdr_mycobacterium_tuberculosis_resistant_infected_carrier_count',
+                    'mdr_mycobacterium_tuberculosis_resistant_infected_non_carrier_count',
+                }
+                title = 'Resistance / clinical infections (proxy)'
+                if tb_columns.issubset(df.columns):
+                    title += '\nMDR-TB counts subtracted'
+                axes1[3].set_title(title)
+                axes1[3].set_ylabel('Ratio')
+                axes1[3].set_ylim(bottom=0)
                 axes1[3].grid(True, alpha=0.3)
             else:
                 axes1[3].text(0.5, 0.5, 'Data not available', ha='center', va='center')
@@ -450,21 +452,25 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
         axes2 = axes2.flatten()
         fig2.suptitle('Grouped Figure 2: New Infections, Durations, Sepsis, Past-Year Deaths', fontsize=16)
         
-        # 1. Newly Infected in the Past Year as Proportion of Living Population
+        # The rolling count can include the same person on different days.
+        acquisition_rate = None
+        if 'infection_acquisition_people_past_year' in df and 'total_population' in df:
+            acquisition_rate = safe_divide(df['infection_acquisition_people_past_year'], df['total_population'])
         if plot_segmented_series(
             axes2[0],
-            'infection_acquisition_people_past_year_proportion',
+            'newly_infected_past_year_proportion',
+            series=acquisition_rate,
             color='teal',
             min_year=1.0,
         ):
-            axes2[0].set_title('Newly Infected in the Past Year (as Proportion of Living Population)')
-            axes2[0].set_ylabel('Proportion of Population')
+            axes2[0].set_title('Infection acquisitions over the past year\n(people counted once per acquisition day)')
+            axes2[0].set_ylabel('Acquisition days per living person')
             axes2[0].set_ylim(bottom=0)
             axes2[0].set_xlim(left=0)
             axes2[0].grid(True, alpha=0.3)
         else:
             axes2[0].text(0.5, 0.5, 'Data not available', ha='center', va='center')
-            axes2[0].set_title('Newly Infected in the Past Year (as Proportion of Living Population)')
+            axes2[0].set_title('Infection acquisitions over the past year\n(people counted once per acquisition day)')
             axes2[0].set_axis_off()
             
         # 2. Proportion of Population Currently Infected
@@ -485,14 +491,14 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             'sepsis_among_infected_proportion',
             color='red',
         ):
-            axes2[2].set_title('Proportion of Infected Individuals with Sepsis')
+            axes2[2].set_title('People with sepsis relative to active infections')
             axes2[2].set_xlabel('Time (Years)')
-            axes2[2].set_ylabel('Proportion with Sepsis')
-            axes2[2].set_ylim(0, 1)
+            axes2[2].set_ylabel('People with sepsis / infected people')
+            axes2[2].set_ylim(bottom=0)
             axes2[2].grid(True, alpha=0.3)
         else:
             axes2[2].text(0.5, 0.5, 'Data not available', ha='center', va='center')
-            axes2[2].set_title('Proportion of Infected Individuals with Sepsis')
+            axes2[2].set_title('People with sepsis relative to active infections')
             axes2[2].set_axis_off()
             
         # 4. Deaths in the Past Year (Rolling 365 Days)
@@ -525,9 +531,9 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             if plotted_any:
                 axes2[3].set_title('Deaths in the Past Year (as Proportion of Current Population)')
                 axes2[3].set_xlabel('Time (Years)')
-                axes2[3].set_ylabel('Deaths in Past Year / Current Population')
+                axes2[3].set_ylabel('Deaths in past year / current population')
                 axes2[3].set_xlim(left=0)
-                axes2[3].set_ylim(0, 0.005)   
+                axes2[3].set_ylim(bottom=0)
                 cause_handles = [
                     Line2D([0], [0], color=color, linewidth=2, linestyle='-', label=label)
                     for _, color, label in death_cause_styles
@@ -670,27 +676,23 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             axes3[2].text(0.5, 0.5, 'No data', ha='center', va='center', fontsize=14, color='gray')
             axes3[2].set_axis_off()
             
-        # 4. Daily Infection Incidence Rate by Bacteria (similar to sepsis in Fig 1)
-        # Sum carrier + non-carrier new infections for each bacteria
-        bacteria_infection_cols = {}
-        for col in df.columns:
-            if col.endswith('_infection_acquisition_events_carrier_at_acquisition'):
-                name = col.replace('_infection_acquisition_events_carrier_at_acquisition', '')
-                bacteria_infection_cols.setdefault(name, {})['carrier'] = col
-            elif col.endswith('_infection_acquisition_events_non_carrier_at_acquisition'):
-                name = col.replace('_infection_acquisition_events_non_carrier_at_acquisition', '')
-                bacteria_infection_cols.setdefault(name, {})['non_carrier'] = col
+        # Each acquisition has exactly one carriage status at the event.
+        # Missing halves of the pair cannot be treated as measured zeros.
+        carrier = '_infection_acquisition_events_carrier_at_acquisition'
+        other = '_infection_acquisition_events_non_carrier_at_acquisition'
+        if not any(col.endswith((carrier, other)) for col in df.columns):
+            carrier, other = '_newly_infected_carrier', '_newly_infected_non_carrier'
+        bacteria_infection_cols = {
+            col.removesuffix(carrier): (col, col.removesuffix(carrier) + other)
+            for col in df.columns
+            if col.endswith(carrier) and col.removesuffix(carrier) + other in df
+        }
 
         if bacteria_infection_cols and 'total_population' in df.columns:
-            # Get all bacteria with their total new infections
-            bacteria_totals = []
-            zero_series = pd.Series(0, index=df.index)
-            for bacteria_name, cols in bacteria_infection_cols.items():
-                carrier_series = df[cols['carrier']] if 'carrier' in cols else zero_series
-                non_carrier_series = df[cols['non_carrier']] if 'non_carrier' in cols else zero_series
-                total_infections = (carrier_series + non_carrier_series).sum()
-                bacteria_totals.append((bacteria_name, total_infections))
-            
+            bacteria_totals = [
+                (name, (df[a] + df[b]).sum())
+                for name, (a, b) in bacteria_infection_cols.items()
+            ]
             # Sort by total cases (highest first)
             bacteria_totals.sort(key=lambda x: x[1], reverse=True)
             
@@ -706,13 +708,8 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             
             # Plot separate line for each bacteria
             for i, (bacteria_name, total_infections) in enumerate(bacteria_totals):
-                cols = bacteria_infection_cols[bacteria_name]
-                carrier_series = df[cols['carrier']] if 'carrier' in cols else zero_series
-                non_carrier_series = df[cols['non_carrier']] if 'non_carrier' in cols else zero_series
-                new_infections = carrier_series + non_carrier_series
-                
-                # Calculate incidence rate per population
-                incidence_rate = safe_divide(new_infections, df['total_population'], 0)
+                a, b = bacteria_infection_cols[bacteria_name]
+                incidence_rate = safe_divide(df[a] + df[b], df['total_population'])
 
                 # Clean bacteria name for legend
                 clean_name = bacteria_name.replace('_', ' ').title()
@@ -724,7 +721,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                     separate_policy_labels=False,
                 )
             
-            axes3[3].set_title('Daily Infection Incidence (proportion of population)')
+            axes3[3].set_title('Daily infection acquisitions by bacterium')
             axes3[3].set_xlabel('Time (Years)')
             axes3[3].set_ylabel('Daily infection incidence (per person-day)')
             axes3[3].set_ylim(bottom=0)
@@ -756,23 +753,19 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
         axes4 = axes4.flatten()
         fig4.suptitle('Grouped Figure 4: Resistance and Testing Metrics', fontsize=16)
         
-        # 1. Proportion of newly infected people with any drug resistance
-        if (
-            'infection_acquisition_people_with_any_r_count' in df.columns
-            and 'infection_acquisition_people_count' in df.columns
-        ):
-            newly_infected_with_resistance_proportion = safe_divide(
-                df['infection_acquisition_people_with_any_r_count'],
-                df['infection_acquisition_people_count'],
-                0,
-            )
+        acquired = 'infection_acquisition_people_count'
+        resistant = 'infection_acquisition_people_with_any_r_count'
+        if acquired not in df and resistant not in df:
+            acquired, resistant = 'newly_infected_count', 'newly_infected_with_resistance_count'
+        if acquired in df and resistant in df:
+            resistant_share = safe_divide(df[resistant], df[acquired])
             if plot_segmented_series(
                 axes4[0],
-                series=pd.Series(newly_infected_with_resistance_proportion, index=df.index),
+                series=pd.Series(resistant_share, index=df.index),
                 color='red',
                 label='Resistance on Acquisition',
             ):
-                axes4[0].set_title('Proportion of Newly Infected with Any Drug Resistance')
+                axes4[0].set_title('Share of people acquiring infection\nwith any resistance at acquisition')
                 axes4[0].set_ylabel('Proportion')
                 axes4[0].set_ylim(0, 1)
                 axes4[0].grid(True, alpha=0.3)
@@ -781,16 +774,17 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 axes4[0].text(0.5, 0.5, 'Data not available', ha='center', va='center')
                 axes4[0].set_axis_off()
         else:
-            axes4[0].text(0.5, 0.5, 'Acquisition resistance data not available',
+            axes4[0].text(0.5, 0.5, 'Acquisition resistance unavailable',
                         ha='center', va='center', fontsize=12, color='gray')
             axes4[0].set_axis_off()
         
-        # 2. Proportion of infected with test_identified_infection = true
+        # A person can have multiple infected organisms. The active records
+        # counted in these two panels need not be unique people.
         test_identified_cols = [col for col in df.columns if col.endswith('_infected_with_test_identified') 
                                and not col.startswith('helicobacter_pylori_')]  # Exclude H. pylori to match denominator
         if test_identified_cols and 'total_currently_infected' in df.columns:
             total_test_identified = sum(df[col] for col in test_identified_cols)
-            test_identified_prop = safe_divide(total_test_identified, df['total_currently_infected'], 0)
+            test_identified_prop = safe_divide(total_test_identified, df['total_currently_infected'])
 
             if plot_segmented_series(
                 axes4[1],
@@ -798,9 +792,9 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 color='blue',
                 label='Test Identified',
             ):
-                axes4[1].set_title('Proportion of Infected with Test Done to Identify Bacteria (excl. H. pylori)')
-                axes4[1].set_ylabel('Proportion')
-                axes4[1].set_ylim(0, 1)
+                axes4[1].set_title('Active infections with identification\n(excl. H. pylori)')
+                axes4[1].set_ylabel('Records per infected person')
+                axes4[1].set_ylim(bottom=0)
                 axes4[1].grid(True, alpha=0.3)
                 axes4[1].legend()
             else:
@@ -811,12 +805,12 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                         ha='center', va='center', fontsize=12, color='gray')
             axes4[1].set_axis_off()
         
-        # 3. Proportion of infected with test_for_resistance = true
+        # Resistance test results among active infections.
         test_resistance_cols = [col for col in df.columns if col.endswith('_infected_with_test_for_resistance')
                                and not col.startswith('helicobacter_pylori_')]  # Exclude H. pylori to match denominator
         if test_resistance_cols and 'total_currently_infected' in df.columns:
             total_test_resistance = sum(df[col] for col in test_resistance_cols)
-            test_resistance_prop = safe_divide(total_test_resistance, df['total_currently_infected'], 0)
+            test_resistance_prop = safe_divide(total_test_resistance, df['total_currently_infected'])
 
             if plot_segmented_series(
                 axes4[2],
@@ -824,10 +818,10 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 color='green',
                 label='Test for Resistance',
             ):
-                axes4[2].set_title('Proportion of Infected with Test for Resistance (excl. H. pylori)')
+                axes4[2].set_title('Active infections with resistance results\n(excl. H. pylori)')
                 axes4[2].set_xlabel('Time (Years)')
-                axes4[2].set_ylabel('Proportion')
-                axes4[2].set_ylim(0, 1)
+                axes4[2].set_ylabel('Records per infected person')
+                axes4[2].set_ylim(bottom=0)
                 axes4[2].grid(True, alpha=0.3)
                 axes4[2].legend()
             else:
@@ -942,7 +936,11 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             for res_type in resolution_types:
                 series = resolution_df[res_type]
                 if series.notna().any():
-                    smoothed = smooth(series)
+                    smoothed = (
+                        series
+                        .rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True)
+                        .mean()
+                    )
                     plotted = plot_segmented_series(
                         axes5[1],
                         series=smoothed,
@@ -958,10 +956,10 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 axes5[1].set_ylabel('Resolution Events per Day')
                 axes5[1].set_ylim(bottom=0)
                 # Add policy line style key manually
-                legend_policies = sorted(POLICIES_TO_PLOT, key=_policy_sort_key)
                 custom_lines = [
-                    Line2D([0], [0], color='gray', lw=2, linestyle=_policy_linestyle(policy))
-                    for policy in legend_policies
+                    Line2D([0], [0], color='gray', lw=2, linestyle='-'),
+                    Line2D([0], [0], color='gray', lw=2, linestyle=':'),
+                    Line2D([0], [0], color='gray', lw=2, linestyle='--'),
                 ]
                 # distinct colors legend
                 first_legend = axes5[1].legend(loc='upper left', fontsize=8)
@@ -969,7 +967,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 
                 # Add a second legend for policies
                 axes5[1].legend(
-                    custom_lines, [_policy_label(policy) for policy in legend_policies],
+                    custom_lines, ['Policy 0', 'Policy 1', 'Policy 2'],
                     loc='center left', bbox_to_anchor=(1, 0.5), fontsize=8, title='Policies'
                 )
                 
@@ -978,49 +976,11 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 axes5[1].text(0.5, 0.5, 'No resolution count data', ha='center', va='center', fontsize=12, color='gray')
                 axes5[1].set_axis_off()
             
-            # 3. Total Currently Infected vs Total On Drug (bottom-left)
-            if 'total_currently_infected' in df.columns and 'currently_taking_drug_count' in df.columns:
-                # Apply smoothing to both series
-                infected_smooth = smooth(df['total_currently_infected'])
-                on_drug_smooth = smooth(df['currently_taking_drug_count'])
-                
-                infected_plotted = plot_segmented_series(
-                    axes5[2],
-                    series=infected_smooth,
-                    color='red',
-                    label='Currently Infected (excl. H. pylori)',
-                    already_smoothed=True,
-                )
-                on_drug_plotted = plot_segmented_series(
-                    axes5[2],
-                    series=on_drug_smooth,
-                    color='blue',
-                    label='Currently On Drug',
-                    already_smoothed=True,
-                )
-
-                if infected_plotted or on_drug_plotted:
-                    axes5[2].set_title('Total Currently Infected vs Total On Drug (excl. H. pylori)')
-                    axes5[2].set_xlabel('Time (Years)')
-                    axes5[2].set_ylabel('Number of People')
-                    axes5[2].set_ylim(bottom=0)
-                    axes5[2].legend(fontsize=8)
-                    axes5[2].grid(True, alpha=0.3)
-                else:
-                    axes5[2].text(0.5, 0.5, 'No infection or drug data to plot', ha='center', va='center', fontsize=12, color='gray')
-                    axes5[2].set_axis_off()
-                
-            else:
-                axes5[2].text(0.5, 0.5, 'Data not available\n(total_currently_infected or currently_taking_drug_count)', 
-                            ha='center', va='center', fontsize=12, color='gray')
-                axes5[2].set_title('Total Currently Infected vs Total On Drug (excl. H. pylori)')
-                axes5[2].set_axis_off()
-            
             # 4. Resolution rate as proportion of total infections (bottom-right)
             if 'total_currently_infected' in df.columns:
                 total_daily_resolutions = total_resolutions
-                smoothed_resolutions = smooth(total_daily_resolutions)
-                smoothed_infections = smooth(df['total_currently_infected'])
+                smoothed_resolutions = pd.Series(total_daily_resolutions).rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean()
+                smoothed_infections = pd.Series(df['total_currently_infected']).rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean()
                 
                 # Calculate resolution rate as percentage of current infections
                 resolution_rate = np.where(smoothed_infections > 0, 
@@ -1049,12 +1009,55 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 axes5[3].set_axis_off()
         
         else:
-            # No resolution data found
-            for i in range(4):
+            # Only these panels depend on the resolution columns.
+            for i in (0, 1, 3):
                 axes5[i].text(0.5, 0.5, 'No infection resolution data found', 
                             ha='center', va='center', fontsize=12, color='gray')
                 axes5[i].set_axis_off()
         
+        # These two observed series are independent of the resolution fields.
+        # 3. Total Currently Infected vs Total On Drug (bottom-left)
+        if 'total_currently_infected' in df.columns and 'currently_taking_drug_count' in df.columns:
+            # Apply smoothing to both series
+            infected_smooth = pd.Series(df['total_currently_infected']).rolling(
+                window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True
+            ).mean()
+            on_drug_smooth = pd.Series(df['currently_taking_drug_count']).rolling(
+                window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True
+            ).mean()
+
+            infected_plotted = plot_segmented_series(
+                axes5[2],
+                series=infected_smooth,
+                color='red',
+                label='Currently Infected (excl. H. pylori)',
+                already_smoothed=True,
+            )
+            on_drug_plotted = plot_segmented_series(
+                axes5[2],
+                series=on_drug_smooth,
+                color='blue',
+                label='Currently On Drug',
+                already_smoothed=True,
+            )
+
+            if infected_plotted or on_drug_plotted:
+                axes5[2].set_title('Total Currently Infected vs Total On Drug (excl. H. pylori)')
+                axes5[2].set_xlabel('Time (Years)')
+                axes5[2].set_ylabel('Number of People')
+                axes5[2].set_ylim(bottom=0)
+                axes5[2].legend(fontsize=8)
+                axes5[2].grid(True, alpha=0.3)
+            else:
+                axes5[2].text(0.5, 0.5, 'No infection or drug data to plot', ha='center', va='center', fontsize=12, color='gray')
+                axes5[2].set_axis_off()
+
+        else:
+            axes5[2].text(0.5, 0.5, 'Data not available\n(total_currently_infected or currently_taking_drug_count)',
+                        ha='center', va='center', fontsize=12, color='gray')
+            axes5[2].set_title('Total Currently Infected vs Total On Drug (excl. H. pylori)')
+            axes5[2].set_axis_off()
+
         plt.tight_layout(rect=[0, 0, 1, 0.96])
         figure_path = _grouped_figure_path(5, config, run_identifier)
         plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
@@ -1063,165 +1066,70 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
         gc.collect()
         print(f"[OK] Grouped figure 5 saved as '{figure_path.name}'")
 
-    # --- Grouped Figure 6: Overall Activity R Ratio ---
     if config.create_grouped_figure_6:
         fig6, axes6 = plt.subplots(2, 2, figsize=(FIG_W, FIG_H))
         axes6 = axes6.flatten()
-        fig6.suptitle('Grouped Figure 6: Overall Activity R Analysis', fontsize=16)
-        
-        # Find all bacteria with coherent applied-stage activity observations.
-        bacteria_names = []
-        for col in df.columns:
-            if col.endswith("_applied_activity_sum") and not col.endswith(
-                "_max_possible_applied_activity_sum"
-            ):
-                bacteria_name = col.replace("_applied_activity_sum", "")
-                if bacteria_name != "helicobacter_pylori":  # Exclude H. pylori for clinical consistency
-                    bacteria_names.append(bacteria_name)
-        
-        if bacteria_names:
-            activity_r_cols = []
-            max_possible_cols = []
-            for bacteria_name in bacteria_names:
-                activity_r_sum_col = f"{bacteria_name}_applied_activity_sum"
-                max_possible_col = f"{bacteria_name}_max_possible_applied_activity_sum"
+        fig6.suptitle('Figure 6: Antibiotic activity (excluding H. pylori)', fontsize=16)
 
-                if activity_r_sum_col in df.columns and max_possible_col in df.columns:
-                    activity_r_cols.append(activity_r_sum_col)
-                    max_possible_cols.append(max_possible_col)
+        # The two sums describe the same set of exposures. A patient count
+        # is not a denominator for the fraction of potential activity retained.
+        pairs = activity_pairs(df.columns)
+        pairs.pop('helicobacter_pylori', None)
+        # CSV and Parquet can give these columns different physical dtypes.
+        # Accumulate both totals in float64 so cache hits reproduce a fresh plot.
+        def activity_total(columns):
+            return df[columns].astype("float64").sum(axis=1, min_count=1)
 
-            total_activity_r_sum = sum_rows(activity_r_cols)
-            total_max_possible = sum_rows(max_possible_cols)
-            
-            # 1. Mean Fraction of Potential Antibiotic Activity Retained (top-left)
-            # Numerator and denominator are captured together where activity affects level.
-            overall_ratio = safe_divide(total_activity_r_sum, total_max_possible, default=np.nan)
-            overall_ratio = np.where(total_max_possible < 1e-9, np.nan, overall_ratio)
-            overall_ratio = pd.Series(overall_ratio, index=df.index)
-            overall_ratio_smooth = smooth(overall_ratio)
-            
-            if plot_segmented_series(
-                axes6[0],
-                series=overall_ratio_smooth,
-                color='navy',
-                label='Mean fraction of potential activity retained',
-                already_smoothed=True,
-            ):
-                axes6[0].set_title(
-                    'Mean Fraction of Potential Antibiotic Activity Retained\n'
-                    '(applied activity / maximum possible applied activity, excl. H. pylori)\n'
-                    '1.0 = no resistance effect; 0.0 = complete resistance'
-                )
-                axes6[0].set_ylabel('Fraction of potential activity retained (0\u20131)')
-                axes6[0].set_ylim(0, 1.0)
-                axes6[0].grid(True, alpha=0.3)
-                axes6[0].legend()
+        applied = activity_total([a for a, _ in pairs.values()])
+        possible = activity_total([b for _, b in pairs.values()])
+        retained = safe_divide(applied, possible.where(possible >= 1e-9))
+        for panel, values, title, ylabel, color in (
+            (0, retained, 'Fraction of potential activity retained', 'Fraction', 'navy'),
+            (1, applied, 'Total antibiotic activity', 'Activity sum', 'red'),
+            (2, possible, 'Maximum possible activity', 'Activity sum', 'green'),
+        ):
+            ax = axes6[panel]
+            if plot_segmented_series(ax, series=values, color=color, label=title):
+                ax.set_title(title)
+                ax.set_ylabel(ylabel)
+                ax.set_ylim(bottom=0, top=1 if panel == 0 else None)
+                ax.grid(True, alpha=0.3)
+                ax.legend()
             else:
-                axes6[0].text(0.5, 0.5, 'No activity ratio data available', ha='center', va='center')
-                axes6[0].set_axis_off()
-            
-            # 2. Total Activity R Sum Over Time (top-right)
-            total_activity_r_smooth = smooth(total_activity_r_sum)
-            
-            if plot_segmented_series(
-                axes6[1],
-                series=total_activity_r_smooth,
-                color='red',
-                label='Total Activity R Sum',
-                already_smoothed=True,
-            ):
-                axes6[1].set_title('Total Activity R Sum Over Time\n(All Bacteria Combined, excl. H. pylori)')
-                axes6[1].set_ylabel('Total Activity R Sum')
-                axes6[1].set_ylim(bottom=0)
-                axes6[1].grid(True, alpha=0.3)
-                axes6[1].legend()
-            else:
-                axes6[1].text(0.5, 0.5, 'No total activity data', ha='center', va='center')
-                axes6[1].set_axis_off()
-            
-            # 3. Maximum possible applied activity over time (bottom-left)
-            total_infected_smooth = smooth(total_max_possible)
-            
-            if plot_segmented_series(
-                axes6[2],
-                series=total_infected_smooth,
-                color='green',
-                label='Maximum Possible Applied Activity (excl. H. pylori)',
-                already_smoothed=True,
-            ):
-                axes6[2].set_title('Maximum Possible Applied Activity Over Time\n(All Bacteria Combined, excl. H. pylori)')
-                axes6[2].set_xlabel('Time (Years)')
-                axes6[2].set_ylabel('Activity sum')
-                axes6[2].set_ylim(bottom=0)
-                axes6[2].grid(True, alpha=0.3)
-                axes6[2].legend()
-            else:
-                axes6[2].text(0.5, 0.5, 'No infected-on-drug data', ha='center', va='center')
-                axes6[2].set_axis_off()
-            
-            # 4. Distribution of Activity R Ratio by Bacteria (bottom-right)
-            # Show individual bacteria ratios for most impactful bacteria (by infected count)
-            # Sort bacteria by average infected count to show most relevant ones
-            bacteria_impact = []
-            recent_data = df.iloc[-5000:] if len(df) > 5000 else df
-            for bacteria_name in bacteria_names:
-                infected_col = f"{bacteria_name}_infected_and_on_any_drug"
-                if infected_col in df.columns:
-                    avg_infected = recent_data[infected_col].mean()
-                    bacteria_impact.append((bacteria_name, avg_infected))
-            
-            # Sort by impact and take top 8
-            bacteria_impact.sort(key=lambda x: x[1], reverse=True)
-            top_bacteria = [name for name, _ in bacteria_impact[:8]]
-            
-            bacteria_colors = plt.cm.tab10(np.linspace(0, 1, len(top_bacteria)))
-            any_bacteria_plotted = False
-            for i, bacteria_name in enumerate(top_bacteria):  # Show most impactful bacteria
-                activity_r_sum_col = f"{bacteria_name}_applied_activity_sum"
-                max_possible_col = f"{bacteria_name}_max_possible_applied_activity_sum"
-                
-                if activity_r_sum_col in df.columns and max_possible_col in df.columns:
-                    bacteria_ratio = safe_divide(df[activity_r_sum_col], df[max_possible_col])
-                    bacteria_ratio = np.where(df[max_possible_col] < 1e-9, np.nan, bacteria_ratio)
-                    bacteria_ratio = pd.Series(bacteria_ratio, index=df.index)
-                    bacteria_ratio_smooth = smooth(bacteria_ratio)
-                    plotted = plot_segmented_series(
-                        axes6[3],
-                        series=bacteria_ratio_smooth,
-                        color=bacteria_colors[i],
-                        label=bacteria_name.replace('_', ' ').title()[:15],
-                        already_smoothed=True,
-                    )
-                    any_bacteria_plotted = any_bacteria_plotted or plotted
+                ax.text(0.5, 0.5, 'Activity data unavailable', ha='center', va='center')
+                ax.set_axis_off()
 
-            if any_bacteria_plotted:
-                axes6[3].set_title('Fraction of Potential Activity Retained by Bacteria\n(Top 8 by Infection Count)')
-                axes6[3].set_xlabel('Time (Years)')
-                axes6[3].set_ylabel('Fraction of potential activity retained (0\u20131)')
-                axes6[3].set_ylim(0, 1.0)
-                axes6[3].grid(True, alpha=0.3)
-                axes6[3].legend(fontsize=7, loc='upper left')
-            else:
-                axes6[3].text(0.5, 0.5, 'No per-bacteria activity data', ha='center', va='center')
-                axes6[3].set_axis_off()
-            
+        # Rank by treated infection burden over the latest 5,000 observations.
+        burden = {}
+        for bacterium, (_, maximum) in pairs.items():
+            treated = f'{bacterium}_infected_and_on_any_drug'
+            if treated in df and (df[maximum] >= 1e-9).any():
+                burden[bacterium] = df[treated].tail(5000).mean()
+        top = sorted(burden, key=burden.get, reverse=True)[:8]
+        for bacterium, color in zip(top, plt.cm.tab10.colors):
+            actual, maximum = pairs[bacterium]
+            ratio = safe_divide(df[actual], df[maximum].where(df[maximum] >= 1e-9))
+            plot_segmented_series(
+                axes6[3], series=ratio, color=color,
+                label=bacterium.replace('_', ' ').title(),
+            )
+        if axes6[3].lines:
+            axes6[3].set_title('Activity retained by bacterium\n(up to eight by treated infection burden)')
+            axes6[3].set_xlabel('Time (Years)')
+            axes6[3].set_ylabel('Fraction')
+            axes6[3].set_ylim(0, 1)
+            axes6[3].grid(True, alpha=0.3)
+            axes6[3].legend(fontsize=7, loc='upper left')
         else:
-            # No activity_r data found
-            for i in range(4):
-                axes6[i].text(0.5, 0.5, 'No activity_r data found', 
-                            ha='center', va='center', fontsize=12, color='gray')
-                axes6[i].set_axis_off()
-        
+            axes6[3].text(0.5, 0.5, 'No per-bacterium activity data', ha='center', va='center')
+            axes6[3].set_axis_off()
+
         plt.tight_layout(rect=[0, 0, 1, 0.96])
-        plt.subplots_adjust(hspace=0.65, wspace=0.4)
         figure_path = _grouped_figure_path(6, config, run_identifier)
         plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
-        plt.close('all')
-        del fig6, axes6
-        gc.collect()
+        plt.close(fig6)
         print(f"[OK] Grouped figure 6 saved as '{figure_path.name}'")
 
-    # --- Grouped Figure 7: Day 7 Drug Initiation Analysis ---
     if config.create_grouped_figure_7:
         fig7, axes7 = plt.subplots(2, 2, figsize=(FIG_W, FIG_H))
         axes7 = axes7.flatten()
@@ -1263,6 +1171,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 axes7[0].text(0.5, 0.5, 'No day-7 proportion data', ha='center', va='center')
                 axes7[0].set_axis_off()
             
+            # Removed the inset summary box to keep the plot uncluttered
             
             # 2. Number of Day 7 Evaluations Over Time (top-right)
             if plot_segmented_series(
@@ -1375,7 +1284,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
         else:
             # No day-7 data found
             for i in range(4):
-                axes7[i].text(0.5, 0.5, f'No day-7 data found\nEval cols: {len(day_7_eval_cols)}, Used cols: {len(day_7_used_cols)}', 
+                axes7[i].text(0.5, 0.5, 'Day 7 treatment data unavailable',
                             ha='center', va='center', fontsize=12, color='gray')
                 axes7[i].set_axis_off()
         
@@ -1415,9 +1324,10 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             # Create time series with smoothing
             syndrome_props_smooth = np.zeros_like(syndrome_proportions)
             for i in range(len(syndrome_cols)):
-                syndrome_props_smooth[:, i] = smooth(
-                    syndrome_proportions[:, i], min(SMOOTHING_WINDOW_DAYS, len(df)),
-                )
+                syndrome_props_smooth[:, i] = pd.Series(syndrome_proportions[:, i]).rolling(
+                    window=min(SMOOTHING_WINDOW_DAYS, len(syndrome_proportions)),
+                    min_periods=1, center=True
+                ).mean()
             
             # Create stacked area plot
             syndrome_colors = plt.cm.tab10(np.linspace(0, 1, len(syndrome_cols)))
@@ -1461,6 +1371,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             axes8[0].grid(True, alpha=0.3)
             axes8[0].legend(fontsize=8, loc='center left', bbox_to_anchor=(1, 0.5))
             
+            # Removed the inset summary box to keep the plot uncluttered
             
             # Handle other panels with fallback for missing data
             # 2. Regional Population Distribution (top-right)
@@ -1487,9 +1398,10 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 # Create time series with smoothing (absolute numbers, not proportions)
                 region_data_smooth = np.zeros_like(region_data, dtype=float)
                 for i in range(len(region_cols)):
-                    region_data_smooth[:, i] = smooth(
-                        region_data[:, i], min(SMOOTHING_WINDOW_DAYS, len(df)),
-                    )
+                    region_data_smooth[:, i] = pd.Series(region_data[:, i]).rolling(
+                        window=min(SMOOTHING_WINDOW_DAYS, len(region_data)),
+                        min_periods=1, center=True
+                    ).mean()
                 
                 # Create stacked area plot
                 region_colors = plt.cm.Set3(np.linspace(0, 1, len(region_cols)))
@@ -1523,6 +1435,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 axes8[1].ticklabel_format(style='plain', axis='y')
                 axes8[1].yaxis.set_major_formatter(plt.FuncFormatter(lambda x, p: f'{int(x):,}'))
                 
+                # Removed the inset summary box to keep the plot uncluttered
             else:
                 # No region data found
                 axes8[1].text(0.5, 0.5, f'No region data found\nExpected columns: north_america_population, etc.\nFound columns: {len(region_cols)}', 
@@ -1598,7 +1511,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 
                 bottom = np.zeros(len(df['time_in_years'][mask]))
                 for i, (col, color, label) in enumerate(zip(death_cols, colors, labels)):
-                    smoothed_data = smooth(df[col])
+                    smoothed_data = pd.Series(df[col]).rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean()
                     axes8[3].fill_between(df['time_in_years'][mask], bottom, bottom + smoothed_data[mask], 
                                         color=color, alpha=0.7, label=label)
                     bottom += smoothed_data[mask]
@@ -1610,6 +1523,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 axes8[3].grid(True, alpha=0.3)
                 axes8[3].legend(fontsize=8, loc='center left', bbox_to_anchor=(1, 0.5))
                 
+                # Removed the previous summary textbox so the panel focuses purely on trend lines
             else:
                 axes8[3].text(0.5, 0.5, 'No death cause data\navailable', ha='center', va='center', fontsize=12, color='gray')
                 axes8[3].set_axis_off()
@@ -1651,19 +1565,21 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 label='All New Drug Initiations',
             )
             
-            # Plot infected drug initiations if available
-            if 'new_drug_initiations_count_infected' in df.columns:
+            infected_starts = 'new_drug_initiations_with_active_infection_count'
+            if infected_starts not in df:
+                infected_starts = 'new_drug_initiations_count_infected'
+            if infected_starts in df:
                 plotted_any |= plot_segmented_series(
                     axes9[0],
-                    'new_drug_initiations_count_infected',
+                    infected_starts,
                     color='red',
-                    label='New Drug Initiations (Infected)',
+                    label='Starts with active infection',
                 )
             
             if plotted_any:
                 axes9[0].set_title('Daily New Drug Initiations Over Time')
                 axes9[0].set_xlabel('Time (Years)')
-                axes9[0].set_ylabel('Number of People Starting Drugs')
+                axes9[0].set_ylabel('People starting treatment')
                 axes9[0].set_ylim(bottom=0)
                 axes9[0].grid(True, alpha=0.3)
                 axes9[0].legend()
@@ -1672,6 +1588,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                              ha='center', va='center', fontsize=12, color='gray')
                 axes9[0].set_axis_off()
             
+            # Removed the inset summary box to keep the plot uncluttered
         else:
             axes9[0].text(0.5, 0.5, 'New drug initiations data\nnot available', 
                          ha='center', va='center', fontsize=12, color='gray')
@@ -1683,9 +1600,9 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             print("Processing polypharmacy data")
             
             # Apply smoothing to polypharmacy data like other plots
-            people_1_smooth = smooth(df['people_on_1_drug'])
-            people_2_smooth = smooth(df['people_on_2_drugs'])
-            people_3plus_smooth = smooth(df['people_on_3plus_drugs'])
+            people_1_smooth = pd.Series(df['people_on_1_drug']).rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean()
+            people_2_smooth = pd.Series(df['people_on_2_drugs']).rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean()
+            people_3plus_smooth = pd.Series(df['people_on_3plus_drugs']).rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean()
             
             # Create stacked area plot showing polypharmacy distribution
             axes9[1].stackplot(df['time_in_years'], 
@@ -1703,27 +1620,23 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             axes9[1].grid(True, alpha=0.3)
             axes9[1].legend(loc='upper right')
             
+            # Removed the inset summary box to keep the plot uncluttered
         else:
             axes9[1].text(0.5, 0.5, 'Polypharmacy data\nnot available', 
                          ha='center', va='center', fontsize=12, color='gray')
             axes9[1].set_axis_off()
         
         # 3. Treatment Failure Proportion Over Time (bottom-left, panel 9c)
+        # The current native failure counter is an unmeasured placeholder.
+        # Only earlier files with an actual measured series can fill panel 9c.
         failure_cols = ['infected_on_drug_with_previous_failure', 'currently_infected_and_on_drug_count']
         if all(col in df.columns for col in failure_cols):
             print("Processing treatment failure data")
             
-            # FIX: Ensure H. pylori consistency between numerator and denominator
-            # The denominator excludes H. pylori, so we need a consistent numerator
-            
-            # Calculate proportion with capping to prevent >100% due to H. pylori inconsistency
-            numerator = df['infected_on_drug_with_previous_failure']
-            denominator = df['currently_infected_and_on_drug_count'].replace(0, float('nan'))
-            
-            # Cap the ratio at 1.0 (100%) to prevent impossible percentages
-            failure_proportion = np.minimum(numerator / denominator, 1.0)
-            
-            failure_percentage = failure_proportion * 100
+            failure_percentage = 100 * safe_divide(
+                df['infected_on_drug_with_previous_failure'],
+                df['currently_infected_and_on_drug_count'],
+            )
 
             if plot_segmented_series(
                 axes9[2],
@@ -1734,7 +1647,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 axes9[2].set_title('Proportion of Infected People on Drug\nwith Previous Treatment Failure')
                 axes9[2].set_xlabel('Time (Years)')
                 axes9[2].set_ylabel('Percentage (%)')
-                axes9[2].set_ylim(bottom=0, top=100)
+                axes9[2].set_ylim(bottom=0)
                 axes9[2].grid(True, alpha=0.3)
                 axes9[2].legend()
             else:
@@ -1742,6 +1655,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                              ha='center', va='center', fontsize=12, color='gray')
                 axes9[2].set_axis_off()
             
+            # Removed the inset summary box to keep the plot uncluttered
         else:
             axes9[2].text(0.5, 0.5, 'Treatment failure data\nnot available', 
                          ha='center', va='center', fontsize=12, color='gray')
@@ -1749,7 +1663,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
         
         # 4. Sepsis Deaths in the Past Year
         if 'deaths_sepsis_past_year' in df.columns or 'deaths_sepsis_past_year_proportion' in df.columns:
-            # Preprocessing derives this population proportion from the count column.
+            # Preprocessing derives the proportion from the past-year death series.
             prop_col = 'deaths_sepsis_past_year_proportion'
             if prop_col in df.columns:
                 plotted_sepsis = plot_segmented_series(
@@ -1763,9 +1677,9 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 if plotted_sepsis:
                     axes9[3].set_title('Sepsis Deaths in the Past Year (Proportion)')
                     axes9[3].set_xlabel('Time (Years)')
-                    axes9[3].set_ylabel('Proportion of Current Population')
+                    axes9[3].set_ylabel('Sepsis deaths in past year / current population')
                     axes9[3].set_xlim(left=0)
-                    axes9[3].set_ylim(bottom=0, top=0.005)
+                    axes9[3].set_ylim(bottom=0)
                     axes9[3].legend()
                     axes9[3].grid(True, alpha=0.3)
                 else:
@@ -1849,6 +1763,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             if plotted_count > 0:
                 axes10[0].legend(bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=8)
             
+            # Removed the inset summary box to keep the plot uncluttered
             
             # Bottom panel: Total preventions across all bacteria
             total_preventions_per_day = sum_rows(prevention_cols)
@@ -1869,6 +1784,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 axes10[1].text(0.5, 0.5, 'Total prevention data\nnot available', ha='center', va='center', fontsize=12, color='gray')
                 axes10[1].set_axis_off()
             
+            # Removed the inset summary box to keep the plot uncluttered
             
         else:
             # Show message if no prevention data available
@@ -1888,8 +1804,6 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
     # --- Grouped Figure 11: Policy Comparison — Infection Deaths from 2024 Onwards ---
     if config.create_grouped_figure_11:
         MIN_YEAR_POLICY = 2024 - config.start_year  # simulation years elapsed at 2024
-        TABLE_YEAR_LO = 2025 - config.start_year
-        TABLE_YEAR_HI = 2035 - config.start_year
         POLICY_COMPARE_COLORS = [
             'tab:blue', 'tab:orange', 'tab:green', 'tab:red',
             'tab:purple', 'tab:brown', 'tab:pink', 'tab:cyan',
@@ -1901,7 +1815,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
 
         fig11, (ax_plot11, ax_table11) = plt.subplots(1, 2, figsize=(FIG_W, FIG_H))
         fig11.suptitle(
-            'Figure 11: Infection Deaths by Policy — Post-2024 Comparison',
+            'Figure 11: Infection Deaths by Policy from 2024',
             fontsize=16, fontweight='bold',
         )
 
@@ -1917,82 +1831,58 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 df['policy_option'].dropna().unique().tolist(),
                 key=_policy_sort_key,
             )
-            policy_year_ranges = {}
-            for policy_value in available_policies:
-                policy_years = pd.to_numeric(
-                    df.loc[df['policy_option'] == policy_value, 'time_in_years'],
-                    errors='coerce',
-                ).dropna()
-                if policy_years.empty:
-                    continue
-                min_calendar_year = config.start_year + float(policy_years.min())
-                max_calendar_year = config.start_year + float(policy_years.max())
-                policy_year_ranges[policy_value] = (
-                    int(np.floor(min_calendar_year)),
-                    int(np.floor(max_calendar_year)),
-                )
-
-            # --- Line plot: combined proportion from 2024 ---
-            plotted_any = False
+            # Both panels start in 2024. A short run may contain none of
+            # those days, even though it has valid observations for earlier years.
             have_prop = SEPSIS_PROP_COL in df.columns and NON_SEPSIS_PROP_COL in df.columns
+            columns = ['time_in_years', SEPSIS_COL, NON_SEPSIS_COL]
+            if have_prop:
+                columns.extend([SEPSIS_PROP_COL, NON_SEPSIS_PROP_COL])
+            table_rows = []
+            compare_from_2027 = False
             for idx, policy_value in enumerate(available_policies):
                 mask = (
                     (df['policy_option'] == policy_value)
                     & (df['time_in_years'] >= MIN_YEAR_POLICY)
+                    & np.isfinite(df['time_in_years'])
+                    & df[SEPSIS_COL].notna()
+                    & df[NON_SEPSIS_COL].notna()
                 )
-                needed_cols = ['time_in_years'] + [
-                    column for column in ('time_step', 'run_id', 'policy_option')
-                    if column in df.columns
-                ]
-                if have_prop:
-                    needed_cols += [SEPSIS_PROP_COL, NON_SEPSIS_PROP_COL]
-                else:
-                    needed_cols += [SEPSIS_COL, NON_SEPSIS_COL]
-                seg = df.loc[mask, needed_cols].sort_values('time_in_years')
+                seg = df.loc[mask, columns].sort_values('time_in_years')
                 if seg.empty:
                     continue
-                if have_prop:
-                    combined = seg[SEPSIS_PROP_COL].fillna(0) + seg[NON_SEPSIS_PROP_COL].fillna(0)
-                    y_label = 'Infection Deaths / Current Population'
-                else:
-                    combined = seg[SEPSIS_COL].fillna(0) + seg[NON_SEPSIS_COL].fillna(0)
-                    y_label = 'Infection Deaths (Past Year)'
-                if combined.dropna().empty:
-                    continue
-                y_smooth = rolling_by_trajectory(
-                    seg, combined, SMOOTHING_WINDOW_DAYS, min_periods=1, center=True,
-                )
+                # Convert to double before adding the start year so that a
+                # rounded elapsed day near a year boundary stays in its year.
+                x = seg['time_in_years'].astype(float) + config.start_year
+                start_year, end_year = int(np.floor(x.iloc[0])), int(np.floor(x.iloc[-1]))
+                years = str(start_year) if start_year == end_year else f"{start_year}-{end_year}"
                 policy_label = _policy_label(policy_value)
-                year_range = policy_year_ranges.get(policy_value)
-                if year_range is not None:
-                    start_year, end_year = year_range
-                    if start_year != end_year:
-                        policy_label = f"{policy_label} ({start_year}-{end_year})"
-                    else:
-                        policy_label = f"{policy_label} ({start_year})"
-                trajectories = (
-                    (part for _, part in seg.groupby('run_id', sort=False, dropna=False))
-                    if 'run_id' in seg.columns else (seg,)
-                )
-                for trajectory_index, trajectory in enumerate(trajectories):
-                    ax_plot11.plot(
-                        trajectory['time_in_years'].values + config.start_year,
-                        y_smooth.loc[trajectory.index].values,
-                        color=POLICY_COMPARE_COLORS[idx % len(POLICY_COMPARE_COLORS)],
-                        linewidth=2,
-                        label=policy_label if trajectory_index == 0 else None,
-                    )
-                plotted_any = True
+                counts = seg[SEPSIS_COL] + seg[NON_SEPSIS_COL]
+                table_rows.append([policy_label, years, f"{counts.mean():,.1f}"])
 
-            if plotted_any:
-                ax_plot11.set_title('Sepsis + Infection (Non-Sepsis) Deaths\n(Proportion of Current Population)')
+                combined = seg[SEPSIS_PROP_COL] + seg[NON_SEPSIS_PROP_COL] if have_prop else counts
+                if not combined.notna().any():
+                    continue
+                y_smooth = combined.rolling(
+                    window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True
+                ).mean()
+                ax_plot11.plot(
+                    x.values,
+                    y_smooth.values,
+                    color=POLICY_COMPARE_COLORS[idx % len(POLICY_COMPARE_COLORS)],
+                    linewidth=2,
+                    label=f"{policy_label} ({years})",
+                )
+                compare_from_2027 |= policy_value != 0 and start_year >= 2027
+
+            if ax_plot11.lines:
+                ax_plot11.set_title('Sepsis and other infection deaths in the past year')
                 ax_plot11.set_xlabel('Calendar Year')
-                ax_plot11.set_ylabel(y_label)
+                ax_plot11.set_ylabel('Deaths / current population' if have_prop else 'Deaths')
                 ax_plot11.set_xlim(left=2024)
                 ax_plot11.set_ylim(bottom=0)
                 ax_plot11.legend()
                 ax_plot11.grid(True, alpha=0.3)
-                if any(policy_year_ranges.get(policy_value, (None, None))[0] >= 2027 for policy_value in available_policies if policy_value != 0):
+                if compare_from_2027:
                     ax_plot11.axvline(2027, color='gray', linestyle='--', linewidth=1, alpha=0.7)
                     ax_plot11.text(
                         2027.05,
@@ -2007,47 +1897,20 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                 ax_plot11.set_title('Infection Deaths by Policy')
                 ax_plot11.set_axis_off()
 
-            # --- Table: mean annual infection death COUNT over each policy's available post-2024 window ---
-            table_rows = []
-            for policy_value in available_policies:
-                pmask = (
-                    (df['policy_option'] == policy_value)
-                    & (df['time_in_years'] >= MIN_YEAR_POLICY)
-                    & df[SEPSIS_COL].notna()
-                    & df[NON_SEPSIS_COL].notna()
-                )
-                seg = df.loc[pmask, [SEPSIS_COL, NON_SEPSIS_COL]]
-                if seg.empty:
-                    mean_val = float('nan')
-                else:
-                    combined_counts = seg[SEPSIS_COL] + seg[NON_SEPSIS_COL]
-                    mean_val = combined_counts.mean()
-                year_range = policy_year_ranges.get(policy_value)
-                if year_range is not None:
-                    start_year, end_year = year_range
-                    window_label = f"{max(start_year, 2024)}-{end_year}"
-                else:
-                    window_label = 'N/A'
-                table_rows.append([
-                    _policy_label(policy_value),
-                    window_label,
-                    f"{mean_val:,.1f}" if not np.isnan(mean_val) else 'N/A',
-                ])
-
             ax_table11.axis('off')
             if table_rows:
                 tbl = ax_table11.table(
                     cellText=table_rows,
-                    colLabels=['Policy', 'Available Years', 'Mean Annual Infection Deaths'],
+                    colLabels=['Policy', 'Available Years', 'Mean trailing-year deaths'],
                     loc='center',
                     cellLoc='center',
                 )
                 tbl.auto_set_font_size(False)
                 tbl.set_fontsize(11)
                 tbl.scale(1.2, 2.0)
-                ax_table11.set_title('Mean Annual Infection Deaths by Policy\n(available post-2024 years)', pad=20)
+                ax_table11.set_title('Mean trailing-year infection deaths by policy', pad=20)
             else:
-                ax_table11.text(0.5, 0.5, 'Insufficient data for post-2024 comparison', ha='center', va='center')
+                ax_table11.text(0.5, 0.5, 'No observations from 2024 onward', ha='center', va='center')
         else:
             ax_plot11.text(0.5, 0.5, 'Policy or death data not available', ha='center', va='center')
             ax_plot11.set_axis_off()
@@ -2067,8 +1930,8 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
         # Identify all per-bacteria-drug infected-with-any-r-positive columns
         # Column naming: {bacteria_slug}_infected_with_any_r_positive_{drug_slug}
         # Matching infected denominator: {bacteria_slug}_currently_infected
-        import re as _re
-        anyr_cols = [c for c in df.columns if _re.search(r'_infected_with_any_r_positive_', c)]
+        marker = '_infected_with_any_r_positive_'
+        anyr_cols = [c for c in df.columns if marker in c]
 
         fig12, (ax12_vol, ax12_unw, ax12_cal) = plt.subplots(1, 3, figsize=(FIG_W + 8, FIG_H // 2 + 2))
         fig12.suptitle(
@@ -2080,7 +1943,11 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
             # Match each any_r_positive column with its infected denominator column.
             pair_entries = []
             for col in anyr_cols:
-                bact_slug, drug_slug = col.split('_infected_with_any_r_positive_', 1)
+                bact_slug, drug_slug = col.split(marker, 1)
+                # Hospital and community counts partition the global count.
+                # Including them again would also repeat each denominator.
+                if drug_slug.startswith(('hospital_', 'community_')):
+                    continue
                 denom_col = f'{bact_slug}_currently_infected'
                 if denom_col in df.columns:
                     pair_entries.append({
@@ -2119,16 +1986,14 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                     pair_pct_count = pair_pct_count.add(valid_mask.astype(float), fill_value=0.0)
                 unweighted_pct = pair_pct_sum.div(pair_pct_count.where(pair_pct_count > 0.0))
 
-                # --- Calibration-aligned unweighted metric ---
-                # Restrict to the same bacteria-drug combinations included in the calibration
-                # summary headline resistance metric so the time series can be compared directly
-                # to the snapshot value reported in calibration_summary.txt.
+                # Use the snapshot's eligible pairs. The chart still has its own
+                # trailing window, unlike the fixed years in the snapshot.
                 calibration_pair_entries = []
                 resistance_benchmark = get_resistance_benchmark_table(config)
                 if resistance_benchmark is not None:
                     resistance_table = resistance_benchmark.get('data')
                     if isinstance(resistance_table, pd.DataFrame) and not resistance_table.empty:
-                        eligible_rows = _filter_resistance_rows_for_fit(resistance_table)
+                        eligible_rows = _infection_benchmark_pairs(resistance_table)
                         eligible_pairs = {
                             (
                                 _canonicalize_bacteria_slug(_slugify_value(str(row.get('Bacteria', '')))),
@@ -2142,11 +2007,10 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                             if (entry['canonical_bacteria_slug'], entry['normalized_drug_slug']) in eligible_pairs
                         ]
 
-                calibration_summary_equivalent_pct = None
+                benchmark_pair_mean_pct = None
                 if calibration_pair_entries:
-                    # Mirror calibration_summary.py: use a primary one-year window for each
-                    # pair, but fall back to the expanded multi-year window when the primary
-                    # sample is missing or too sparse to be stable.
+                    # Expand a sparse annual window only when the longer
+                    # window contributes additional observations.
                     primary_window_days = 365
                     expanded_window_days = 365 * (
                         max(0, int(getattr(config, 'calibration_window_years_before', 0)))
@@ -2157,26 +2021,35 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                     calibration_sum = pd.Series(0.0, index=df.index, dtype=float)
                     calibration_count = pd.Series(0.0, index=df.index, dtype=float)
 
+                    def trailing_sum(series, window):
+                        if not policy_rows:
+                            return series.rolling(window=window, min_periods=1).sum()
+                        return pd.concat([
+                            series.loc[rows].rolling(window=window, min_periods=1).sum()
+                            for rows in policy_rows
+                        ]).reindex(series.index)
+
+                    # Every drug for one bacterium uses the same infected counts.
+                    # Keep both windows local to this figure and preserve pair order.
+                    rolling_denominators = {}
                     for entry in calibration_pair_entries:
                         numerator_series = pd.to_numeric(df[entry['numerator_col']], errors='coerce')
-                        denominator_series = pd.to_numeric(df[entry['denominator_col']], errors='coerce')
+                        denominator_col = entry['denominator_col']
+                        if denominator_col not in rolling_denominators:
+                            denominator_series = pd.to_numeric(df[denominator_col], errors='coerce')
+                            primary_den = trailing_sum(denominator_series, primary_window_days)
+                            expanded_den = None
+                            if expanded_window_days > primary_window_days:
+                                expanded_den = trailing_sum(denominator_series, expanded_window_days)
+                            rolling_denominators[denominator_col] = (primary_den, expanded_den)
+                        primary_den, expanded_den = rolling_denominators[denominator_col]
 
-                        primary_num = smooth(
-                            numerator_series, primary_window_days, operation='sum', center=False,
-                        )
-                        primary_den = smooth(
-                            denominator_series, primary_window_days, operation='sum', center=False,
-                        )
+                        primary_num = trailing_sum(numerator_series, primary_window_days)
                         selected_pct = primary_num.div(primary_den.where(primary_den > 0.0)) * 100.0
                         selected_den = primary_den
 
-                        if expanded_window_days > primary_window_days:
-                            expanded_num = smooth(
-                                numerator_series, expanded_window_days, operation='sum', center=False,
-                            )
-                            expanded_den = smooth(
-                                denominator_series, expanded_window_days, operation='sum', center=False,
-                            )
+                        if expanded_den is not None:
+                            expanded_num = trailing_sum(numerator_series, expanded_window_days)
                             expanded_pct = expanded_num.div(expanded_den.where(expanded_den > 0.0)) * 100.0
 
                             needs_expanded = selected_pct.isna() | (selected_den < low_sample_threshold)
@@ -2189,7 +2062,7 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                         calibration_sum = calibration_sum.add(selected_pct.where(valid_mask, 0.0), fill_value=0.0)
                         calibration_count = calibration_count.add(valid_mask.astype(float), fill_value=0.0)
 
-                    calibration_summary_equivalent_pct = calibration_sum.div(
+                    benchmark_pair_mean_pct = calibration_sum.div(
                         calibration_count.where(calibration_count > 0.0)
                     )
 
@@ -2251,13 +2124,13 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                     ax12_unw.text(0.5, 0.5, 'No valid data', ha='center', va='center')
                     ax12_unw.set_axis_off()
 
-                # -- Right panel: calibration-aligned unweighted pair mean --
-                if calibration_summary_equivalent_pct is not None:
+                # Right panel uses a rolling unweighted mean over benchmark pairs.
+                if benchmark_pair_mean_pct is not None:
                     plotted_cal = plot_segmented_series(
                         ax12_cal,
-                        series=calibration_summary_equivalent_pct,
+                        series=benchmark_pair_mean_pct,
                         color='seagreen',
-                        label='Calibration-summary equivalent %',
+                        label='Benchmark pair mean %',
                         min_year=1.0,
                         already_smoothed=True,
                         separate_policy_labels=True,
@@ -2266,13 +2139,14 @@ def _render_grouped_plots(df, config=None, run_identifier: Optional[str] = None)
                         ax12_cal.xaxis.set_major_formatter(cal_year_fmt)
                         ax12_cal.set_xlabel('Calendar Year')
                         ax12_cal.set_ylabel('Infection Resistance (%)')
-                        ax12_cal.set_title('Calibration-summary equivalent\n(1y primary window, 4y fallback for sparse pairs)')
+                        ax12_cal.set_title('Rolling resistance in benchmark pairs')
                         ax12_cal.set_ylim(bottom=0)
                         ax12_cal.legend()
                         ax12_cal.grid(True, alpha=0.3)
                         ax12_cal.text(
                             0.01, 0.97,
-                            'Same pair filter and fallback logic as the calibration-summary headline metric',
+                            'Trailing year, with a longer window for sparse pairs'
+                            if expanded_window_days > primary_window_days else 'Trailing year',
                             transform=ax12_cal.transAxes,
                             fontsize=8, va='top', color='gray',
                         )

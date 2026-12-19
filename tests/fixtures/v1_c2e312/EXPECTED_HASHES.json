@@ -1,0 +1,47 @@
+{
+  "tip_commit": "c2e3122816321a9147434d1400e11896f3c4252a",
+  "direct_parent_commit": "13e99a3f3d0f352b0ce3c3f0845f3c4eef3d56ce",
+  "previous_frozen_substrate_commit": "54513895b1f31728f79256e1064a02b8309efadc",
+  "canonical_hashes": {
+    "mechanism_names": "7f804c19fcbc84ba21eee2bfa67c99e6fc40e9d7731a3e2ebaf69a54434b3865",
+    "host_mask_rows": "821ddaf852304f5fd4464d33df9369c85c6e7d67995ec50819c61b060dedd56a",
+    "mechanism_drug_effect_surface": "83211adae70853991cbbdfbb20a99873415a21c8f6537c5b20a9df4ead27a443",
+    "potency_surface": "46287521cbec5be764ebd57e5dc4ea2e4b18dc41e3a5a520505705a8e62a8173",
+    "config_keys_active": "ddff0862a2fdfe63109a32bf5598033ddcbb41e7d75273dabd7f90c667277870",
+    "applicability_cube": "b4e7f06ad25cacfd3a26a2eabecf1392833e5f2e3571c39a3bf259e1bd077053",
+    "derived_status_masks": "e5e73e5d5dd70e11d90bfdd0a77663b3bec821791db20129b809fab21a8de400"
+  },
+  "counts": {
+    "mechanisms": 46,
+    "bacteria": 42,
+    "drugs": 62,
+    "drug_classes": 39,
+    "emergence_cells": 1932,
+    "potency_cells": 2604,
+    "environmental_floor_keys": 168,
+    "applicable_cells": 5535,
+    "potency_diff_cells": 0,
+    "active_config_keys": 7834,
+    "retired_keys": 33,
+    "route_pairs": 358,
+    "applies_to_overrides": 0,
+    "hgt_transferable": 27,
+    "pathway_controls": 5,
+    "derived_status_cells": 1932
+  },
+  "deltas": {
+    "parameter_value_changes": 487,
+    "emergence_rate_changes": 478,
+    "enhancement_changes": 9,
+    "active_keys_parent": 7833,
+    "active_keys_tip": 7834,
+    "active_keys_added": 1,
+    "active_keys_removed": 0,
+    "removed_commented_remnants": 12,
+    "route_pairs_parent": 361,
+    "route_pairs_tip": 358,
+    "applicable_cells_parent": 5585,
+    "applicable_cells_tip": 5535,
+    "potency_diff_cells": 0
+  }
+}

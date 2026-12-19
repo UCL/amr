@@ -8,29 +8,17 @@ use amr_project::simulation::population::{
     bacterium_mechanism_host_is_eligible, mechanism_is_hgt_transferable, ResistanceMechanism,
     BACTERIA_LIST, DRUG_SHORT_NAMES,
 };
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeSet, HashSet};
 
 const CONFIG_RS: &str = include_str!("../src/config.rs");
 const MAIN_RS: &str = include_str!("../src/main.rs");
-const POPULATION_RS: &str = include_str!("../src/simulation/population.rs");
 const RULES_RS: &str = include_str!("../src/rules/mod.rs");
-const SIMULATION_RS: &str = include_str!("../src/simulation/simulation.rs");
-const README_MD: &str = include_str!("../README.md");
-
-fn collect_files_recursively(directory: &Path, files: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(directory)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", directory.display()))
-    {
-        let path = entry.expect("source-tree entry should be readable").path();
-        if path.is_dir() {
-            collect_files_recursively(&path, files);
-        } else {
-            files.push(path);
-        }
-    }
-}
+const V3_READERS: &[&str] = &[
+    include_str!("../src/engine_v3/resistance.rs"),
+    include_str!("../src/engine_v3/science.rs"),
+    include_str!("../src/engine_v3/testing.rs"),
+    include_str!("../src/engine_v3/treatment.rs"),
+];
 
 fn skip_ascii_whitespace(source: &str, mut offset: usize) -> usize {
     let bytes = source.as_bytes();
@@ -68,111 +56,6 @@ fn collect_string_after(source: &str, marker: &str) -> HashSet<String> {
     values
 }
 
-fn collect_map_insert_literal_keys(source: &str) -> HashSet<String> {
-    let mut values = HashSet::new();
-    let mut offset = 0;
-    let marker = "map.insert(";
-
-    while let Some(relative_start) = source[offset..].find(marker) {
-        let mut cursor = offset + relative_start + marker.len();
-        cursor = skip_ascii_whitespace(source, cursor);
-
-        if let Some((value, end)) = read_quoted_value(source, cursor) {
-            values.insert(value);
-            offset = end;
-        } else {
-            offset = cursor.saturating_add(1).min(source.len());
-        }
-    }
-
-    values
-}
-
-fn parameter_initializer(source: &str) -> &str {
-    let start_marker = "pub static ref PARAMETERS: HashMap<String, f64> = {";
-    let end_marker = "// --- String Parameters";
-    let (_, after_start) = source
-        .split_once(start_marker)
-        .expect("PARAMETERS initializer start marker should exist");
-    let (initializer, _) = after_start
-        .split_once(end_marker)
-        .expect("PARAMETERS initializer end marker should exist");
-    initializer
-}
-
-fn find_insert_closing_parenthesis(source: &str, offset: usize) -> Option<usize> {
-    let mut nested_parentheses = 0;
-
-    for (relative_offset, character) in source[offset..].char_indices() {
-        match character {
-            '(' => nested_parentheses += 1,
-            ')' if nested_parentheses == 0 => return Some(offset + relative_offset),
-            ')' => nested_parentheses -= 1,
-            _ => {}
-        }
-    }
-
-    None
-}
-
-fn collect_literal_parameter_insertions(source: &str) -> BTreeMap<String, Vec<f64>> {
-    let source = parameter_initializer(source);
-    let mut values = BTreeMap::<String, Vec<f64>>::new();
-    let mut offset = 0;
-    let marker = "map.insert(";
-
-    while let Some(relative_start) = source[offset..].find(marker) {
-        let mut cursor = offset + relative_start + marker.len();
-        cursor = skip_ascii_whitespace(source, cursor);
-
-        let Some((key, end)) = read_quoted_value(source, cursor) else {
-            offset = cursor.saturating_add(1).min(source.len());
-            continue;
-        };
-        cursor = skip_ascii_whitespace(source, end);
-
-        let to_string = ".to_string()";
-        if !source[cursor..].starts_with(to_string) {
-            offset = cursor.saturating_add(1).min(source.len());
-            continue;
-        }
-        cursor = skip_ascii_whitespace(source, cursor + to_string.len());
-
-        if source.as_bytes().get(cursor).copied() != Some(b',') {
-            offset = cursor.saturating_add(1).min(source.len());
-            continue;
-        }
-        cursor = skip_ascii_whitespace(source, cursor + 1);
-
-        let closing_parenthesis = find_insert_closing_parenthesis(source, cursor)
-            .unwrap_or_else(|| panic!("map.insert for {key} should have a closing parenthesis"));
-        let expression = source[cursor..closing_parenthesis]
-            .trim()
-            .trim_end_matches(',')
-            .trim();
-        let value = expression
-            .replace('_', "")
-            .parse::<f64>()
-            .unwrap_or_else(|_| {
-                panic!(
-                    "literal parameter {key} should have a numeric literal value, got {expression}"
-                )
-            });
-
-        values.entry(key).or_default().push(value);
-        offset = closing_parenthesis + 1;
-    }
-
-    values
-}
-
-fn duplicate_literal_parameter_values(source: &str) -> BTreeMap<String, Vec<f64>> {
-    collect_literal_parameter_insertions(source)
-        .into_iter()
-        .filter(|(_, values)| values.len() > 1)
-        .collect()
-}
-
 fn collect_get_or_default_literal_keys(source: &str) -> HashSet<String> {
     let mut values = HashSet::new();
     let mut offset = 0;
@@ -208,96 +91,15 @@ fn collect_get_or_default_literal_keys(source: &str) -> HashSet<String> {
 }
 
 #[test]
-fn readme_model_inventory_counts_match_executable_authority() {
-    for expected in [
-        format!("- {} bacteria", BACTERIA_LIST.len()),
-        format!(
-            "- {} individual antibacterial drugs",
-            DRUG_SHORT_NAMES.len()
-        ),
-        format!(
-            "- {} resistance mechanisms",
-            ResistanceMechanism::all().len()
-        ),
-    ] {
-        assert!(
-            README_MD.contains(&expected),
-            "README model dimensions should match the executable inventory: {expected}"
-        );
-    }
-}
-
-#[test]
-fn retired_mechanism_names_are_absent_from_active_source_tree() {
-    let repository_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    assert!(
-        !repository_root.join("src/config.rs.bak").exists(),
-        "configuration backups must live in the historical archive, not src/"
-    );
-    assert!(
-        !repository_root.join("calibration_configs").exists(),
-        "historical calibration snapshots must live under archive/"
-    );
-
-    let mut source_files = Vec::new();
-    collect_files_recursively(&repository_root.join("src"), &mut source_files);
-    for path in source_files {
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        assert!(
-            !file_name.ends_with(".bak"),
-            "configuration backup found in active source tree: {}",
-            path.display()
-        );
-
-        if path.extension().and_then(|extension| extension.to_str()) != Some("rs") {
-            continue;
-        }
-        let source = fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
-        for retired_name in ["global_porin_loss", "as_yet_unknown"] {
-            assert!(
-                !source.contains(retired_name),
-                "retired mechanism name {retired_name:?} found in active source: {}",
-                path.display()
-            );
-        }
-    }
-}
-
-#[test]
-fn terminal_death_return_precedes_all_later_person_day_rules() {
-    let (_, after_death_assignment) = RULES_RS
-        .split_once("individual.date_of_death = Some(time_step);")
-        .expect("the daily rules should retain one explicit death assignment");
-    let (before_terminal_return, after_terminal_return) = after_death_assignment
-        .split_once("return events;")
-        .expect("newly recorded death should return from the daily rule sequence");
-
-    assert!(
-        before_terminal_return.contains("if individual.date_of_death.is_some()"),
-        "the terminal return should be guarded by recorded death"
-    );
-    assert!(
-        !before_terminal_return.contains("rng."),
-        "no random draw may occur between recording death and the terminal return"
-    );
-    assert!(
-        after_terminal_return.contains("if individual.sepsis[b_idx]"),
-        "the death return must remain before later recovery and transition rules"
-    );
-}
-
-#[test]
-fn literal_get_global_param_keys_exist_in_parameters() {
-    let parameter_keys = collect_map_insert_literal_keys(CONFIG_RS);
-    let lookup_keys = [CONFIG_RS, MAIN_RS, RULES_RS, SIMULATION_RS]
+fn literal_required_numeric_keys_exist_in_parameters() {
+    let parameter_keys = PARAMETERS.keys().cloned().collect::<HashSet<_>>();
+    let lookup_keys = [CONFIG_RS, MAIN_RS, RULES_RS]
         .into_iter()
-        .flat_map(|source| collect_string_after(source, "get_global_param(\""))
+        .chain(V3_READERS.iter().copied())
+        .flat_map(|source| collect_string_after(source, "required_numeric(\""))
         .collect::<HashSet<_>>();
 
+    assert!(!lookup_keys.is_empty(), "no required keys checked");
     let mut missing_keys = lookup_keys
         .difference(&parameter_keys)
         .cloned()
@@ -306,13 +108,13 @@ fn literal_get_global_param_keys_exist_in_parameters() {
 
     assert!(
         missing_keys.is_empty(),
-        "literal get_global_param keys missing from PARAMETERS: {missing_keys:?}"
+        "literal required_numeric keys missing from PARAMETERS: {missing_keys:?}"
     );
 }
 
 #[test]
-fn literal_get_or_default_keys_exist_in_parameters() {
-    let parameter_keys = collect_map_insert_literal_keys(CONFIG_RS);
+fn literal_get_or_default_missing_keys_are_explicitly_reviewed() {
+    let parameter_keys = PARAMETERS.keys().cloned().collect::<HashSet<_>>();
     let lookup_keys = collect_get_or_default_literal_keys(CONFIG_RS);
 
     let mut missing_keys = lookup_keys
@@ -321,59 +123,66 @@ fn literal_get_or_default_keys_exist_in_parameters() {
         .collect::<Vec<_>>();
     missing_keys.sort();
 
+    assert_eq!(
+        missing_keys,
+        vec!["default_clearance_delay_days".to_string()],
+        "every absent literal get_or_default key must be an explicitly reviewed fallback"
+    );
     assert!(
-        missing_keys.is_empty(),
-        "literal get_or_default keys missing from PARAMETERS: {missing_keys:?}"
+        CONFIG_RS.contains("get_or_default(map, \"default_clearance_delay_days\", 3.0)"),
+        "the reviewed absent clearance-delay key must retain its exact 3.0-day fallback"
     );
 }
 
 #[test]
-fn parameters_initializer_has_no_duplicate_literal_keys() {
-    let duplicates = duplicate_literal_parameter_values(CONFIG_RS);
+fn current_calibrations_reach_the_typed_parameter_store() {
+    let store = parameter_store();
+    let microbiome_fallback = *PARAMETERS
+        .get("log_odds_microbiome_vs_infection")
+        .expect("global microbiome-vs-infection fallback must be configured");
+    let sepsis_fallback = *PARAMETERS
+        .get("sepsis_baseline_log_odds")
+        .expect("global sepsis fallback must be configured");
 
-    assert!(
-        duplicates.is_empty(),
-        "literal duplicate keys are forbidden in the PARAMETERS initializer: {duplicates:#?}"
-    );
-}
+    for (bacteria_idx, &bacteria) in BACTERIA_LIST.iter().enumerate() {
+        let microbiome_key = format!("{bacteria}_log_odds_microbiome_vs_infection");
+        let expected_microbiome = PARAMETERS
+            .get(&microbiome_key)
+            .copied()
+            .unwrap_or(microbiome_fallback);
+        assert_eq!(
+            store
+                .bacteria
+                .microbiome_vs_infection_log_odds(bacteria_idx)
+                .to_bits(),
+            expected_microbiome.to_bits(),
+            "{bacteria} microbiome-vs-infection typed projection drifted"
+        );
 
-#[test]
-fn enteric_incidence_recalibration_preserves_carriage_intercepts() {
-    let cases = [
-        (
-            "escherichia_coli_acquisition_log_odds_baseline",
-            -11.353,
-            "escherichia_coli_log_odds_microbiome_vs_infection",
-            6.253,
-            -5.1,
-        ),
-        (
-            "shigella_spp._acquisition_log_odds_baseline",
-            -11.827,
-            "shigella_spp._log_odds_microbiome_vs_infection",
-            -1.573,
-            -13.4,
-        ),
-        (
-            "campylobacter_jejuni_acquisition_log_odds_baseline",
-            -11.915,
-            "campylobacter_jejuni_log_odds_microbiome_vs_infection",
-            1.415,
-            -10.5,
-        ),
-    ];
-
-    for (baseline_key, expected_baseline, carriage_key, expected_shift, expected_sum) in cases {
-        let baseline = PARAMETERS[baseline_key];
-        let carriage_shift = PARAMETERS[carriage_key];
-        assert_eq!(baseline, expected_baseline, "unexpected {baseline_key}");
-        assert_eq!(carriage_shift, expected_shift, "unexpected {carriage_key}");
-        assert!(
-            (baseline + carriage_shift - expected_sum).abs() < 1e-12,
-            "{baseline_key} and {carriage_key} no longer preserve the carriage intercept"
+        let sepsis_key = format!("{bacteria}_sepsis_baseline_log_odds");
+        let expected_sepsis = PARAMETERS
+            .get(&sepsis_key)
+            .copied()
+            .unwrap_or(sepsis_fallback);
+        assert_eq!(
+            store
+                .bacteria
+                .sepsis_baseline_log_odds(bacteria_idx)
+                .to_bits(),
+            expected_sepsis.to_bits(),
+            "{bacteria} sepsis baseline typed projection drifted"
         );
     }
 }
+
+// The retired-key, pathway-control, emergence-grid, and mechanism-status tests below were
+// originally ported verbatim from tip 54513895 tests/config_invariants.rs (545 origin
+// historical). The retired-key surface is now bound to the current tip c2e312: the
+// official c2e312 tests/config_invariants.rs assertions are extracted into
+// tests/fixtures/v1_c2e312/config_keys_retired.tsv (extractor-parsed, manifest-bound),
+// and this test executes the absence check against the live PARAMETERS map. Every
+// retired entry asserted absent at the tip is also absent from this tree's PARAMETERS
+// map (the c2e312 worktree-vs-tip comparison shows zero worktree-only keys).
 
 #[test]
 fn retired_resistance_parameter_names_are_absent() {
@@ -586,10 +395,21 @@ fn bacterium_mechanism_status_matrix_has_explicit_route_semantics() {
     );
 }
 
+// Each organism–mechanism rate carries its historical scope annotation. Check
+// the comments against the values consumed by the typed store, even when the
+// input sections have been rearranged.
 #[test]
 fn emergence_rate_tier_zero_comments_only_label_zero_rates() {
     let store = parameter_store();
-    let mut mismatches = Vec::new();
+    let mut comments = std::collections::HashMap::new();
+    for line in include_str!("../inputs/amr-config.toml").lines() {
+        let Some((setting, comment)) = line.split_once('#') else {
+            continue;
+        };
+        if let Some((key, _)) = setting.split_once('=') {
+            comments.insert(key.trim().trim_matches('"'), comment.trim());
+        }
+    }
 
     for (bacteria_idx, bacterium) in BACTERIA_LIST.iter().enumerate() {
         for (mechanism_idx, mechanism) in ResistanceMechanism::all().iter().enumerate() {
@@ -597,46 +417,19 @@ fn emergence_rate_tier_zero_comments_only_label_zero_rates() {
                 "bacteria_{bacterium}_mechanism_{}_emergence_rate",
                 mechanism.as_str()
             );
-            let quoted_key = format!("\"{key}\"");
-            let matching_lines = CONFIG_RS
-                .lines()
-                .filter(|line| line.contains(&quoted_key))
-                .collect::<Vec<_>>();
-            assert_eq!(
-                matching_lines.len(),
-                1,
-                "expected exactly one source line for {key}"
-            );
-
-            let comment = matching_lines[0]
-                .split_once("//")
-                .map(|(_, comment)| comment.trim().to_ascii_lowercase())
-                .unwrap_or_default();
-            assert!(
-                !comment.is_empty(),
-                "emergence-rate entry {key} needs a scope comment"
-            );
-            let says_tier_zero = comment.contains("tier 0");
-            let emergence_rate = store
-                .bacteria_mechanism_emergence
-                .rate(bacteria_idx, mechanism_idx);
-
-            if says_tier_zero {
-                if emergence_rate != 0.0 {
-                    mismatches.push(format!(
-                        "{bacterium}/{}={emergence_rate}",
-                        mechanism.as_str()
-                    ));
-                }
+            let comment = comments.get(key.as_str()).copied().unwrap_or_default();
+            assert!(!comment.is_empty(), "{key} needs a scope comment");
+            if comment.to_ascii_lowercase().contains("tier 0") {
+                assert_eq!(
+                    store
+                        .bacteria_mechanism_emergence
+                        .rate(bacteria_idx, mechanism_idx),
+                    0.0,
+                    "the tier-0 label for {key} requires a zero rate"
+                );
             }
         }
     }
-
-    assert!(
-        mismatches.is_empty(),
-        "tier-0 comments must label zero de novo rates only:\n{}",
-        mismatches.join("\n")
-    );
 }
 
 #[test]
@@ -682,34 +475,4 @@ fn reviewed_raw_potencies_are_normalized_in_the_typed_matrix() {
             "{key} should be clamped before simulation use"
         );
     }
-}
-
-#[test]
-fn species_reporting_policies_are_not_coupled_to_the_historical_slot_32() {
-    for (source_name, source) in [
-        ("population", POPULATION_RS),
-        ("rules", RULES_RS),
-        ("simulation", SIMULATION_RS),
-    ] {
-        for stale_fragment in [
-            ["b_idx", " == ", "32"].concat(),
-            ["b_idx", " != ", "32"].concat(),
-            ["index ", "32"].concat(),
-            ["is_microbiome", "_excluded"].concat(),
-        ] {
-            assert!(
-                !source.contains(&stale_fragment),
-                "{source_name} source must not contain stale species policy {stale_fragment:?}"
-            );
-        }
-    }
-
-    assert!(
-        POPULATION_RS.contains("BACTERIA_WITHOUT_SEPARATE_MICROBIOME_COMPARTMENT"),
-        "population model should retain the explicit microbiome capability policy"
-    );
-    assert!(
-        SIMULATION_RS.contains("GENERAL_CLINICAL_REPORTING_EXCLUSIONS"),
-        "simulation reporting should retain the explicit general clinical policy"
-    );
 }

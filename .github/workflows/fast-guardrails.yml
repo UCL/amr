@@ -1,55 +1,70 @@
-name: Fast Guardrails
+name: Portable V3 checks
 
 on:
   pull_request:
-    branches:
-      - main
-  push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: fast-guardrails-${{ github.ref }}
+  group: portable-v3-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  model-contract-tests:
-    name: Model contract tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-
+  rust:
+    name: V3 Rust and CLI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          components: rustfmt
-
-      - name: Check all targets
-        run: cargo check --all-targets
-
-      - name: Run deterministic and invariant tests
+          persist-credentials: false
+      - name: Install Rust
+        id: rust
+        run: rustup toolchain install 1.85.1 --profile minimal --component rustfmt --no-self-update
+      - name: Test library, binaries and integrations with verified source identity
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: "2"
+          AMR_SOURCE_COMMIT: ${{ github.sha }}
         run: |
-          cargo test --test determinism -- --nocapture
-          cargo test --test probability_invariants -- --nocapture
-          cargo test --test config_invariants -- --nocapture
-          cargo test --test config_validation -- --nocapture
-          cargo test --test csv_invariants -- --nocapture
-          cargo test --test dimension_invariants -- --nocapture
+          cargo +1.85.1 test --locked --no-default-features --features engine-v3 \
+            --lib --bins --tests --examples --no-fail-fast -- --test-threads=1
+      - name: Check Rust formatting
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: cargo +1.85.1 fmt --all -- --check
 
-      - name: Check formatting for guardrail files
+  python:
+    name: V3 reports and raw archives
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version-file: .python-version
+      - name: Install and verify locked analysis wheels
+        id: deps
+        shell: bash
         run: |
-          rustfmt --check \
-            tests/config_invariants.rs \
-            tests/config_validation.rs \
-            tests/csv_invariants.rs \
-            tests/determinism.rs \
-            tests/dimension_invariants.rs \
-            tests/probability_invariants.rs
-          rustfmt --check src/main.rs src/observability.rs src/config_validation.rs
+          python -m venv "$RUNNER_TEMP/analysis"
+          source "$RUNNER_TEMP/analysis/bin/activate"
+          python -m pip install --only-binary=:all: --no-deps -r requirements-analysis.lock
+          python -m pip check
+          python -m pip freeze --all | diff -u requirements-analysis.lock -
+      - name: Test analysis and reporting
+        run: |
+          "$RUNNER_TEMP/analysis/bin/python" -m unittest discover -v -s amr_simulation_output_analysis -t . -p 'test_*.py'
+      - name: Test raw archive preparation
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: |
+          "$RUNNER_TEMP/analysis/bin/python" -m unittest discover -v -s scripts -p 'test_*.py'
+      - name: Check preserved reference inputs and shared reporting contracts
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: |
+          "$RUNNER_TEMP/analysis/bin/python" -m unittest discover -v -s tests -p 'test_*.py'

@@ -1,6 +1,9 @@
 # Resistance reference review: resistance_targets_v2
 
-Review date: 28 September 2026. The active reference version is `resistance_targets_v2`.
+> **Historical V1 reference review.** The [V3 resistance score](../docs/V3_REPORTS.md#interpreting-the-resistance-score)
+> uses wide tables that predate these revisions.
+
+The review of 28 September 2026 covered `resistance_targets_v2`.
 This is a reference correction, with no change to biological model parameters or existing
 simulation measurements. A score change caused by revising or withdrawing a reference
 does not demonstrate improved simulated biology.
@@ -144,7 +147,8 @@ CSVs are generated companions. The manifest covers all version-bound inputs, the
 these outputs, and the current projections. The production loader verifies this contract
 without relaxing v1 verification.
 
-For active refresh, run from the project root:
+The V1 checkout at `c437b672` included the following refresh command.
+See [Replay an earlier run](../README.md#replay-an-earlier-run) for the matching environment.
 
 ```powershell
 python -m amr_simulation_output_analysis.refresh_resistance_targets

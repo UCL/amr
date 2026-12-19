@@ -1,15 +1,4 @@
-#!/usr/bin/env python3
-"""
-AMR Simulation Output Analysis Package
-
-This package provides modular analysis tools for AMR simulation data.
-
-Key Features:
-- Data caching to avoid repeated CSV reads
-- Organized configuration management  
-- Standardized plotting with empirical data overlays
-- Robust error handling and validation
-"""
+"""Load simulation results, generate selected figures and export reports."""
 
 __version__ = "1.0.0"
 __author__ = "AMR Simulation Team"
@@ -30,47 +19,51 @@ from .plotting.grouped_plots import create_grouped_plots
 from .plotting.detail_plots import create_detail_plots, enabled_detail_plot_names
 
 import time as _time
+from copy import copy
 
 def create_all_plots(config=None):
     """
-    Create the grouped and detail plots enabled in the configuration.
+    Render grouped figures and the requested detail plots for one selected CSV.
     
     Args:
         config (PlotConfig, optional): Configuration for plot generation.
-                                     If None, uses default configuration.
+                                     If None, reuse the selected source with default plot settings.
     """
     if config is None:
         config = PlotConfig()
+    else:
+        config = copy(config)
     
-    # Validate advertised capabilities before loading the wide simulation data.
+    # Registry validation happens before the first cache read.
     enabled_detail_plots = enabled_detail_plot_names(config)
-    
     # Load and cache data with column subsetting for memory efficiency
     _t0 = _time.time()
     data_cache = DataCache()
     df = data_cache.get_simulation_data(
+        csv_file=config.simulation_csv,
         use_column_subset=True,
         enabled_detail_plots=enabled_detail_plots,
     )
     print(f"[TIME] CSV load took {_time.time() - _t0:.1f} seconds")
     
     if df is None:
-        raise RuntimeError(
-            "No simulation data found. Please ensure amr_simulation_output_analysis_outputs/simulation_summary.csv exists."
-        )
+        source = f" from {config.simulation_csv}" if config.simulation_csv is not None else ""
+        raise RuntimeError(f"No simulation data found{source}.")
     
     print(f"Loaded simulation data: {df.shape[0]} time steps, {df.shape[1]} columns")
 
     simulation_csv_path = data_cache.get_simulation_csv_path()
-    run_identifier = extract_simulation_run_id(simulation_csv_path)
-    if run_identifier:
+    if simulation_csv_path is not None:
+        run_identifier = extract_simulation_run_id(simulation_csv_path)
+        config.simulation_run_id = run_identifier
+    else:
+        run_identifier = extract_simulation_run_id(config.simulation_run_id)
         config.simulation_run_id = run_identifier
     
     # Preprocess data (adds time_in_years and other derived columns)
     _t1 = _time.time()
-    df = data_cache.get_preprocessed_data(plot_config=config)
+    df = data_cache.get_preprocessed_data(plot_config=config, for_plots=True)
     print(f"[TIME] Preprocessing took {_time.time() - _t1:.1f} seconds")
-
     if df is None:
         raise RuntimeError("Failed to preprocess simulation data.")
 
@@ -93,7 +86,7 @@ def create_all_plots(config=None):
             "Filtered simulation data to policies "
             f"{sorted(policy_set)} (dropped {dropped} rows)."
         )
-    
+
     # Create grouped plots only when enabled
     if getattr(config, 'grouped_plots', True):
         print("Creating grouped plots...")
@@ -108,7 +101,6 @@ def create_all_plots(config=None):
         _t3 = _time.time()
         create_detail_plots(df, config)
         print(f"[TIME] Detail plots took {_time.time() - _t3:.1f} seconds")
-    
     print("Plot workflow completed; unavailable plots may have been skipped.")
 
 # Empirical data integration

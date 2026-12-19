@@ -1,0 +1,13 @@
+{
+  "basis": "adopted upstream 775ab76dd86b0d9331a922f98ee532a0e49605e6 (EQ-01 P2)",
+  "k3_049_artifact_sha256": "3fdd0d4b1418236f8cea7c079b4ce7f250c9f72c8db2664e15f0c6ab136c2385",
+  "canonical_hashes": {
+    "potency_surface": "fb32d87260570b21c1438b96780c0ab5250c52c02c363189d7ba26ea917ef45e",
+    "applicability_cube": "0b57212cbce6bd0e2a8f8c078efd0cc574699dab0a8868934948e35aa7cec59e"
+  },
+  "counts": {
+    "potency_cells": 2604,
+    "applicability_cube_rows": 1932,
+    "applicable_cells": 5731
+  }
+}
