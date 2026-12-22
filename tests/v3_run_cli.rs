@@ -202,6 +202,38 @@ fn settings_preview_and_saved_config_replay_respect_build_identity() {
 }
 
 #[test]
+fn settings_preview_bounds_population_by_workers_not_by_the_default() {
+    if env!("AMR_V3_COMPILED_SOURCE_COMMIT").is_empty() {
+        return; // No configured run is possible without the matching source identity.
+    }
+    let dir = RunDirectory::new("population");
+    let settings = dir.0.join("settings.json");
+    // A preview checks the settings without allocating the model.
+    let preview = |people: usize| {
+        let request =
+            format!(r#"{{"population_size":{people},"time_steps":2,"fixed_seed_value":17}}"#);
+        fs::write(&settings, request).unwrap();
+        dir.command()
+            .arg("--check-settings")
+            .arg(&settings)
+            .args(["--workers", "1"])
+            .output()
+            .unwrap()
+    };
+    for people in [10_000_001, 102_261_126] {
+        let accepted = preview(people);
+        assert!(accepted.status.success(), "{accepted:?}");
+        let receipt = String::from_utf8(accepted.stdout).unwrap();
+        let expected = format!("\"population\": {people},");
+        assert!(receipt.contains(&expected), "{receipt}");
+    }
+    let refused = preview(102_261_127);
+    terminal(&refused, 2, "error");
+    let log = String::from_utf8_lossy(&refused.stderr);
+    assert!(log.contains("at least 2 --workers"), "{log}");
+}
+
+#[test]
 fn inherited_engine_switches_are_rejected_before_staging_replay_files() {
     if env!("AMR_V3_COMPILED_SOURCE_COMMIT").is_empty() {
         return; // No configured run is possible without the matching source identity.

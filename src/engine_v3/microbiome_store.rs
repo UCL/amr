@@ -1,4 +1,5 @@
 use crate::engine_v3::genotype::GenotypeProfileId;
+use std::alloc::Layout;
 
 /// Logical missing marker for an OCCUPIED microbiome record's acquisition
 /// day (mirroring official v1 `MISSING_EVENT_DATE` semantics from
@@ -291,15 +292,23 @@ pub(crate) struct DenseMicrobiomeStore {
 }
 
 impl DenseMicrobiomeStore {
+    /// Count the pair table's entries. Return `None` if the count or its size in bytes
+    /// cannot be represented. This is arithmetic only and allocates nothing.
+    pub(crate) fn checked_pair_count(people: usize, bacteria_count: usize) -> Option<usize> {
+        let pairs = people.checked_mul(bacteria_count)?;
+        Layout::array::<MicrobiomePairState>(pairs)
+            .is_ok()
+            .then_some(pairs)
+    }
+
     pub(crate) fn new(people: usize, bacteria_count: usize, mechanism_count: usize) -> Self {
         assert!(bacteria_count <= u64::BITS as usize);
         assert!(
             mechanism_count < u64::BITS as usize,
             "v3 dense microbiome masks require space for packed profile IDs"
         );
-        let pair_count = people
-            .checked_mul(bacteria_count)
-            .expect("v3 dense microbiome pair count overflow");
+        let pair_count = Self::checked_pair_count(people, bacteria_count)
+            .expect("the organism table is too large for this build to address");
         let mechanism_mask = (1u64 << mechanism_count) - 1;
         let profile_bits = u64::BITS as usize - mechanism_count;
         let max_profile_id = if profile_bits >= u32::BITS as usize {
@@ -758,6 +767,15 @@ mod tests {
             }
         );
         assert_eq!(std::mem::align_of::<MicrobiomePairState>(), 8);
+    }
+
+    #[test]
+    fn pair_table_size_is_checked_without_allocating() {
+        let count = DenseMicrobiomeStore::checked_pair_count;
+        assert_eq!(count(102_261_126, 42), Some(4_294_967_292));
+        // The first product overflows. The second does not, but its size in bytes does.
+        assert_eq!(count(usize::MAX, 42), None);
+        assert_eq!(count(isize::MAX as usize, 1), None);
     }
 
     #[test]

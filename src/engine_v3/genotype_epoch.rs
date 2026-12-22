@@ -111,7 +111,7 @@ use crate::engine_v3::treatment::{
 };
 use crate::engine_v3::{FaultSignal, WorkerExitGuard};
 use crate::engine_v3::{ProfileObservation, ProfileReservoirExchange, SyndromeAcquisitionProgram};
-use crate::simulation::population::{Region, INFECTION_EPS};
+use crate::simulation::population::{Region, BACTERIA_LIST, INFECTION_EPS};
 use std::cell::UnsafeCell;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -155,6 +155,30 @@ const MICROBIOME_RESISTANCE_CONTEXT_UNSCHEDULED: u32 = u32::MAX;
 const MICROBIOME_RESISTANCE_CONTEXT_SCHEDULE_STREAM: u64 = 0xA409_3822_299F_31D0;
 const MICROBIOME_RESISTANCE_GENERATION_MASK: u32 = (1 << 31) - 1;
 const MICROBIOME_RESISTANCE_HOSPITAL_BIT: u32 = 1 << 31;
+
+/// A worker numbers its person and organism pairs with `u32`, and `u32::MAX` marks a
+/// missing entry. This bounds one worker's share, not the population. More workers
+/// hold more people.
+pub(crate) const MAX_PEOPLE_PER_WORKER: usize = u32::MAX as usize / BACTERIA_LIST.len();
+
+/// Check one worker's organism table by arithmetic, before anything is allocated.
+/// Every pair needs a `u32` ID, and the table's size in bytes must be addressable.
+/// This does not measure memory, so a run that passes can still run out.
+pub(crate) fn check_worker_storage(people: usize) -> Result<(), String> {
+    if people > MAX_PEOPLE_PER_WORKER {
+        return Err(format!(
+            "{people} people are too many for one worker, which can index at most \
+             {MAX_PEOPLE_PER_WORKER}. Use more workers."
+        ));
+    }
+    if DenseMicrobiomeStore::checked_pair_count(people, BACTERIA_LIST.len()).is_none() {
+        return Err(format!(
+            "the organism table for one worker's {people} people is too large for this \
+             build to address"
+        ));
+    }
+    Ok(())
+}
 
 /// V1 counts per-bacterium death multiplicity for the three known
 /// non-background causes only. Unknown/none values fail closed exactly like
@@ -3276,6 +3300,8 @@ impl GenotypeEpochRuntime {
             })
             .max()
             .unwrap_or(0);
+        // Check the largest share a worker will really own before building anything.
+        check_worker_storage(maximum_worker_people).unwrap_or_else(|error| panic!("{error}"));
         let worker_cpu_ids = config
             .worker_cpu_ids
             .clone()
@@ -4143,10 +4169,9 @@ fn worker_population_range(
     worker_id: usize,
 ) -> (usize, usize) {
     let Some(weights) = weights else {
-        return (
-            people * worker_id / worker_count,
-            people * (worker_id + 1) / worker_count,
-        );
+        // Widen first. The product can exceed usize even though the quotient fits.
+        let boundary = |id: usize| (people as u128 * id as u128 / worker_count as u128) as usize;
+        return (boundary(worker_id), boundary(worker_id + 1));
     };
     let total_weight = weights
         .iter()

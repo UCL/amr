@@ -39,6 +39,41 @@ fn weighted_worker_ranges_cover_the_population_without_gaps() {
 }
 
 #[test]
+fn worker_ranges_do_not_wrap_near_the_integer_limit() {
+    let third = usize::MAX / 3;
+    let ranges = (0..3)
+        .map(|worker| worker_population_range(usize::MAX, 3, None, worker))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ranges,
+        [(0, third), (third, 2 * third), (2 * third, usize::MAX)]
+    );
+}
+
+#[test]
+fn a_full_worker_keeps_every_index_below_the_missing_marker() {
+    let organisms = BACTERIA_LIST.len();
+    assert_eq!(MAX_PEOPLE_PER_WORKER, 102_261_126);
+    let last_pair = microbiome_pair(MAX_PEOPLE_PER_WORKER - 1, organisms - 1, organisms);
+    assert!(last_pair < u32::MAX);
+    assert!((MAX_PEOPLE_PER_WORKER + 1) * organisms > u32::MAX as usize);
+
+    // Check the shares that workers would really own. Nothing is allocated.
+    for (people, workers, fits) in [
+        (102_261_126, 1, true),
+        (102_261_127, 1, false),
+        (102_261_126, 2, true),
+        (102_261_127, 2, true),
+    ] {
+        let accepted = (0..workers).all(|worker| {
+            let (start, end) = worker_population_range(people, workers, None, worker);
+            check_worker_storage(end - start).is_ok()
+        });
+        assert_eq!(accepted, fits, "{people} people, {workers} workers");
+    }
+}
+
+#[test]
 fn infection_slab_swap_remove_keeps_soa_columns_and_genotype_counts_aligned() {
     #[derive(Debug, PartialEq)]
     struct RecordSnapshot {

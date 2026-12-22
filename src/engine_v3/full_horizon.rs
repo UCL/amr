@@ -11,7 +11,9 @@
 
 #[cfg(feature = "v3-b17-mode-observer")]
 use super::b17_mode_observer::{B17ModeRunIdentity, B17_MODE_OBSERVER_HORIZON_DAYS};
-use super::genotype_epoch::matched_baseline_post_infection_horizon_days;
+use super::genotype_epoch::{
+    check_worker_storage, matched_baseline_post_infection_horizon_days, MAX_PEOPLE_PER_WORKER,
+};
 use super::regional_resistance_output::RegionalResistanceOutputAttestation;
 use super::scoped_death_output::{ScopedDeathOutputAttestation, ScopedDeathOutputIdentity};
 use super::{
@@ -44,7 +46,6 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 
-pub const MAX_FULL_HORIZON_POPULATION: usize = 10_000_000;
 pub const MAX_FULL_HORIZON_PASSES: usize = 35_040;
 
 const NATIVE_C_KERNELS_ENABLED: bool =
@@ -53,7 +54,7 @@ const NATIVE_C_KERNELS_ENABLED: bool =
 #[cfg(not(feature = "v3-b17-mode-observer"))]
 pub const FULL_HORIZON_USAGE: &str = "\
 usage: v3_full_horizon \\
-  --population 1..10000000 --passes 1..35040 --epoch-start DAY \\
+  --population PEOPLE --passes 1..35040 --epoch-start DAY \\
   --seed SEED --workers COUNT --output-mode state-only|full \\
   [--output PATH --run-id 1..1000000 --regional-resistance-output PATH]\n\
   [--scoped-death-output PATH --scoped-death-source-commit SHA1 \\
@@ -76,6 +77,9 @@ Use a fresh output directory. Rebuild after editing the committed file.\n\
 The committed workers setting accepts \"auto\" or a positive integer. Auto uses\n\
 the CPUs available to this process, with at most one worker per person.\n\
 An explicit --workers value must fit the population and available CPUs.\n\
+--population takes a positive whole number. The committed default is not a\n\
+maximum. A larger population needs more memory and can need more workers.\n\
+No check measures available memory, so a run that starts can still run out.\n\
 The --config modes require exactly one path and use the native JSON schema.\n\
 Populate the template's null fields before checking. The typed run keys\n\
 population_size and time_steps may replace population and passes respectively.\n\
@@ -102,7 +106,7 @@ the registered artifact names.";
 #[cfg(feature = "v3-b17-mode-observer")]
 pub const FULL_HORIZON_USAGE: &str = "\
 usage: v3_full_horizon \\
-  --population 1..10000000 --passes 1..35040 --epoch-start DAY \\
+  --population PEOPLE --passes 1..35040 --epoch-start DAY \\
   --seed SEED --workers COUNT --output-mode state-only \\
   [--b17-mode-output PATH]\n\
 \n\
@@ -363,10 +367,10 @@ impl FullHorizonConfig {
             ));
         }
 
-        if !(1..=MAX_FULL_HORIZON_POPULATION).contains(&population) {
-            return Err(FullHorizonConfigError::new(format!(
-                "--population must be in 1..={MAX_FULL_HORIZON_POPULATION}"
-            )));
+        if population == 0 {
+            return Err(FullHorizonConfigError::new(
+                "--population must be at least 1",
+            ));
         }
         if !(1..=MAX_FULL_HORIZON_PASSES).contains(&passes) {
             return Err(FullHorizonConfigError::new(format!(
@@ -380,6 +384,14 @@ impl FullHorizonConfig {
             return Err(FullHorizonConfigError::new(
                 "--workers must not exceed --population",
             ));
+        }
+        // Rounding up gives the largest share that any worker will own.
+        if population.div_ceil(workers) > MAX_PEOPLE_PER_WORKER {
+            return Err(FullHorizonConfigError::new(format!(
+                "--population {population} needs at least {} --workers. \
+                 One worker can index at most {MAX_PEOPLE_PER_WORKER} people.",
+                population.div_ceil(MAX_PEOPLE_PER_WORKER),
+            )));
         }
         let pass_offset = u64::try_from(passes - 1)
             .map_err(|_| FullHorizonConfigError::new("--passes does not fit u64"))?;
@@ -2703,6 +2715,10 @@ pub fn execute_full_horizon<W: Write>(
 ) -> Result<FullHorizonOutcome, Box<dyn Error>> {
     check_replay_environment(config)?;
     config.check_worker_capacity(std::thread::available_parallelism()?)?;
+    // Refuse a table that cannot be numbered or addressed before writing any file.
+    // Rounding up gives the largest share. Previews do not need this run guard.
+    check_worker_storage(config.population.div_ceil(config.workers))
+        .map_err(FullHorizonConfigError::new)?;
     let mut native_provenance = config
         .native_run_provenance
         .as_ref()
@@ -3102,11 +3118,11 @@ mod tests {
 
     #[cfg(not(feature = "v3-b17-mode-observer"))]
     #[test]
-    fn maximum_population_and_duration_are_accepted() {
+    fn default_population_and_full_duration_are_accepted() {
         let mut args = base_args("full");
         args.extend(["--output", "natural-full.csv", "--run-id", "42"]);
         let config = parse(args).unwrap();
-        assert_eq!(config.population, MAX_FULL_HORIZON_POPULATION);
+        assert_eq!(config.population, 10_000_000);
         assert_eq!(config.passes, MAX_FULL_HORIZON_PASSES);
         assert_eq!(config.epoch_start, 0);
         assert_eq!(config.seed, 0x1234_abcd);
@@ -3187,11 +3203,53 @@ mod tests {
         }
     }
 
+    fn parse_people(people: usize, workers: usize) -> Result<usize, FullHorizonConfigError> {
+        let (people, workers) = (people.to_string(), workers.to_string());
+        let mut args = base_args("state-only");
+        replace_value(&mut args, "--population", &people);
+        replace_value(&mut args, "--workers", &workers);
+        parse(args).map(|config| config.runtime_config().people)
+    }
+
+    #[test]
+    fn population_is_bounded_by_worker_indexes_not_by_the_default() {
+        for people in [10_000_001, 50_000_000, u32::MAX as usize + 1] {
+            assert_eq!(parse_people(people, 64), Ok(people));
+            let json = format!(r#"{{"population_size":{people},"time_steps":2}}"#);
+            let settings = parse_manual_run_settings(json.as_bytes(), Some("17".into())).unwrap();
+            assert_eq!(settings.population_size, people as u64);
+        }
+
+        // One worker can index 102,261,126 people. Shares round up, so one person
+        // more than one or two full workers needs another worker.
+        for (people, workers) in [(102_261_126, 1), (204_522_252, 2)] {
+            assert_eq!(parse_people(people, workers), Ok(people));
+            let error = parse_people(people + 1, workers).unwrap_err().to_string();
+            let needed = format!("at least {} --workers", workers + 1);
+            assert!(error.contains(&needed), "{error}");
+            assert_eq!(parse_people(people + 1, workers + 1), Ok(people + 1));
+        }
+    }
+
+    #[test]
+    fn a_run_refuses_an_oversized_worker_before_it_writes_or_allocates() {
+        // Parsing refuses this pair too. Set it directly to reach the run's own guard.
+        let mut config = parse(base_args("state-only")).unwrap();
+        (config.population, config.workers) = (102_261_127, 1);
+        let mut telemetry = FullHorizonTelemetry::new(Vec::new());
+        let error = execute_full_horizon(&config, &mut telemetry)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("too many for one worker"), "{error}");
+        assert!(telemetry.writer.is_empty());
+    }
+
     #[test]
     fn numeric_bounds_and_terminal_day_fail_closed() {
         for (flag, value, marker) in [
             ("--population", "0", "--population"),
-            ("--population", "10000001", "--population"),
+            ("--population", "-1", "--population"),
+            ("--population", "18446744073709551616", "--population"),
             ("--passes", "0", "--passes"),
             ("--passes", "35041", "--passes"),
             ("--workers", "0", "--workers"),
@@ -3207,12 +3265,6 @@ mod tests {
                 "{flag}={value}: {error}"
             );
         }
-
-        // The ceiling was raised from 3,000,000 to 10,000,000 for the named
-        // 10M descriptive comparison; the old ceiling plus one is now valid.
-        let mut above_previous_ceiling = base_args("state-only");
-        replace_value(&mut above_previous_ceiling, "--population", "3000001");
-        assert_eq!(parse(above_previous_ceiling).unwrap().population, 3_000_001);
 
         let mut workers_exceed_people = base_args("state-only");
         replace_value(&mut workers_exceed_people, "--population", "2");

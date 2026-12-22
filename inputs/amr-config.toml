@@ -18,7 +18,8 @@
 format_version = 2
 
 [run]
-# Population includes later births. Choose 1 to 10000000 people.
+# Population includes later births. Use a whole number of at least 1. The default is not
+# a maximum. A larger population needs more memory and may need more workers.
 population_size = 10000000
 # Days from the start of 1930, from 1 to 35040. The full window ends in 2025.
 time_steps = 35040

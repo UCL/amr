@@ -195,7 +195,8 @@ fn validate_scientific_scalar(key: &str, value: f64) -> Result<(), String> {
 
 fn run_number(key: &str, value: &str) -> Result<u64, String> {
     let (min, max) = match key {
-        "population_size" => (1, 10_000_000),
+        // The committed default is not a ceiling. Only the integer type bounds it here.
+        "population_size" => (1, usize::MAX as u64),
         "time_steps" => (1, 35_040),
         "base_seed" => (0, u64::MAX),
         _ => return Err(format!("unknown run setting {key:?}")),
@@ -204,7 +205,14 @@ fn run_number(key: &str, value: &str) -> Result<u64, String> {
         .parse::<u64>()
         .ok()
         .filter(|n| unsigned(value) && (min..=max).contains(n))
-        .ok_or_else(|| format!("{key} must be an unsigned integer in {min}..={max}"))
+        .ok_or_else(|| match key {
+            // Quoting the type's largest value would read as a population limit.
+            "population_size" => format!(
+                "{key} must be a whole number of at least 1 that fits in {} bits",
+                usize::BITS
+            ),
+            _ => format!("{key} must be an unsigned integer in {min}..={max}"),
+        })
 }
 
 fn trim(text: &str) -> &str {
@@ -456,6 +464,12 @@ mod tests {
             ("[run]\nworkers = 0", "workers"),
             ("[run]\ntime_steps = 35041", "time_steps"),
             ("[run]\npopulation_size = 1.0", "population_size"),
+            ("[run]\npopulation_size = 0", "population_size"),
+            ("[run]\npopulation_size = -1", "population_size"),
+            (
+                "[run]\npopulation_size = 18446744073709551616",
+                "population_size",
+            ),
             ("[run]\nbase_seed = 18446744073709551616", "base_seed"),
             ("[introduction_days]\n\"drug\" = 4294967296", "whole day"),
             ("[parameters.a]\nbare = 1", "quoted parameter"),
@@ -465,6 +479,28 @@ mod tests {
         ] {
             rejected_tables(line, reason);
         }
+    }
+
+    #[test]
+    fn population_above_the_committed_default_loads_exactly() {
+        for people in [1, 10_000_001, 102_261_127, usize::MAX as u64] {
+            assert_eq!(
+                run_number("population_size", &people.to_string()),
+                Ok(people)
+            );
+        }
+        for invalid in ["0", "18446744073709551616"] {
+            let error = run_number("population_size", invalid).unwrap_err();
+            assert!(error.contains("whole number of at least 1"), "{error}");
+            assert!(!error.contains(&usize::MAX.to_string()), "{error}");
+        }
+
+        let line = SOURCE
+            .lines()
+            .find(|line| trim(line).starts_with("population_size"))
+            .unwrap();
+        let edited = SOURCE.replacen(line, "population_size = 10000001", 1);
+        assert_eq!(parse(&edited).unwrap().run.population_size, 10_000_001);
     }
 
     #[test]

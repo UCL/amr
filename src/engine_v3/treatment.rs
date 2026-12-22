@@ -3784,11 +3784,7 @@ impl TreatmentExposureStore {
     }
 
     fn allocate_record(&mut self, person: usize, drug: usize) -> u32 {
-        let record: u32 = self
-            .record_person
-            .len()
-            .try_into()
-            .expect("v3 treatment record index overflow");
+        let record = next_record_id(self.record_person.len());
         self.record_person.push(0);
         self.record_drug.push(0);
         self.record_level.push(0.0);
@@ -4156,6 +4152,15 @@ fn encode_activity_snapshot_locator(start: usize, end: usize) -> u32 {
     } else {
         ACTIVITY_SNAPSHOT_LOCATOR_FALLBACK
     }
+}
+
+/// `NO_RECORD` ends every record list, so it can never be a record's own ID.
+fn next_record_id(records: usize) -> u32 {
+    assert!(
+        records < NO_RECORD as usize,
+        "one worker has used all {records} treatment record IDs. Use more workers."
+    );
+    records as u32
 }
 
 pub(crate) struct TreatmentPersonRecords<'a> {
@@ -7076,6 +7081,13 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "used all 4294967295 treatment record IDs")]
+    fn a_record_never_takes_the_list_end_marker_as_its_id() {
+        assert_eq!(next_record_id(NO_RECORD as usize - 1), NO_RECORD - 1);
+        next_record_id(NO_RECORD as usize);
     }
 
     #[test]
