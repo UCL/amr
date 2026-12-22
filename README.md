@@ -1,11 +1,11 @@
 # AMR simulation
 
-V3 follows simulated people through infection, treatment, resistance and
+The AMR model follows simulated people through infection, treatment, resistance and
 death. It covers 42 bacteria, 62 antibiotics, 46 resistance mechanisms and
 six regions. The historical baseline (policy 0) starts in 1930 and runs
 for up to 35,040 days through 2025.
 
-**Research use only.** V3 has never been scientifically calibrated.
+**Research use only.** The AMR model has never been scientifically calibrated.
 The analysis compares a run with reference values. It does not fit
 parameters or establish predictive accuracy. Do not use these results
 for diagnosis, prescribing or individual clinical decisions. Infection
@@ -13,7 +13,7 @@ incidence is parameterised. The model does not simulate person-to-person
 transmission or measure laboratory MICs. A single trajectory cannot
 establish a policy effect or quantify uncertainty.
 
-Read the [V3 model description](model_description/v3/MODEL_DESCRIPTION.md)
+Read the [model description](model_description/v3/MODEL_DESCRIPTION.md)
 for assumptions and limitations. You can [build an offline HTML
 copy](model_description/v3/README.md) from the Markdown source.
 
@@ -42,7 +42,9 @@ Find the seed used by a particular copy under `run.seed` in the downloaded
 worker count and the original download together for replay.
 Use **No analysis** if you only want the simulation output.
 
-## Standalone V3
+<a id="standalone-v3"></a>
+
+## Run AMR locally
 
 For the same full run without the web interface, build the model and
 preview the committed defaults first. The short example below is an
@@ -153,22 +155,47 @@ window. Keep [the nine reference files](data/v3/v3_summary_references_v1.json)
 together. Distinguish measured data from transformed targets and
 expert assumptions. Compare scores within the same report definition.
 
-V1 and V3 can share a header. Without a matching manifest, plots hide the
-4,285 fields V3 leaves unmeasured. A placeholder zero provides no evidence
-that an event was absent. For a known V1 CSV, add `--legacy-v1` to the
+Older CSVs can have the same header as a current run. Without a matching manifest, plots hide the
+4,285 fields the current model leaves unmeasured. A placeholder zero provides no evidence
+that an event was absent. For a CSV known to use the earlier format, add `--legacy-v1` to the
 standalone plot command to include those measurements. The option cannot
-override a verified V3 manifest. See [report limitations](docs/V3_REPORTS.md)
+override a verified run manifest. See [report limitations](docs/V3_REPORTS.md)
 and the [field definitions](docs/v3_full_output_reporting_reference.md).
 
 ### Paper tables and figures
 
-After checking the complete 2025 snapshot, generate a separate report and
-open `$work/paper/index.html`. Some figures need additional run data.
+Paper reports are a separate set of numbered pages, built from the calibration
+snapshot. They are not among the plots in `$work/reports`. The simplest route is
+Job Runner. Choose **Pull latest & review** and leave **Default** analysis
+selected. Job Runner publishes every paper report that the run is eligible for.
+The raw ZIP is a flat archive of the run files and does not carry these pages.
+
+The command below attempts the full set. It marks a page as unavailable or
+partial when its data are missing.
+
+First check that the 2025 snapshot is complete. Then write the report to a new
+or empty directory and open `$work/paper/index.html`. That one index lists every
+page. The report works offline. Keep its files together, because the pages link
+to one another.
 
 ```bash
 "$py" -m amr_simulation_output_analysis.make_paper_tables \
   "$work"/reports/calibration_summary_*.txt --out-dir "$work/paper"
 ```
+
+If an item fails, the index marks it as an error, the other items are still saved
+and the command exits with status 1.
+
+Without `--out-dir`, the command updates `paper_tables_v3/`. It replaces or removes
+the files of an earlier report and keeps unrelated ones. If an item fails and an
+earlier report is there, that report stays as it was and nothing new is saved.
+The command does not change the archived reports in `paper_tables/`.
+
+Paper figures have their own numbers, separate from the grouped plots. The
+[report guide](docs/V3_REPORTS.md#paper-tables-and-figures) lists them and explains
+their limits. It also describes two optional pages, for antibiotic exposure and
+target ranges. These pages compare a run with reference values. They do not show
+that the model is calibrated.
 
 ### Reference exports
 
@@ -183,7 +210,7 @@ cargo run --locked --example export_resistance_reachability_matrix -- "$work/rea
 
 ## Replay an earlier run
 
-For V3, retain the exact source commit, binary, build settings, inputs,
+For replay, retain the exact source commit, binary, build settings, inputs,
 effective seed, worker count and analysis environment. Changing workers
 can change a seeded trajectory. Use the matching executable and the
 `amr-v3-effective-config_<id>.json` file named by the original run
@@ -208,8 +235,8 @@ standard relative output directory `.`. Inspect the destination in the
 preview before starting. Compare the new data file hashes with the original
 manifest. Metadata such as elapsed time can vary.
 
-For V1, use the revision recorded for that run. The preceding V1 baseline
-was `c437b6721039a0a21d61745ce94d68e81a767003`. If the run used that
+For an earlier run, use its recorded revision. The last release using the
+previous output format was `c437b6721039a0a21d61745ce94d68e81a767003`. If the run used that
 revision, create a separate checkout from a repository containing it.
 
 ```bash
@@ -223,9 +250,9 @@ Use the original Rust toolchain and Cargo lock, source settings, seed
 validation records, data and Python environment. That revision specifies
 Python 3.11.9 with package lower bounds. Recover the package versions
 actually used. If records are incomplete, describe the result as a new
-analysis. V1 Full retained the last 1,460 days. Policy branches, checkpoints
-and individual journeys belong to the [V1 workflow](model_description/README.md).
-The V3 checkout's `executable_amr` exits with guidance.
+analysis. The earlier Full output retained the last 1,460 days. Policy branches, checkpoints
+and individual journeys belong to the [earlier workflow](model_description/README.md).
+The current checkout's `executable_amr` exits with guidance.
 
 ## Build the offline manual
 

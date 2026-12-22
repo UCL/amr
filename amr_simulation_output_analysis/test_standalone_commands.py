@@ -1,18 +1,24 @@
 """Regression tests for standalone report destinations and CLI input selection."""
 
 from contextlib import redirect_stderr, redirect_stdout
+import dataclasses
+import hashlib
 from io import StringIO
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 import warnings
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 import numpy as np
 import pandas as pd
 
 from . import make_paper_tables as paper
 from . import multi_run_activity_r_plot as activity
+from .calibration_summary import _write_scoped_death_header, _write_scoped_death_reporting
+from .scoped_deaths import FULL_DEATH_SCHEMA
+from .test_scoped_death_reporting import tables as scoped_death_tables
 
 
 def _render_fixture(paths, runs, agg, out, csv_runs_with_scale):
@@ -20,6 +26,20 @@ def _render_fixture(paths, runs, agg, out, csv_runs_with_scale):
     paper._prepare_output_dirs(out)
     (out / "Figures" / "example.html").write_bytes(b"new figure")
     (out / "index.html").write_text(f"Snapshots {len(paths)}", encoding="utf-8")
+
+
+def _record_verified_csv(snapshot, csv):
+    """Write the snapshot of a verified run, with its CSV path and digest."""
+    artifact = snapshot.stem.removeprefix("calibration_summary_")
+    deaths = dataclasses.replace(
+        scoped_death_tables(), schema_version=FULL_DEATH_SCHEMA, sidecar_sha256=None,
+        full_sha256=hashlib.sha256(csv.read_bytes()).hexdigest(),
+        artifact_id=artifact, numeric_run_id=int(artifact.partition("_")[0]),
+    )
+    with snapshot.open("w", encoding="utf-8") as output:
+        output.write(f"Calibration Snapshot\nSimulation source CSV: {csv}\nTarget year: 2025\n")
+        _write_scoped_death_header(output, deaths)
+        _write_scoped_death_reporting(output, deaths)
 
 
 class PaperCommandTests(unittest.TestCase):
@@ -57,6 +77,9 @@ class PaperCommandTests(unittest.TestCase):
             self.assertIn(expected, table)
         for obsolete in ("1930–2035", "38,325", "100,000", "Counterfactual"):
             self.assertNotIn(obsolete, table)
+        self.assertIn("Table 1. AMR base model", table)
+        self.assertIn("README at the Git revision recorded for the run", table)
+        self.assertIsNone(re.search(r"\bV[0-9]\b", table))
         agg = {"n_runs": 1, "meta": {}}
         paper.make_index(agg, output)
         index = (output / "index.html").read_text(encoding="utf-8")
@@ -74,30 +97,31 @@ class PaperCommandTests(unittest.TestCase):
             paper.make_figure_6_resistance_trend([], output)
             paper.make_figure_6b_resistance_trend_by_bacterium([], output)
             paper.make_figure_6c_serious_r_trend_by_bacterium([], output)
-            paper.make_figure_10_resistance_pathway_counterfactuals(output)
-            paper.make_figure_14_infection_deaths_by_region_age([], output)
-            paper.make_supplementary_figure_s8_infection_outcome_pathway([], output)
+            paper.make_figure_12_resistance_mechanisms_by_bacterium([], output)
             missing = paper.pd.DataFrame({
                 "Bacteria": ["example"], "Infection target (%)": ["—"], "Infection simulation (%)": ["—"],
             })
-            paper.make_supplementary_figure_s7_active_infection_incidence(
-                {"bacteria_infections": missing}, output,
-            )
+            paper.make_figure_13_active_infection_incidence({"bacteria_infections": missing}, output)
+            paper.make_figure_14_infection_deaths_by_region_age([], output)
             paper.make_supplementary_figure_s3_carrier_vs_non_carrier_incidence([], output)
-            paper.make_supplementary_figure_s4_resistance_mechanisms_by_bacterium([], output)
             paper.make_supplementary_figure_s6_new_active_infection_denominators([], [], output)
+            paper.make_supplementary_figure_s8_infection_outcome_pathway([], output)
             paper.make_index({}, output)
         self.assertIn("required columns", log.getvalue())
         index = (output / "index.html").read_text(encoding="utf-8")
+        # An item without a page is listed, and every link opens a saved page.
+        self.assertIn("<li><strong>Unavailable</strong> · Figure 1. ", index)
+        self.assertIn("No supplied run has both complete exact partitions.", index)
+        for href in re.findall(r"href='([^']+)'", index):
+            self.assertTrue((output / href).is_file(), href)
         for stem, label in (
-            ("Figure_6A__resistance_trends", "Unavailable"),
-            ("Figure_6B__resistance_trends_by_bacterium", "Unavailable"),
-            ("Figure_6C__serious_r_trends_by_bacterium", "Unavailable"),
-            (paper._F10_STEM, "Planned"),
+            ("Figure_6A_old__resistance_trends", "Unavailable"),
+            ("Figure_6__resistance_trends_by_bacterium", "Unavailable"),
+            ("Figure_6C_old__serious_r_trends_by_bacterium", "Unavailable"),
+            ("Figure_12__modelled_resistance_mechanisms_by_bacterium", "Unavailable"),
+            ("Figure_13__active_infection_incidence_by_bacterium", "Unavailable — no numeric values"),
             (paper._F14_STEM, "Unavailable — no eligible runs"),
-            (paper._SF7_STEM, "Unavailable — no numeric values"),
             (paper._SF3_STEM, "Unavailable"),
-            (paper._SF4_STEM, "Unavailable"),
             (paper._SF6_STEM, "Unavailable"),
             (paper._S8_STEM, "Unavailable"),
         ):
@@ -129,11 +153,63 @@ class PaperCommandTests(unittest.TestCase):
         page = self.root / "figure.html"
         page.write_text(paper._html_head("Planned versus actual") + "Unavailable in some regions.")
         items = [(page.name, "Results")]
-        link = paper._index_existing_link_items(self.root, items, "No results")
+        link = paper._index_existing_link_items(self.root, items)
         self.assertIn("<li><a href='figure.html'>", link)
         page.write_text(paper._html_head("Results", status="partial"))
-        partial = paper._index_existing_link_items(self.root, items, "No results")
+        partial = paper._index_existing_link_items(self.root, items)
         self.assertIn("Partial results", partial)
+
+    def test_index_lists_each_item_once_in_paper_order(self):
+        output = self.root / "ordered"
+        for items in paper._REPORT_SECTIONS.values():
+            for page, label in items.values():
+                paper._save(output / f"{page}.html", paper._html_head(label))
+        paper.make_index({}, output)
+        index = (output / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"href='(?:Tables|Figures)/(\w+?)__", index), [
+            "T1", "Supplementary_Table_S2",
+            *(f"Figure_{number}" for number in ("1", "2i", "2ii", "2iii", "2A", "2B", *range(3, 15))),
+            *(f"Supplementary_Figure_{number}" for number in ("S1", "S2", "S3", "S5", "S6", "S8")),
+            "Figure_6A_old", "Figure_6C_old",
+        ])
+
+    def test_failed_items_leave_no_files_and_do_not_stop_the_others(self):
+        output = self.root / "independent"
+        output.mkdir()
+        figures = output / "Figures"
+        failed = "Figure_1__calibration_headline_metrics"
+        undeclared = "Figure_4__calibration_infection_deaths_by_bacteria"
+        complete = "Figure_5__calibration_carriage_prevalence_by_bacteria"
+
+        def fail_after_saving_a_chart(agg, out):
+            (figures / f"{failed}.png").write_bytes(b"unfinished chart")
+            raise KeyError("<missing> column")
+
+        names = [name for name in vars(paper) if name.startswith("make_") and name != "make_index"]
+        log = StringIO()
+        with patch.multiple(paper, **dict.fromkeys(names, DEFAULT)) as renderers, redirect_stderr(log):
+            renderers["make_figure_1_calibration_headline_metrics"].side_effect = fail_after_saving_a_chart
+            renderers["make_figure_4_calibration_infection_deaths"].side_effect = (
+                lambda agg, out: (figures / "scratch.csv").write_bytes(b"not listed")
+            )
+            renderers["make_figure_5_calibration_carriage_prevalence"].side_effect = (
+                lambda agg, out: paper._save(figures / f"{complete}.html", paper._html_head("Carriage"))
+            )
+            errors = paper._render_report([], [], {}, output, [])
+
+        self.assertEqual([error.split(". ")[0] for error in errors], ["Figure 1", "Figure 4"])
+        self.assertIn("Unexpected output file: scratch.csv", errors[1])
+        self.assertIn("Traceback", log.getvalue())
+        self.assertEqual(
+            {path.name for path in figures.iterdir()},
+            {f"{failed}.html", f"{undeclared}.html", f"{complete}.html"},
+        )
+        index = (output / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(index.count("<strong>Error — not generated</strong>"), 2)
+        self.assertIn("&lt;missing&gt; column", index)
+        self.assertIn(f"<li><a href='Figures/{complete}.html'>", index)
+        parts = [call.kwargs["part"] for call in renderers["make_figure_2_paper_parts"].call_args_list]
+        self.assertEqual(parts, ["2i", "2ii", "2iii"])
 
     def test_multi_run_metadata_does_not_imply_shared_population_settings(self):
         agg = {"n_runs": 2, "meta": {"mean_pop": "1024", "scale_factor": "9999", "target_year": "2025"}}
@@ -165,6 +241,7 @@ class PaperCommandTests(unittest.TestCase):
             paper.main([str(other)])
 
         other.write_text(current, encoding="utf-8")
+
         def render_index(paths, runs, agg, out, csv_runs_with_scale):
             paper.make_index(agg, out)
 
@@ -172,8 +249,12 @@ class PaperCommandTests(unittest.TestCase):
             paper.main([str(self.snapshot), str(other)])
         index = (self.out / "index.html").read_text(encoding="utf-8")
         self.assertIn("Runs included: 2", index)
-        self.assertIn(definition, index)
+        self.assertIn("AMR reference manifest (SHA-256)", index)
         self.assertIn(MANIFEST_SHA256, index)
+        # The digest identifies the references. The internal ID stays in the snapshots.
+        self.assertNotIn(definition, index)
+        self.assertIn("The AMR model has not been scientifically calibrated.", index)
+        self.assertIsNone(re.search(r"\bV[0-9]\b", index))
 
     def test_conflicting_sources_fail_before_aggregation(self):
         base = self.root / "simulation_summary_123456.csv"
@@ -228,6 +309,69 @@ class PaperCommandTests(unittest.TestCase):
             paths.append(report)
             expected.append((csv, None))
         self.assertEqual(paper._discover_simulation_csvs_with_scale(paths), expected)
+
+    def test_recorded_digest_keeps_each_repeat_with_its_own_csv(self):
+        run = self.root / "run"
+        run.mkdir()
+        snapshots, csvs = [], []
+        for step, token in enumerate(("123456", "123456_repeat_1")):
+            csvs.append(run / f"simulation_summary_{token}.csv")
+            csvs[-1].write_bytes(b"time_step\n%d\n" % step)
+            snapshots.append(self.root / f"calibration_summary_{token}.txt")
+            _record_verified_csv(snapshots[-1], csvs[-1])
+        base, repeat = csvs
+        original = repeat.read_bytes()
+        companion = self.root / repeat.name
+
+        def matched():
+            with patch.object(paper, "_render_report", return_value=[]) as render:
+                paper.main([*map(str, snapshots)])
+            return render.call_args.args[-1]
+
+        self.assertEqual(matched(), [(base, None), (repeat, None)])
+        repeat.unlink()
+        for path in (repeat, companion):
+            # The base CSV has the same size, so only its digest tells it apart.
+            path.write_bytes(base.read_bytes())
+            with self.subTest(folder=path.parent.name), patch.object(paper, "aggregate") as aggregate:
+                with self.assertRaisesRegex(ValueError, f"SHA-256 recorded in {snapshots[1].name}") as failure:
+                    matched()
+                self.assertIn(str(path.resolve()), str(failure.exception))
+                aggregate.assert_not_called()
+                self.assert_prior_files()
+            path.unlink()
+        # A run without any copy keeps its snapshot and only lacks daily data.
+        self.assertEqual(matched(), [(base, None)])
+        companion.write_bytes(original)
+        self.assertEqual(matched(), [(base, None), (companion, None)])
+
+    def test_moved_run_keeps_its_exact_csv_when_another_run_reuses_the_path(self):
+        run = self.root / "run"
+        run.mkdir()
+        csv = run / "simulation_summary_123456.csv"
+        csv.write_bytes(b"time_step\n0\n")
+        _record_verified_csv(run / self.snapshot.name, csv)
+        moved = run.rename(self.root / "moved")
+        run.mkdir()
+        csv.write_bytes(b"time_step\n1\n")
+        exact = moved / csv.name
+
+        def check_inputs(paths, runs, agg, out, csv_runs_with_scale):
+            self.assertEqual(csv_runs_with_scale, [(exact, None)])
+            # Figures 2A and 2B each match the supplied files to their summaries again.
+            for _figure in ("2A", "2B"):
+                pairs, problems = paper._f2_setting_same_run_csvs(runs, [exact])
+                self.assertEqual([path for _run, path in pairs], [exact])
+                self.assertEqual(problems, [])
+
+        with (
+            patch.object(paper, "_render_report", side_effect=check_inputs) as render,
+            patch.object(hashlib, "file_digest", wraps=hashlib.file_digest) as digest,
+        ):
+            paper.main([str(moved / self.snapshot.name)])
+        render.assert_called_once()
+        # Each of the two files is hashed once for the whole report.
+        self.assertEqual(digest.call_count, 2)
 
     def test_unsupported_options_cannot_become_paths(self):
         dest = self.root / "new"
@@ -303,9 +447,26 @@ class PaperCommandTests(unittest.TestCase):
         self.assertFalse((self.out / "Figures" / "example.html").exists())
         self.assert_prior_files()
 
+    def test_item_errors_fail_the_command_and_keep_an_earlier_report(self):
+        def render_with_error(*args):
+            _render_fixture(*args)
+            return ["Figure 1. Example: ValueError: invalid value"]
+
+        fresh = self.root / "fresh"
+        with patch.object(paper, "_render_report", side_effect=render_with_error):
+            with self.assertRaisesRegex(ValueError, "(?s)was not changed.*invalid value"):
+                paper.main([str(self.snapshot)])
+            self.assertFalse((self.out / "Figures" / "example.html").exists())
+            with self.assertRaisesRegex(ValueError, "(?s)is incomplete.*invalid value"):
+                paper.main([str(self.snapshot), "--out-dir", str(fresh)])
+        self.assertTrue((fresh / "Figures" / "example.html").is_file())
+        self.assert_prior_files()
+
     def test_failed_index_publication_restores_prior_pages_and_removes_new_files(self):
         previous = self.out / "Figures" / "example.html"
         previous.write_bytes(b"prior figure")
+        retired = self.out / "Figures" / "Figure_6A__resistance_trends.svg"
+        retired.write_bytes(b"retired figure")
         obsolete = self.out / paper.RANGE_PAGE
         obsolete.parent.mkdir()
         obsolete.write_text("<title>Calibration target plausible ranges</title>", encoding="utf-8")
@@ -317,6 +478,7 @@ class PaperCommandTests(unittest.TestCase):
             if target == self.out / "index.html" and path.read_bytes() == b"new index":
                 self.assertEqual(previous.read_bytes(), b"new figure")
                 self.assertEqual(new.read_bytes(), b"additional figure")
+                self.assertFalse(retired.exists())
                 raise OSError("late index failure")
             return replace(path, target)
 
@@ -333,13 +495,41 @@ class PaperCommandTests(unittest.TestCase):
         self.assert_prior_files()
 
     def test_default_rerun_preserves_unrelated_and_legacy_outputs(self):
+        # A former name, and a chart that this run does not produce.
+        outdated = [
+            self.out / "Figures" / "Supplementary_Figure_S7__active_infection_incidence_by_bacterium.html",
+            self.out / "Figures" / "Figure_8__infection_death_rate_by_region.png",
+        ]
+        for path in outdated:
+            path.write_bytes(b"earlier output")
         with patch.object(paper, "_render_report", side_effect=_render_fixture):
             paper.main([str(self.snapshot)])
+        self.assertFalse([path.name for path in outdated if path.exists()])
         self.assertEqual((self.out / "index.html").read_bytes(), b"Snapshots 1")
         self.assertEqual((self.out / "Figures" / "notes.txt").read_bytes(), b"personal notes")
         self.assertEqual((self.legacy / "index.html").read_bytes(), b"prior report")
         self.assertEqual((self.legacy / "Figures" / "notes.txt").read_bytes(), b"personal notes")
         self.assertFalse((self.legacy / "Figures" / "example.html").exists())
+
+    def test_default_rerun_retires_only_files_the_page_can_generate(self):
+        (self.out / "Tables").mkdir()
+        table = "Tables/T1__model_summary"
+        chart = "Figures/Figure_8__infection_death_rate_by_region"
+        old = "Figures/Figure_2__calibration_resistance_fit_by_bacteria_drug_class"
+        panel = "Figures/Figure_2i__calibration_resistance_gram_positive"
+        personal = [
+            table + ".png", table + ".svg", chart + "_comparisons.csv",
+            old + "_comparisons.csv", panel + "__class_comparison.csv",
+        ]
+        outdated = [table + ".html", chart + ".svg", old + "__class_comparison.csv", panel + "_comparisons.csv"]
+        for name in personal + outdated:
+            (self.out / name).write_bytes(name.encode())
+        with patch.object(paper, "_render_report", side_effect=_render_fixture):
+            paper.main([str(self.snapshot)])
+        for name in personal:
+            self.assertEqual((self.out / name).read_bytes(), name.encode())
+        for name in outdated:
+            self.assertFalse((self.out / name).exists(), name)
 
     def test_linked_subfolder_cannot_redirect_publication(self):
         redirect = self.out / paper.RANGE_PAGE.parent

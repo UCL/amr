@@ -4,6 +4,7 @@ import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 import pandas as pd
@@ -91,6 +92,17 @@ class StandaloneS5Tests(unittest.TestCase):
         self.assertNotIn("non-monotonic", page)
         self.assertNotIn("previous stage", page)
         self.assertNotIn("300.0", page)
+
+    def test_bar_labels_start_past_their_bar_even_at_100_percent(self):
+        self.addCleanup(paper.plt.close, "all")
+        with patch.object(paper, "_save_figure") as save:
+            paper.make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
+                [self.csv(entry())], self.root
+            )
+        axis = save.call_args.args[0].axes[0]
+        self.assertEqual(axis.texts[0].get_text(), "100.0%")
+        for bar, label in zip(axis.patches, axis.texts, strict=True):
+            self.assertGreater(label.get_position()[0], bar.get_width())
 
     def test_percentages_are_per_run_before_medians_even_for_repeat_ids(self):
         paths = [self.csv(entry()), self.csv(entry([100, 20, 4, 10, 8]))]

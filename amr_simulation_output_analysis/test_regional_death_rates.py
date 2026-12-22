@@ -101,6 +101,7 @@ class RegionalDeathRateTests(unittest.TestCase):
                     svg = "".join(ElementTree.parse(directory / f"{STEM}.svg").getroot().itertext())
                     self.assertIn("partial results", svg)
                     self.assertIn("Africa (n=1)", svg)
+                    self.assertIn("n = number of contributing simulation runs", svg)
                     self.assertIn("Asia has no person-time", page)
                 else:
                     self.assertIn("No usable regional infection death rates", page)

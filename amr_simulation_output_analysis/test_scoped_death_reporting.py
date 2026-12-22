@@ -1,6 +1,5 @@
 import tempfile
 import unittest
-from contextlib import ExitStack
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -187,60 +186,18 @@ class Figure14Tests(unittest.TestCase):
             self.assertEqual(result["generated"], "placeholder")
 
     def test_paper_main_dispatches_figure14_without_syndrome_or_full_csv_inputs(self):
-        run = parsed_run()
-        self.assertNotIn("syndrome_incidence", run)
+        # Run the normal parser and CLI with just the age and region table inputs.
         with tempfile.TemporaryDirectory() as directory:
-            summary = Path(directory) / "calibration_summary_123456_repeat_2.txt"
-            summary.write_text("fixture\n", encoding="utf-8")
-            unrelated = [
-                "make_t1",
-                "make_supplementary_table_s2_resistance_benchmarks",
-                "make_figure_1_calibration_headline_metrics",
-                "make_figure_2_calibration_resistance_fit",
-                "make_figure_3_calibration_drug_class_share",
-                "make_figure_4_calibration_infection_deaths",
-                "make_figure_5_calibration_carriage_prevalence",
-                "make_supplementary_figure_s1_potential_activity_retained",
-                "make_supplementary_figure_s2_microbiome_resistance_reservoir",
-                "make_supplementary_figure_s3_carrier_vs_non_carrier_incidence",
-                "make_supplementary_figure_s4_resistance_mechanisms_by_bacterium",
-                "make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade",
-                "make_supplementary_figure_s6_new_active_infection_denominators",
-                "make_supplementary_figure_s7_active_infection_incidence",
-                "make_supplementary_figure_s8_infection_outcome_pathway",
-                "make_figure_6_resistance_trend",
-                "make_figure_6b_resistance_trend_by_bacterium",
-                "make_figure_6c_serious_r_trend_by_bacterium",
-                "make_figure_20_serious_r_by_hospital_community",
-                "make_figure_7_infection_death_rate_by_region",
-                "make_figure_8_antibiotic_use_by_context",
-                "make_figure_11_sepsis_context_effective_therapy",
-                "make_figure_15_mean_activity_by_bacteria",
-                "make_figure_19_antibiotic_exposure_distribution",
-                "make_figure_10_resistance_pathway_counterfactuals",
-                "make_index",
-            ]
-            with ExitStack() as stack:
-                stack.enter_context(patch.object(paper, "parse_files", return_value=[run]))
-                stack.enter_context(
-                    patch.object(paper, "aggregate", return_value={"meta": run["meta"], "n_runs": 1})
-                )
-                stack.enter_context(patch.object(paper, "_discover_f1_simulation_csvs", return_value=[]))
-                stack.enter_context(patch.object(paper, "_discover_simulation_csvs_with_scale", return_value=[]))
-                stack.enter_context(patch.object(paper, "_prepare_output_dirs"))
-                stack.enter_context(patch.object(paper, "_save_figure"))
-                for name in unrelated:
-                    stack.enter_context(patch.object(paper, name))
-                dispatch = stack.enter_context(
-                    patch.object(
-                        paper,
-                        "make_figure_14_infection_deaths_by_region_age",
-                        wraps=paper.make_figure_14_infection_deaths_by_region_age,
-                    )
-                )
-                paper.main([str(summary)])
-            dispatch.assert_called_once()
-            self.assertEqual(dispatch.call_args.args[0], [run])
+            root = Path(directory)
+            summary = root / "calibration_summary_123456_repeat_2.txt"
+            summary.write_text("\n".join(report_lines()) + "\n", encoding="utf-8")
+            sections = {"Figures": {"14": paper._REPORT_SECTIONS["Figures"]["14"]}}
+            out = root / "report"
+            with patch.object(paper, "_REPORT_SECTIONS", sections):
+                paper.main([str(summary), "--out-dir", str(out)])
+            for extension in ("png", "svg", "html"):
+                self.assertGreater((out / "Figures" / f"{paper._F14_STEM}.{extension}").stat().st_size, 0)
+            self.assertIn(paper._F14_STEM, (out / "index.html").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

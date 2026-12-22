@@ -1,4 +1,4 @@
-"""Generate a V3 calibration snapshot from the configured CSV.
+"""Generate an AMR calibration snapshot from the configured CSV.
 
 Run directly or use python -m amr_simulation_output_analysis.calibration_summary.
 Supply --simulation-csv to select the input. Use --output-dir to select the destination.
@@ -1445,9 +1445,8 @@ def _is_infection_death_excluded_bacteria(name: object) -> bool:
     return _slugify_bacteria_value(clean_name) in INFECTION_DEATH_EXCLUDED_BACTERIA_SLUGS
 
 
-# Per-organism hospital-acquisition % targets (central literature estimates).
-# The historical reference lists ECDC EARS-Net, WHO HAI reports, INICC and
-# published hospital-acquisition studies from approximately 2015–2024.
+# Expert-informed placeholders for the percentage of infections acquired in
+# hospital. The inline notes give qualitative rationale, not row-level sources.
 # Keys match the canonicalized slug form (lower-case, spaces, no underscores).
 _HA_PCT_TARGETS: Dict[str, float] = {
     "acinetobacter baumannii":                   65.0,  # ESKAPE; ICU/VAP ~60-80%
@@ -1494,13 +1493,11 @@ _HA_PCT_TARGETS: Dict[str, float] = {
     "yersinia enterocolitica":                     3.0,
 }
 
-# ── Literature-based target: hospital any-R% ÷ community any-R% ──────────────
+# ── Expert-informed target: hospital any-R% ÷ community any-R% ───────────────
 # Values represent the expected ratio of "% newly infected with any resistance"
-# in hospital-acquired vs community-acquired infections.  Assembled from:
-#   • EARS-Net / GLASS surveillance (hospital vs outpatient isolate data)
-#   • Laxminarayan et al. Lancet 2013 (community vs tertiary resistance)
-#   • WHO priority pathogen reports 2017/2024
-#   • CDC AR Threats Reports 2019/2022
+# in hospital-acquired vs community-acquired infections. Surveillance and
+# clinical literature inform the ordering, but these exact values are not
+# direct harmonised empirical estimates.
 # A ratio of 2.0 means hospital acquisitions are expected to be 2× as likely to
 # carry any resistance compared with community acquisitions of the same bug.
 _HOSP_COMM_R_RATIO_TARGETS: Dict[str, float] = {
@@ -1779,7 +1776,7 @@ def _reference_frame(path: Optional[Path], references: Optional[ReportInputs]) -
     if references is None:
         return pd.DataFrame() if path is None or not path.exists() else pd.read_csv(path)
     if path is None or path != references.directory / path.name:
-        raise ReportInputError("The requested table is outside the V3 reference set.")
+        raise ReportInputError("The requested table is outside the summary reference set.")
     return pd.read_csv(references.csv(path.name))
 
 
@@ -4562,7 +4559,7 @@ def generate_calibration_summary(
         handle.write("This report compares fixed simulation outputs with reference values. "
                      "It does not fit model parameters.\n")
         if targets.references is not None:
-            handle.write("V3 has not been scientifically calibrated.\n")
+            handle.write("The AMR model has not been scientifically calibrated.\n")
         handle.write(f"Simulation source CSV: {simulation_csv_path}\n")
         if targets.references is not None:
             handle.write(f"V3 summary reference set: {targets.references.definition}\n")
@@ -4796,6 +4793,10 @@ def generate_calibration_summary(
                 handle.write(f"- Mean community any-R: {mean_comm_r:.2f}%\n")
                 if np.isfinite(weighted_log):
                     handle.write(f"- H:C fit |ln(sim/target)|, infection-weighted: {weighted_log:.2f}\n")
+                handle.write(
+                    "- Note: H:C any-R targets are expert-informed structural benchmarks, "
+                    "not direct harmonised empirical estimates.\n"
+                )
             handle.write("\n")
             # Full per-bacteria locus table
             handle.write("Resistance Incidence Locus (per-drug hospital vs community resistance gap)\n")
@@ -4841,7 +4842,15 @@ def generate_calibration_summary(
                 handle.write(f"- Mean hospital serious-R: {s_mean_hosp:.2f}%\n")
                 handle.write(f"- Mean community serious-R: {s_mean_comm:.2f}%\n")
                 if np.isfinite(s_weighted_log):
-                    handle.write(f"- H:C fit |ln(sim/target)|, infection-weighted: {s_weighted_log:.2f}\n")
+                    handle.write(
+                        "- Distance from the shared any-R H:C benchmark |ln(sim/benchmark)|, "
+                        f"infection-weighted: {s_weighted_log:.2f} (context, not a fit)\n"
+                    )
+            # Figure 7 requires the Target H:C ratio column, so the table keeps it.
+            handle.write(
+                "- Note: no marker-drug H:C target is available. Target H:C ratio in the table "
+                "below repeats the expert-informed any-R benchmark as shared context.\n"
+            )
             handle.write(
                 "- Note: MDR-TB is excluded from serious-R summaries because rifampicin "
                 "resistance is definitional/guaranteed in the MDR-TB model; additional "
@@ -5270,18 +5279,21 @@ def generate_calibration_summary(
             "    calibration score.\n"
         )
         handle.write(
-            "\n(10) Per-bacteria/drug resistance prevalence targets sourced from WHO GLASS\n"
-            "     (Global Antimicrobial Resistance and Use Surveillance System, 2022 report)\n"
-            "     and Antimicrobial Resistance Collaborators (2022, Lancet 399:629-655, GRAM\n"
-            "     study) global median resistance proportions. Drug-specific highlights:\n"
-            "     carbapenem-resistant A. baumannii (CRAB) >50% (WHO Critical Priority);\n"
-            "     ESBL-producing E. coli 15-25% 3GC resistance; CRKP 10-15%; MRSA 25-40%\n"
-            "     (GLASS/CDC 2019); fluoroquinolone-resistant Campylobacter >50% (agricultural\n"
-            "     use); ceftriaxone/azithromycin-resistant N. gonorrhoeae emerging (WHO 2024).\n"
-            "     MDR-TB estimates from WHO Global TB Report 2024. Values represent global\n"
-            "     medians and mask substantial regional variation (e.g. MRSA <5% in\n"
-            "     Scandinavia vs >50% in parts of Asia). Entries marked '.' indicate\n"
-            "     intrinsically resistant or inapplicable bacteria/drug combinations.\n"
+            "\n(10) Resistance targets are comparison values, not measured observations for\n"
+            "     each bacterium and drug. The source table has bacterium-level notes that\n"
+            "     cite WHO GLASS, GRAM, CDC and other reports, but the sources of the\n"
+            "     individual values were not recovered. Do not read a value as a global\n"
+            "     surveillance median. The set also predates a review that withdrew 15\n"
+            "     prevalence targets and changed three to zero priors (docs/V3_REPORTS.md).\n"
+            "     Inf sim (%) is the share of active-infection person-days with any_r > 0. It\n"
+            "     is not the share of clinical isolates above a breakpoint. Avg target (%) is\n"
+            "     an expert-informed placeholder for mean any_r among resistant-positive\n"
+            "     infections, not an MIC estimate. For some cefiderocol and ceftolozane/\n"
+            "     tazobactam pairs it repeats the infection target.\n"
+            "     A '.' in the infection target table means that no value is assigned. The\n"
+            "     report flags those pairs as 'negligible potency' and prints --- in every\n"
+            "     numeric column, even where the simulation has data. This does not show\n"
+            "     intrinsic resistance or a measured zero.\n"
         )
         handle.write(
             "\n(11) Some pair-specific resistance targets may not be exactly reproducible under\n"
@@ -5359,7 +5371,7 @@ def get_bacteria_burden_table(
 def main(argv=()) -> int:
     """Write a calibration snapshot for the specified run."""
     parser = argparse.ArgumentParser(
-        description="Write a V3 calibration summary for one simulation CSV.",
+        description="Write an AMR calibration summary for one simulation CSV.",
         allow_abbrev=False,
     )
     parser.add_argument("--simulation-csv", type=Path, required=True, help="Path to simulation_summary_<id>.csv.")

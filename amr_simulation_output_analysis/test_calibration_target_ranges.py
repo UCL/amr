@@ -127,6 +127,8 @@ class TargetRangeContractTests(unittest.TestCase):
             self.assertIn("Metric A", text)
             self.assertIn("do not enter calibration scores", text)
             self.assertIn("not listed remain point-only", text)
+            self.assertIn("can differ from the reference values", text)
+            self.assertIn("<a href='../index.html'>", text)
 
     def test_direct_script_and_module_entrypoints_reach_usage(self):
         repo = Path(__file__).resolve().parents[1]

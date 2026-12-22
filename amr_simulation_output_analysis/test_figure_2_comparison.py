@@ -1,20 +1,28 @@
-"""Figure 2 compares the infection-resistance percentages in the V3 summaries."""
+"""Figure 2 compares the infection-resistance percentages in the summaries."""
 
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import matplotlib
 import numpy as np
 import pandas as pd
 
 from . import make_paper_tables as paper
+from .report_inputs import DATA_DIR
+
+STEMS = {
+    "2i": "Figure_2i__calibration_resistance_gram_positive",
+    "2ii": "Figure_2ii__calibration_resistance_enteric_gram_negative",
+    "2iii": "Figure_2iii__calibration_resistance_other_bacteria",
+}
 
 
-def row(drug, sim, target, cls="Tetracyclines (J01A)", days=100):
+def row(drug, sim, target, cls="Tetracyclines (J01A)", days=100, bacterium="Treponema pallidum"):
     return {
-        "Bacteria": "Treponema pallidum", "Class": cls, "Drug": drug,
+        "Bacteria": bacterium, "Class": cls, "Drug": drug,
         "Inf sim (%)": sim, "Inf target (%)": target, "Inf days": days, "Flags": "",
     }
 
@@ -24,16 +32,19 @@ def run(*rows):
     return {"meta": {"run_id": 7}, "resistance_benchmarks": pd.DataFrame(rows)}
 
 
-def bar_labels(svg):
-    # The confidence interval note includes "100%" even when a zero label is missing.
+def svg_texts(svg):
     texts = ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}text")
-    labels = ("".join(node.itertext()).strip() for node in texts)
-    return [label for label in labels if label in {"0%", "N/A"}]
+    return ["".join(node.itertext()).strip() for node in texts]
+
+
+def bar_labels(svg):
+    # The caption names the labels even when they are missing from the bars.
+    return [label for label in svg_texts(svg) if label in {"0%", "0.00%", "N/A"}]
 
 
 class Figure2ComparisonTests(unittest.TestCase):
     def test_equal_weight_per_run_after_matching_the_drugs(self):
-        path = paper.REPO_ROOT / "data/v3/resistance_prevalence_values.csv"
+        path = paper.REPO_ROOT / DATA_DIR / "resistance_prevalence_values.csv"
         wide = pd.read_csv(path, index_col="Bacteria", na_values=["."])
         drugs = ["tetracycline", "doxycycline", "minocycline", "tigecycline"]
         # The wide input stores proportions. The parsed summary carries percentages.
@@ -81,17 +92,129 @@ class Figure2ComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one row per bacterium and drug"):
             paper._f2_class_comparisons([source], "mean_ci")
 
+    def test_every_eligible_bacterium_is_listed_in_one_part(self):
+        path = paper.REPO_ROOT / DATA_DIR / "resistance_prevalence_values.csv"
+        eligible = [
+            name for name in pd.read_csv(path)["Bacteria"]
+            if paper._f2_slugify_bacteria_value(name) not in paper._F2_EXCLUDED_BACTERIA_SLUGS
+        ]
+        members, unlisted = paper._f2_part_organisms(eligible)
+        self.assertEqual({part: len(names) for part, names in members.items()},
+                         {"2i": 9, "2ii": 17, "2iii": 15})
+        self.assertEqual(unlisted, [])
+        self.assertCountEqual([name for names in members.values() for name in names], eligible)
+
+    def test_unlisted_bacteria_join_the_last_part_and_known_aliases_do_not(self):
+        members, unlisted = paper._f2_part_organisms(["Zeta example", "P stuartii", "Alpha example"])
+        self.assertIn("P stuartii", members["2ii"])
+        self.assertNotIn("Providencia stuartii", members["2ii"])
+        self.assertEqual(unlisted, ["Alpha example", "Zeta example"])
+        self.assertEqual(members["2iii"][-2:], unlisted)
+
+    def test_parts_split_one_comparison_without_loss_or_overlap(self):
+        source = run(
+            row("a", 20, 40, bacterium="Staphylococcus aureus"),
+            row("b", 10, 0, "Other", bacterium="Staphylococcus aureus"),
+            row("a", 20, 40, bacterium="Escherichia coli"),
+            row("a", 20, 40),
+            row("a", 20, 40, bacterium="Unlisted bacterium"),
+            row("a", 20, 40, bacterium="MDR Mycobacterium tuberculosis"),
+        )
+        with TemporaryDirectory() as tmp, matplotlib.rc_context({"svg.fonttype": "none"}):
+            # The single-figure name must save the parts and no combined chart.
+            paper.make_figure_2_calibration_resistance_fit(source, Path(tmp), summary_mode="mean_ci")
+            folder = Path(tmp) / paper.FIGURES_DIRNAME
+            self.assertCountEqual(
+                [path.name for path in folder.iterdir()],
+                [stem + suffix for stem in STEMS.values()
+                 for suffix in (".html", ".png", ".svg", "_comparisons.csv")],
+            )
+            tables = [pd.read_csv(folder / f"{stem}_comparisons.csv") for stem in STEMS.values()]
+            pages = [(folder / f"{stem}.html").read_text(encoding="utf-8") for stem in STEMS.values()]
+            texts = svg_texts((folder / f"{STEMS['2i']}.svg").read_text(encoding="utf-8"))
+        self.assertEqual(
+            [table["Bacteria"].unique().tolist() for table in tables],
+            [["Staphylococcus aureus"], ["Escherichia coli"], ["Treponema pallidum", "Unlisted bacterium"]],
+        )
+        pd.testing.assert_frame_equal(
+            pd.concat(tables).sort_values(["Bacteria", "Class"], ignore_index=True),
+            paper._f2_class_comparisons([source], "mean_ci"),
+            check_dtype=False,
+        )
+        self.assertEqual(["Unlisted bacterium" in page for page in pages], [False, False, True])
+        for stem, page in zip(STEMS.values(), pages):
+            self.assertIn(f"href='{stem}_comparisons.csv'", page)
+        # Bacteria without data keep their panels and are named on the page.
+        listed = paper._F2_PAPER_PARTS["2i"][2]
+        self.assertEqual([text for text in texts if text in listed], list(listed))
+        self.assertEqual(texts.count("No data"), 8)
+        self.assertIn('content="partial"', pages[0])
+        self.assertIn("No resistance data were available for Streptococcus pneumoniae, ", pages[0])
+
+    def test_part_without_measurements_has_a_page_but_no_chart_or_table(self):
+        source = run(row("a", 20, 40), row("a", None, 40, bacterium="Staphylococcus aureus"))
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp) / paper.FIGURES_DIRNAME
+            for part, status in (("2i", "no-values"), ("2ii", "unavailable")):
+                with self.subTest(part=part):
+                    paper.make_figure_2_paper_parts(source, Path(tmp), part=part)
+                    html = (folder / f"{STEMS[part]}.html").read_text(encoding="utf-8")
+                    self.assertIn(f'name="amr-report-status" content="{status}"', html)
+            self.assertCountEqual(
+                [path.name for path in folder.iterdir()], [f"{STEMS[part]}.html" for part in ("2i", "2ii")],
+            )
+
+    def test_unknown_part_is_rejected_before_writing(self):
+        with TemporaryDirectory() as tmp:
+            for part in ("", "2", "2A", "2iv"):
+                with self.subTest(part=part), self.assertRaisesRegex(ValueError, "2i, 2ii, 2iii"):
+                    paper.make_figure_2_paper_parts({}, Path(tmp), part=part)
+            self.assertFalse(list(Path(tmp).iterdir()))
+
+    def test_shared_panel_keeps_its_notes_and_the_bar_scale_of_the_whole_table(self):
+        source = run(
+            *(row(drug, 20, 40, f"Class {drug}") for drug in "abc"),
+            row("a", 20, 40, bacterium="Escherichia coli"),
+        )
+        summary = paper._f2_class_comparisons([source], "mean_ci")
+        options = {
+            "stem": "example", "title": "Example", "description": "Mean of <5 runs.",
+            "organisms": ["Escherichia coli"], "notes": ["Supplied note."],
+        }
+        with TemporaryDirectory() as tmp, matplotlib.rc_context({"svg.fonttype": "none"}):
+            page = Path(tmp) / paper.FIGURES_DIRNAME / "example.html"
+            paper._render_resistance_panel(summary, Path(tmp), **options)
+            html = page.read_text(encoding="utf-8")
+            self.assertIn("<li>Supplied note.</li>", html)
+            self.assertIn("<li>Mean of &lt;5 runs.</li>", html)
+            self.assertNotIn("amr-report-status", html)
+            # The image has no title, so it must carry the description itself.
+            texts = svg_texts(page.with_suffix(".svg").read_text(encoding="utf-8"))
+            self.assertTrue(any(text.startswith("Mean of <5 runs.") for text in texts))
+
+            with patch.object(paper, "_save_figure") as save:
+                paper._render_resistance_panel(summary, Path(tmp), **options)
+            fig = save.call_args.args[0]
+            self.addCleanup(paper.plt.close, fig)
+            # This bacterium has one class. The longest list in the table has three.
+            np.testing.assert_allclose(fig.axes[0].get_xlim(), (-0.7, 2.7))
+
+            paper._render_resistance_panel(pd.DataFrame(), Path(tmp), **options)
+            html = page.read_text(encoding="utf-8")
+            self.assertIn('content="unavailable"', html)
+            self.assertIn("<li>Supplied note.</li>", html)
+
     def test_report_distinguishes_a_zero_benchmark_from_an_unpaired_class(self):
         source = run(row("a", 3, 0), row("b", 45, None, "Other"), row("c", None, 80, "Other"))
         with TemporaryDirectory() as tmp, matplotlib.rc_context({"svg.fonttype": "none"}):
-            paper.make_figure_2_calibration_resistance_fit(
-                {"n_runs": 1}, Path(tmp), runs=[source], summary_mode="mean_ci",
+            paper.make_figure_2_paper_parts(
+                {"n_runs": 1}, Path(tmp), runs=[source], summary_mode="mean_ci", part="2iii",
             )
             folder = Path(tmp) / paper.FIGURES_DIRNAME
-            svg = next(folder.glob("Figure_2__*.svg")).read_text(encoding="utf-8")
-            html = next(folder.glob("Figure_2__*.html")).read_text(encoding="utf-8")
-            data = pd.read_csv(next(folder.glob("*__class_comparison.csv"))).set_index("Class")
-        self.assertCountEqual(bar_labels(svg), ["0%", "N/A"])
+            svg = (folder / f"{STEMS['2iii']}.svg").read_text(encoding="utf-8")
+            html = (folder / f"{STEMS['2iii']}.html").read_text(encoding="utf-8")
+            data = pd.read_csv(folder / f"{STEMS['2iii']}_comparisons.csv").set_index("Class")
+        self.assertCountEqual(bar_labels(svg), ["0.00%", "N/A"])
         self.assertIn("same eligible drugs", html)
         self.assertIn("Calibration benchmark", svg)
         self.assertNotIn("surveillance", html.lower() + svg.lower())
@@ -101,19 +224,69 @@ class Figure2ComparisonTests(unittest.TestCase):
         self.assertEqual(data.loc["Tetracyclines (J01A)", "target"], 0)
 
     def test_simulation_only_zero_is_partial_and_retains_its_chart(self):
+        summary = paper._f2_class_comparisons([run(row("a", 0, None))], "mean_ci")
         with TemporaryDirectory() as tmp, matplotlib.rc_context({"svg.fonttype": "none"}):
-            paper.make_figure_2_calibration_resistance_fit(run(row("a", 0, None)), Path(tmp))
+            # List only this bacterium, so nothing else can make the page partial.
+            paper._render_resistance_panel(
+                summary, Path(tmp), stem="example", title="Example", description="Mean.",
+                organisms=["Treponema pallidum"],
+            )
             folder = Path(tmp) / paper.FIGURES_DIRNAME
-            html = next(folder.glob("Figure_2__*.html")).read_text(encoding="utf-8")
-            self.assertIn('content="partial"', html)
-            svg = next(folder.glob("Figure_2__*.svg")).read_text(encoding="utf-8")
-            self.assertCountEqual(bar_labels(svg), ["0%", "N/A"])
+            self.assertIn('content="partial"', (folder / "example.html").read_text(encoding="utf-8"))
+            svg = (folder / "example.svg").read_text(encoding="utf-8")
+            self.assertCountEqual(bar_labels(svg), ["0.00%", "N/A"])
+
+    def chart(self, summary, stem="example"):
+        """Return the chart of one bacterium instead of saving it."""
+        with TemporaryDirectory() as tmp, patch.object(paper, "_save_figure") as save:
+            paper._render_resistance_panel(
+                summary, Path(tmp), stem=stem, title="Example", description="Mean.",
+                organisms=["Treponema pallidum"],
+            )
+        fig = save.call_args.args[0]
+        self.addCleanup(paper.plt.close, fig)
+        return fig
+
+    def test_only_setting_figures_have_exact_zeros_and_a_key_above_the_panels(self):
+        summary = paper._f2_class_comparisons(
+            [run(row("a", 0, 0), row("b", 0.104, 40, "Other"))], "mean_ci",
+        )
+        cases = [(figure["stem"], "0%", 2) for figure in paper._F2_SETTING_FIGURES.values()]
+        cases += [(stem, "0.00%", 1) for stem in STEMS.values()]
+        for stem, zero, keys in cases:
+            with self.subTest(stem=stem):
+                fig = self.chart(summary, stem)
+                # Every benchmark comes from the rounded snapshot, so its zero is never exact.
+                self.assertEqual(
+                    [text.get_text() for text in fig.axes[0].texts], [zero, "0.00%", "0.10%"],
+                )
+                caption = " ".join(fig.texts[0].get_text().split())
+                self.assertEqual("0% marks a simulated zero" in caption, keys == 2)
+                self.assertEqual(len(fig.legends), keys)
+                if keys == 2:
+                    top, renderer = fig.legends[1], fig.canvas.get_renderer()
+                    self.assertEqual(top.get_title().get_text(), "Mean.")
+                    self.assertGreater(
+                        top.get_window_extent(renderer).y0,
+                        fig.axes[0].get_tightbbox(renderer).y1,
+                    )
+
+    def test_labels_clear_error_bars_and_centre_on_a_class_without_bars(self):
+        runs = [run(row("a", sim, 40), row("b", None, 80, "Other")) for sim in (0, 0, 20)]
+        summary = paper._f2_class_comparisons(runs, "median_range")
+        zero, missing = self.chart(summary).axes[0].texts
+        # The median is zero, but the error bar reaches 18%.
+        self.assertEqual(zero.get_text(), "0.00%")
+        self.assertGreater(zero.get_position()[1], 18)
+        self.assertEqual((missing.get_text(), missing.get_position()[0]), ("N/A", 1))
 
     def test_aggregate_alone_cannot_reconstruct_paired_run_means(self):
         aggregate = run(row("a", "40 (20-60)", 40)) | {"n_runs": 3}
         with TemporaryDirectory() as tmp:
-            paper.make_figure_2_calibration_resistance_fit(aggregate, Path(tmp), summary_mode="median_range")
-            folder = Path(tmp) / paper.FIGURES_DIRNAME
-            html = next(folder.glob("Figure_2__*.html")).read_text(encoding="utf-8")
-            self.assertIn('name="amr-report-status" content="unavailable"', html)
-            self.assertFalse(list(folder.glob("*__class_comparison.csv")))
+            paper.make_figure_2_paper_parts(aggregate, Path(tmp), summary_mode="median_range")
+            pages = list((Path(tmp) / paper.FIGURES_DIRNAME).iterdir())
+            self.assertCountEqual([page.name for page in pages], [f"{stem}.html" for stem in STEMS.values()])
+            for page in pages:
+                self.assertIn(
+                    'name="amr-report-status" content="unavailable"', page.read_text(encoding="utf-8"),
+                )

@@ -1,11 +1,11 @@
-# V3 report compatibility
+# AMR report compatibility
 
 ## What the comparisons mean
 
-V3 has never been scientifically calibrated. Each simulation uses the
+The AMR model has never been scientifically calibrated. Each simulation uses the
 parameters from its run configuration. The reports compare the resulting
 outputs with a fixed reference set. They do not fit parameters or establish
-how accurately V3 predicts observations.
+how accurately the model predicts observations.
 
 The names `calibration_summary`, “Calibration Snapshot” and “Acceptance
 Gates” are retained for readers of earlier results. A passing check means
@@ -43,19 +43,36 @@ of those fields cannot establish that an event never occurred.
 
 For published results, keep the original file names and use the verified
 raw ZIP. The reader checks the native run ID, repeat and declared companion
-files when the original manifest is present. V1 and V3 can produce the same full CSV header.
-Without a matching manifest, plots hide any of the 4,285 fields V3 leaves
+files when the original manifest is present. Older runs can have the same CSV header.
+Without a matching manifest, plots hide any of the 4,285 fields the current model leaves
 unmeasured, even in a file with fewer columns. This lets you preview the other fields without mistaking a
-placeholder for a measurement. Use the original download for a verified V3
-report. For a known V1 file, add `--legacy-v1` to the standalone command
+placeholder for a measurement. Use the original download to verify the report. For a file known to use that earlier format, add `--legacy-v1` to the standalone command
 to include its measurements, including genuine zeros. This option cannot
-override a verified V3 manifest. The raw CSV and snapshot inputs stay intact.
+override a verified run manifest. The raw CSV and snapshot inputs stay intact.
+
+## Reports from Job Runner and the command line
 
 The default analysis requests 12 grouped figures, five detail groups and
 the calibration snapshot. A figure or group can be missing if the run did
 not measure its inputs. Check the analysis status for individual reasons.
-**Default** also requests eligible paper reports in Job Runner. To generate
-them separately, follow [Paper Tables and Figures](../README.md#paper-tables-and-figures).
+
+Paper reports are a separate set of pages, built from the calibration snapshot.
+Grouped figures and paper figures are numbered separately. Grouped Figure 6 shows
+antibiotic activity, while paper Figure 6 shows resistance trends by bacterium.
+Grouped Figure 12 shows the global rise of resistance, while paper Figure 12 shows
+resistance mechanisms.
+
+Paper reports depend on where you run them.
+
+- **Job Runner.** Choose **Pull latest & review** and leave **Default** analysis
+  selected. Job Runner publishes every paper report that the run is eligible for.
+  If the outputs include an index page, start there. Reports already published for
+  earlier runs do not change. The raw ZIP is a flat archive of the run files and
+  does not carry these pages.
+- **Command line.** The [paper command](../README.md#paper-tables-and-figures)
+  attempts the full set. Its index works offline. It marks items with missing
+  data as unavailable or partial, and failed items as errors.
+
 Replace sample filenames in historical examples with the actual snapshot
 from your run. Use a new directory, separate from any archived paper output.
 
@@ -70,14 +87,14 @@ never be substituted for the one that produced the data.
 
 ## Reference sets and reporting windows
 
-V3 Full retains daily observations through the complete configured run.
+The current Full output retains daily observations through the complete configured run.
 The default 35,040 days include the 2022–2025 calibration window at steps
 33,580–35,039. A short run can produce plots while lacking the observations
-for a snapshot. The [original V1 reader](../README.md#replay-an-earlier-run) was designed
+for a snapshot. The [earlier reader](../README.md#replay-an-earlier-run) was designed
 for a different output contract, with a shorter Full reporting window and
 a long-form resistance target set.
 
-The V3 summary uses **amr.v3.summary.wide.v1**. The [manifest](../data/v3/v3_summary_references_v1.json)
+The summary uses **amr.v3.summary.wide.v1**. The [manifest](../data/v3/v3_summary_references_v1.json)
 identifies its nine files and records their exact sizes and SHA-256 digests.
 The reader resolves those names inside `data/v3/`. Keep the set intact.
 An update needs a new version, a verified manifest and a report review.
@@ -108,15 +125,138 @@ cannot pass. This indicates an incomplete comparison. It does not establish
 that the simulation overshot a measured value. The underlying observation
 and the other reported counts remain available.
 
-## Earlier paper scripts
+## Paper tables and figures
 
-The supported standalone entry point is the paper command in the
-[user guide](../README.md). The current Figure S8 includes its detailed
-infection outcome table. Older scripts that imported unused T2–T6,
-S1–S4 or F-series builders directly need the original checkout. The
-earlier figures and tables in the paper archive retain their original
-definitions. Use the Git revision that produced them when reproducing
-historical results.
+Use the paper command in the [user guide](../README.md#paper-tables-and-figures)
+and open `index.html` first. It lists the pages in the order below and marks any
+that are unavailable or partial. An unavailable page means that the data were
+missing. It does not mean that the value was zero. Each available figure has a web
+page with PNG and SVG copies. A complete baseline run with its daily CSV can
+supply every page below except 6C.
+
+Like the snapshot, these pages compare a run with reference values. Some file
+names and page titles contain “calibration”. They are retained for readers of
+earlier results and do not mean that the model has been calibrated.
+
+| Page | What it shows |
+| --- | --- |
+| Table 1 | Model summary |
+| Supplementary Table S2 | Resistance comparison for each bacterium and drug |
+| Figure 1 | Headline health and antibiotic use |
+| Figures 2i, 2ii and 2iii | Resistance comparison for Gram-positive, enteric Gram-negative and other bacteria |
+| Figures 2A and 2B | Diagnostic resistance comparison in hospital and in the community |
+| Figure 3 | Antibiotic use by drug class |
+| Figure 4 | Infection deaths by bacterium |
+| Figure 5 | Carriage by bacterium |
+| Figure 6 | Resistance trends by bacterium |
+| Figure 7 | Serious resistance in hospital and in the community |
+| Figure 8 | Infection death rate by region |
+| Figure 9 | Antibiotic use by treatment context |
+| Figure 10 | Sepsis onset context and time to effective therapy |
+| Figure 11 | Antibiotic activity retained by bacterium |
+| Figure 12 | Modelled resistance mechanisms by bacterium |
+| Figure 13 | Simulated infection incidence by bacterium, without targets |
+| Figure 14 | Infection deaths by region and by age group |
+| Supplementary Figure S1 | Potential activity retained across available drugs |
+| Supplementary Figure S2 | Resistance carried in the microbiome |
+| Supplementary Figure S3 | Infection incidence in carriers and non-carriers |
+| Supplementary Figure S5 | Diagnostic testing and targeted treatment |
+| Supplementary Figure S6 | Number of new infections behind the percentages |
+| Supplementary Figure S8 | Infection outcomes, with a detailed table |
+| Diagnostic page 6A | Overall resistance trends |
+| Diagnostic page 6C | Serious-resistance trends by bacterium (unavailable with the current output) |
+
+The numbering has gaps. There is no Supplementary Table S1 and no Supplementary
+Figure S4 or S7.
+
+Tables are saved in `Tables/` and figures in `Figures/`. Each file name starts
+with the page number, as in `Figures/Figure_6__resistance_trends_by_bacterium.html`.
+The two diagnostic pages are `Figure_6A_old__resistance_trends.html` and
+`Figure_6C_old__serious_r_trends_by_bacterium.html`.
+
+When Figures 2i to 2iii, 2A and 2B have measurements, each saves the values it
+shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure in
+`Figures/`.
+
+### Limits of the paper figures
+
+- **Reports that combine runs.** Figures 2i to 2iii, 2A, 2B, 6 and 14 show means
+  with approximate 95% confidence intervals. Most other charts that show a range
+  use medians with the 5th to 95th percentiles. Both describe variation between
+  runs. They do not cover uncertainty in parameters, reference values or model
+  structure. A report on one run shows no such range.
+- **Figures 2A and 2B** group each day of active infection by whether the person
+  was in hospital at the start of that day. This is not where they acquired the
+  infection. Both figures use the same reference values as Figures 2i to 2iii.
+  Those values are not specific to hospital or community.
+- **Figure 6 and diagnostic page 6A** need counts of new infections with
+  resistance. The index marks them unavailable when those counts cannot be found.
+- **Diagnostic page 6C** needs counts of new infections with serious resistance
+  for each bacterium. The current output counts the people who acquire such
+  infections each day, but not by bacterium, so this page is unavailable.
+- **Figure 12** shows how often each modelled mechanism is present during active
+  infection. It is not genomic surveillance data. One infection can have several
+  mechanisms, so do not add the percentages. The current output does not measure
+  how often at least one mechanism is present. A zero in that CSV field is not
+  evidence that mechanisms were absent.
+- **Figure 13** shows simulation results only. It gives new infections per 100
+  people per year in 2022–2025, without targets. The calibration snapshot compares
+  incidence with targets. Incidence is set by parameters, so close agreement there
+  is not independent evidence for the model.
+
+### Match a paper report to its run
+
+The paper command reads the calibration snapshot and the summary CSV named inside
+it. If that CSV has moved, place a copy with its original name beside the
+snapshot. The command does not use another repeat in its place. If the
+snapshot records a CSV checksum, the file must match it. If only different
+copies are found, the command stops before publishing any results. If the
+CSV is missing, pages that use only the snapshot remain available.
+
+Snapshots combined in one report must all cover 2025 and use the same
+reference set. Keep the verified files unchanged until the report is finished.
+
+The reports in `paper_tables/` are archived. The
+[resistance reference review](../RESISTANCE_REFERENCE_CORRECTION_REPORT.md)
+has its own comparison report. Both keep their original values and definitions,
+and the paper command does not change them. Earlier reports can use the same
+number for a different figure, so match figures by title. To reproduce historical
+results, use the Git commit that produced them.
+
+### Add a page of antibiotic exposure
+
+Add `--include-exposure-diagnostic` to the paper command for an optional page
+without a figure number. It shows the mix of drug classes that people infected
+with each bacterium were taking in 2022–2025. The drugs were not necessarily
+prescribed for that bacterium. The page needs the matching daily CSV and is
+separate from Figure 12. It is saved as
+`Figures/Diagnostic__antibiotic_exposure_by_bacterium.html`.
+
+### Add a page of target ranges
+
+Most reports do not need this page. It lists the plausible ranges in the file you
+supply. They are for display only and do not change any score. They do not
+describe variation between runs, and their central values can differ from the
+targets used elsewhere in the report. To add the page, use both of these options
+with the paper command.
+
+- `--target-ranges` takes the range file. You can use
+  `data/calibration_target_ranges_v1.csv`.
+- `--point-targets` takes a CSV of the matching target values. You need to supply
+  it, because the data directory does not include one. Its columns must be
+  `target_family`, `target_key`, `target_year`, `central_value` and `unit`, in
+  that order.
+
+The command stops if the two files disagree. The page is saved in the report
+directory as `supplementary/Calibration_target_plausible_ranges.html`. The
+[range definitions](../data/CALIBRATION_TARGET_RANGES.md) explain what each kind
+of range means.
+
+### Earlier paper scripts
+
+The paper command is the supported standalone entry point. Older scripts that
+imported unused T2–T6, S1–S4 or F-series builders directly need the original
+checkout.
 
 ## Comparing runs
 
@@ -133,7 +273,7 @@ daily observations. Check any messages about skipped or incompatible runs.
   --csv-dir "$runs" --recursive --output-dir "$work/activity"
 ```
 
-As in Figure 6, the numerator sums applied activity across organisms
+As in grouped Figure 6, the numerator sums applied activity across organisms
 excluding *H. pylori*. The denominator sums the matching maximum possible
 activity. The overlay applies a centered 365-day rolling mean to the daily
 fraction and caps displayed values at one. Only baseline policy 0 is
@@ -151,19 +291,20 @@ maximum.
 
 ## Reading the infection charts
 
-Figure 1b preserves the V1 daily sepsis proxy for each bacterium. Divide
-the day's onset events by the end-of-day active infection count minus
-the end-of-day sepsis flag count. An onset survives a same-day recovery
-or death in the event count. A fading infection can retain its sepsis flag
-after leaving the active count. This ratio cannot estimate individual risk.
-Days with a zero or negative denominator are excluded before smoothing.
+Grouped Figure 1b shows a daily sepsis proxy for each bacterium, calculated
+as in earlier reports. Divide the day's onset events by the end-of-day
+active infection count minus the end-of-day sepsis flag count. An onset
+survives a same-day recovery or death in the event count. A fading
+infection can retain its sepsis flag after leaving the active count. This
+ratio cannot estimate individual risk. Days with a zero or negative
+denominator are excluded before smoothing.
 
 Regional acquisition charts use home region for events and effective
 region for population, so travel makes these rates approximate. The
 home-region counts already include hospital acquisitions. The separate
 hospital chart groups events by the region where the acquisition occurred.
 
-### Interpreting the resistance ratio in Figure 1d
+### Interpreting the resistance ratio in grouped Figure 1d
 
 The numerator counts people with resistant infections across all organisms.
 The clinical infection denominator excludes *H. pylori*. When all three
@@ -175,7 +316,7 @@ probability of resistance after excluding a particular organism.
 
 ### Regional deaths
 
-For native v3 the regional infection counts cover deaths in the model
+For current runs, the regional infection counts cover deaths in the model
 scope. Background and toxicity counts have broader coverage. The combined
 curve adds the reported causes. It does not estimate regional all-cause
 mortality. The same distinction applies to the regional age charts.
@@ -196,7 +337,7 @@ the matching age share, divided by 365 for person-years. No exposure gives an
 undefined rate. Zero observed deaths with positive exposure give a zero rate.
 The separate bacterium and home-region report counts overlapping associations.
 
-### Figure 12 and the calibration snapshot
+### Grouped Figure 12 and the calibration snapshot
 
 Each of the two global panels counts each organism and drug pair once.
 Hospital and community columns partition its total. Including these again

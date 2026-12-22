@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Union
+from typing import NamedTuple, Union
 
 import numpy as np
 import pandas as pd
@@ -85,11 +85,14 @@ _SECTION_PATTERNS: list[tuple[str, str]] = [
     ("Bacteria Burden Benchmarks — Mortality",    "bacteria_mortality"),
     ("Serious Resistance Locus",                 "serious_resistance_locus"),
     ("Resistance Incidence Locus",                "resistance_incidence_locus"),
+    # Bullet lists after the mortality and incidence tables, not table rows.
+    ("Resistance Locus",                          "resistance_locus_summary"),
     ("Overall Resistance Fit",                    "overall_resistance_fit"),
     ("Regional Resistance Summary",               "regional_resistance"),
     ("Overall Infection Incidence by Region",      "infection_incidence_by_region"),
     ("Per-Bacteria Mean",                         "resistance_per_bacteria"),
     ("Per-Drug Mean",                             "resistance_per_drug"),
+    ("Resistance Benchmark Provenance",           "resistance_provenance"),  # archived snapshots
     ("Resistance Benchmarks",                     "resistance_benchmarks"),
     ("Headline Metrics",                          "headline_metrics"),
     ("Testing Summary",                           "testing_summary"),
@@ -104,6 +107,7 @@ _SECTION_PATTERNS: list[tuple[str, str]] = [
     ("Acceptance Gates",                          "acceptance_gates"),
     ("Block Scores",                              "block_scores"),
     ("Largest Contributors",                      "largest_contributors"),
+    ("Drug Class Share (",                        "drug_class_share_window"),  # archived snapshots
     ("Drug Class Share History",                  "drug_class_share"),
     ("Overall Infection Resistance",              "overall_resistance_header"),
     ("Microbiome Resistance",                     "microbiome_resistance"),
@@ -137,11 +141,52 @@ def _split_row(line: str) -> list[str]:
     return re.split(r"\s{2,}", line.strip())
 
 
+def _right_aligned_boundaries(header: str, rows: list[str]) -> list[int] | None:
+    """Find columns whose cells all end directly below the end of their label.
+
+    pandas writes these tables with one space between columns. A cell that fills
+    its column therefore has no two-space gap beside it.
+    """
+    lines = [header, *rows]
+    if any(len(row.rstrip()) > len(header.rstrip()) for row in rows):
+        return None
+
+    edges: list[int] = []
+    for word in re.finditer(r"\S+", header):
+        end = word.end()
+        # Every line is blank just after a column. A wider gap on at least one
+        # line distinguishes a column end from a space inside a label.
+        if not all(not line[end:end + 1].strip() for line in lines):
+            continue
+        # In a single-row locus table both the header and the longest marker
+        # can fill their columns. The two known labels settle that exact gap.
+        locus_gap = header[:end].strip() == "Bacteria" and header[end:].startswith(" Marker drug(s)")
+        if locus_gap or any(
+            line[end - 1:end].strip() and not line[end:end + 2].strip()
+            for line in lines
+        ):
+            edges.append(end)
+
+    starts = [0, *edges[:-1]]
+    for line in lines:
+        for start, end in zip(starts, edges):
+            cell = line[start:end]
+            if cell.strip() and (
+                not line[end - 1:end].strip() or len(_split_row(cell)) != 1
+            ):
+                return None
+    return starts
+
+
 def _fixed_width_boundaries(header: str, rows: list[str]) -> list[int] | None:
     """Find unambiguous fixed-width separators without dropping blank cells."""
     labels = list(re.finditer(r"\S.*?(?=\s{2,}|$)", header))
     if len(labels) < 2 or not rows:
         return None
+
+    right_aligned_starts = _right_aligned_boundaries(header, rows)
+    if right_aligned_starts is not None:
+        return right_aligned_starts
 
     occupied = bytearray(len(header))
     for row in rows:
@@ -215,16 +260,18 @@ def _table_from_section(
         data_lines.append(line)
 
     boundaries = _fixed_width_boundaries(header, data_lines)
-    if boundaries is not None and len(boundaries) != len(headers):
-        boundaries = None
+    if boundaries is not None:
+        # Cut the header at the same positions as the rows. A label that fills
+        # its column also has only one space before it.
+        ends = [*boundaries[1:], None]
+        cells = [
+            [line[start:end].strip() for start, end in zip(boundaries, ends)]
+            for line in [header, *data_lines]
+        ]
+        return pd.DataFrame(cells[1:], columns=cells[0])
+
     rows: list[list[str]] = []
     for line in data_lines:
-        if boundaries is not None:
-            ends = [*boundaries[1:], None]
-            rows.append(
-                [line[start:end].strip() for start, end in zip(boundaries, ends)]
-            )
-            continue
         parts = _split_row(line)
         if not any(parts):
             continue
@@ -340,6 +387,23 @@ def _parse_cal_score(section_lines: list[str]) -> dict[str, str]:
     return result
 
 
+_ARCHIVED_GATE_ROW = re.compile(r"(\S.*?)\s+(yes|no)(?:\s+(.*))?")
+
+
+def _parse_archived_gates(section_lines: list[str]) -> pd.DataFrame:
+    """Read gate tables whose Gate and Passed headings are one space apart."""
+    rows: list[list[str]] = []
+    for line in section_lines[1:]:
+        s = line.strip()
+        if not s or s.split() == ["Gate", "Passed", "Detail"]:
+            continue
+        match = _ARCHIVED_GATE_ROW.fullmatch(s)
+        if match is None:
+            raise ValueError(f"Cannot read acceptance gate row: {s!r}")
+        rows.append([match[1], match[2], match[3] or ""])
+    return pd.DataFrame(rows, columns=["Gate", "Passed", "Detail"])
+
+
 # ---------------------------------------------------------------------------
 # Main parse_file
 # ---------------------------------------------------------------------------
@@ -353,7 +417,8 @@ def parse_file(path: Union[str, Path]) -> dict:
         bacteria_infections, bacteria_mortality, resistance_incidence_locus,
         syndrome_incidence, age_region_death_rates, fit_stats,
         calibration_score, block_scores,
-        largest_contributors, drug_class_share, overall_resistance_fit,
+        largest_contributors, drug_class_share, drug_class_share_window,
+        overall_resistance_fit,
         resistance_per_bacteria, resistance_per_drug,
         microbiome_resistance (float), resistance_benchmarks
     """
@@ -394,7 +459,7 @@ def parse_file(path: Union[str, Path]) -> dict:
     _id_cols: dict[str, list[str]] = {
         "deaths_among_infected_by_bacterium_region": ["Bacterium"],
         "headline_metrics":           ["Metric"],
-        "testing_summary":            ["Metric"],
+        "testing_summary":            ["Metric", "Window"],
         "bacteria_infections":        ["Bacteria"],
         "bacteria_mortality":         ["Bacteria"],
         "resistance_incidence_locus": ["Bacteria"],
@@ -412,6 +477,9 @@ def parse_file(path: Union[str, Path]) -> dict:
         "infection_incidence_by_region": ["Region"],
         "resistance_per_bacteria":    ["Bacteria"],
         "resistance_per_drug":        ["Drug"],
+        # Archived snapshots also tabulate the whole calibration window.
+        # drug_class_share holds the target-year table for every snapshot.
+        "drug_class_share_window":    ["Class"],
     }
 
     parsed: dict = {"meta": meta}
@@ -420,6 +488,8 @@ def parse_file(path: Union[str, Path]) -> dict:
         if not df.empty:
             df = _coerce_numeric(df, skip=id_cols)
         parsed[section_key] = df
+    if "Gate Passed" in parsed["acceptance_gates"].columns:
+        parsed["acceptance_gates"] = _parse_archived_gates(sec["acceptance_gates"])
 
     # --- resistance benchmarks (wide table) ----------------------------------
     bench = _parse_resistance_benchmarks(sec.get("resistance_benchmarks", []))
@@ -548,24 +618,43 @@ def _fmt_val(v: float, mag: float) -> str:
     return f"{v:.2f}"
 
 
-def _fmt_agg(values: list[float]) -> str:
-    """Format a list of numeric values as 'median (p5–p95)' or plain value."""
-    arr = np.array([v for v in values if _is_numeric(v)], dtype=float)
-    if len(arr) == 0:
+class RunSummary(NamedTuple):
+    """Finite observations of one metric, before display rounding."""
+
+    median: float
+    p5: float
+    p95: float
+    n: int
+
+
+def _run_summary(values: list) -> RunSummary:
+    observed = [float(v) for v in values if _is_numeric(v) and np.isfinite(v)]
+    if not observed:
+        return RunSummary(np.nan, np.nan, np.nan, 0)
+    if len(observed) == 1:
+        value = observed[0]
+        return RunSummary(value, value, value, 1)
+    p5, p95 = np.percentile(observed, [5, 95])
+    return RunSummary(float(np.median(observed)), float(p5), float(p95), len(observed))
+
+
+def _fmt_agg(summary: RunSummary) -> str:
+    """Round only the human-readable table cell."""
+    if not summary.n:
         return "—"
-    median = float(np.median(arr))
-    mag = abs(median) if abs(median) > 0 else 1.0
-    if len(arr) == 1:
-        return _fmt_val(median, mag)
-    p5  = float(np.percentile(arr, 5))
-    p95 = float(np.percentile(arr, 95))
-    return f"{_fmt_val(median, mag)} ({_fmt_val(p5, mag)}–{_fmt_val(p95, mag)})"
+    mag = abs(summary.median) or 1.0
+    median = _fmt_val(summary.median, mag)
+    if summary.n == 1:
+        return median
+    return f"{median} ({_fmt_val(summary.p5, mag)}–{_fmt_val(summary.p95, mag)})"
 
 
 def _agg_dataframes(
     dfs: list[pd.DataFrame],
     key_cols: list[str],
     passthrough_cols: list[str] | None = None,
+    *,
+    chart_rows: list[dict] | None = None,
 ) -> pd.DataFrame:
     """
     Aggregate matching semantic keys across runs in stable first-seen order.
@@ -578,6 +667,7 @@ def _agg_dataframes(
     Numeric columns → "median (p5–p95)" strings.
     Non-numeric columns → first run containing that key and column.
     passthrough_cols: copy that first cell verbatim, including missingness.
+    chart_rows: optionally collect the same keyed rows with unrounded run summaries.
     """
     if not key_cols or len(set(key_cols)) != len(key_cols):
         raise ValueError("Aggregation requires nonempty, distinct key columns")
@@ -635,18 +725,25 @@ def _agg_dataframes(
     records = []
     for matching_rows in rows_by_key.values():
         record = {column: matching_rows[0][column] for column in key_cols}
+        chart_cells = {}
         for column in value_columns:
             values = [row[column] for row in matching_rows if column in row]
             first_value = values[0] if values else np.nan
             if column in passthrough_set:
                 record[column] = first_value
                 continue
-            numeric_values = [float(value) for value in values if _is_numeric(value)]
-            if numeric_values:
-                record[column] = _fmt_agg(numeric_values)
+            summary = _run_summary(values)
+            if chart_rows is not None:
+                # Older snapshots use other names for the same fixed point targets.
+                is_target = any(term in column.lower() for term in ("target", "observed estimate", "observed data"))
+                chart_cells[column] = first_value if is_target else summary
+            if summary.n or _is_numeric(first_value):
+                record[column] = _fmt_agg(summary)
             else:
                 record[column] = "—" if pd.isna(first_value) else str(first_value)
         records.append(record)
+        if chart_rows is not None:
+            chart_rows.append({**record, **chart_cells})
 
     return pd.DataFrame(records, columns=[*key_cols, *value_columns])
 
@@ -655,6 +752,7 @@ def aggregate(parsed_list: list[dict]) -> dict:
     """
     Aggregate N parsed run dicts into a single dict.
     Tables match rows by validated identifying columns, independently of order.
+    chart_tables retains numeric summaries for the calibration comparison figures.
     """
     if not parsed_list:
         return {}
@@ -695,13 +793,19 @@ def aggregate(parsed_list: list[dict]) -> dict:
     agg: dict = {
         "meta":   parsed_list[0]["meta"],
         "n_runs": len(parsed_list),
+        "chart_tables": {},
     }
 
     for section, key_cols in _df_key_cols.items():
         dfs = [p.get(section, pd.DataFrame()) for p in parsed_list]
         pt = _passthrough_cols.get(section, [])
+        chart_rows = [] if section in {
+            "headline_metrics", "drug_class_share", "bacteria_mortality", "bacteria_infections",
+        } else None
         try:
-            agg[section] = _agg_dataframes(dfs, key_cols, pt)
+            agg[section] = _agg_dataframes(dfs, key_cols, pt, chart_rows=chart_rows)
+            if chart_rows is not None:
+                agg["chart_tables"][section] = pd.DataFrame(chart_rows)
             if section == "acceptance_gates" and not agg[section].empty:
                 for index, row in agg[section].iterrows():
                     gate = row["Gate"]
@@ -735,8 +839,7 @@ def aggregate(parsed_list: list[dict]) -> dict:
 
     # Microbiome resistance scalar
     vals = [p.get("microbiome_resistance", np.nan) for p in parsed_list]
-    numeric = [v for v in vals if _is_numeric(v)]
-    agg["microbiome_resistance"] = _fmt_agg(numeric) if numeric else "—"
+    agg["microbiome_resistance"] = _fmt_agg(_run_summary(vals))
 
     # Pass-through fields (use first run)
     agg["fit_stats"]            = parsed_list[0].get("fit_stats", {})
