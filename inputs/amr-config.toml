@@ -5,7 +5,8 @@
 # Every declared input is present. The model reads the values from the committed revision.
 # Change values only. Keep each setting on one line in its section, including quoted names.
 # A missing, duplicate or unknown key is an error. Use plain integers in [run] and for
-# introduction days, except for workers = "auto". Scientific values can use exponents (1e-5).
+# introduction days, except for base_seed = "random" and workers = "auto".
+# Scientific values can use exponents (1e-5).
 # Each value stands on its own. A change to a general value leaves the explicit values for
 # individual organisms and drugs untouched. Historical entries at the end are read-only.
 #
@@ -23,8 +24,10 @@ format_version = 2
 population_size = 10000000
 # Days from the start of 1930, from 1 to 35040. The full window ends in 2025.
 time_steps = 35040
-# Starting seed for copies, from 0 to 18446744073709551615. Record each effective seed.
-base_seed = 20261023002
+# Starting seed for copies. "random" chooses a new one for each fresh run and saves its number.
+# To use the same seed every time, set a whole number from 0 to 18446744073709551615.
+# A replay keeps the saved seed. Record each effective seed.
+base_seed = "random"
 # "auto" uses the CPU budget assigned to this run, up to one worker per person.
 # For replay, set the original worker count as a positive integer.
 # Fixed counts must fit both the population and the CPUs assigned to the run.

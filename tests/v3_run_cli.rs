@@ -1,6 +1,7 @@
 //! Exercise the executable from an empty run directory, including process exit codes.
 #![cfg(all(feature = "engine-v3", not(feature = "v3-b17-mode-observer")))]
 
+use amr_project::config::{committed_run_settings, SeedSetting};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,6 +54,13 @@ fn terminal(output: &Output, code: i32, status: &str) {
         log.contains(&format!("event=run_end,status={status},")),
         "{log}"
     );
+}
+
+// Parse the digits as they were written. Reading them as a double could round them.
+fn recorded_seed(record: &str) -> u64 {
+    let (_, seed) = record.split_once("\"seed\": ").unwrap();
+    let digits = seed.split(|c: char| !c.is_ascii_digit()).next().unwrap();
+    digits.parse().unwrap()
 }
 
 #[test]
@@ -160,6 +168,8 @@ fn settings_preview_and_saved_config_replay_respect_build_identity() {
         return;
     }
     assert!(preview.status.success(), "{preview:?}");
+    // A supplied seed is final, so the preview has nothing to explain.
+    assert!(preview.stderr.is_empty(), "{preview:?}");
     terminal(&invoke("--settings"), 0, "complete");
     let files = run.files();
     let envelope = files
@@ -199,6 +209,103 @@ fn settings_preview_and_saved_config_replay_respect_build_identity() {
     let repeated = replay.files();
     assert!(repeated.contains_key(&manifest));
     assert_eq!(files[&summary], repeated[&summary]);
+}
+
+#[test]
+fn a_run_without_a_seed_records_the_one_it_used_for_replay() {
+    if env!("AMR_V3_COMPILED_SOURCE_COMMIT").is_empty() {
+        return; // No configured run is possible without the matching source identity.
+    }
+    let inputs = RunDirectory::new("unseeded");
+    let settings = inputs.0.join("settings.json");
+    fs::write(&settings, br#"{"population_size":64,"time_steps":2}"#).unwrap();
+    let run = RunDirectory::new("recorded");
+    let invoke = |mode: &str| {
+        run.command()
+            .arg(mode)
+            .arg(&settings)
+            .args(["--workers", "1"])
+            .output()
+            .unwrap()
+    };
+    // The committed file may hold either kind of seed. Only a random one needs a note.
+    let check = |output: &Output, record: &str, note: &str| {
+        let seed = recorded_seed(record);
+        let log = String::from_utf8_lossy(&output.stderr);
+        match committed_run_settings().base_seed {
+            SeedSetting::Random => {
+                assert!(seed < (1 << 53), "{seed}");
+                let note = format!("amr: Seed {seed} {note}");
+                assert!(log.contains(&note), "{log}");
+            }
+            SeedSetting::Fixed(committed) => {
+                assert_eq!(seed, committed);
+                assert!(!log.contains("amr: Seed"), "{log}");
+            }
+        }
+        seed
+    };
+
+    let mut previews = vec![invoke("--check-settings")];
+    // The committed defaults can need more workers than this machine has CPUs.
+    let defaults = run.command().arg("--check-defaults").output().unwrap();
+    if !String::from_utf8_lossy(&defaults.stderr).contains("workers") {
+        previews.push(defaults);
+    }
+    for preview in &previews {
+        assert!(preview.status.success(), "{preview:?}");
+        let receipt = String::from_utf8_lossy(&preview.stdout);
+        check(preview, &receipt, "is a sample for this preview.");
+    }
+    assert!(run.files().is_empty());
+
+    let output = invoke("--settings");
+    terminal(&output, 0, "complete");
+    let files = run.files();
+    let named = |start: &str| files.keys().find(|name| name.starts_with(start)).unwrap();
+    let saved = |start: &str| fs::read_to_string(run.0.join(named(start))).unwrap();
+    let seed = check(
+        &output,
+        &saved("amr-v3-run-config_"),
+        "was chosen at random for this run.",
+    );
+    let manifest = saved("run_manifest_");
+    assert_eq!(recorded_seed(&manifest), seed);
+    assert!(!manifest.contains("fixed_seed_value"), "{manifest}");
+    assert_eq!(recorded_seed(&saved("amr-v3-effective-config_")), seed);
+
+    let replay = RunDirectory::new("replayed");
+    let repeated = replay
+        .command()
+        .arg("--config")
+        .arg(run.0.join(named("amr-v3-effective-config_")))
+        .output()
+        .unwrap();
+    terminal(&repeated, 0, "complete");
+    assert!(!String::from_utf8_lossy(&repeated.stderr).contains("amr: Seed"));
+    for stderr in [&output.stderr, &repeated.stderr] {
+        let log = String::from_utf8_lossy(stderr);
+        assert!(log.contains(&format!(",seed={seed},")), "{log}");
+    }
+    let summary = named("simulation_summary_");
+    assert_eq!(files[summary], replay.files()[summary]);
+}
+
+#[test]
+fn the_config_template_leaves_the_seed_unset() {
+    let dir = RunDirectory::new("template");
+    for name in ["first.json", "second.json"] {
+        let output = dir
+            .command()
+            .args(["--write-default-config", name])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let files = dir.files();
+    assert_eq!(files["first.json"], files["second.json"]);
+    let template = fs::read_to_string(dir.0.join("first.json")).unwrap();
+    assert!(template.contains("\"seed\": null,"), "{template}");
 }
 
 #[test]

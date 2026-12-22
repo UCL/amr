@@ -43,12 +43,29 @@ impl WorkerSetting {
     }
 }
 
-/// The versioned run controls. Actual worker counts are recorded separately.
+/// A random setting becomes one number when a standalone run is prepared.
+/// A numeric setting fixes the seed for repeatable runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeedSetting {
+    Random,
+    Fixed(u64),
+}
+
+impl SeedSetting {
+    fn parse(value: &str) -> Result<Self, String> {
+        if quoted(value) == Some("random") {
+            return Ok(Self::Random);
+        }
+        run_number("base_seed", value).map(Self::Fixed)
+    }
+}
+
+/// The versioned run controls. The actual seed and worker count are recorded separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommittedRunSettings {
     pub population_size: usize,
     pub time_steps: usize,
-    pub base_seed: u64,
+    pub base_seed: SeedSetting,
     pub workers: WorkerSetting,
 }
 
@@ -211,6 +228,9 @@ fn run_number(key: &str, value: &str) -> Result<u64, String> {
                 "{key} must be a whole number of at least 1 that fits in {} bits",
                 usize::BITS
             ),
+            "base_seed" => {
+                format!(r#"{key} must be "random" or an unsigned integer in {min}..={max}"#)
+            }
             _ => format!("{key} must be an unsigned integer in {min}..={max}"),
         })
 }
@@ -306,6 +326,7 @@ fn parse(text: &str) -> Result<Inputs<'_>, String> {
     }
 
     let mut run = HashMap::new();
+    let mut base_seed = None;
     let mut workers = None;
     let mut numeric = HashMap::new();
     let mut strings = HashMap::new();
@@ -320,6 +341,10 @@ fn parse(text: &str) -> Result<Inputs<'_>, String> {
             "run" if key == "workers" => {
                 workers =
                     Some(WorkerSetting::parse(value).map_err(|err| format!("line {line}: {err}"))?);
+            }
+            "run" if key == "base_seed" => {
+                base_seed =
+                    Some(SeedSetting::parse(value).map_err(|err| format!("line {line}: {err}"))?);
             }
             "run" => {
                 let n = run_number(key, value).map_err(|err| format!("line {line}: {err}"))?;
@@ -361,11 +386,12 @@ fn parse(text: &str) -> Result<Inputs<'_>, String> {
         }
     }
 
-    for key in ["population_size", "time_steps", "base_seed"] {
+    for key in ["population_size", "time_steps"] {
         if !run.contains_key(key) {
             return Err(format!("missing [run] setting {key}"));
         }
     }
+    let base_seed = base_seed.ok_or("missing [run] setting base_seed")?;
     let workers = workers.ok_or("missing [run] setting workers")?;
     let population_size = run["population_size"] as usize;
     if let WorkerSetting::Fixed(count) = workers {
@@ -388,7 +414,7 @@ fn parse(text: &str) -> Result<Inputs<'_>, String> {
         run: CommittedRunSettings {
             population_size,
             time_steps: run["time_steps"] as usize,
-            base_seed: run["base_seed"],
+            base_seed,
             workers,
         },
         numeric,
@@ -530,6 +556,50 @@ mod tests {
             );
             rejected_tables(&run, "workers exceeds population_size");
         }
+    }
+
+    #[test]
+    fn base_seed_accepts_only_random_or_an_unsigned_integer() {
+        let line = SOURCE
+            .lines()
+            .find(|line| trim(line).starts_with("base_seed"))
+            .unwrap();
+        let load = |value: &str| {
+            // The guide above [run] also includes a base_seed example.
+            let assignment = format!("\n{line}");
+            let edited = SOURCE.replacen(&assignment, &format!("\nbase_seed = {value}"), 1);
+            parse(&edited).map(|inputs| inputs.run.base_seed)
+        };
+        assert_eq!(load(r#""random""#), Ok(SeedSetting::Random));
+        for seed in [0, 17, 20_261_023_001, u64::MAX] {
+            assert_eq!(load(&seed.to_string()), Ok(SeedSetting::Fixed(seed)));
+        }
+
+        for value in [
+            "random",
+            "'random'",
+            r#""Random""#,
+            r#""random ""#,
+            r#""""#,
+            r#""17""#,
+            "true",
+            "1.5",
+            "1e3",
+            "-1",
+            "+1",
+            "01",
+            "18446744073709551616",
+        ] {
+            rejected_tables(
+                &format!("[run]\nbase_seed = {value}"),
+                r#"base_seed must be "random" or an unsigned integer"#,
+            );
+        }
+        // A missing seed is an error. It never becomes zero or a random choice.
+        rejected_tables(
+            "[run]\npopulation_size = 8\ntime_steps = 2\nworkers = 1",
+            "missing [run] setting base_seed",
+        );
     }
 
     #[test]

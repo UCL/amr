@@ -44,9 +44,7 @@ fn run<W: io::Write>(telemetry: &mut FullHorizonTelemetry<W>) -> Result<(), Box<
             }
             let config = committed_full_horizon_config()?;
             if mode == "--check-defaults" {
-                let receipt = check_full_horizon_config(&config)?;
-                io::stdout().lock().write_all(receipt.as_bytes())?;
-                return Ok(());
+                return preview(&config);
             }
             config
         }
@@ -67,9 +65,7 @@ fn run<W: io::Write>(telemetry: &mut FullHorizonTelemetry<W>) -> Result<(), Box<
             }
             let config = read_full_horizon_config(path)?;
             if mode == "--check-config" {
-                let receipt = check_full_horizon_config(&config)?;
-                io::stdout().lock().write_all(receipt.as_bytes())?;
-                return Ok(());
+                return preview(&config);
             }
             config
         }
@@ -86,9 +82,7 @@ fn run<W: io::Write>(telemetry: &mut FullHorizonTelemetry<W>) -> Result<(), Box<
                 })?;
             let config = read_full_horizon_settings(Path::new(path), args.iter().skip(3).cloned())?;
             if mode == "--check-settings" {
-                let receipt = check_full_horizon_config(&config)?;
-                io::stdout().lock().write_all(receipt.as_bytes())?;
-                return Ok(());
+                return preview(&config);
             }
             config
         }
@@ -99,6 +93,26 @@ fn run<W: io::Write>(telemetry: &mut FullHorizonTelemetry<W>) -> Result<(), Box<
             )
         })?,
     };
+    if let Some(seed) = config.random_seed() {
+        eprintln!(
+            "amr: Seed {seed} was chosen at random for this run. To repeat it, use --config \
+             with the amr-effective-config file this run saves."
+        );
+    }
     execute_full_horizon(&config, telemetry)?;
+    Ok(())
+}
+
+fn preview(config: &FullHorizonConfig) -> Result<(), Box<dyn Error>> {
+    let receipt = check_full_horizon_config(config)?;
+    io::stdout().lock().write_all(receipt.as_bytes())?;
+    // The receipt must match the manifest of a run with the same configuration,
+    // so explain a sample seed beside it.
+    if let Some(seed) = config.random_seed() {
+        eprintln!(
+            "amr: Seed {seed} is a sample for this preview. A run chooses its own, \
+             so its configuration hashes will differ."
+        );
+    }
     Ok(())
 }

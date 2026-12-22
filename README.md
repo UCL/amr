@@ -31,8 +31,15 @@ copy](model_description/v3/README.md) from the Markdown source.
 
 The model, its inputs and its analysis come from the same Git revision.
 To change the shared defaults, edit [inputs/amr-config.toml](inputs/amr-config.toml),
-commit and push, then pull the revision in Job Runner. Keep the revision,
-base seed (20261023001 by default), actual worker count and original download together for replay.
+commit and push, then pull the revision in Job Runner. Check that the
+review shows your new commit before submitting.
+
+The default setting `base_seed = "random"` gives each new submission
+a fresh base seed. To repeat a single run, set a numeric seed in the
+same file. For multiple copies, each copy has its own derived seed.
+Find the seed used by a particular copy under `run.seed` in the downloaded
+`run_manifest_<id>.json`. Keep that number, the Git revision, the actual
+worker count and the original download together for replay.
 Use **No analysis** if you only want the simulation output.
 
 ## Standalone V3
@@ -81,8 +88,10 @@ settings="$root/docs/amr-v3-run-settings-small.example.json"
 
 The [example](docs/amr-v3-run-settings-small.example.json) selects seed 17.
 It saves the main CSV but omits the regional companion. Edit a copy outside
-the checkout to override the population and duration. Pass the seed once,
-as `fixed_seed_value` in that file or as `--seed` on both commands.
+the checkout to override the population and duration. To fix the seed,
+use `fixed_seed_value` in that file or `--seed` on both commands.
+If you omit both, the committed seed setting applies. A preview of a random
+seed shows a sample value. The run chooses and records its own value.
 Use a new output directory for every run. See `"$model" --help` for explicit
 outputs and the optional scoped-death file.
 

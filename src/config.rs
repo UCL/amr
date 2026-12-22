@@ -10,8 +10,8 @@ mod committed;
 #[cfg(feature = "engine-v3")]
 pub(crate) use committed::SOURCE as COMMITTED_CONFIG_SOURCE;
 pub use committed::{
-    committed_run_settings, validate_committed_settings, CommittedRunSettings, WorkerSetting,
-    DRUG_INTRODUCTION_DATES, PARAMETERS, STRING_PARAMETERS,
+    committed_run_settings, validate_committed_settings, CommittedRunSettings, SeedSetting,
+    WorkerSetting, DRUG_INTRODUCTION_DATES, PARAMETERS, STRING_PARAMETERS,
 };
 
 use crate::simulation::population::{

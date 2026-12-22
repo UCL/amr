@@ -22,6 +22,7 @@ use super::{
     V3FullOutputAttestation, V3FullOutputCoverageAttestation, V3FullOutputCoverageExpectation,
     V3FullOutputIdentity,
 };
+use crate::config::SeedSetting;
 use crate::engine_v3::acquisition::ExpectedHazardReport;
 #[cfg(feature = "r8-05-formulary-telemetry")]
 use crate::engine_v3::treatment::formulary_telemetry_snapshot;
@@ -74,6 +75,10 @@ v3_full_horizon --settings PATH --workers COUNT [--seed SEED]\n\
 --check-defaults validates the committed inputs/amr-config.toml in this build.\n\
 --run-defaults runs one copy and saves the TOML, both CSVs and provenance.\n\
 Use a fresh output directory. Rebuild after editing the committed file.\n\
+The committed base_seed accepts \"random\" or a whole number from 0 to\n\
+18446744073709551615. With \"random\", each run chooses its own seed and saves\n\
+the number. A check shows a sample seed, which the run does not reuse.\n\
+--config always uses the seed in its file.\n\
 The committed workers setting accepts \"auto\" or a positive integer. Auto uses\n\
 the CPUs available to this process, with at most one worker per person.\n\
 An explicit --workers value must fit the population and available CPUs.\n\
@@ -87,8 +92,9 @@ In the native JSON run object, fixed_seed_value may replace seed.\n\
 time_steps requires epoch_start 0. File runs bind input bytes and a separately\n\
 published effective config in native run provenance.\n\
 The manual settings modes take a JSON object with population_size, time_steps\n\
-and optional fixed_seed_value. Supply exactly one of fixed_seed_value and\n\
---seed. Run in a fresh output directory. The model supplies its own source\n\
+and optional fixed_seed_value. Supply at most one of fixed_seed_value and\n\
+--seed. With neither, the committed base_seed applies.\n\
+Run in a fresh output directory. The model supplies its own source\n\
 and run identity and produces the native envelope and raw settings evidence.\n\
 \n\
 Natural full-horizon runs use --epoch-start 0. A nonzero epoch starts fresh\n\
@@ -592,6 +598,12 @@ impl FullHorizonConfig {
         self.consumed_run_config.as_ref()?.manual_inputs.as_ref()
     }
 
+    /// The seed, if this process chose it at random. A supplied, committed or
+    /// replayed number returns `None`.
+    pub fn random_seed(&self) -> Option<u64> {
+        self.manual_inputs()?.random_seed.then_some(self.seed)
+    }
+
     pub fn runtime_config(&self) -> GenotypeEpochRuntimeConfig {
         matched_baseline_runtime_config(self.population, self.workers, self.seed)
     }
@@ -1005,6 +1017,7 @@ fn manual_envelope_name(artifact: &str) -> String {
 struct ManualRunInputs {
     settings: StandaloneSettings,
     envelope: String,
+    random_seed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1108,13 +1121,14 @@ pub fn write_full_horizon_config_template(path: &Path) -> Result<(), Box<dyn Err
 struct ManualRunSettings {
     population_size: u64,
     time_steps: u64,
-    seed: u64,
+    seed: SeedSetting,
     supplied_fixed_seed_value: bool,
 }
 
 fn parse_manual_run_settings(
     bytes: &[u8],
     cli_seed: Option<OsString>,
+    committed_seed: SeedSetting,
 ) -> Result<ManualRunSettings, FullHorizonConfigError> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| FullHorizonConfigError::new("settings must be valid UTF-8 JSON"))?;
@@ -1129,13 +1143,9 @@ fn parse_manual_run_settings(
                 "conflicting seed inputs: settings.fixed_seed_value and --seed",
             ));
         }
-        (true, None) => settings.integer("fixed_seed_value")?,
-        (false, Some(seed)) => parse_u64("--seed", seed)?,
-        (false, None) => {
-            return Err(FullHorizonConfigError::new(
-                "missing seed: provide settings.fixed_seed_value or --seed",
-            ));
-        }
+        (true, None) => SeedSetting::Fixed(settings.integer("fixed_seed_value")?),
+        (false, Some(seed)) => SeedSetting::Fixed(parse_u64("--seed", seed)?),
+        (false, None) => committed_seed,
     };
     Ok(ManualRunSettings {
         population_size,
@@ -1172,7 +1182,8 @@ pub fn read_full_horizon_settings(
     }
     let workers = parse_usize("--workers", required(workers, "--workers")?)?;
     let bytes = read_run_config_bytes(path)?;
-    let settings = parse_manual_run_settings(&bytes, seed)?;
+    let committed = crate::config::committed_run_settings();
+    let settings = parse_manual_run_settings(&bytes, seed, committed.base_seed)?;
     standalone_config(settings, workers, StandaloneSettings::Override(bytes))
 }
 
@@ -1180,6 +1191,28 @@ fn standalone_workers(run: &crate::config::CommittedRunSettings, available: NonZ
     match run.workers {
         crate::config::WorkerSetting::Auto => available.get().min(run.population_size),
         crate::config::WorkerSetting::Fixed(count) => count.get(),
+    }
+}
+
+/// Settle the seed before the run request is written, so that every record of
+/// the run and any replay hold the same number.
+fn standalone_seed(
+    setting: SeedSetting,
+    entropy: impl FnOnce(&mut [u8]) -> io::Result<()>,
+) -> Result<u64, FullHorizonConfigError> {
+    match setting {
+        SeedSetting::Fixed(seed) => Ok(seed),
+        SeedSetting::Random => {
+            let mut bytes = [0_u8; 8];
+            entropy(&mut bytes).map_err(|error| {
+                FullHorizonConfigError::new(format!(
+                    "cannot choose a random seed: {error}. Try again or set a fixed seed."
+                ))
+            })?;
+            // Keep 53 bits. JSON readers that store numbers as doubles then
+            // hold the seed exactly. A numeric setting can use all 64 bits.
+            Ok(u64::from_le_bytes(bytes) >> 11)
+        }
     }
 }
 
@@ -1210,6 +1243,11 @@ fn standalone_config(
     let source = option_env!("AMR_V3_COMPILED_SOURCE_COMMIT")
         .filter(|commit| is_lower_hex(commit, 40))
         .ok_or_else(|| invalid_provenance("manual run requires the compiled Git source commit"))?;
+    let seed = standalone_seed(settings.seed, |bytes| {
+        // The Linux runner and standalone CLI use the OS random source.
+        // A fixed seed never opens the device, including during replay.
+        std::fs::File::open("/dev/urandom")?.read_exact(bytes)
+    })?;
 
     // Check and run use the same local identity in a run directory. Neither
     // the editable bytes nor the CLI may supply native run ID or output names.
@@ -1224,11 +1262,11 @@ fn standalone_config(
     let base = crate::config::matched_baseline_inputs().matched_baseline_identity_sha256_hex();
     let (file_seed, cli_seed) = if settings.supplied_fixed_seed_value {
         (
-            format!("    \"fixed_seed_value\": {},\n", settings.seed),
+            format!("    \"fixed_seed_value\": {},\n", seed),
             String::new(),
         )
     } else {
-        (String::new(), format!("    \"seed\": {},\n", settings.seed))
+        (String::new(), format!("    \"seed\": {},\n", seed))
     };
     let run = format!(
         concat!(
@@ -1254,6 +1292,7 @@ fn standalone_config(
     consumed.manual_inputs = Some(ManualRunInputs {
         settings: original,
         envelope,
+        random_seed: settings.seed == SeedSetting::Random,
     });
     Ok(config)
 }
@@ -3039,26 +3078,68 @@ mod tests {
     use crate::engine_v3::GenotypeEpochInitialization;
 
     #[test]
-    fn manual_fixed_seed_uses_exactly_one_seed_source() {
+    fn random_seed_keeps_53_bits_and_never_replaces_failed_entropy() {
+        let draw = |source: io::Result<u64>| {
+            standalone_seed(SeedSetting::Random, |bytes| {
+                bytes.copy_from_slice(&source?.to_le_bytes());
+                Ok(())
+            })
+        };
+        assert_eq!(draw(Ok(0x0123_4567_89ab_cdef)), Ok(0x2468_acf1_3579));
+        // The largest draw is the largest safe integer in JavaScript.
+        assert_eq!(draw(Ok(u64::MAX)), Ok(9_007_199_254_740_991));
+        let error = draw(Err(io::Error::other("entropy unavailable"))).unwrap_err();
+        assert!(error.to_string().contains("random seed"), "{error}");
+
+        for seed in [0, 17, u64::MAX] {
+            let fixed = standalone_seed(SeedSetting::Fixed(seed), |_| panic!("unused"));
+            assert_eq!(fixed, Ok(seed));
+        }
+
+        // The keyword belongs to the committed file. A saved run needs its number.
+        let saved = concat!(
+            r#"{"schema":"amr.v3-run-config.v1","identity":{},"outputs":{},"model_inputs":{},"#,
+            r#""run":{"population":8,"passes":2,"epoch_start":0,"seed":"random"}}"#
+        );
+        assert_eq!(
+            parse_full_horizon_config(saved.as_bytes())
+                .unwrap_err()
+                .to_string(),
+            "config run.seed must be an unsigned integer"
+        );
+    }
+
+    #[test]
+    fn manual_fixed_seed_uses_at_most_one_seed_source() {
         let legacy = br#"{"population_size":1024,"time_steps":2}"#;
         let flat =
             br#"{"population_size":1024,"time_steps":2,"fixed_seed_value":18446744073709551615}"#;
 
-        let explicit = parse_manual_run_settings(legacy, Some(OsString::from("17"))).unwrap();
-        assert_eq!(explicit.seed, 17);
+        let explicit =
+            parse_manual_run_settings(legacy, Some(OsString::from("17")), SeedSetting::Random)
+                .unwrap();
+        assert_eq!(explicit.seed, SeedSetting::Fixed(17));
         assert!(!explicit.supplied_fixed_seed_value);
 
-        let named = parse_manual_run_settings(flat, None).unwrap();
+        let named = parse_manual_run_settings(flat, None, SeedSetting::Random).unwrap();
         assert_eq!(named.population_size, 1024);
         assert_eq!(named.time_steps, 2);
-        assert_eq!(named.seed, u64::MAX);
+        assert_eq!(named.seed, SeedSetting::Fixed(u64::MAX));
         assert!(named.supplied_fixed_seed_value);
 
-        let missing = parse_manual_run_settings(legacy, None).err().unwrap();
-        assert!(missing.to_string().contains("missing seed"));
-        let conflict = parse_manual_run_settings(flat, Some(OsString::from(u64::MAX.to_string())))
-            .err()
-            .unwrap();
+        // Without a seed of its own, a request follows the committed setting.
+        for committed in [SeedSetting::Random, SeedSetting::Fixed(0)] {
+            let unset = parse_manual_run_settings(legacy, None, committed).unwrap();
+            assert_eq!(unset.seed, committed);
+            assert!(!unset.supplied_fixed_seed_value);
+        }
+        let conflict = parse_manual_run_settings(
+            flat,
+            Some(OsString::from(u64::MAX.to_string())),
+            SeedSetting::Random,
+        )
+        .err()
+        .unwrap();
         assert!(conflict.to_string().contains("conflicting seed inputs"));
     }
 
@@ -3067,6 +3148,7 @@ mod tests {
         for seed in [
             r#""fixed_seed_value":false"#,
             r#""fixed_seed_value":"17""#,
+            r#""fixed_seed_value":"random""#,
             r#""fixed_seed_value":null"#,
             r#""fixed_seed_value":-1"#,
             r#""fixed_seed_value":1.5"#,
@@ -3080,7 +3162,7 @@ mod tests {
         ] {
             let raw = format!(r#"{{"population_size":1024,"time_steps":2,{seed}}}"#);
             assert!(
-                parse_manual_run_settings(raw.as_bytes(), None).is_err(),
+                parse_manual_run_settings(raw.as_bytes(), None, SeedSetting::Random).is_err(),
                 "{seed}"
             );
         }
@@ -3140,7 +3222,7 @@ mod tests {
         let mut run = CommittedRunSettings {
             population_size: 10_000_000,
             time_steps: 35_040,
-            base_seed: 17,
+            base_seed: SeedSetting::Fixed(17),
             workers: WorkerSetting::Auto,
         };
         for cpu_count in [1, 8, 20, 48, 64, 65, 72, 128, 256] {
@@ -3216,7 +3298,8 @@ mod tests {
         for people in [10_000_001, 50_000_000, u32::MAX as usize + 1] {
             assert_eq!(parse_people(people, 64), Ok(people));
             let json = format!(r#"{{"population_size":{people},"time_steps":2}}"#);
-            let settings = parse_manual_run_settings(json.as_bytes(), Some("17".into())).unwrap();
+            let settings =
+                parse_manual_run_settings(json.as_bytes(), None, SeedSetting::Fixed(17)).unwrap();
             assert_eq!(settings.population_size, people as u64);
         }
 
