@@ -20,8 +20,8 @@ copy](model_description/v3/README.md) from the Markdown source.
 ## Run from Job Runner
 
 1. Open **Job Runner** and choose **Pull latest & review**.
-2. Check the Git revision, population and days. The committed defaults are
-   10 million people and 35,040 days. Leave **Default** analysis selected
+2. Check the Git revision, population and days against the settings in
+   [the model configuration](inputs/amr-config.toml). Leave **Default** analysis selected
    for the usual plots, summary and eligible tables.
 3. Choose **Add to queue**. The runner assigns resources. You do not need
    to choose a model version or upload settings.
