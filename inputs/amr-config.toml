@@ -19,7 +19,7 @@ format_version = 2
 
 [run]
 # Population includes later births. Choose 1 to 10000000 people.
-population_size = 50000000
+population_size = 10000000
 # Days from the start of 1930, from 1 to 35040. The full window ends in 2025.
 time_steps = 35040
 # Starting seed for copies, from 0 to 18446744073709551615. Record each effective seed.
