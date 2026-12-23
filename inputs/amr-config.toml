@@ -1703,7 +1703,7 @@ workers = "auto"
 
 # Campylobacter jejuni
 [parameters.organism_campylobacter_jejuni]
-"campylobacter_jejuni_acquisition_log_odds_baseline" = -12.1
+"campylobacter_jejuni_acquisition_log_odds_baseline" = -13.2
 "campylobacter_jejuni_base_bacteria_level_change" = 0.52
 "campylobacter_jejuni_community_human_reservoir_profile_probability" = 0.9
 "campylobacter_jejuni_drug_cessation_probability" = 0.015
@@ -1984,7 +1984,7 @@ workers = "auto"
 
 # Listeria monocytogenes
 [parameters.organism_listeria_monocytogenes]
-"listeria_monocytogenes_acquisition_log_odds_baseline" = -19.0
+"listeria_monocytogenes_acquisition_log_odds_baseline" = -19.7
 "listeria_monocytogenes_base_bacteria_level_change" = 0.25
 "listeria_monocytogenes_community_human_reservoir_profile_probability" = 0.3
 "listeria_monocytogenes_initial_infection_level" = 0.01
@@ -2271,7 +2271,7 @@ workers = "auto"
 
 # Shigella spp.
 [parameters.organism_shigella_spp]
-"shigella_spp._acquisition_log_odds_baseline" = -13.9
+"shigella_spp._acquisition_log_odds_baseline" = -14.9
 "shigella_spp._africa_log_odds_elderly" = 1.2
 "shigella_spp._africa_log_odds_infant" = 3.0
 "shigella_spp._africa_log_odds_middle_age" = 0.8
