@@ -66,9 +66,10 @@ Paper reports depend on where you run them.
 
 - **Job Runner.** Choose **Pull latest & review** and leave **Default** analysis
   selected. Job Runner publishes every paper report that the run is eligible for.
-  If the outputs include an index page, start there. Reports already published for
-  earlier runs do not change. The raw ZIP is a flat archive of the run files and
-  does not carry these pages.
+  In the analysis ZIP, open `paper_tables/index.html` when available.
+  The same folder contains the individual figures, tables and comparisons.
+  Earlier runs keep the report content produced by their recorded revisions.
+  The raw ZIP contains the run files and excludes the paper pages.
 - **Command line.** The [paper command](../README.md#paper-tables-and-figures)
   attempts the full set. Its index works offline. It marks items with missing
   data as unavailable or partial, and failed items as errors.

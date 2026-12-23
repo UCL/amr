@@ -2,13 +2,16 @@
 //!
 //! The offline native build accepts a deliberately small TOML subset shared
 //! with the AMR adapter. Each table heading or scalar occupies its own line.
-//! Keys and historical text need no escapes. A '#' always begins a comment.
+//! Numbers are decimal, with optional '_' separators between digits. Keys and
+//! historical text need no escapes. A '#' always begins a comment.
 
 use crate::config_validation::{validate_parameter_map, ConfigValidationMode};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::ops::Deref;
+use std::str::FromStr;
 use std::sync::LazyLock;
 
 pub(crate) const SOURCE: &str = include_str!("../../inputs/amr-config.toml");
@@ -34,10 +37,7 @@ impl WorkerSetting {
         if quoted(value) == Some("auto") {
             return Ok(Self::Auto);
         }
-        value
-            .parse::<NonZeroUsize>()
-            .ok()
-            .filter(|_| unsigned(value))
+        integer::<NonZeroUsize>(value)
             .map(Self::Fixed)
             .ok_or_else(|| r#"workers must be "auto" or a positive integer"#.to_owned())
     }
@@ -131,10 +131,35 @@ fn unsigned(value: &str) -> bool {
     simple_name(value, |c| c.is_ascii_digit()) && (value == "0" || !value.starts_with('0'))
 }
 
+// TOML allows '_' between two decimal digits and nowhere else. Removing it
+// first lets every reader apply the same digit, sign and range checks.
+fn without_separators(value: &str) -> Option<Cow<'_, str>> {
+    if !value.contains('_') {
+        return Some(Cow::Borrowed(value));
+    }
+    let bytes = value.as_bytes();
+    for (index, _) in value.match_indices('_') {
+        if index == 0
+            || !bytes[index - 1].is_ascii_digit()
+            || !bytes.get(index + 1)?.is_ascii_digit()
+        {
+            return None;
+        }
+    }
+    Some(Cow::Owned(value.replace('_', "")))
+}
+
+// Rust's integer parsers also accept a plus sign and leading zeros.
+fn integer<T: FromStr>(value: &str) -> Option<T> {
+    let digits = without_separators(value).filter(|digits| unsigned(digits))?;
+    digits.parse().ok()
+}
+
 // Rust's float parser also accepts NaN, infinity, leading zeros, and incomplete
 // fractions. Require TOML decimals and reject silent overflow and underflow.
 fn number(value: &str) -> Option<f64> {
-    let bare = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let value = without_separators(value)?;
+    let bare = value.strip_prefix(['+', '-']).unwrap_or(&value);
     let significand = bare.split(['e', 'E']).next()?;
     let whole = if let Some((whole, fraction)) = significand.split_once('.') {
         if !simple_name(fraction, |c| c.is_ascii_digit()) {
@@ -218,10 +243,8 @@ fn run_number(key: &str, value: &str) -> Result<u64, String> {
         "base_seed" => (0, u64::MAX),
         _ => return Err(format!("unknown run setting {key:?}")),
     };
-    value
-        .parse::<u64>()
-        .ok()
-        .filter(|n| unsigned(value) && (min..=max).contains(n))
+    integer::<u64>(value)
+        .filter(|n| (min..=max).contains(n))
         .ok_or_else(|| match key {
             // Quoting the type's largest value would read as a population limit.
             "population_size" => format!(
@@ -351,13 +374,9 @@ fn parse(text: &str) -> Result<Inputs<'_>, String> {
                 run.insert(key, n);
             }
             "introduction_days" => {
-                let day = value
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|_| unsigned(value))
-                    .ok_or_else(|| {
-                        format!("line {line}: {key} must be a whole day in 0..=4294967295")
-                    })?;
+                let day = integer::<u32>(value).ok_or_else(|| {
+                    format!("line {line}: {key} must be a whole day in 0..=4294967295")
+                })?;
                 days.insert(key, day as usize);
             }
             "inactive.text" => {
@@ -505,6 +524,71 @@ mod tests {
         ] {
             rejected_tables(line, reason);
         }
+    }
+
+    #[test]
+    fn digit_separators_follow_toml_and_never_change_a_value() {
+        for (separated, plain) in [
+            ("0.123_456_78", 0.12345678_f64),
+            ("0.000_000_01", 1e-8),
+            ("-1_234.5_6", -1234.56),
+            ("+1_0e+0_2", 1e3),
+            ("2.5E-1_0", 2.5e-10),
+            ("-0.0_0", -0.0),
+        ] {
+            assert_eq!(
+                number(separated).map(f64::to_bits),
+                Some(plain.to_bits()),
+                "{separated}"
+            );
+        }
+        // The last two are well formed, but overflow and underflow.
+        for invalid in [
+            "_1", "1_", "1__0", "0_1", "-_1", "1_.5", "1._5", "1.5_", "1_e5", "1e_5", "1e5_",
+            "1e-_5", "0x1_0", "1e3_09", "1e-4_00",
+        ] {
+            assert_eq!(number(invalid), None, "{invalid}");
+        }
+
+        assert_eq!(integer::<u32>("4_294_967_295"), Some(u32::MAX));
+        for invalid in ["_1", "1_", "1__0", "0_1", "+1_0", "1_0.0", "4_294_967_296"] {
+            assert_eq!(integer::<u32>(invalid), None, "{invalid}");
+        }
+        rejected_tables("[run]\ntime_steps = 35_041", "time_steps");
+    }
+
+    #[test]
+    fn every_kind_of_setting_loads_with_digit_separators() {
+        let mut edited = SOURCE.to_owned();
+        for (key, value) in [
+            ("population_size", "10_000_001"),
+            ("time_steps", "35_040"),
+            ("base_seed", "18_446_744_073_709_551_615"),
+            ("workers", "1_28"),
+            ("\"amikacin\"", "16_690"),
+            ("\"opat_admission_probability\"", "0.123_456_78"),
+        ] {
+            let line = SOURCE
+                .lines()
+                .find(|line| trim(line).starts_with(key))
+                .unwrap();
+            // The guide above [run] repeats some of these assignments.
+            let replacement = format!("{key} = {value}");
+            edited = edited.replacen(&format!("\n{line}"), &format!("\n{replacement}"), 1);
+            assert!(edited.lines().any(|entry| entry == replacement), "{key}");
+        }
+        let parsed = parse(&edited).unwrap();
+        assert_eq!(
+            parsed.run,
+            CommittedRunSettings {
+                population_size: 10_000_001,
+                time_steps: 35_040,
+                base_seed: SeedSetting::Fixed(u64::MAX),
+                workers: WorkerSetting::Fixed(NonZeroUsize::new(128).unwrap()),
+            }
+        );
+        assert_eq!(parsed.days["amikacin"], 16_690);
+        assert_eq!(parsed.numeric["opat_admission_probability"], 0.12345678);
     }
 
     #[test]

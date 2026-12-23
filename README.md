@@ -32,7 +32,9 @@ copy](model_description/v3/README.md) from the Markdown source.
 The model, its inputs and its analysis come from the same Git revision.
 To change the shared defaults, edit [inputs/amr-config.toml](inputs/amr-config.toml),
 commit and push, then pull the revision in Job Runner. Check that the
-review shows your new commit before submitting.
+review shows your new commit before submitting. In this TOML file you can
+group digits with underscores, for example `50_000_000` or `0.123_456`.
+Place each underscore between two digits. Use plain numbers in JSON files.
 
 The default setting `base_seed = "random"` gives each new submission
 a fresh base seed. To repeat a single run, set a numeric seed in the
@@ -167,8 +169,9 @@ and the [field definitions](docs/v3_full_output_reporting_reference.md).
 Paper reports are a separate set of numbered pages, built from the calibration
 snapshot. They are not among the plots in `$work/reports`. The simplest route is
 Job Runner. Choose **Pull latest & review** and leave **Default** analysis
-selected. Job Runner publishes every paper report that the run is eligible for.
-The raw ZIP is a flat archive of the run files and does not carry these pages.
+selected. Open the analysis download and look in `paper_tables/` for the
+numbered figures and tables. Start with `index.html` when available.
+Keep the raw ZIP separately for replay.
 
 The command below attempts the full set. It marks a page as unavailable or
 partial when its data are missing.
