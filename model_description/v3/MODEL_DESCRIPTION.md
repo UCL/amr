@@ -382,6 +382,8 @@ Since hospitals concentrate nosocomial pathogens — *Acinetobacter* and *Pseudo
 
 These hospital-acquisition terms are best interpreted as semi-quantitative rankings of nosocomial exposure pressure rather than directly sourced empirical estimates. That is consistent with the way global AMR surveillance systems aggregate routine clinical microbiology data: they show that healthcare-associated pathogen mixes differ systematically from community mixes, but with large between-country differences in sampling intensity, bed capacity, case mix, and laboratory coverage (World Health Organization GLASS dashboard, accessed 2026; World Health Organization Global antibiotic resistance surveillance report, 2025).
 
+EUROBACT-2 illustrates the importance of the denominator. The investigators enrolled adults with hospital-acquired bloodstream infection treated in intensive care ([Tabah A et al., 2023](https://doi.org/10.1007/s00134-022-06944-2)). The distribution of organisms in this cohort describes the mix among severe cases. Estimating the probability of acquisition would also require the total time at risk across all eligible patients, including those who remained uninfected.
+
 For pathogens whose transmission is overwhelmingly sexual or foodborne, the current configuration makes hospital acquisition extremely unlikely through large negative hospital log-odds. It does not apply a categorical route override: if one of these rare acquisition draws is accepted while the person is hospitalised, the model records the episode as hospital-acquired and uses the hospital resistance-profile stratum. A diagnosis in hospital is not itself reclassified; the acquisition-setting flag records the person's care setting at the accepted acquisition transition.
 
 
@@ -704,6 +706,8 @@ Testing reads each organism before its own later level update. The carried sepsi
 | How many people have sepsis at the end of the day? | End-of-step flags (B06), including the temporary carry described above. |
 | What treatment was present at onset? | The organism episode observer (B21–B22) uses the onset day for context and subsequent delay or outcome. |
 
+**Comparison with hospital surveillance.** In US hospitals, sepsis incidence rose over time when investigators used diagnosis codes but showed no significant trend when they used clinical evidence of presumed infection with acute organ dysfunction ([Rhee C et al., 2017](https://doi.org/10.1001/jama.2017.13836)). A comparison with Figure 1 therefore needs both a case definition and a counting rule. A hospital admission with two separate onsets can contribute twice to the model count and only once to a count of admissions with sepsis.
+
 
 ### 4.4 Natural clearance and microbiome dynamics
 
@@ -726,6 +730,8 @@ This part of the model contains two related but distinct processes:
 
 Physical resolution occurs only when the updated level reaches exact zero or the immune-clearance event succeeds. A positive level at or below `INFECTION_EPS` is instead a retained low-level episode: the physical owner and progression state remain, ordinary same-pair reacquisition stays blocked, and the episode may later grow above the active threshold again. On the down-crossing, active clinical, symptom and diagnostic state is removed; sepsis follows the next-onset-stage clear in Section 4.3. A rebound must earn those states again through the ordinary rules. This infection process is not controlled by `default_microbiome_clearance_probability_per_day`.
 
+Clinical studies can observe a different sequence of events. In a trial of treatment for *C. difficile* infection, initial clinical cure rates were similar between groups, yet recurrence was less frequent after fidaxomicin than after vancomycin ([Louie TJ et al., 2011](https://doi.org/10.1056/NEJMoa0910812)). Symptoms alone cannot distinguish a retained episode that becomes active again from a new acquisition after clearance.
+
 This distinction matters for AMR because there can be a delay between infection acquisition and symptom-driven treatment. During that untreated interval, bacteria continue replicating, and resistant subclones can emerge or expand within the infecting population before antibiotics are started. Before treatment begins, the dominant process is therefore untreated growth and diversification rather than antibiotic selection.
 
 ---
@@ -737,6 +743,8 @@ This distinction matters for AMR because there can be a delay between infection 
 The model separates bacterial identification from antimicrobial susceptibility testing (AST). It represents the delay before identification, an opportunity to request AST, and the time until the panel is ready. These are daily model events. They do not capture the full range of laboratory turnaround times.
 
 We do not attempt to reproduce the full heterogeneity of specimen quality, breakpoint revision, platform-specific AST performance, MIC levels, or local reporting conventions; instead we include the parts of the laboratory pathway most likely to alter prescribing and therefore policy-relevant resistance dynamics.
+
+The FAST randomised trial in Gram-negative bacteraemia illustrates why the time to a treatment change and the time to effective therapy are separate outcomes. Rapid testing shortened the median time to escalation or de-escalation by 14 hours. Across the trial population, investigators found no difference in median time to effective therapy or improvement in the primary 30-day outcome ([Banerjee R et al., 2026](https://doi.org/10.1001/jama.2026.5487)). Changes within a day can be difficult to detect at the model's daily resolution.
 
 
 ### 5.1 Historical introduction
@@ -768,6 +776,8 @@ A successful identification draw records the organism immediately. There is no s
 
 
 For each identified infection the AST state is unrequested, pending or ready. An all-zero panel can be ready. The model retains the result and its reporting errors until the diagnostic record is cleared, including on a fall below the active threshold. Selection uses only reported results already available when the decision is made. Today's testing follows today's treatment decisions.
+
+For example, the reliability of susceptibility results for *Stenotrophomonas maltophilia* varies with the drug and testing method ([Rhoads DD, 2021](https://doi.org/10.1128/JCM.01094-21)). The common 2% error probability simplifies this variation. It should not be interpreted as a measured error rate for each organism–drug pair.
 
 The schema-6 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
 
@@ -907,6 +917,8 @@ Not everyone who needs antibiotics can get them. The model captures the large gl
 
 These access barriers produce a well-recognised tension: in settings where antibiotics are hard to obtain, selection pressure for resistance is lower, but people die of treatable infections. The model captures both sides. The regional prescribing modifiers should therefore be read as **effective access-and-behaviour terms** combining healthcare access, affordability, dispensing practice, and care-seeking, rather than as pure pharmacy-supply measurements (Klein EY et al., 2018).
 
+A prescription and a course taken are distinct events. In primary care, many patients given a delayed prescription for a respiratory infection never took an antibiotic ([Little P et al., 2014](https://doi.org/10.1136/bmj.g1606)). A separate placebo-controlled trial found little benefit from amoxicillin in adults with acute lower respiratory tract infection when clinicians did not suspect pneumonia ([Little P et al., 2013](https://doi.org/10.1016/S1473-3099%2812%2970300-6)). The model counts a course start as exposure. Prescribing records alone cannot establish how often exposure occurred or whether treatment was beneficial.
+
 
 <a name="62-drug-selection-choosing-which-antibiotic-to-use"></a>
 
@@ -921,6 +933,8 @@ The information available to the prescriber changes as results arrive. A course 
 | AST result ready | Also use the reported panel. A drug with reported resistance is excluded. Reporting errors can make the panel differ from the underlying simulated state. | `Targeted` |
 
 When several organisms are identified, a ready panel can exclude a drug while another panel is pending. The regional adjustment still applies until all identified panels are ready. This distinction matters when interpreting the diagnostic cascade and the time to effective therapy. The targeted scoring preferences reflect the model's interpretation of stewardship and de-escalation (Barlam TF et al., 2016, Schuts EC et al., 2016, Lee CF et al., 2018).
+
+**Targeted treatment and de-escalation.** De-escalation requires a change in the regimen. The observational DIANA study recorded early narrowing or withdrawal of components of empirical therapy in intensive care ([De Bus L et al., 2020](https://doi.org/10.1007/s00134-020-06111-5)). The SIMPLIFY trial tested a structured switch to a narrower agent in eligible patients with Enterobacterales bacteraemia and found it non-inferior for clinical cure ([López-Cortés LE et al., 2024](https://doi.org/10.1016/S1473-3099%2823%2900686-2)). To compare simulated practice with these studies, examine the drugs used before and after identification. A `Targeted` label alone cannot show that treatment narrowed.
 
 **Drug scoring algorithm:**
 
@@ -965,6 +979,8 @@ These syndrome-era scores are separate from drug-bacterium `initiation_multiplie
 
 These restrictions substantially reduce empiric broad-spectrum therapy by preventing niche agents from out-competing more appropriate choices in syndromes where they are never used clinically.
 
+The randomised trial comparing nitrofurantoin and fosfomycin in women with uncomplicated lower UTI assessed clinical and microbiological resolution separately ([Huttner A et al., 2018](https://doi.org/10.1001/jama.2018.3627)). Its population is relevant to the lower-UTI role of these agents. It provides no direct comparison in patients with upper-tract infection or sepsis.
+
 **Immunodeficiency prophylaxis.** A separate constrained prophylaxis path is evaluated when a person has immunodeficiency but no symptomatic infection. It is not a general empiric-treatment pool and it does not use syndrome 0. The adopted candidate drugs and base scores are `trim_sulf` (0.45), `azithromycin` (1.0), `ciprofloxacin` (1.2), `levofloxacin` (0.9), and `amoxicillin` (0.1). Amoxicillin is a low-weight aggregate oral penicillin/beta-lactam proxy because penicillin V is not separately represented in the model. These values are relative selection-score inputs, not prescribing probabilities or literal clinical-regimen recommendations. Reserve drugs are excluded, broad-spectrum drugs are penalised, lower-spectrum drugs receive a modest bonus, and fluoroquinolone prophylaxis is blocked for people younger than 18 years. Introduction time, regional availability, allergy, resistance, trigger, capacity, course-context, and weighted-selection rules continue to apply.
 
 **Regional resistance surveillance:** If population-level resistance data shows that a drug class is failing frequently in the region, the model penalises empiric use of that drug — mimicking real-world guideline updates when local resistance rates exceed thresholds. For symptomatic empiric treatment, surveillance is restricted to bacteria in the model's clinical-presentation table that can plausibly cause at least one of the person's observed syndromes; it never uses the person's hidden infecting organism. With multiple observed syndromes, the plausible-organism sets are combined. The strongest applicable penalty is retained. Prophylaxis, asymptomatic active infection, and background/no-active-infection starts have no observed syndrome and therefore do not receive this syndrome-based resistance adjustment. Once a bacterium is identified but AST is still pending, surveillance instead uses the identified active organism or organisms. The same information boundary is used when regional resistance is considered as justification for empiric reserve-drug escalation.
@@ -993,6 +1009,16 @@ The default base probability is 0.0045. [Appendix B.3](#b3-bacteria-properties) 
 
 For example, with an unchanged probability of 0.0045 and no other reason to stop, the chance of continuing through 14 eligible decisions is `(1 − 0.0045)^14 ≈ 93.9%`. This gives survival through a specified number of decisions. It does not prescribe a 14-day course or estimate the average duration of all courses. Infection resolution, replacement, adverse effects and death can change the outcome.
 
+**Comparing course lengths with trials.** Trials assign treatment strategies to defined groups of patients. Interpreting a simulated duration requires matching the clinical setting, the point at which the comparison begins and the outcome measured.
+
+| Trial | Patients and duration comparison | Outcome to compare |
+|---|---|---|
+| [BALANCE Investigators, 2025](https://doi.org/10.1056/NEJMoa2404991) | Hospitalised patients with bloodstream infection, 7 versus 14 days. Exclusions included *S. aureus* bacteraemia and infections requiring prolonged treatment. | All-cause mortality at 90 days |
+| STOP-IT ([Sawyer RG et al., 2015](https://doi.org/10.1056/NEJMoa1411162)) | Complicated intra-abdominal infection after adequate source control, about 4 days versus a course guided by resolution of physiological abnormalities | Surgical-site infection, recurrent intra-abdominal infection or death within 30 days of source control |
+| CAP-IT ([Bielicki JA et al., 2021](https://doi.org/10.1001/jama.2021.17843)) | Children discharged with community-acquired pneumonia, 3 versus 7 days of oral amoxicillin | Antibiotic re-treatment for respiratory infection within 28 days |
+
+None of these comparisons directly estimates the daily probability of stopping a course while infection persists.
+
 #### Response, failure and restart
 
 **Treatment-response reference.** The current implementation measures response from the most recent treatment start or refresh that was recorded for the infection, rather than from infection onset. A successful ordinary start or same-drug refresh, failure-driven replacement, or restart records each infection then present in that person at its own current bacterial level, resets its treatment-day clock and one-assessment flag, and uses that recorded level as the reference for the later failure check. The treatment courses themselves are person-wide and are not attributed to individual infections; consequently, a new start, refresh, or replacement re-anchors all of that person's existing infection records, including co-infections, even when more than one drug is current. The response reference is therefore per infection record but belongs to the person's latest recorded regimen event, not to a bacterium-specific drug assignment.
@@ -1008,6 +1034,8 @@ The assessment-day value counts completed daily infection-response updates since
 A failure can stop the current regimen without immediate replacement. Otherwise the selector attempts a switch using the information then available, excluding the failing regimen and recently used drugs. This decision bypasses the routine initiation draw. The outcome can depend on identification even if AST is still pending.
 
 **Restart.** An ordinary stop with a tracked level above 0.1 records that level, the drug and the day. The model makes one assessment on the first eligible subsequent day within the five-day window. The level must still exceed 0.1 and either reach 1.5 times the cessation level or exceed 2.0. The return probability is 0.30. Restart requires no current course and uses the ordinary selection rules, with preference for the stopped drug only if eligible. The five-day window does not imply five independent return draws.
+
+The early failure check is a trigger for a treatment decision. For comparison, the retrospective CACTUS study of multidrug-resistant *P. aeruginosa* pneumonia or bacteraemia defined clinical success at day 30 using survival, resolution of signs and symptoms and absence of recurrence ([Shields RK et al., 2025](https://doi.org/10.1016/S1473-3099%2824%2900648-0)). Counting simulated switches after the early check would miss later deaths and recurrences.
 
 
 
@@ -1106,9 +1134,13 @@ After any successful treatment course action, starting hospital-managed therapy 
 
 Always-inpatient drugs and hospital-restricted reserve drugs force admission and block discharge while active. OPAT-eligible drugs such as selected cephalosporins, ertapenem, dalbavancin, and vancomycin trigger admission probabilistically (`opat_admission_probability = 0.70`) but do not block discharge once the patient is otherwise eligible. Applying the probability again on a successful same-drug refresh preserves the model's existing course-event abstraction; it does not assert that real OPAT care is independently reassessed with probability 0.70 at every clinical prescription review.
 
+**Route and place of care.** The OVIVA trial compared oral and intravenous therapy during the first six weeks of treatment for bone and joint infection, assessing definitive treatment failure within one year ([Li HK et al., 2019](https://doi.org/10.1056/NEJMoa1710926)). An observational study of clinically stable patients with uncomplicated Gram-negative bacteraemia examined early oral switching and 90-day mortality ([Tingsgård S et al., 2024](https://doi.org/10.1001/jamanetworkopen.2023.52314)). Both comparisons concern route of administration. Estimating the admission probability above would require data on where patients received intravenous therapy.
+
 ### 6.3 Drug pharmacokinetics
 
 Each drug has a **half-life** and an **initial level**. A successful start or refresh sets the level. With identification the model allows an initial double dose with probability 0.25. On later daily level updates a current course refills to the configured initial level. After cessation its remaining level decays with the drug half-life until it falls below `INFECTION_EPS`. Exposure can therefore persist beyond the period counted as current treatment.
+
+The daily level cannot distinguish continuous from intermittent infusion within a day. In critically ill adults with sepsis, BLING III found no statistically significant difference in 90-day all-cause mortality between these strategies. Clinical cure, a secondary outcome, was more frequent with continuous β-lactam infusion ([Dulhunty JM et al., 2024](https://doi.org/10.1001/jama.2024.9779)).
 
 | Parameter | Default | What it represents |
 |-----------|---------|-------------------|
@@ -1150,6 +1182,8 @@ Two drug properties enter different calculations.
 2. **Microbiome disruption** accumulates separately. Each drug with a level above 0.1 contributes its disruption input (currently 0.3 for each of the 62 drugs) to the person-level reservoir. The default decay half-life is 30 days. This reservoir can affect carriage acquisition after treatment ends and contributes to the carrier-specific term in §3.3.
 
 The two properties are independently configurable. In this revision drugs with different breadth scores have the same disruption input per qualifying day.
+
+**Recovery after exposure.** In 12 healthy men, gut microbial composition approached its pre-treatment state about six weeks after antibiotic exposure, although some previously common species remained undetectable in most participants at six months ([Palleja A et al., 2018](https://doi.org/10.1038/s41564-018-0257-9)). This illustrates why disruption can persist after a course ends and why a single 30-day half-life can only approximate recovery across species.
 
 Illustrative `spectrum_breadth` values:
 
@@ -1217,6 +1251,8 @@ Since intrinsic susceptibility differs by organism, the model encodes a **potenc
 
 Potency is a dimensionless model input between 0 and 1. It summarises baseline activity separately from a person's drug exposure, site penetration and acquired resistance. MIC data, breakpoints and clinical use informed the modelling choices. These numbers are neither laboratory MICs nor breakpoint classifications.
 
+**Evidence for baseline activity.** Natural susceptibility studies provide a useful check on differences between organisms. Examples include *E. coli* and *Shigella* ([Stock I and Wiedemann B, 1999](https://doi.org/10.1016/S0732-8893%2898%2900146-1)), *Klebsiella* species ([Stock I and Wiedemann B, 2001](https://doi.org/10.1099/0022-1317-50-5-396)), the *Enterobacter cloacae* complex ([Stock I et al., 2001](https://doi.org/10.1016/S0924-8579%2801%2900463-0)) and *Proteus* species ([Stock I, 2003](https://doi.org/10.1179/joc.2003.15.1.12)). They describe susceptibility distributions in collections of isolates. The percentage susceptible in routine surveillance also reflects acquired resistance, so using it directly as `potency_when_no_r` could count the effect of acquired resistance twice.
+
 The [applicability lookup](../../src/rules/mod.rs) first checks the host group. For an eligible host it uses an explicit organism-specific or general override where configured. Otherwise the default rule excludes an acquired effect for a pair below the 0.15 potency threshold. Applicability of a drug effect and storage of a mechanism for the organism are separate questions.
 
 Prescribing preference signals are represented through the `initiation_multiplier` parameter (e.g., fidaxomicin for *C. difficile* receives `initiation_multiplier = 1.05`).
@@ -1244,6 +1280,11 @@ Key examples:
 - Ceftriaxone vs *S. pneumoniae*: 0.95 (standard treatment for pneumococcal meningitis)
 - Aztreonam vs *P. aeruginosa*: 0.80 (monobactam active against Gram-negatives including Pseudomonas)
 - Aztreonam vs *S. aureus*: 0.0 (poor activity against essential Gram-positive PBPs — intrinsic spectrum exclusion)
+
+**Using treatment studies to interpret the matrix.** A review of invasive non-typhoidal *Salmonella* in sub-Saharan Africa found far more evidence on resistance patterns than on treatment efficacy ([Tack B et al., 2020](https://doi.org/10.1186/s12916-020-01652-4)). Even where trials exist, the population and endpoint determine what can be inferred.
+
+- MERINO compared piperacillin–tazobactam with meropenem in patients with ceftriaxone-resistant *E. coli* or *K. pneumoniae* bloodstream infection. It did not establish non-inferiority for 30-day mortality ([Harris PNA et al., 2018](https://doi.org/10.1001/jama.2018.12163)). This result concerns treatment of resistant infections and cannot determine the baseline meropenem value for *E. coli* above.
+- The cefiderocol trials illustrate two ways to select patients. APEKS-NP enrolled patients with Gram-negative nosocomial pneumonia (Wunderink RG et al., 2021). CREDIBLE-CR enrolled patients with several infection sites on the basis of carbapenem resistance and was designed as a descriptive trial ([Bassetti M et al., 2021](https://doi.org/10.1016/S1473-3099%2820%2930796-9)). A comparison with either study needs to match the infection site and resistance profile.
 
 
 
@@ -1278,6 +1319,8 @@ Each drug has an earliest eligible day in `[introduction_days]` in [the configur
 
 Sulfanilamide and penicillin G use a gradual post-introduction access ramp rather than becoming fully available everywhere on the introduction day. The ramp starts in 1937 for sulfanilamide and in 1942 for penicillin G, so penicillin G has no availability before 1942 even though its configured introduction day (3,555, late 1939) is earlier. The ramp lasts six years in North America and Europe, eighteen years in Africa, and ten years in the other configured regions. Their regional availability becomes eligible once the resulting multiplier reaches the usual 0.01 threshold.
 
+The 1937 report of sulfanilamide treatment for meningococcal meningitis documents clinical use by that year (reprinted in [Schwentker FF et al., 1984](https://doi.org/10.1001/jama.251.6.788)). The regional rates of uptake remain modelling assumptions.
+
 
 ### 6.7 Drug toxicity
 
@@ -1305,6 +1348,8 @@ Toxicity can cause two outcomes:
 | Elderly vulnerability | `toxicity_age_multiplier_elderly` | ×2.2 | Highest toxicity vulnerability — reduced renal clearance, polypharmacy |
 | Immunosuppressed | `toxicity_immunosuppressed_multiplier` | ×2.5 | Immune compromise increases toxicity risk |
 | Hospitalised | `toxicity_hospital_multiplier` | ×1.3 | Hospitalised patients are often sicker but also monitored |
+
+**Interpreting toxicity outcomes.** In ATTACK, nephrotoxicity was less frequent with sulbactam–durlobactam than with colistin in patients with serious *Acinetobacter baumannii–calcoaceticus* complex infections. Both groups also received imipenem–cilastatin ([Kaye KS et al., 2023b](https://doi.org/10.1016/S1473-3099%2823%2900184-6)). In ACORN, the groups receiving cefepime or piperacillin–tazobactam had similar results for the primary outcome of acute kidney injury or death, but patients allocated to cefepime had fewer days alive and free of delirium or coma ([Qian ET et al., 2023](https://doi.org/10.1001/jama.2023.20583)). The single toxicity reservoir cannot distinguish renal from neurological harm. These trial outcomes do not directly measure the daily probability of death attributed to a drug.
 
 
 ### 6.8 Antibiotic infection prevention
@@ -1763,6 +1808,8 @@ These compartment assignments are simplified ecological defaults rather than a f
 
 Carriage stores a separate profile for each occupied person–organism pair. Its derived drug values are called `microbiome_r` here. Clearing the record removes its contribution without clearing the person's infection profile. The full infection set, majority subset and carriage profile can differ (§3.4).
 
+SCOUT-CAP provides an example of a different measure of resistance. Among children with pneumonia who had responded to initial therapy, the shorter-course group had fewer resistance genes per prokaryotic cell in the subset with oropharyngeal samples ([Williams DJ et al., 2022](https://doi.org/10.1001/jamapediatrics.2021.5547)). This community-wide measure can change when the mix of species changes. It cannot be read directly as the probability that a particular carried species is resistant.
+
 Ordinary carriage updates pause during a positive infection episode of the same organism, including a fading episode (§4.4). The following table distinguishes the ordinary updates from exchange between existing records.
 
 | Process | Parameter | Value | Effect |
@@ -1877,6 +1924,8 @@ The [mortality calculation](../../src/engine_v3/mortality.rs) makes **one sepsis
 | Organism | Largest current organism-specific adjustment among active septic infections (§10.2.1) |
 
 The maxima for level, duration and organism adjustment are taken separately. They can come from different infections. The onset day counts as day zero. Onset uses care status before the day's treatment decisions. Mortality checks it again afterwards, so starting an antibiotic or entering hospital that day can change this term. A current antibiotic counts as a care signal regardless of its effectiveness against the organism.
+
+**Receiving treatment and receiving active treatment.** In a retrospective cohort from 131 US hospitals, patients with bloodstream infection whose initial antibiotics did not cover the isolate on susceptibility testing had higher adjusted odds of in-hospital death ([Kadri SS et al., 2021](https://doi.org/10.1016/S1473-3099%2820%2930477-1)). Both groups received antibiotics, so the model's care signal alone cannot distinguish them. Drug activity can still affect mortality indirectly through the subsequent infection level (§4.2). The observational association does not estimate the +1.4 adjustment above.
 
 Recovery is assessed separately for each surviving septic infection (§4.3). The calibration headline for infection deaths combines in-scope sepsis and non-sepsis deaths. Dividing that total by the sepsis onset count does not estimate sepsis case fatality.
 
@@ -2026,6 +2075,8 @@ Once a person is septic, the sepsis-death calculation uses age, region, bacteria
 ## 11. Potential future model uses
 
 The current application focuses on reconstruction of global resistance emergence. The architecture is intended to support future **policy comparison**, but this description does not establish that a policy scenario has been implemented, calibrated or validated for decision use. Potential applications include comparing antibiotic stewardship packages (for example, narrower empiric prescribing, expanded susceptibility testing or shorter courses), examining trade-offs around reserve-drug restriction, and studying how point-of-care diagnostics could affect resistance trajectories and mortality over multi-decade horizons. Any such result would need a dated record of its source, inputs, scenario definition, uncertainty treatment and application-specific evaluation.
+
+For example, a comparison of combination therapy with monotherapy would need to track clinical benefit and harm separately. In CAMERA2, adding an antistaphylococcal β-lactam for MRSA bacteraemia reduced persistent bacteraemia at day 5 but increased acute kidney injury, with no significant improvement in the primary composite outcome ([Tong SYC et al., 2020](https://doi.org/10.1001/jama.2020.0103)). In OVERCOME, adding meropenem to colistin for resistant Gram-negative pneumonia or bloodstream infection did not significantly reduce 28-day mortality ([Kaye KS et al., 2023a](https://doi.org/10.1056/EVIDoa2200131)). Faster clearance and improved survival are distinct outcomes.
 
 ---
 
@@ -9698,11 +9749,17 @@ This bibliography includes the sources cited in the text and background reading 
 
 - Arthur M, Brisson-Noël A, Courvalin P. Origin and evolution of genes specifying resistance to macrolide, lincosamide and streptogramin antibiotics: data and hypotheses. *J Antimicrob Chemother.* 1987;20(6):783–802. doi:10.1093/jac/20.6.783
 
+- BALANCE Investigators. Antibiotic Treatment for 7 versus 14 Days in Patients with Bloodstream Infections. *N Engl J Med.* 2025;392(11):1065–1078. doi:10.1056/NEJMoa2404991
+
+- Banerjee R, Komarow L, Li Y, et al. Fast Antimicrobial Susceptibility Testing for Gram-Negative Bacteremia: The FAST Randomized Clinical Trial. *JAMA.* 2026;335(20):1762–1773. doi:10.1001/jama.2026.5487
+
 - Baptista M, Rodrigues P, Depardieu F, Courvalin P, Arthur M. Single-cell analysis of glycopeptide resistance gene expression in teicoplanin-resistant mutants of VanB-type *Enterococcus faecalis*. *Mol Microbiol.* 1999;32(1):17–28. doi:10.1046/j.1365-2958.1999.01308.x
 
 - Barlam TF, Cosgrove SE, Abbo LM, et al. Implementing an antibiotic stewardship program: guidelines by the Infectious Diseases Society of America and the Society for Healthcare Epidemiology of America. *Clin Infect Dis.* 2016;62(10):e51–e77. doi:10.1093/cid/ciw118
 
 - Bartlett JG, Onderdonk AB, Cisneros RL, Kasper DL. Clindamycin-associated colitis due to a toxin-producing species of *Clostridium* in hamsters. *J Infect Dis.* 1977;136(5):701–705. doi:10.1093/infdis/136.5.701
+
+- Bassetti M, Echols R, Matsunaga Y, et al. Efficacy and safety of cefiderocol or best available therapy for the treatment of serious infections caused by carbapenem-resistant Gram-negative bacteria (CREDIBLE-CR): a randomised, open-label, multicentre, pathogen-focused, descriptive, phase 3 trial. *Lancet Infect Dis.* 2021;21(2):226–240. doi:10.1016/S1473-3099(20)30796-9
 
 - Bassetti M, Vena A, Croxatto A, Righi E, Guery B. How to manage *Pseudomonas aeruginosa* infections. *Drugs Context.* 2018;7:212527. doi:10.7573/dic.212527
 
@@ -9713,6 +9770,8 @@ This bibliography includes the sources cited in the text and background reading 
 - Beaber JW, Hochhut B, Waldor MK. SOS response promotes horizontal dissemination of antibiotic resistance genes. *Nature.* 2004;427(6969):72–74. doi:10.1038/nature02241
 
 - Beceiro A, Moreno A, Fernández N, et al. Biological cost of different mechanisms of colistin resistance and their impact on virulence in *Acinetobacter baumannii*. *Antimicrob Agents Chemother.* 2014;58(1):518–526. doi:10.1128/AAC.01597-13
+
+- Bielicki JA, Stöhr W, Barratt S, et al. Effect of Amoxicillin Dose and Treatment Duration on the Need for Antibiotic Re-treatment in Children With Community-Acquired Pneumonia: The CAP-IT Randomized Clinical Trial. *JAMA.* 2021;326(17):1713–1724. doi:10.1001/jama.2021.17843
 
 - Billal DS, Feng J, Leprohon P, Légaré D, Ouellette M. Whole genome analysis of linezolid resistance in *Streptococcus pneumoniae* reveals resistance and compensatory mutations. *BMC Genomics.* 2011;12:512. doi:10.1186/1471-2164-12-512
 
@@ -9766,9 +9825,13 @@ This bibliography includes the sources cited in the text and background reading 
 
 - Davey P, Marwick CA, Scott CL, et al. Interventions to improve antibiotic prescribing practices for hospital inpatients. *Cochrane Database Syst Rev.* 2017;(2):CD003543. doi:10.1002/14651858.CD003543.pub4
 
+- De Bus L, Depuydt P, Steen J, et al. Antimicrobial de-escalation in the critically ill patient and assessment of clinical cure: the DIANA study. *Intensive Care Med.* 2020;46:1404–1417. doi:10.1007/s00134-020-06111-5
+
 - Dowson CG, Hutchison A, Brannigan JA, et al. Horizontal transfer of penicillin-binding protein genes in penicillin-resistant clinical isolates of *Streptococcus pneumoniae*. *Proc Natl Acad Sci USA.* 1989;86(22):8842–8846. doi:10.1073/pnas.86.22.8842
 
 - Drlica K, Zhao X. Mutant selection window hypothesis updated. *Clin Infect Dis.* 2007;44(5):681–688. doi:10.1086/511025
+
+- Dulhunty JM, Brett SJ, De Waele JJ, et al. Continuous vs Intermittent β-Lactam Antibiotic Infusions in Critically Ill Patients With Sepsis: The BLING III Randomized Clinical Trial. *JAMA.* 2024;332(8):629–637. doi:10.1001/jama.2024.9779
 
 - Dunne MW, Puttagunta S, Giordano P, Krievins D, Zelasky M, Baldassarre J. A randomized clinical trial of single-dose versus weekly dalbavancin for treatment of acute bacterial skin and skin structure infection. *Clin Infect Dis.* 2016;62(5):545–551. doi:10.1093/cid/ciw005
 
@@ -9836,6 +9899,8 @@ This bibliography includes the sources cited in the text and background reading 
 
 - Hagman KE, Pan W, Spratt BG, Balthazar JT, Judd RC, Shafer WM. Resistance of *Neisseria gonorrhoeae* to antimicrobial hydrophobic agents is modulated by the *mtrRCDE* efflux system. *Microbiology (Reading).* 1995;141(Pt 3):611–622. doi:10.1099/13500872-141-3-611
 
+- Harris PNA, Tambyah PA, Lye DC, et al. Effect of Piperacillin-Tazobactam vs Meropenem on 30-Day Mortality for Patients With *E. coli* or *Klebsiella pneumoniae* Bloodstream Infection and Ceftriaxone Resistance: A Randomized Clinical Trial. *JAMA.* 2018;320(10):984–994. doi:10.1001/jama.2018.12163
+
 - Hartman BJ, Tomasz A. Low-affinity penicillin-binding protein associated with beta-lactam resistance in *Staphylococcus aureus*. *J Bacteriol.* 1984;158(2):513–516. doi:10.1128/JB.158.2.513-516.1984
 
 - Havelaar AH, Kirk MD, Torgerson PR, et al. World Health Organization global estimates and regional comparisons of the burden of foodborne disease in 2010. *PLoS Med.* 2015;12(12):e1001923. doi:10.1371/journal.pmed.1001923
@@ -9847,6 +9912,8 @@ This bibliography includes the sources cited in the text and background reading 
 - Hooi JKY, Lai WY, Ng WK, et al. Global prevalence of *Helicobacter pylori* infection: systematic review and meta-analysis. *Gastroenterology.* 2017;153(2):420–429. doi:10.1053/j.gastro.2017.04.022
 
 - Human Microbiome Project Consortium. Structure, function and diversity of the healthy human microbiome. *Nature.* 2012;486(7402):207–214. doi:10.1038/nature11234
+
+- Huttner A, Kowalczyk A, Turjeman A, et al. Effect of 5-Day Nitrofurantoin vs Single-Dose Fosfomycin on Clinical Resolution of Uncomplicated Lower Urinary Tract Infection in Women: A Randomized Clinical Trial. *JAMA.* 2018;319(17):1781–1789. doi:10.1001/jama.2018.3627
 
 - Huttner A, Wijma RA, Stewardson AJ, et al. The pharmacokinetics of nitrofurantoin in healthy female volunteers: a randomized crossover study. *J Antimicrob Chemother.* 2019;74(6):1656–1661. doi:10.1093/jac/dkz095
 
@@ -9860,7 +9927,13 @@ This bibliography includes the sources cited in the text and background reading 
 
 - Jacobs J, Hardy L, Semret M, et al. Diagnostic bacteriology in district hospitals in sub-Saharan Africa: at the forefront of the containment of antimicrobial resistance. *Front Med (Lausanne).* 2019;6:205. doi:10.3389/fmed.2019.00205
 
+- Kadri SS, Lai YL, Warner S, et al. Inappropriate empirical antibiotic therapy for bloodstream infections based on discordant in-vitro susceptibilities: a retrospective cohort analysis of prevalence, predictors, and mortality risk in US hospitals. *Lancet Infect Dis.* 2021;21(2):241–251. doi:10.1016/S1473-3099(20)30477-1
+
 - Karjagin J, Lefeuvre S, Oselin K, et al. Pharmacokinetics of meropenem determined by microdialysis in the peritoneal fluid of patients with severe peritonitis associated with septic shock. *Clin Pharmacol Ther.* 2008;83(3):452–459. doi:10.1038/sj.clpt.6100312
+
+- Kaye KS, Marchaim D, Thamlikitkul V, et al. Colistin Monotherapy versus Combination Therapy for Carbapenem-Resistant Organisms. *NEJM Evid.* 2023a;2(1):EVIDoa2200131. doi:10.1056/EVIDoa2200131
+
+- Kaye KS, Shorr AF, Wunderink RG, et al. Efficacy and safety of sulbactam-durlobactam versus colistin for the treatment of patients with serious infections caused by *Acinetobacter baumannii-calcoaceticus* complex: a multicentre, randomised, active-controlled, phase 3, non-inferiority clinical trial (ATTACK). *Lancet Infect Dis.* 2023b;23(9):1072–1084. doi:10.1016/S1473-3099(23)00184-6
 
 - Klein EY, Van Boeckel TP, Martinez EM, et al. Global increase and geographic convergence in antibiotic consumption between 2000 and 2015. *Proc Natl Acad Sci USA.* 2018;115(15):E3463–E3470. doi:10.1073/pnas.1717295115
 
@@ -9884,11 +9957,17 @@ This bibliography includes the sources cited in the text and background reading 
 
 - Levy MM, Dellinger RP, Townsend SR, et al. The Surviving Sepsis Campaign: results of an international guideline-based performance improvement program targeting severe sepsis. *Intensive Care Med.* 2010;36(2):222–231. doi:10.1007/s00134-009-1738-3
 
+- Li HK, Rombach I, Zambellas R, et al. Oral versus Intravenous Antibiotics for Bone and Joint Infection. *N Engl J Med.* 2019;380(5):425–436. doi:10.1056/NEJMoa1710926
+
 - Li J, Nation RL, Turnidge JD, et al. Colistin: the re-emerging antibiotic for multidrug-resistant Gram-negative bacterial infections. *Lancet Infect Dis.* 2006;6(9):589–601. doi:10.1016/S1473-3099(06)70580-1
 
 - Lin J, Michel LO, Zhang Q. CmeABC functions as a multidrug efflux system in *Campylobacter jejuni*. *Antimicrob Agents Chemother.* 2002;46(7):2124–2131. doi:10.1128/AAC.46.7.2124-2131.2002
 
 - Lioy VS, Goussard S, Guerineau V, et al. Aminoglycoside resistance 16S rRNA methyltransferases block endogenous methylation, affect translation efficiency and fitness of the host. *RNA.* 2014;20(3):382–391. doi:10.1261/rna.042572.113
+
+- Little P, Moore M, Kelly J, et al. Delayed antibiotic prescribing strategies for respiratory tract infections in primary care: pragmatic, factorial, randomised controlled trial. *BMJ.* 2014;348:g1606. doi:10.1136/bmj.g1606
+
+- Little P, Stuart B, Moore M, et al. Amoxicillin for acute lower-respiratory-tract infection in primary care when pneumonia is not suspected: a 12-country, randomised, placebo-controlled trial. *Lancet Infect Dis.* 2013;13(2):123–129. doi:10.1016/S1473-3099(12)70300-6
 
 - Livermore DM, Seetulsingh P. Susceptibility of *Escherichia coli* isolates with TEM-1 beta-lactamase to combinations of BRL42715, tazobactam or clavulanate with piperacillin or amoxycillin. *J Antimicrob Chemother.* 1991;27(6):761–767. doi:10.1093/jac/27.6.761
 
@@ -9897,6 +9976,10 @@ This bibliography includes the sources cited in the text and background reading 
 - Lloyd D, Pedersen JZ. Metronidazole radical anion generation in vivo in *Trichomonas vaginalis*: oxygen quenching is enhanced in a drug-resistant strain. *J Gen Microbiol.* 1985;131(1):87–92. doi:10.1099/00221287-131-1-87
 
 - Long KS, Poehlsgaard J, Kehrenberg C, Schwarz S, Vester B. The Cfr rRNA Methyltransferase Confers Resistance to Phenicols, Lincosamides, Oxazolidinones, Pleuromutilins, and Streptogramin A Antibiotics. *Antimicrob Agents Chemother.* 2006;50(7):2500–2505. doi:10.1128/AAC.00230-06
+
+- López-Cortés LE, Delgado-Valverde M, Moreno-Mellado E, et al. Efficacy and safety of a structured de-escalation from antipseudomonal β-lactams in bloodstream infections due to Enterobacterales (SIMPLIFY): an open-label, multicentre, randomised trial. *Lancet Infect Dis.* 2024;24(4):375–385. doi:10.1016/S1473-3099(23)00686-2
+
+- Louie TJ, Miller MA, Mullane KM, et al. Fidaxomicin versus vancomycin for *Clostridium difficile* infection. *N Engl J Med.* 2011;364(5):422–431. doi:10.1056/NEJMoa0910812
 
 - Lovering AM, Zhang J, Bannister GC, et al. Penetration of linezolid into bone, fat, muscle and haematoma of patients undergoing routine hip replacement. *J Antimicrob Chemother.* 2002;50(1):73–77. doi:10.1093/jac/dkf066
 
@@ -9942,6 +10025,8 @@ This bibliography includes the sources cited in the text and background reading 
 
 - Noto MJ, Fox PM, Archer GL. Spontaneous deletion of the methicillin resistance determinant, *mecA*, partially compensates for the fitness cost associated with high-level vancomycin resistance in *Staphylococcus aureus*. *Antimicrob Agents Chemother.* 2008;52(4):1221–1229. doi:10.1128/AAC.01164-07
 
+- Palleja A, Mikkelsen KH, Forslund SK, et al. Recovery of gut microbiota of healthy adults following antibiotic exposure. *Nat Microbiol.* 2018;3(11):1255–1265. doi:10.1038/s41564-018-0257-9
+
 - Partridge SR, Kwong SM, Firth N, Jensen SO. Mobile genetic elements associated with antimicrobial resistance. *Clin Microbiol Rev.* 2018;31(4):e00088-17. doi:10.1128/CMR.00088-17
 
 - Phillips I, Warren C. Activity of sulfamethoxazole and trimethoprim against *Bacteroides fragilis*. *Antimicrob Agents Chemother.* 1976;9(5):736–740. doi:10.1128/AAC.9.5.736
@@ -9958,9 +10043,15 @@ This bibliography includes the sources cited in the text and background reading 
 
 - Poolman JT, Wacker M. Extraintestinal pathogenic *Escherichia coli*, a common human pathogen: challenges for vaccine development and progress in the field. *J Infect Dis.* 2016;213(1):6–13. doi:10.1093/infdis/jiv429
 
+- Qian ET, Casey JD, Wright A, et al. Cefepime vs Piperacillin-Tazobactam in Adults Hospitalized With Acute Infection: The ACORN Randomized Clinical Trial. *JAMA.* 2023;330(16):1557–1567. doi:10.1001/jama.2023.20583
+
 - Read RC, Baxter D, Chadwick DR, et al. Effect of a quadrivalent meningococcal ACWY glycoconjugate or a serogroup B meningococcal vaccine on meningococcal carriage: an observer-blind, phase 3 randomised clinical trial. *Lancet.* 2014;384(9960):2123–2131. doi:10.1016/S0140-6736(14)60842-4
 
 - Redondo-Salvo S, Fernández-López R, Ruiz R, et al. Pathways for horizontal gene transfer in bacteria revealed by a global map of their plasmids. *Nat Commun.* 2020;11(1):3602. doi:10.1038/s41467-020-17278-2
+
+- Rhee C, Dantes R, Epstein L, et al. Incidence and trends of sepsis in US hospitals using clinical vs claims data, 2009–2014. *JAMA.* 2017;318(13):1241–1249. doi:10.1001/jama.2017.13836
+
+- Rhoads DD. *Stenotrophomonas maltophilia* susceptibility testing challenges and strategies. *J Clin Microbiol.* 2021;59(9):e01094-21. doi:10.1128/JCM.01094-21
 
 - Rhodes A, Evans LE, Alhazzani W, et al. Surviving Sepsis Campaign: international guidelines for management of sepsis and septic shock: 2016. *Intensive Care Med.* 2017;43(3):304–377. doi:10.1007/s00134-017-4683-6
 
@@ -9984,11 +10075,17 @@ This bibliography includes the sources cited in the text and background reading 
 
 - Savoldi A, Carrara E, Graham DY, Conti M, Tacconelli E. Prevalence of antibiotic resistance in *Helicobacter pylori*: a systematic review and meta-analysis in World Health Organization regions. *Gastroenterology.* 2018;155(5):1372–1382.e17. doi:10.1053/j.gastro.2018.07.022
 
+- Sawyer RG, Claridge JA, Nathens AB, et al. Trial of short-course antimicrobial therapy for intraabdominal infection. *N Engl J Med.* 2015;372(21):1996–2005. doi:10.1056/NEJMoa1411162
+
 - Schuts EC, Hulscher MEJL, Mouton JW, et al. Current evidence on hospital antimicrobial stewardship objectives: a systematic review and meta-analysis. *Lancet Infect Dis.* 2016;16(7):847–856. doi:10.1016/S1473-3099(16)00065-7
+
+- Schwentker FF, Gelman S, Long PH. Landmark article April 24, 1937. The treatment of meningococcic meningitis with sulfanilamide. Preliminary report. *JAMA.* 1984;251(6):788–790. doi:10.1001/jama.251.6.788
 
 - Seale AC, Blencowe H, Zaidi A, et al. Neonatal severe bacterial infection impairment estimates in South Asia, sub-Saharan Africa, and Latin America for 2010. *Pediatr Res.* 2013;74(S1):73–85. doi:10.1038/pr.2013.207
 
 - Sears P, Crook DW, Louie TJ, Miller MA, Weiss K. Fidaxomicin attains high fecal concentrations with minimal plasma concentrations following oral administration in patients with *Clostridium difficile* infection. *Clin Infect Dis.* 2012;55(Suppl 2):S116–S120. doi:10.1093/cid/cis337
+
+- Shields RK, Abbo LM, Ackley R, et al. Effectiveness of ceftazidime-avibactam versus ceftolozane-tazobactam for multidrug-resistant *Pseudomonas aeruginosa* infections in the USA (CACTUS): a multicentre, retrospective, observational study. *Lancet Infect Dis.* 2025;25:574–584. doi:10.1016/S1473-3099(24)00648-0
 
 - Shoemaker NB, Vlamakis H, Hayes K, Salyers AA. Evidence for extensive resistance gene transfer among *Bacteroides* spp. and among *Bacteroides* and other genera in the human colon. *Appl Environ Microbiol.* 2001;67(2):561–568. doi:10.1128/AEM.67.2.561-568.2001
 
@@ -10018,6 +10115,18 @@ This bibliography includes the sources cited in the text and background reading 
 
 - Stevens DL, Bisno AL, Chambers HF, et al. Practice guidelines for the diagnosis and management of skin and soft tissue infections: 2014 update by the Infectious Diseases Society of America. *Clin Infect Dis.* 2014;59(2):e10–e52. doi:10.1093/cid/ciu296
 
+- Stock I, Grüger T, Wiedemann B. Natural antibiotic susceptibility of strains of the *Enterobacter cloacae* complex. *Int J Antimicrob Agents.* 2001;18(6):537–545. doi:10.1016/S0924-8579(01)00463-0
+
+- Stock I, Wiedemann B. Natural antibiotic susceptibility of *Escherichia coli*, *Shigella*, *E. vulneris*, and *E. hermannii* strains. *Diagn Microbiol Infect Dis.* 1999;33(3):187–199. doi:10.1016/S0732-8893(98)00146-1
+
+- Stock I, Wiedemann B. Natural antibiotic susceptibility of *Klebsiella pneumoniae*, *K. oxytoca*, *K. planticola*, *K. ornithinolytica* and *K. terrigena* strains. *J Med Microbiol.* 2001;50(5):396–406. doi:10.1099/0022-1317-50-5-396
+
+- Stock I. Natural antibiotic susceptibility of *Proteus* spp., with special reference to *P. mirabilis* and *P. penneri* strains. *J Chemother.* 2003;15(1):12–26. doi:10.1179/joc.2003.15.1.12
+
+- Tabah A, Buetti N, Staiquly Q, et al. Epidemiology and outcomes of hospital-acquired bloodstream infections in intensive care unit patients: the EUROBACT-2 international cohort study. *Intensive Care Med.* 2023;49:178–190. doi:10.1007/s00134-022-06944-2
+
+- Tack B, Vanaenrode J, Verbakel JY, et al. Invasive non-typhoidal *Salmonella* infections in sub-Saharan Africa: a systematic review on antimicrobial resistance and treatment. *BMC Med.* 2020;18:212. doi:10.1186/s12916-020-01652-4
+
 - Tamma PD, Bonomo RA, Heil EL, et al. *Infectious Diseases Society of America 2026 guidance on the treatment of antimicrobial-resistant Gram-negative infections.* Published July 30, 2026. https://www.idsociety.org/practice-guideline/amr-guidance/
 
 - Taplitz RA, Kennedy EB, Bow EJ, et al. Antimicrobial prophylaxis for adult patients with cancer-related immunosuppression: ASCO and IDSA clinical practice guideline update. *J Clin Oncol.* 2018;36(30):3043–3054. doi:10.1200/JCO.18.00374
@@ -10030,7 +10139,11 @@ This bibliography includes the sources cited in the text and background reading 
 
 - Thomas CM, Nielsen KM. Mechanisms of, and barriers to, horizontal gene transfer between bacteria. *Nat Rev Microbiol.* 2005;3(9):711–721. doi:10.1038/nrmicro1234
 
+- Tingsgård S, Bastrup Israelsen S, Jørgensen HL, Østergaard C, Benfield T. Early switch from intravenous to oral antibiotics for patients with uncomplicated Gram-negative bacteremia. *JAMA Netw Open.* 2024;7:e2352314. doi:10.1001/jamanetworkopen.2023.52314
+
 - Tong SYC, Davis JS, Eichenberger E, Holland TL, Fowler VG Jr. *Staphylococcus aureus* infections: epidemiology, pathophysiology, clinical manifestations, and management. *Clin Microbiol Rev.* 2015;28(3):603–661. doi:10.1128/CMR.00134-14
+
+- Tong SYC, Lye DC, Yahav D, et al. Effect of Vancomycin or Daptomycin With vs Without an Antistaphylococcal β-Lactam on Mortality, Bacteremia, Relapse, or Treatment Failure in Patients With MRSA Bacteremia: A Randomized Clinical Trial. *JAMA.* 2020;323(6):527–537. doi:10.1001/jama.2020.0103
 
 - Trampuz A, Zimmerli W. Prosthetic joint infections: update in diagnosis and treatment. *Swiss Med Wkly.* 2005;135(17-18):243–251. doi:10.4414/smw.2005.10934
 
@@ -10083,6 +10196,8 @@ This bibliography includes the sources cited in the text and background reading 
 - WHO Collaborating Centre for Drug Statistics Methodology. *DDD: definition and general considerations.* Accessed June 22, 2026. https://atcddd.fhi.no/ddd/definition_and_general_considera/
 
 - Wijma RA, Koch BCP, van Gelder T, Mouton JW. High interindividual variability in urinary fosfomycin concentrations in healthy female volunteers. *Clin Microbiol Infect.* 2018;24(5):528–532. doi:10.1016/j.cmi.2017.08.023
+
+- Williams DJ, Creech CB, Walter EB, et al. Short- vs Standard-Course Outpatient Antibiotic Therapy for Community-Acquired Pneumonia in Children: The SCOUT-CAP Randomized Clinical Trial. *JAMA Pediatr.* 2022;176(3):253–261. doi:10.1001/jamapediatrics.2021.5547
 
 - Wise R, Gee T, Andrews JM, Dvorchik B, Marshall G. Pharmacokinetics and inflammatory fluid penetration of intravenous daptomycin in volunteers. *Antimicrob Agents Chemother.* 2002;46(1):31–33. doi:10.1128/AAC.46.1.31-33.2002
 
