@@ -12,7 +12,7 @@ This guide covers the current V3 simulation, its shared dependencies, reporting 
 
 For browser reading, open **REPOSITORY_GUIDE.html**. It has section navigation, file search and print formatting. Search by filename or topic rather than reading the inventory from beginning to end.
 
-The inventory contains 225 V3-relevant files. Test-only and optional diagnostic files are identified by their section or description.
+The inventory contains 228 V3-relevant files. Test-only and optional diagnostic files are identified by their section or description.
 
 ## Start and configure
 
@@ -129,9 +129,12 @@ These files are report comparisons, rather than simulator parameter inputs. The 
 | [data/v3/microbiome_carriage_by_bacteria.csv](data/v3/microbiome_carriage_by_bacteria.csv) | V3 analysis reference: microbiome carriage by bacteria. |
 | [data/v3/microbiome_resistance_resident_values.csv](data/v3/microbiome_resistance_resident_values.csv) | V3 analysis reference: microbiome resistance resident values. |
 | [data/v3/number_on_drug_by_class.csv](data/v3/number_on_drug_by_class.csv) | V3 analysis reference: number on drug by class. |
-| [data/v3/resistance_average_resistant_values.csv](data/v3/resistance_average_resistant_values.csv) | V3 analysis reference: resistance average resistant values. |
-| [data/v3/resistance_prevalence_values.csv](data/v3/resistance_prevalence_values.csv) | V3 analysis reference: resistance prevalence values. |
-| [data/v3/v3_summary_references_v1.json](data/v3/v3_summary_references_v1.json) | V3 analysis reference: v3 summary references v1. |
+| [data/v3/resistance_targets_v2.csv](data/v3/resistance_targets_v2.csv) | Reviewed prevalence and conditional resistance targets with separate scoring decisions. |
+| [data/v3/resistance_target_sources_v2.csv](data/v3/resistance_target_sources_v2.csv) | Sources for the reviewed resistance targets. |
+| [data/v3/calibration_target_ranges_v1.csv](data/v3/calibration_target_ranges_v1.csv) | Display ranges for 158 calibration targets. |
+| [data/v3/calibration_target_ranges_v1.schema.json](data/v3/calibration_target_ranges_v1.schema.json) | Field definitions for the target ranges. |
+| [data/v3/v3_summary_references_v2.json](data/v3/v3_summary_references_v2.json) | Sizes and checksums for the current final V1 references used by V3. |
+| [data/v3/wide_v1/v3_summary_references_v1.json](data/v3/wide_v1/v3_summary_references_v1.json) | Archived earlier V3 references for replay with the original model revision. |
 
 ## Documentation and examples
 

@@ -1,6 +1,5 @@
-"""Resistance scoring with the verified amr.v3.summary.wide.v1 references."""
+"""Resistance scoring with the verified amr.v3.summary.v2 references."""
 
-from io import StringIO
 import unittest
 
 import pandas as pd
@@ -9,13 +8,12 @@ from . import calibration_summary as report
 
 
 def score(observations):
-    """Use 100 infected person-days per species and the selected wide-table cells."""
+    """Use 100 infected person-days per species and the selected reviewed cells."""
     targets = report.CalibrationTargets.load(report.REPO_ROOT)
 
-    def cells(path, dot_reason=None):
-        table = report._load_bacteria_drug_matrix(
-            path, dot_reason=dot_reason, references=targets.references,
-        )
+    prevalence, severity = report._load_resistance_targets(targets)
+
+    def cells(table):
         keys = zip(table.bacteria_slug, table.drug_slug)
         return table.loc[[key in observations for key in keys]]
 
@@ -27,8 +25,8 @@ def score(observations):
         data[f"{species}_sum_any_r_{drug}"] = [total]
     frame = pd.DataFrame(data)
     table = report._calculate_resistance_table(
-        frame, frame, frame, cells(targets.resistance_target_path, "negligible potency"),
-        average_targets=cells(targets.resistance_average_path),
+        frame, frame, frame, cells(prevalence),
+        average_targets=cells(severity),
     )
     metrics, counts = report._calculate_resistance_fit_metrics(table)
     empty = pd.DataFrame()
@@ -46,26 +44,23 @@ class ResistanceReferenceScoreTests(unittest.TestCase):
             ("chlamydia_trachomatis", "azithromycin"): (0, 0),
             ("treponema_pallidum", "tetracycline"): (0, 0),
             ("staphylococcus_aureus", "vancomycin"): (10, 3),
-            # The prevalence dot excludes both components despite a numeric average.
+            # Both components excluded despite a numeric average.
             ("acinetobacter_baumannii", "tetracycline"): (40, 16),
         })
         prevalence = counts.loc["Infection resistance"]
         conditional = counts.loc["Resistant level (among positives)"]
-        self.assertEqual(prevalence["Combinations counted"], 4)
-        self.assertEqual(prevalence["Target mean (%)"], (40 + 5 + 8 + 0) / 4)
-        self.assertEqual(conditional["Combinations counted"], 2)
-        self.assertEqual(conditional["Target mean (%)"], (78 + 60) / 2)
-
-        # The score caps each distance at 4 and gives each prevalence pair weight 4.
-        self.assertEqual(block["Targets"], 6)
+        self.assertEqual(prevalence["Combinations counted"], 2)
+        self.assertEqual(prevalence["Target mean (%)"], 0)
+        self.assertEqual(conditional["Combinations counted"], 1)
+        self.assertEqual(conditional["Target mean (%)"], 60)
+        self.assertEqual(block["Targets"], 3)
         self.assertEqual(block["Weight"], 0.45)
-        self.assertAlmostEqual(block["Score"], (4 * (4 + 0.5 + 0.8 + 1) + 0 + 3) / 18)
-        # The absolute-gap gate weights component means 3 to 1. The tail is uncapped.
-        self.assertAlmostEqual(gates.loc["Weighted resistance mean |Δ|", "Value"], 19.3125)
-        self.assertAlmostEqual(gates.loc["Infection-resistance normalized distance p99", "Value"], 5.85)
+        # Two prevalence distances (0 and 1) and one conditional distance (3).
+        self.assertAlmostEqual(block["Score"], (4 * (0 + 1) + 3) / 9)
+        self.assertAlmostEqual(gates.loc["Weighted resistance mean |\u0394|", "Value"], 11.25)
+        self.assertAlmostEqual(gates.loc["Infection-resistance normalized distance p99", "Value"], 0.99)
 
-    def test_wide_v1_unavailable_target_keeps_the_tail_gate_closed(self):
-        # The pinned colistin cell contains text. It has no explicit dot exclusion.
+    def test_unassigned_colistin_does_not_invalidate_tail(self):
         block, counts, gates = score({
             ("mycoplasma_genitalium", "colistin"): (0, 0),
             ("staphylococcus_aureus", "vancomycin"): (0, 0),
@@ -74,12 +69,16 @@ class ResistanceReferenceScoreTests(unittest.TestCase):
         self.assertEqual(block["Targets"], 1)
         self.assertEqual(block["Score"], 0)
         tail = gates.loc["Infection-resistance normalized distance p99"]
-        self.assertEqual(tail["Passed"], "no")
-        self.assertTrue(pd.isna(tail["Value"]))
-        self.assertIn("lack finite numeric", tail["Reason"])
-        self.assertIn("simulation 0, reference 1", tail["Reason"])
-        self.assertIn("colistin", tail["Reason"].casefold())
-        output = StringIO()
-        report._write_calibration_score_summary(output, {"gate_rows": gates.reset_index()})
-        self.assertIn("colistin", output.getvalue().casefold())
-        self.assertIn("simulation 0, reference 1", output.getvalue())
+        self.assertEqual(tail["Passed"], "yes")
+        self.assertEqual(tail["Value"], 0)
+
+    def test_numeric_excluded_severity_does_not_enter_either_fit_or_score(self):
+        # E. coli / cefiderocol has an eligible conditional target of 0.60.
+        block, counts, _ = score({
+            ("escherichia_coli", "cefiderocol"): (1, 0.60),
+            ("escherichia_coli", "tigecycline"): (25, 25),
+        })
+        self.assertEqual(counts.loc["Infection resistance", "Combinations counted"], 2)
+        self.assertEqual(counts.loc["Resistant level (among positives)", "Combinations counted"], 1)
+        self.assertEqual(counts.loc["Resistant level (among positives)", "Target mean (%)"], 60)
+        self.assertEqual(block["Targets"], 3)

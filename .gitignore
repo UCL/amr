@@ -103,6 +103,9 @@ Thumbs.db
 !/data/empirical/calibration_hospital_incidence_empirical.csv
 !/data/empirical/overlay_provenance_v1.csv
 !/data/empirical/OVERLAY_PROVENANCE.md
+!/data/v3/wide_v1/
+!/data/v3/wide_v1/*.json
+!/data/v3/wide_v1/*.csv
 
 # V3 uses a separate, immutable set of summary references.
 !/data/v3/

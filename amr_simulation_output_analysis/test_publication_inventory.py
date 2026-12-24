@@ -355,8 +355,8 @@ class PublishedFigureTests(unittest.TestCase):
             self.assertNotRegex(visible_text(page), r"\bFigure 1[23]\b")
 
     def test_three_parts_divide_every_eligible_bacterium(self):
-        reference = paper.REPO_ROOT / DATA_DIR / "resistance_prevalence_values.csv"
-        bacteria = pd.read_csv(reference)["Bacteria"].tolist()
+        reference = paper.REPO_ROOT / DATA_DIR / "resistance_targets_v2.csv"
+        bacteria = pd.read_csv(reference)["bacteria"].unique().tolist()
         run = benchmark_run(bacteria)
         # Figure 2 excludes MDR tuberculosis as a special case.
         eligible = {name for name in bacteria if "tuberculosis" not in name}

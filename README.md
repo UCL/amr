@@ -153,7 +153,7 @@ Look in `$work/reports` for plots and the calibration snapshot. Review the
 exit status and any unavailable sections. A complete snapshot needs one
 baseline observation per day at steps 33,580 through 35,039. The two-day
 example can produce plots but returns analysis status 1 for the missing
-window. Keep [the nine reference files](data/v3/v3_summary_references_v1.json)
+window. Keep [the verified reference files](data/v3/v3_summary_references_v2.json)
 together. Distinguish measured data from transformed targets and
 expert assumptions. Compare scores within the same report definition.
 
@@ -196,8 +196,8 @@ The command does not change the archived reports in `paper_tables/`.
 
 Paper figures have their own numbers, separate from the grouped plots. The
 [report guide](docs/V3_REPORTS.md#paper-tables-and-figures) lists them and explains
-their limits. It also describes two optional pages, for antibiotic exposure and
-target ranges. These pages compare a run with reference values. They do not show
+their limits. It also covers the optional antibiotic exposure page and the display-only
+target ranges included with verified snapshots. These pages compare a run with reference values. They do not show
 that the model is calibrated.
 
 ### Reference exports

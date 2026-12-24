@@ -6,7 +6,7 @@ import argparse
 import math
 from datetime import date
 from pathlib import Path
-from typing import Mapping
+from typing import BinaryIO, Mapping
 
 import pandas as pd
 
@@ -30,8 +30,30 @@ def normalize_target_key(value: object) -> str:
     return key[:-2].rstrip() if key.endswith(" *") else key
 
 
+def load_reference_ranges(references) -> pd.DataFrame:
+    """Bind all display ranges to the points in the same verified report inputs."""
+    targets = references.targets
+    year = targets["target_year"]
+    expected = {
+        ("headline", metric["key"], year): (metric["target"], metric["unit"])
+        for metric in targets["headline_metrics"]
+    }
+    burden = targets["bacteria_burden_targets"]
+    for family, reference, key, value, unit in (
+        ("infection_incidence", burden["infection_incidence_path"], "Bacteria", "annual_infection_proportion", "proportion"),
+        ("infection_deaths", burden["deaths_by_bacteria_path"], "Bacteria", "annual_deaths_millions", "millions"),
+        ("carriage", burden["microbiome_carriage_path"], "Bacteria", "carriage_proportion", "proportion"),
+        ("drug_class_share", targets["drug_class_targets"]["history"]["share_path"], "Class", f"Share_{year} (%)", "percent"),
+    ):
+        frame = pd.read_csv(references.csv(references.path(reference).name))
+        for name, point in zip(frame[key], frame[value]):
+            expected[family, name, year] = (float(point), unit)
+    ranges = references.path(targets["target_uncertainty"]["path"])
+    return load_target_ranges(references.csv(ranges.name), expected_year=year, expected_points=expected)
+
+
 def load_target_ranges(
-    path: Path,
+    path: Path | BinaryIO,
     *,
     expected_year: int,
     expected_points: Mapping[tuple[str, str, int], tuple[float, str]] | None = None,

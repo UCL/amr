@@ -44,13 +44,9 @@ def bar_labels(svg):
 
 class Figure2ComparisonTests(unittest.TestCase):
     def test_equal_weight_per_run_after_matching_the_drugs(self):
-        path = paper.REPO_ROOT / DATA_DIR / "resistance_prevalence_values.csv"
-        wide = pd.read_csv(path, index_col="Bacteria", na_values=["."])
+        # Use distinct synthetic references to expose weighting errors.
         drugs = ["tetracycline", "doxycycline", "minocycline", "tigecycline"]
-        # The wide input stores proportions. The parsed summary carries percentages.
-        a, b, c, missing = wide.loc["Treponema pallidum", drugs].astype(float) * 100
-        self.assertEqual((a, b, c), (8, 6, 5))
-        self.assertTrue(pd.isna(missing))
+        a, b, c, missing = 8, 6, 5, np.nan
         runs = [
             run(row(drugs[0], 10, a), row(drugs[3], 90, missing), row(drugs[2], None, c)),
             run(row(drugs[1], 50, b), row(drugs[2], 10, c), row(drugs[0], 60, a)),
@@ -92,10 +88,18 @@ class Figure2ComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one row per bacterium and drug"):
             paper._f2_class_comparisons([source], "mean_ci")
 
+    def test_excluding_only_the_average_does_not_remove_an_infection_comparison(self):
+        source = run(
+            row("a", 10, 0) | {"Flags": "average target excluded"},
+            row("b", 90, 80) | {"Flags": "infection target excluded"},
+        )
+        result = paper._f2_class_comparisons([source], "mean_ci").iloc[0]
+        self.assertEqual((result.paired_drugs, result.sim, result.target), ("a", 10, 0))
+
     def test_every_eligible_bacterium_is_listed_in_one_part(self):
-        path = paper.REPO_ROOT / DATA_DIR / "resistance_prevalence_values.csv"
+        path = paper.REPO_ROOT / DATA_DIR / "resistance_targets_v2.csv"
         eligible = [
-            name for name in pd.read_csv(path)["Bacteria"]
+            name for name in pd.read_csv(path)["bacteria"].unique()
             if paper._f2_slugify_bacteria_value(name) not in paper._F2_EXCLUDED_BACTERIA_SLUGS
         ]
         members, unlisted = paper._f2_part_organisms(eligible)

@@ -121,6 +121,10 @@ CALIBRATION_SCORE_BLOCK_LABELS: Dict[str, str] = {
 
 RESISTANCE_SIM_COL = "Infection resistance simulation (%)"
 RESISTANCE_TARGET_COL = "Infection resistance target (%)"
+RESISTANCE_INCLUDED = {
+    "infection": "Infection target included in score",
+    "average": "Average target included in score",
+}
 RESISTANCE_DELTA_COL = "Infection resistance delta (pp)"
 
 MODEL_SCOPE_DEATH_COLUMNS = (
@@ -263,7 +267,6 @@ class CalibrationTargets:
     target_year: int
     headline_metrics: Iterable[Dict[str, object]]
     resistance_target_path: Path
-    resistance_average_path: Optional[Path] = None
     microbiome_resident_path: Optional[Path] = None
     infection_incidence_path: Optional[Path] = None
     microbiome_carriage_path: Optional[Path] = None
@@ -314,11 +317,7 @@ class CalibrationTargets:
             target_year=payload.get("target_year", 2025),
             headline_metrics=payload.get("headline_metrics", []),
             references=references,
-            resistance_target_path=references.path(resistance["path"]),
-            # This report definition includes two implicit wide-table defaults.
-            resistance_average_path=references.path(
-                resistance.get("average_path", "data/resistance_average_resistant_values.csv")
-            ),
+            resistance_target_path=references.path(resistance["long_form_path"]),
             microbiome_resident_path=references.path(
                 resistance.get("microbiome_resident_path", "data/microbiome_resistance_resident_values.csv")
             ),
@@ -573,7 +572,7 @@ def _regional_target_pairs(
     emitted: Set[Tuple[str, str]] = set()
     outside: Set[Tuple[str, str]] = set()
     for row in targets.itertuples():
-        if pd.isna(getattr(row, "target", np.nan)):
+        if not getattr(row, "include_in_score", True) or pd.isna(getattr(row, "target", np.nan)):
             continue
         bacterium, drug = str(row.bacteria_slug), str(row.drug_slug)
         raw = aliases.get(bacterium)
@@ -1021,12 +1020,7 @@ def _gather_calibration_context(
     resistance_window_label = calibration_window_label
     resistance_expanded_label = calibration_window_label
 
-    resistance_targets = _load_bacteria_drug_matrix(
-        targets.resistance_target_path, dot_reason="negligible potency", references=targets.references
-    )
-    resistance_average_targets = _load_bacteria_drug_matrix(
-        targets.resistance_average_path, references=targets.references
-    )
+    resistance_targets, resistance_average_targets = _load_resistance_targets(targets)
     microbiome_resident_targets = _load_bacteria_drug_matrix(
         targets.microbiome_resident_path, references=targets.references
     )
@@ -1780,6 +1774,33 @@ def _reference_frame(path: Optional[Path], references: Optional[ReportInputs]) -
     return pd.read_csv(references.csv(path.name))
 
 
+def _load_resistance_targets(targets: CalibrationTargets) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Preserve the separately reviewed values and exclusions for each component."""
+    frame = _reference_frame(targets.resistance_target_path, targets.references)
+    if frame.empty and targets.references is None:
+        return frame, frame
+    frame = frame.rename(columns={"bacteria": "Bacteria", "value": "target"})
+    frame["target"] = pd.to_numeric(frame["target"], errors="raise")
+    frame["bacteria_slug"] = frame["Bacteria"].map(_slugify_bacteria_value)
+    frame["drug_slug"] = frame["drug"].map(_normalize_drug_slug)
+    if not pd.api.types.is_bool_dtype(frame["include_in_score"]):
+        raise ReportInputError("Expected boolean resistance target eligibility")
+    if frame.loc[frame["include_in_score"], "target"].isna().any():
+        raise ReportInputError("An included resistance target has no value")
+    if frame.duplicated(["component", "bacteria_slug", "drug_slug"]).any():
+        raise ReportInputError("Duplicate resistance reference for one component and pair")
+    frame["reason"] = ""
+    low_potency = frame["score_exclusion_reason"].str.contains("model_baseline_potency_below", na=False)
+    frame.loc[low_potency, "reason"] = "negligible potency"
+    prevalence = frame.loc[frame["component"].eq("resistance_prevalence_any_r_positive")]
+    severity = frame.loc[frame["component"].eq("resistance_severity_conditional_mean_any_r")]
+    if (prevalence.empty or len(frame) != 2 * len(prevalence)
+            or set(zip(prevalence.bacteria_slug, prevalence.drug_slug))
+            != set(zip(severity.bacteria_slug, severity.drug_slug))):
+        raise ReportInputError("Incomplete resistance target components")
+    return prevalence, severity
+
+
 def _load_bacteria_drug_matrix(
     path: Optional[Path],
     dot_reason: Optional[str] = None,
@@ -2006,6 +2027,15 @@ def _calculate_resistance_table(
     }
 
     combo_display: Dict[Tuple[str, str], Tuple[str, str]] = {}
+    # Keep eligibility separate from both the numeric value and the observation.
+    # An excluded benchmark can be numeric, and an eligible prior can be zero.
+    inclusion = {}
+    for component, table in (("infection", resistance_targets), ("average", average_targets)):
+        if "include_in_score" in table:
+            column = RESISTANCE_INCLUDED[component]
+            columns.append(column)
+            included = table.loc[table["include_in_score"]]
+            inclusion[column] = set(zip(included.bacteria_slug, included.drug_slug))
     prevalence_lookup: Dict[Tuple[str, str], Tuple[Optional[float], str]] = {}
     average_lookup: Dict[Tuple[str, str], Optional[float]] = {}
     microbiome_lookup: Dict[Tuple[str, str], Optional[float]] = {}
@@ -2048,7 +2078,10 @@ def _calculate_resistance_table(
         bacteria_name, drug_name = combo_display.get((b_slug, d_slug), (b_slug.replace("_", " "), d_slug.replace("_", " ")))
 
         note_parts = []
-        # Only the pinned wide table supplies exclusion markers in this definition.
+        flags = {name: (b_slug, d_slug) in pairs for name, pairs in inclusion.items()}
+        for component, column in RESISTANCE_INCLUDED.items():
+            if column in flags and not flags[column]:
+                note_parts.append(f"{component} target excluded")
         prevalence_target_raw, prevalence_reason = prevalence_lookup.get((b_slug, d_slug), (np.nan, ""))
         if prevalence_reason:
             note_parts.append(prevalence_reason)
@@ -2080,6 +2113,7 @@ def _calculate_resistance_table(
         if b_slug not in canonical_to_raw or d_slug not in drug_set:
             note_parts.append("not modelled in simulation")
             records.append({
+                **flags,
                 "Bacteria": bacteria_name,
                 "Drug": drug_name,
                 RESISTANCE_SIM_COL: np.nan,
@@ -2206,6 +2240,7 @@ def _calculate_resistance_table(
         microbiome_carrier_days = _rounded_person_days(total_carriers)
 
         records.append({
+            **flags,
             "Bacteria": bacteria_name,
             "Drug": drug_name,
             RESISTANCE_SIM_COL: prevalence_simulation,
@@ -3315,17 +3350,19 @@ def _build_drug_class_lookup(
     return lookup
 
 
-def _filter_resistance_rows_for_fit(resistance_df: pd.DataFrame) -> pd.DataFrame:
-    """Filter resistance rows for fit metrics, excluding rifampicin, MDR-TB, and Listeria.
-
-    MDR-TB has guaranteed ~90% rifampicin resistance which would skew overall
-    resistance metrics.  Listeria monocytogenes generates too few infections for
-    stable resistance percentages at typical simulation population sizes.
-    Both are excluded from the calibration summary metrics.
-    """
+def _filter_resistance_rows_for_fit(
+    resistance_df: pd.DataFrame, component: str = "infection",
+) -> pd.DataFrame:
+    """Apply the component's review decisions and the run's observation availability."""
     if resistance_df.empty or "Note" not in resistance_df:
         return pd.DataFrame()
 
+    column = RESISTANCE_INCLUDED[component]
+    if column in resistance_df:
+        available = ~resistance_df["Note"].str.contains("no infections|not modelled", case=False, na=False)
+        return resistance_df.loc[resistance_df[column] & available].copy()
+
+    # Standalone helpers also accept older, unversioned frames without flags.
     filtered = resistance_df.copy()
 
     # Exclude rifampicin (TB-specific drug)
@@ -3350,7 +3387,7 @@ def _filter_resistance_rows_for_fit(resistance_df: pd.DataFrame) -> pd.DataFrame
 
 
 def _compute_resistance_component_stats(
-    eligible: pd.DataFrame,
+    resistance_df: pd.DataFrame,
 ) -> Tuple[Dict[str, Dict[str, Optional[float]]], pd.DataFrame]:
     columns = [
         "Component",
@@ -3365,7 +3402,7 @@ def _compute_resistance_component_stats(
         "Mean |Δ√%|",
         "Combinations counted",
     ]
-    if eligible.empty:
+    if resistance_df.empty:
         return {}, pd.DataFrame(columns=columns)
 
     component_config = [
@@ -3387,6 +3424,7 @@ def _compute_resistance_component_stats(
     rows = []
 
     for key, label, sim_col, target_col in component_config:
+        eligible = _filter_resistance_rows_for_fit(resistance_df, key)
         if sim_col not in eligible.columns or target_col not in eligible.columns:
             component_lookup[key] = {"abs_delta": None, "sqrt_abs_delta": None}
             rows.append({
@@ -3493,11 +3531,7 @@ def _calculate_resistance_fit_metrics(
     if resistance_df.empty:
         return empty_result
 
-    eligible = _filter_resistance_rows_for_fit(resistance_df)
-    if eligible.empty:
-        return empty_result
-
-    component_lookup, component_df = _compute_resistance_component_stats(eligible)
+    component_lookup, component_df = _compute_resistance_component_stats(resistance_df)
 
     metrics["infection_abs_delta"] = component_lookup.get("infection", {}).get("abs_delta")
     metrics["average_resistant_abs_delta"] = component_lookup.get("average", {}).get("abs_delta")
@@ -3586,27 +3620,12 @@ def _build_mean_abs_gap_tables(
     if resistance_df is None or resistance_df.empty:
         return pd.DataFrame(columns=bacteria_columns), pd.DataFrame(columns=drug_columns)
 
-    working = resistance_df.copy()
+    working = _filter_resistance_rows_for_fit(resistance_df)
+    if working.empty:
+        return pd.DataFrame(columns=bacteria_columns), pd.DataFrame(columns=drug_columns)
     working[RESISTANCE_SIM_COL] = pd.to_numeric(working.get(RESISTANCE_SIM_COL), errors="coerce")
     working[RESISTANCE_TARGET_COL] = pd.to_numeric(working.get(RESISTANCE_TARGET_COL), errors="coerce")
     working[RESISTANCE_DELTA_COL] = pd.to_numeric(working.get(RESISTANCE_DELTA_COL), errors="coerce")
-    note_series = working.get("Note", "").astype(str)
-    potency_mask = ~note_series.str.contains("negligible potency", case=False, na=False)
-    working = working.loc[potency_mask]
-
-    if working.empty:
-        return pd.DataFrame(columns=bacteria_columns), pd.DataFrame(columns=drug_columns)
-
-    # Exclude all MDR-TB rows: resistance metrics are not meaningful for TB in this
-    # context (guaranteed rifampicin resistance, FQ resistance not yet seeded).
-    # Exclude Listeria: too few infections for stable resistance percentages.
-    _bact_lower = working.get("Bacteria", pd.Series(dtype=str)).astype(str).str.lower()
-    _tb_mask = _bact_lower.str.contains("tuberculosis", na=False)
-    _listeria_mask = _bact_lower.str.contains("listeria", na=False)
-    working = working.loc[~_tb_mask & ~_listeria_mask]
-
-    if working.empty:
-        return pd.DataFrame(columns=bacteria_columns), pd.DataFrame(columns=drug_columns)
 
     working["abs_delta"] = (working[RESISTANCE_SIM_COL] - working[RESISTANCE_TARGET_COL]).abs()
     working = working.dropna(subset=["abs_delta", "Bacteria", "Drug"])
@@ -3821,12 +3840,12 @@ def _calculate_calibration_score(
     resistance_target_count = 0
     infection_normalized_distances: List[float] = []
     infection_tail_invalid_reason: Optional[str] = None
-    eligible = _filter_resistance_rows_for_fit(resistance_df)
     component_columns = [
         ("infection", "Infection resistance", RESISTANCE_SIM_COL, RESISTANCE_TARGET_COL),
         ("average", "Average resistant", "Average resistant simulation", "Average resistant target"),
     ]
     for component_key, component_label, sim_col, target_col_name in component_columns:
+        eligible = _filter_resistance_rows_for_fit(resistance_df, component_key)
         if eligible.empty or sim_col not in eligible.columns or target_col_name not in eligible.columns:
             continue
         if component_key in resistance_tolerances:
@@ -3961,6 +3980,8 @@ def _calculate_calibration_score(
         target_series = pd.to_numeric(bacteria_burden_df.get(target_column_name), errors="coerce")
         simulation_series = pd.to_numeric(bacteria_burden_df.get(simulation_column_name), errors="coerce")
         valid_mask = target_series.notna() & simulation_series.notna()
+        if target_column_name == "Deaths target (millions)" and "Bacteria" in bacteria_burden_df:
+            valid_mask &= ~bacteria_burden_df["Bacteria"].map(_is_infection_death_excluded_bacteria)
         if not valid_mask.any():
             continue
         target_values = target_series[valid_mask]
@@ -5061,6 +5082,7 @@ def generate_calibration_summary(
                 columns=[
                     RESISTANCE_DELTA_COL,
                     "Average resistant delta",
+                    *RESISTANCE_INCLUDED.values(),
                 ],
                 errors="ignore",
                 inplace=True,
@@ -5163,17 +5185,17 @@ def generate_calibration_summary(
         # Footnotes
         handle.write("\n---\nFootnotes\n\n")
         handle.write(
-            "(1) Infection deaths target: 6.4 million model-scope bacterial infection deaths per year.\n"
-            "    The target is aligned to the simulation numerator: sepsis-related plus non-sepsis\n"
-            "    infection deaths, excluding H. pylori and MDR-TB. GBD 2019 estimated 13.7 million\n"
-            "    total infection-related deaths globally, including viral, parasitic, and fungal\n"
-            "    causes. The 33-pathogen bacterial analysis estimated approximately 7.7 million\n"
-            "    bacterial-pathogen-associated deaths, while Murray et al. (2022, Lancet 399:629-655,\n"
-            "    GRAM study) estimated 4.95 million deaths associated with bacterial AMR specifically.\n"
-            "    The per-organism mortality targets encoded for this model sum to about 7.39 million\n"
-            "    including H. pylori gastric-cancer mortality and MDR-TB. Excluding those two\n"
-            "    out-of-scope categories gives 6.40 million, used here as the like-for-like headline\n"
-            "    calibration target.\n"
+            "(1) Infection deaths target: 7.7 million deaths associated with 33 bacterial\n"
+            "    pathogens (GBD 2019; published 95% uncertainty interval 5.7-10.2 million).\n"
+            "    The published central estimate is used unchanged as a pragmatic benchmark for\n"
+            "    the model's 2025 output rather than applying a small, precision-implying scope\n"
+            "    adjustment. The simulation numerator counts person-level sepsis-related plus\n"
+            "    non-sepsis infection deaths with at least one contributing infection other than\n"
+            "    H. pylori or MDR-TB; concurrent excluded infections do not remove an otherwise\n"
+            "    in-scope death. The model organism set and taxonomic resolution differ slightly\n"
+            "    from the GBD 33-pathogen analysis, and the source estimate is for 2019. These\n"
+            "    differences are documented as interpretation limits. The target is not an\n"
+            "    estimate of deaths attributable to antimicrobial resistance.\n"
         )
         handle.write(
             "\n(2) Antibiotic use target: 100 million people on antibiotics on an average day.\n"
@@ -5182,36 +5204,42 @@ def generate_calibration_summary(
             "    count of unique people on treatment on an average day. Treating DDD totals as daily\n"
             "    users tends to overstate person-prevalence because prescribed daily doses vary by\n"
             "    drug and syndrome, some regimens exceed 1 DDD/day, and sales volumes include leakage\n"
-            "    from wastage, stock buffering, and non-human channels. WHO AWaRe monitoring gives a\n"
-            "    global central tendency around 14.5 DDDs per 1,000 inhabitants per day, which would\n"
-            "    imply roughly 119 million DDD-equivalents/day at a world population of 8.2 billion,\n"
-            "    but unique daily users should sit below that DDD total in a person-based model. The\n"
+            "    from wastage, stock buffering, and non-human channels. Browne et al. (2021, Lancet\n"
+            "    Planetary Health 5:e893-e904) estimated 14.3 DDDs per 1,000 inhabitants per day\n"
+            "    globally in 2018 (95% uncertainty interval 13.2-15.6), which implies roughly 117\n"
+            "    million DDD-equivalents/day at a world population of 8.2 billion. WHO describes\n"
+            "    DDDs per 1,000 inhabitants per day as only a rough proxy for people treated; unique\n"
+            "    daily users should sit below that DDD total in a person-based model. The\n"
             "    revised 100 million target therefore treats antibiotic prevalence as a pragmatic\n"
-            "    person-day calibration anchor rather than a literal transcription of the Klein DDD\n"
-            "    estimate.\n"
+            "    person-day calibration benchmark rather than a literal transcription of DDD-based\n"
+            "    consumption. It is not a published unique-user estimate.\n"
         )
         handle.write(
-            "\n(3) Bacterial infection incidence target: 15% of the world population per year.\n"
-            "    GBD 2019 estimated approximately 11 billion incident episodes of infectious\n"
-            "    disease globally per year across all causes (Vos et al. 2020, Lancet 396:1204-1222).\n"
-            "    The bacterial fraction is roughly 40-50% of total infectious episodes, implying\n"
-            "    ~1.0-1.2 billion bacterial infection episodes per year, or 12-15% of the 8.2\n"
-            "    billion world population. Estimates vary: Laxminarayan et al. (2016, Lancet Infect\n"
-            "    Dis 16:e51-e71) cited bacterial infection incidence consistent with 10-15% global\n"
-            "    prevalence. Excler et al. (2023, Vaccine) and various national surveillance studies\n"
-            "    (ECDC, CDC) report community-acquired bacterial infection rates of 10-20% per\n"
-            "    year in HIC populations, with higher rates in LMIC settings. The 15% target\n"
-            "    represents a mid-range estimate for global annual bacterial infection incidence.\n"
+            "\n(3) Bacterial infection incidence target: 20% of the world population per year,\n"
+            "    with a derived plausible range of 15-30%. The 42 organism-specific targets sum\n"
+            "    to 22.34% after selectively updating E. coli, Shigella, and Campylobacter using\n"
+            "    the WHO FERG 2021 estimates (Majowicz et al. 2026, Lancet Global Health,\n"
+            "    doi:10.1016/j.langlo.2026.103997). That analysis estimated 426 million Shigella\n"
+            "    illnesses (95% uncertainty interval 234-711 million), 291 million Campylobacter\n"
+            "    illnesses (169-459 million), and 260 million ETEC illnesses (152-423 million).\n"
+            "    The E. coli target uses ETEC as a conservative source-informed floor, while the\n"
+            "    model category also includes other E. coli syndromes; the Campylobacter source\n"
+            "    category is broader than the model's C. jejuni category. The person-level headline\n"
+            "    counts at most one acquisition day per person, so 20% allows for same-day\n"
+            "    polymicrobial acquisitions present in the summed organism targets. This is a\n"
+            "    derived model-scope benchmark, not a published estimate of all bacterial infections.\n"
         )
         handle.write(
-            "\n(4) Sepsis target: 30 million incident cases per year (bacterial sepsis only).\n"
-            "    This target was revised downward because Rudd et al. (2020, Lancet 395:200-211)\n"
-            "    estimated 48.9 million all-cause sepsis cases globally, whereas this model only\n"
-            "    simulates bacterial infections. The previous 35 million target forced the model\n"
-            "    too close to the all-cause literature for a bacteria-only system and left too little\n"
-            "    room for viral, fungal, and parasitic sepsis outside model scope. A 30 million\n"
-            "    target keeps the implied bacterial share near 60% of the Rudd total, which is still\n"
-            "    substantial, but is a more defensible central benchmark for a bacteria-only model.\n"
+            "\n(4) Sepsis target: 70 million incident cases per year (bacterial sepsis only),\n"
+            "    with a derived plausible range of 50-100 million. The GBD 2021 Global Sepsis\n"
+            "    Collaborators (2025, Lancet Global Health 13:e2013-e2026) estimated 166 million\n"
+            "    all-cause sepsis cases in 2021 (95% uncertainty interval 135-201 million). That\n"
+            "    estimate includes sepsis outside this bacteria-only model's scope, including\n"
+            "    viral, fungal, and parasitic sepsis and the wider burden of sepsis complicating\n"
+            "    non-infectious disease. The 70 million target and 50-100 million range are thus\n"
+            "    explicit model-scope assumptions informed by GBD, not a published GBD bacterial-\n"
+            "    sepsis point estimate or 95% uncertainty interval. The 2021 estimate is used as\n"
+            "    a pragmatic benchmark for the model's 2025 output.\n"
         )
         handle.write(
             "\n(5) Per-bacteria infection incidence targets sourced primarily from: Antimicrobial\n"
@@ -5219,8 +5247,11 @@ def generate_calibration_summary(
             "    pathogens (E. coli, S. aureus, S. pneumoniae, K. pneumoniae, P. aeruginosa,\n"
             "    A. baumannii, E. faecium, E. faecalis); WHO 2024 STI estimates for N.\n"
             "    gonorrhoeae (~82M/yr), C. trachomatis (~129M/yr), T. pallidum (~8M/yr);\n"
-            "    WHO FERG (Havelaar et al. 2015, PLoS Med 12:e1001923) for foodborne\n"
-            "    pathogens (Shigella ~188M, Campylobacter ~96M, non-typhoidal Salmonella);\n"
+            "    WHO FERG 2021-2025 (Majowicz et al. 2026, Lancet Global Health,\n"
+            "    doi:10.1016/j.langlo.2026.103997) for Shigella (~426M), Campylobacter\n"
+            "    (~291M), and ETEC (~260M, used as a conservative floor for the model's\n"
+            "    broader E. coli category); earlier WHO FERG evidence remains relevant to\n"
+            "    non-typhoidal Salmonella and other foodborne targets;\n"
             "    WHO Global TB Report 2024 for MDR-TB (~400-500K/yr). Smaller healthcare-\n"
             "    associated pathogens (Citrobacter, Serratia, Stenotrophomonas, Morganella,\n"
             "    Providencia, B. cepacia) use placeholder estimates extrapolated from regional\n"
@@ -5229,7 +5260,8 @@ def generate_calibration_summary(
         handle.write(
             "\n(6) Per-bacteria carriage targets sourced from: Human Microbiome Project (HMP,\n"
             "    NIH 2012) for core gut commensals (E. coli ~95%, B. fragilis ~85%,\n"
-            "    E. faecalis ~80%, S. epidermidis ~95%); Wertheim et al. (2005, Lancet Infect\n"
+            "    E. faecalis ~80%). S. epidermidis ~95% is a skin-carriage\n"
+            "    benchmark. Other sources include Wertheim et al. (2005, Lancet Infect\n"
             "    Dis 5:751-762) for S. aureus nasal carriage (~20-30%); Bogaert et al. (2004,\n"
             "    Lancet Infect Dis 4:144-154) for S. pneumoniae nasopharyngeal carriage\n"
             "    (~35% population-weighted average); CDC GBS screening guidelines for S.\n"
@@ -5239,15 +5271,16 @@ def generate_calibration_summary(
             "    model design (infection-only pathway, no microbiome colonization).\n"
         )
         handle.write(
-            "\n(7) Per-bacteria death targets sourced primarily from: Antimicrobial Resistance\n"
-            "    Collaborators (2022, Lancet 399:629-655, GRAM study) for major pathogens\n"
-            "    including S. aureus (1.1M associated deaths), E. coli (0.83M), K. pneumoniae\n"
-            "    (0.71M), S. pneumoniae (0.65M), A. baumannii (0.38M), and P. aeruginosa\n"
-            "    (0.33M); IARC/GBD for H. pylori gastric cancer deaths (0.8M); WHO Global\n"
-            "    TB Report 2024 for MDR-TB (0.19M); WHO estimates for typhoid (0.14M),\n"
-            "    cholera (0.1M), and pertussis (0.16M); GBD 2019 for diarrhoeal deaths\n"
-            "    (Shigella 0.2M). Smaller healthcare-associated organisms use placeholder\n"
-            "    estimates extrapolated from case-fatality rates applied to incidence data.\n"
+            "\n(7) Per-bacteria mortality targets use the GBD 2019 33-pathogen central\n"
+            "    estimates and published 95% uncertainty intervals where definitions align.\n"
+            "    Broader GBD categories are allocated or used as proxies where model\n"
+            "    taxonomies differ; organisms outside that study retain explicitly labelled\n"
+            "    review-informed estimates. Enterobacter spp is divided between the model's\n"
+            "    non-cloacae and separately modelled E. cloacae rows using their previous\n"
+            "    7:4 target ratio. Bacterium-specific model death counters are non-additive\n"
+            "    in polymicrobial deaths and should not be summed to reconstruct the\n"
+            "    person-level headline. H. pylori and MDR-TB are excluded from the\n"
+            "    bacterium-specific mortality table and mortality score.\n"
         )
         handle.write(
             "\n(8) Drug class share targets derived from multiple surveillance sources. ECDC\n"
@@ -5279,21 +5312,15 @@ def generate_calibration_summary(
             "    calibration score.\n"
         )
         handle.write(
-            "\n(10) Resistance targets are comparison values, not measured observations for\n"
-            "     each bacterium and drug. The source table has bacterium-level notes that\n"
-            "     cite WHO GLASS, GRAM, CDC and other reports, but the sources of the\n"
-            "     individual values were not recovered. Do not read a value as a global\n"
-            "     surveillance median. The set also predates a review that withdrew 15\n"
-            "     prevalence targets and changed three to zero priors (docs/V3_REPORTS.md).\n"
-            "     Inf sim (%) is the share of active-infection person-days with any_r > 0. It\n"
-            "     is not the share of clinical isolates above a breakpoint. Avg target (%) is\n"
-            "     an expert-informed placeholder for mean any_r among resistant-positive\n"
-            "     infections, not an MIC estimate. For some cefiderocol and ceftolozane/\n"
-            "     tazobactam pairs it repeats the infection target.\n"
-            "     A '.' in the infection target table means that no value is assigned. The\n"
-            "     report flags those pairs as 'negligible potency' and prints --- in every\n"
-            "     numeric column, even where the simulation has data. This does not show\n"
-            "     intrinsic resistance or a measured zero.\n"
+            "\n(10) Resistance targets are benchmarks, not measured observations for every pair.\n"
+            "     The reviewed resistance_targets_v2 table and source register document each\n"
+            "     component's eligibility and provenance (docs/V3_REPORTS.md). Fifteen former\n"
+            "     prevalence targets were withdrawn. Where no value is assigned the reference\n"
+            "     is missing. Three T. pallidum zeros are explicit structural priors.\n"
+            "     Inf sim (%) measures active-infection person-days with any_r > 0. Avg target\n"
+            "     (%) is a conditional model-scale level among positives. Flags distinguish\n"
+            "     exclusions from the prevalence and conditional scores. Negligible potency\n"
+            "     suppresses display of numeric fields for that pair.\n"
         )
         handle.write(
             "\n(11) Some pair-specific resistance targets may not be exactly reproducible under\n"

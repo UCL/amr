@@ -1,7 +1,7 @@
 # Resistance reference review: resistance_targets_v2
 
 > **Historical V1 reference review.** The [V3 resistance score](../docs/V3_REPORTS.md#interpreting-the-resistance-score)
-> uses wide tables that predate these revisions.
+> now includes these revisions under `amr.v3.summary.v2`.
 
 The review of 28 September 2026 covered `resistance_targets_v2`.
 This is a reference correction, with no change to biological model parameters or existing

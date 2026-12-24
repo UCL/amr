@@ -1,0 +1,51 @@
+{
+  "id": "amr.v3.summary.v2",
+  "source_commit": "c437b6721039a0a21d61745ce94d68e81a767003",
+  "description": "Final V1 comparison targets, component eligibility and display-only ranges for V3 observations.",
+  "files": {
+    "calibration_target_ranges_v1.csv": {
+      "bytes": 73661,
+      "sha256": "ef68075f906bae5f1b701dd6120e949e8acc3e645226c3a23cd26a9c590f899a"
+    },
+    "calibration_target_ranges_v1.schema.json": {
+      "bytes": 2210,
+      "sha256": "5a6f8ceb0476cc1cd991f314eb9c11f5c739130df9d026e5996b9acf8e947108"
+    },
+    "calibration_targets.json": {
+      "bytes": 10307,
+      "sha256": "6b5a7f1076e3a5efe43f49528eaf1ae43bc19aef8fbdd823009d6e514008a836"
+    },
+    "deaths_by_bacteria.csv": {
+      "bytes": 12575,
+      "sha256": "cda6a4fd7ce4768803b46c712d4e3abb6085d296d6ef72df7863399a1f4fcba0"
+    },
+    "drug_class_share_history_targets.csv": {
+      "bytes": 1215,
+      "sha256": "3713624752dc7f67089b6481d552b5b6b37985d8df7fc74db9e3a2af3284f693"
+    },
+    "infection_incidence_by_bacteria.csv": {
+      "bytes": 4560,
+      "sha256": "de2bf0a3ea5cc31185011f1859534c0bab012c70bc6ec996af927947beca1844"
+    },
+    "microbiome_carriage_by_bacteria.csv": {
+      "bytes": 4176,
+      "sha256": "871f79533576fed6cf4f60f16c60720529c6d86f62eb62e66204a795ca4e65c4"
+    },
+    "microbiome_resistance_resident_values.csv": {
+      "bytes": 10870,
+      "sha256": "a4f84c44b1530eaf8a3236d30e48205560032d10706aebbe8e6f8911207269db"
+    },
+    "number_on_drug_by_class.csv": {
+      "bytes": 588,
+      "sha256": "636080ed2b33fc933901365c67daa79c41fdc70606c6e7f4d16b7cbad60f8c7b"
+    },
+    "resistance_target_sources_v2.csv": {
+      "bytes": 16638,
+      "sha256": "d680527d6bf31e25a226f35025e029b99a6f133d3d6c97e7f5050cd4205ea914"
+    },
+    "resistance_targets_v2.csv": {
+      "bytes": 1801878,
+      "sha256": "118748033b7c989d63203596546b1a6a6c3d5874bbc31b69f5eee46c44f83a35"
+    }
+  }
+}

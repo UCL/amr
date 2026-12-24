@@ -253,7 +253,7 @@ class CalibrationContextAdmissionTests(unittest.TestCase):
         with self.source_frame(daily_frame()):
             output = calibration.generate_calibration_summary(self.config)
         report = output.read_text(encoding="utf-8")
-        self.assertIn("V3 summary reference set: amr.v3.summary.wide.v1", report)
+        self.assertIn("V3 summary reference set: amr.v3.summary.v2", report)
         self.assertIn(f"Reference manifest SHA-256: {calibration.MANIFEST_SHA256}", report)
 
     def test_selected_repeat_source_overrides_stale_config_identity(self):

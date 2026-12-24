@@ -1,7 +1,7 @@
 # Resistance target data
 
 > **Historical V1 workflow.** The reference versions below belong to the V1
-> model. V3 uses a [separate reference set](../docs/V3_REPORTS.md#reference-sets-and-reporting-windows).
+> model. [V3 reports](../docs/V3_REPORTS.md#reference-sets-and-reporting-windows) now use the same reviewed v2 values and eligibility flags.
 
 The V1 analysis adopted **`resistance_targets_v2`**. See the
 [review](RESISTANCE_TARGETS_V2_REVIEW.md) for corrections, the before/after table,

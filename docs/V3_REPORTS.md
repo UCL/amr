@@ -95,13 +95,29 @@ for a snapshot. The [earlier reader](../README.md#replay-an-earlier-run) was des
 for a different output contract, with a shorter Full reporting window and
 a long-form resistance target set.
 
-The summary uses **amr.v3.summary.wide.v1**. The [manifest](../data/v3/v3_summary_references_v1.json)
-identifies its nine files and records their exact sizes and SHA-256 digests.
-The reader resolves those names inside `data/v3/`. Keep the set intact.
-An update needs a new version, a verified manifest and a report review.
-Use the original revision and environment for historical scores, specialist
-workflows and alternative policies. Seven optional historical overlay CSVs
-lack verified observations and remain disabled.
+The current definition **amr.v3.summary.v2** uses the final V1 targets from
+commit `c437b6721039a0a21d61745ce94d68e81a767003` with V3 measurements.
+The [manifest](../data/v3/v3_summary_references_v2.json) pins all eleven files
+in `data/v3/` by size and SHA-256. Updating the set requires a new definition,
+a new manifest and a review. The [earlier wide set](../data/v3/wide_v1/v3_summary_references_v1.json)
+is archived for reproducibility. Use the original checkout for its reports.
+Do not combine snapshots or compare scores across definitions.
+
+| Annual or daily comparison | Point | Display range |
+|---|---:|---:|
+| Infection deaths per year (millions) | 7.7 | 5.7–10.2 |
+| People on antibiotics on an average day (millions) | 100 | 70–150 |
+| Annual infection incidence (%) | 20 | 15–30 |
+| Bacterial sepsis episodes per year (millions) | 70 | 50–100 |
+
+The death benchmark covers 33 bacterial pathogens in GBD 2019. The model covers
+a different set and excludes deaths involving only H. pylori or MDR-TB from
+the headline. The organism mortality score also excludes these two rows.
+The infection and carriage comparisons retain them. The sepsis point and
+range are assumptions about the bacterial subset of all-cause sepsis.
+The [range registry](../data/v3/calibration_target_ranges_v1.csv) records
+which intervals come from studies and which are derived.
+The seven historical overlay CSVs remain disabled.
 
 ### Interpreting the resistance score
 
@@ -113,18 +129,15 @@ uncapped distances. At the current defaults a distance of 4 corresponds
 to 40 percentage points. The weighted score uses capped distances and can
 still be computed from the available comparisons.
 
-The wide reference predates 18 prevalence revisions in the separate
-[historical review](../RESISTANCE_REFERENCE_CORRECTION_REPORT.md).
-That review withdrew 15 targets and changed three to explicit zero priors.
-The wide reference still records the earlier values. Do not compare scores
-across those definitions or treat all targets as measured observations.
-
-In the pinned wide reference, the *M. genitalium* colistin cell contains
-text instead of a number. When the pair is eligible, the infection-resistance
-99th percentile is unavailable. The check reports the missing inputs and
-cannot pass. This indicates an incomplete comparison. It does not establish
-that the simulation overshot a measured value. The underlying observation
-and the other reported counts remain available.
+The [reviewed resistance targets](../data/v3/resistance_targets_v2.csv)
+have separate eligibility flags for prevalence (1,161 pairs) and conditional
+resistance level (1,043 pairs). These counts precede run-specific availability
+checks. The [source register](../data/v3/resistance_target_sources_v2.csv)
+and [review](../data/RESISTANCE_TARGETS_V2_REVIEW.md) explain the exclusions.
+Fifteen withdrawn prevalence targets remain unassigned. The three explicit
+zero priors for *T. pallidum* count as numeric targets. The *M. genitalium*
+colistin pair is unassigned and excluded. A missing measurement for an
+otherwise eligible pair can still make the tail check unavailable.
 
 ## Paper tables and figures
 
@@ -233,13 +246,13 @@ prescribed for that bacterium. The page needs the matching daily CSV and is
 separate from Figure 12. It is saved as
 `Figures/Diagnostic__antibiotic_exposure_by_bacterium.html`.
 
-### Add a page of target ranges
+### Target ranges
 
-Most reports do not need this page. It lists the plausible ranges in the file you
-supply. They are for display only and do not change any score. They do not
-describe variation between runs, and their central values can differ from the
-targets used elsewhere in the report. To add the page, use both of these options
-with the paper command.
+For verified current snapshots, the paper command automatically publishes the
+158 ranges after checking the central values, years and units against the
+pinned points. These intervals are for display only. They do not change
+scores or describe variation between simulation runs. An alternative display
+registry and its matching point table can be supplied together.
 
 - `--target-ranges` takes the range file. You can use
   `data/calibration_target_ranges_v1.csv`.

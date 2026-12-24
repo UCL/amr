@@ -1,5 +1,10 @@
 {
   "target_year": 2025,
+  "target_uncertainty": {
+    "path": "data/calibration_target_ranges_v1.csv",
+    "schema_path": "data/calibration_target_ranges_v1.schema.json",
+    "score_use": "display_only"
+  },
   "population_scaling": {
     "world_population": 8200000000
   },
@@ -80,8 +85,8 @@
       "key": "infection_deaths_millions",
       "label": "Infection deaths (millions)",
       "unit": "millions",
-      "target": 6.4,
-      "rationale": "Model-scope bacterial infection deaths exclude H. pylori and MDR-TB to match the simulation numerator. This 6.4M target is the rounded sum of per-organism annual death targets after those two exclusions; it sits below the 7.7M GBD/33-pathogen central estimate and avoids calibrating the model to out-of-scope gastric-cancer and tuberculosis mortality."
+      "target": 7.7,
+      "rationale": "Published GBD 2019 estimate of deaths associated with 33 bacterial pathogens (95% uncertainty interval 5.7-10.2 million), used as a pragmatic review-informed benchmark for the model's 2025 output. The model organism set and taxonomic resolution differ slightly from GBD; H. pylori and MDR-TB are reported separately and remain excluded from the person-level headline numerator."
     },
     {
       "key": "people_on_antibiotics_millions",
@@ -94,14 +99,15 @@
       "key": "annual_infection_incidence_percent",
       "label": "Incidence of bacterial infection per year (%)",
       "unit": "percent",
-      "target": 15.0
+      "target": 20.0,
+      "rationale": "Derived model-scope benchmark after selectively updating E. coli, Shigella, and Campylobacter incidence targets from the WHO FERG 2021-2025 estimates published by Majowicz et al. (2026; PMID 42296981). The 42 organism-specific targets sum to 22.34% of world population; the 20% person-level target allows for same-day polymicrobial acquisitions, which the headline counts once. It is not a published estimate of all global bacterial infections."
     },
     {
       "key": "sepsis_incident_cases_millions",
       "label": "Incident cases of sepsis (millions)",
       "unit": "millions",
-      "target": 30.0,
-      "rationale": "Revised from 35M to 30M because Rudd et al. reports all-cause sepsis, whereas the model is bacteria-only. A 30M target preserves a large global sepsis burden while allowing for the substantial viral, fungal, and parasitic share outside model scope."
+      "target": 70.0,
+      "rationale": "Derived bacterial-sepsis calibration benchmark informed by the GBD 2021 Global Sepsis Collaborators' estimate of 166 million all-cause sepsis cases in 2021 (95% uncertainty interval 135-201 million). The model excludes viral, fungal, and parasitic sepsis and does not represent the full sepsis burden complicating non-infectious disease. The 70M central target is therefore an explicit model-scope assumption, not a published GBD point estimate."
     }
   ],
   "microbiome_resistance": {
@@ -354,6 +360,7 @@
     ]
   },
   "resistance_targets": {
-    "path": "data/resistance_prevalence_values.csv"
+    "path": "data/resistance_prevalence_values.csv",
+    "long_form_path": "data/resistance_targets_v2.csv"
   }
 }

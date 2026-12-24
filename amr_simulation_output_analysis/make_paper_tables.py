@@ -72,7 +72,7 @@ paper_tables_v3/
         Figure_6A_old__resistance_trends.html/.png/.svg
         Figure_6C_old__serious_r_trends_by_bacterium.html/.png/.svg
     supplementary/
-        Calibration_target_plausible_ranges.html    (only with --target-ranges)
+        Calibration_target_plausible_ranges.html    (verified snapshots or --target-ranges)
 
 Figures 2i-2iii, 2A and 2B also save their values as <figure name>_comparisons.csv.
 Only an item with a chart has .png and .svg files.
@@ -112,9 +112,9 @@ import numpy as np
 import pandas as pd
 
 try:
-    from .calibration_target_ranges import load_expected_points, load_target_ranges
+    from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 except ImportError:  # Allows direct script execution from this folder.
-    from calibration_target_ranges import load_expected_points, load_target_ranges
+    from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 
 try:
     from .run_identity import extract_run_artifact_id, validated_run_artifact_id
@@ -607,20 +607,18 @@ def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
 
 
 _HEADLINE_TARGET_SOURCE_NOTES = [
-    "Infection-death target: 6.4 million model-scope bacterial infection deaths per year. "
-    "This is the rounded sum of per-organism mortality targets after excluding H. pylori "
-    "and MDR-TB, matching the Figure 1 simulation numerator. It sits below the 7.7 million "
-    "GBD/33-pathogen central estimate and is not the AMR-specific mortality estimate.",
+    "The GBD 2019 benchmark covers deaths associated with 33 bacterial pathogens "
+    "(7.7 million, 95% uncertainty interval 5.7–10.2 million). Organism coverage "
+    "differs from the model, which excludes deaths involving only H. pylori or MDR-TB.",
     "Antibiotic-use target: Klein EY et al. (2018). Global increase and geographic "
     "convergence in antibiotic consumption between 2000 and 2015. <em>PNAS</em> "
     "115:E3463-E3470. The model uses a person-prevalence proxy for daily users, rather "
     "than DDD-equivalent consumption.",
-    "Bacterial-infection incidence target: Vos T et al. (2020). Global burden of 369 "
-    "diseases and injuries in 204 countries and territories, 1990-2019. "
-    "<em>Lancet</em> 396:1204-1222.",
-    "Sepsis target: Rudd KE et al. (2020). Global, regional, and national sepsis incidence "
-    "and mortality, 1990-2017. <em>Lancet</em> 395:200-211. The model target is a "
-    "bacterial-subset anchor rather than the full all-cause sepsis estimate.",
+    "Annual infection incidence uses a derived 20% target (plausible range 15–30%) "
+    "informed by WHO FERG estimates for selected organisms (Majowicz et al., 2026).",
+    "The bacterial sepsis benchmark of 70 million cases per year (plausible range "
+    "50–100 million) is a model assumption informed by the GBD 2021 Global Sepsis "
+    "Collaborators (2025). Their published estimate covers all causes.",
 ]
 
 _RESISTANCE_TARGET_SOURCE_NOTES = [
@@ -638,8 +636,8 @@ _DRUG_CLASS_TARGET_SOURCE_NOTES = [
 ]
 
 _MORTALITY_TARGET_SOURCE_NOTES = [
-    "Observed infection-death estimates are based on GBD 2019/2020 cause-of-death "
-    "attributions, WHO mortality data, and organism-specific published literature.",
+    "The death targets use GBD 2019 estimates for 33 pathogens where definitions "
+    "align. Other rows use documented allocations, proxies or review estimates.",
     "Bacterium-level death estimates can sum to more than the headline all-cause bacterial "
     "death estimate because polymicrobial deaths may be attributed to all contributing "
     "pathogens.",
@@ -1875,7 +1873,8 @@ _F2_COMPARISON_NOTES = [
     "In the CSV, n_runs counts paired runs and paired_drugs lists their union. "
     "The separate simulation_only column includes all simulated drugs, including those "
     "without benchmarks. The simulation_runs column counts those contributing runs.",
-    "Rows flagged as negligible, rifamycins and MDR Mycobacterium tuberculosis are excluded.",
+    "The comparison excludes rows flagged for negligible potency or exclusion from "
+    "the prevalence score, as well as rifamycins and MDR Mycobacterium tuberculosis.",
     _F2_DISPLAY_NOTE,
     *_RESISTANCE_TARGET_SOURCE_NOTES,
 ]
@@ -2048,7 +2047,7 @@ def _f2_class_comparisons(runs: list[dict], mode: str) -> pd.DataFrame:
     rb = pd.concat(frames, ignore_index=True, sort=False)
     rb = rb.dropna(subset=["Bacteria", "Class", "Drug"])
     if "Flags" in rb:
-        rb = rb.loc[~rb["Flags"].astype(str).str.contains("negligible", case=False)].copy()
+        rb = rb.loc[~rb["Flags"].astype(str).str.contains("negligible|infection target excluded", case=False)].copy()
     for key in ("Bacteria", "Class", "Drug"):
         rb[key] = rb[key].map(_st2_text)
         rb = rb.loc[rb[key].map(_f2_is_valid_organism_label)].copy()
@@ -2847,7 +2846,8 @@ def _make_figure_2_setting_resistance_fit(
         "that run. Neither case is shown as zero, and classes without a measured value in any "
         "run are omitted.",
         accounting,
-        "Rows flagged as negligible, rifamycins and MDR Mycobacterium tuberculosis are excluded.",
+        "Rows excluded from the prevalence score, negligible potency rows, rifamycins "
+        "and MDR Mycobacterium tuberculosis are excluded.",
         _F2_DISPLAY_NOTE,
         *(f"Not measured for this figure. {escape(problem)}" for problem in problems),
     ]
@@ -2905,8 +2905,7 @@ _PAPER_ERROR_STYLE = {
 }
 _PAPER_POINT_TARGET_NOTE = (
     "Targets are the point values recorded in the calibration snapshots, so they have no "
-    "error bars. A supplied range registry has its own page because its central values can "
-    "differ from these targets."
+    "error bars. Target ranges are descriptive and do not affect the scores."
 )
 
 
@@ -3155,7 +3154,10 @@ def make_figure_1_calibration_headline_metrics(agg: dict, out_dir: Path) -> None
         fig, out_dir, stem, title,
         f"Values cover {_paper_window(agg)}. Totals are annual equivalents. {_paper_run_note(n, has_simulation)}"
         if has_values else "The requested headline metrics contain no numeric observations.",
-        ([_PAPER_POINT_TARGET_NOTE] if tgt_col else []) + _HEADLINE_TARGET_SOURCE_NOTES,
+        ([_PAPER_POINT_TARGET_NOTE] if tgt_col else []) + (
+            _HEADLINE_TARGET_SOURCE_NOTES if agg.get("meta", {}).get("summary_reference_set")
+            else ["The input snapshots do not identify a verified reference set."]
+        ),
         agg=agg,
         extra_html=_paper_caption(title) if has_values else "",
         status=None if has_simulation else ("partial" if has_values else "no-values"),
@@ -6356,6 +6358,7 @@ def _st2_largest_differences_table(summary: pd.DataFrame) -> pd.DataFrame:
             "abs_infection_resistance_delta_pp",
         ]
     ).copy()
+    eligible = eligible.loc[~eligible["original_flags"].str.contains("infection target excluded", na=False)]
     if eligible.empty:
         return pd.DataFrame()
     eligible = eligible.sort_values(
@@ -6407,7 +6410,8 @@ def _st2_notes_html(multiple_runs: bool, missing_columns: list[str], target_inco
         "Rows with no resistant infections do not have a meaningful average resistant level.",
         "Microbiome resistance simulation (%) describes simulated resistance in the microbiome/carriage reservoir and is not clinical isolate resistance.",
         "Infection-days, resistant infection-days, and carrier-days are the denominators used for infection resistance, average resistant-level, and microbiome-resistance summaries respectively.",
-        "Flags are copied from the calibration summary and supplemented with simple display reliability flags.",
+        "The original flags identify separate exclusions from the infection prevalence "
+        "and average resistant-level scores. Excluded benchmarks can still have numeric values.",
         "Rows flagged as negligible potency correspond to bacterium-drug combinations where baseline potency was too low for the benchmark to be meaningful.",
         "Missing values indicate that the metric was not defined, not targeted, or not calculable for that bacterium-drug combination. "
         "In the day-count columns a dash can also mean zero, because the source summaries write both the same way.",
@@ -10738,7 +10742,7 @@ def _resolve_snapshots(patterns: list[str]) -> list[Path]:
     return paths
 
 
-def _check_snapshot_set(paths: list[Path], runs: list[dict]) -> None:
+def _check_snapshot_set(paths: list[Path], runs: list[dict]):
     """Validate standalone inputs before aggregating or publishing any files.
 
     Earlier snapshots lack provenance. Keep those separate from versioned
@@ -10767,6 +10771,7 @@ def _check_snapshot_set(paths: list[Path], runs: list[dict]) -> None:
     references = report_inputs.load_report_inputs(REPO_ROOT)
     if (definition, digest) != (references.definition, report_inputs.MANIFEST_SHA256):
         raise ValueError("The snapshot reference set is incomplete or differs from this model revision.")
+    return references
 
 
 def main(input_args: list[str]) -> None:
@@ -10777,7 +10782,7 @@ def main(input_args: list[str]) -> None:
     paths = _resolve_snapshots(args.paths)
     print(f"Parsing {len(paths)} calibration file(s)...")
     runs = parse_files(paths)
-    _check_snapshot_set(paths, runs)
+    references = _check_snapshot_set(paths, runs)
     # Check each recorded CSV digest once, before anything is aggregated or published.
     csv_runs_with_scale = _discover_simulation_csvs_with_scale(
         paths, [run["meta"].get("scoped_death_full_sha256") for run in runs],
@@ -10790,6 +10795,8 @@ def main(input_args: list[str]) -> None:
             _resolve_project_path(args.target_ranges), expected_year=target_year,
             expected_points=expected_points,
         )
+    elif references is not None:
+        agg["calibration_target_ranges"] = load_reference_ranges(references)
     print(f"  -> {len(runs)} run(s) parsed and aggregated.")
 
     # A renderer may discover invalid data late. Keep the last usable report

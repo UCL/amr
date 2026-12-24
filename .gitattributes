@@ -32,6 +32,7 @@
 
 # Runtime hashes cover the bytes exported from Git, including on Windows.
 /data/v3/* text eol=lf
+/data/v3/wide_v1/* text eol=lf
 /docs/v1_current_v3_full_field_mapping.tsv text eol=lf
 /docs/v1_v3_full_field_mapping.tsv text eol=lf
 /model_description/v3/** text eol=lf

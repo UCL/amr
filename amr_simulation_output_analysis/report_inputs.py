@@ -1,4 +1,4 @@
-"""Verified reference inputs for the V3 wide-table calibration summary.
+"""Verified final V1 reference inputs for the V3 calibration summary.
 
 The manifest describes a report definition, independent of the simulator
 version. Updating references requires reviewing the set together, issuing a
@@ -15,8 +15,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = Path("data/v3")
-MANIFEST = "v3_summary_references_v1.json"
-MANIFEST_SHA256 = "2f911379251ba5fa5a783fe5bbe6609ac5dd82db93719dd297f713583ee4d85a"
+MANIFEST = "v3_summary_references_v2.json"
+MANIFEST_SHA256 = "3979c83d7fc8cf2da033fd2144c70b813b88831fc8727b037d19d001d5447373"
 
 
 class ReportInputError(ValueError):
@@ -76,7 +76,7 @@ def reject_unversioned_matrix(root: Path = REPO_ROOT) -> None:
 
 
 def load_report_inputs(root: Path = REPO_ROOT) -> ReportInputs:
-    """Verify the manifest and all nine files before any report work begins."""
+    """Verify the manifest and every input before any report work begins."""
     directory = root.resolve() / DATA_DIR
     if directory.resolve() != directory:
         raise ReportInputError("The V3 reference data directory must be part of the model checkout.")

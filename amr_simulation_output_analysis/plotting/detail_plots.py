@@ -21,6 +21,7 @@ from copy import copy
 from ..config import PlotConfig
 from ..calibration_summary import (
     get_resistance_benchmark_table,
+    RESISTANCE_INCLUDED,
     RESISTANCE_SIM_COL,
     RESISTANCE_TARGET_COL,
 )
@@ -495,6 +496,8 @@ def create_resistance_benchmark_bar_charts(config: PlotConfig) -> None:
         return
 
     table = raw_table.copy()
+    if RESISTANCE_INCLUDED["infection"] in table:
+        table = table.loc[table[RESISTANCE_INCLUDED["infection"]]]
     note_series = table.get("Note")
     if note_series is not None:
         mask = ~note_series.astype(str).str.contains("negligible potency", case=False, na=False)
