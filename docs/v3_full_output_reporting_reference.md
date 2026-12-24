@@ -7,10 +7,10 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-The production layout matches the V1 schema fixture recorded at commit
-`775ab76dd86b0d9331a922f98ee532a0e49605e6`: schema **6**, **64,704 columns**,
-header-line SHA-256
-`556c93e52435fa5e31122998c3d03a983fe1d1edd87d8e8d7144bdb71b60c09d`.
+Schema **7** has **64,796 columns**. It preserves the order of the first
+64,704 fields from the schema-6 fixture at `775ab76` and appends 92 counts.
+The header-line SHA-256 is
+`8d61b26aff815230dd34ec9e6c9aa87411c8545c2e84b7b254c3d625f0965a36`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -31,7 +31,7 @@ production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
 Thirty-two cells contain semicolon-delimited vectors of 42 bacteria.
-Expanding these gives **66,016 numeric elements**. Column, expanded-element,
+Expanding these gives **66,108 numeric elements**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -145,13 +145,36 @@ is neither survivor-only nor cumulative and excludes ordinary cessation,
 replacement and retirement after death. The pinned V1 reference has the same
 event timing; the older survivor-only note is historical, not a current gap.
 
+## 30-day case fatality
+
+Zero-based columns 64,704 to 64,795 carry 23 groups of four counts, ordered as
+[WHO BPPL 2024, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43)
+read down each band from left to right. For each `cfr30_{bacterium}_{marker}_`
+prefix the suffixes are `resistant_cases`, `resistant_deaths`,
+`susceptible_cases` and `susceptible_deaths`. The
+[observer](../src/engine_v3/resistant_case_fatality.rs) uses the stored marker
+value at accepted acquisition. Values above 0.001 count as resistant.
+
+On the row for day D+30, cases include all acquisitions on day D and deaths
+include those cases whose owner died from any cause on days D+1 through D+30.
+Mortality precedes acquisition within a step. Each category's case total
+therefore equals its S17 count 30 rows earlier on a complete daily run.
+Sum both Enterobacter categories for the genus. Repeated episodes count
+separately, even after clearance, and one death may enter several rows.
+
+For the standard run the eligible acquisition days are 33,580-35,009 inclusive.
+Follow-up totals appear on days 33,610-35,039 inclusive. Zeros outside
+that observation period do not estimate case fatality. A shortened run
+only records completed follow-ups and cannot supply Figure 15 unless it
+covers the entire baseline window.
+
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,704 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,796 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not
-observations. Other observed cells may legitimately be zero. There are 60,419
+observations. Other observed cells may legitimately be zero. There are 60,511
 populated or derived columns; an observed zero and S89's empty-denominator
 zero have separate meanings from a compatibility placeholder.
 

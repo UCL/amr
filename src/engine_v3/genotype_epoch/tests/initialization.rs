@@ -427,13 +427,13 @@ fn matched_baseline_initialized_state_and_full_observation_are_partition_indepen
     let mut csv = Vec::new();
     let output_attestation = artifact.write_fixture_csv(&mut csv).unwrap();
     assert_eq!(output_attestation.rows, 1);
-    assert_eq!(output_attestation.columns, 64_704);
+    assert_eq!(output_attestation.columns, 64_796);
     assert_eq!(output_attestation.bytes as usize, csv.len());
     let header = csv
         .split(|&byte| byte == b'\n')
         .next()
         .expect("Full output contains a header");
-    assert_eq!(header.split(|&byte| byte == b',').count(), 64_704);
+    assert_eq!(header.split(|&byte| byte == b',').count(), 64_796);
 
     let mut ordinary_runtime = GenotypeEpochRuntime::new_with_matched_baseline_inputs(
         matched_baseline_comparison_config(campaign_workers, campaign_worker_weights, seed, people),
@@ -742,14 +742,14 @@ fn matched_baseline_bounded_multi_day_full_output_is_complete() {
         file.sync_all()
             .unwrap_or_else(|error| panic!("cannot sync {}: {error}", output.display()));
         assert_eq!(attestation.rows, days);
-        assert_eq!(attestation.columns, 64_704);
+        assert_eq!(attestation.columns, 64_796);
         assert_eq!(attestation.first_time_step, 0);
         assert_eq!(attestation.last_time_step, u64::try_from(days - 1).unwrap());
     } else {
         let mut csv = Vec::new();
         let attestation = artifact.write_fixture_csv(&mut csv).unwrap();
         assert_eq!(attestation.rows, days);
-        assert_eq!(attestation.columns, 64_704);
+        assert_eq!(attestation.columns, 64_796);
         assert_eq!(attestation.bytes as usize, csv.len());
         assert_eq!(
             csv.split(|&byte| byte == b'\n')
@@ -757,7 +757,7 @@ fn matched_baseline_bounded_multi_day_full_output_is_complete() {
                 .expect("Full output contains a header")
                 .split(|&byte| byte == b',')
                 .count(),
-            64_704
+            64_796
         );
     }
 }
@@ -1028,7 +1028,7 @@ fn modern_era_current_demography_activates_treatment_testing_and_output_paths() 
         file.sync_all()
             .unwrap_or_else(|error| panic!("cannot sync {}: {error}", output.display()));
         assert_eq!(attestation.rows, days);
-        assert_eq!(attestation.columns, 64_704);
+        assert_eq!(attestation.columns, 64_796);
         assert_eq!(attestation.first_time_step, FIRST_DAY);
         assert_eq!(
             attestation.last_time_step,

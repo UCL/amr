@@ -37,7 +37,7 @@ class NativeFullDeathTests(unittest.TestCase):
         self.side["artifact_id"] = artifact
         add_death(self.side, self.full, 0, "north_america", "0_5", "sepsis", 2)
         add_death(self.side, self.full, 1459, "africa", "80plus", "infection_non_sepsis", 4)
-        self.full["simulation_summary_schema_version"] = 6
+        self.full["simulation_summary_schema_version"] = 7
         self.full["regional_resistance_collected"] = 1
         for region, _, _ in REGIONS:
             for cause in CAUSES:
@@ -45,12 +45,12 @@ class NativeFullDeathTests(unittest.TestCase):
 
         # Narrow the test CSV, retaining the real names and order, all death
         # dimensions and a complete four-year window. Digest checks stay live.
-        names, unavailable = provenance._schema6()
+        names, unavailable = provenance._full_schema()
         columns = tuple(name for name in names if name in self.full)
         self.assertEqual(set(columns), set(self.full))
         self.full = self.full[list(columns)]
         self.enterContext(patch.object(provenance, "_SCHEMA_COLUMNS", len(columns)))
-        self.enterContext(patch.object(provenance, "_schema6", return_value=(columns, unavailable)))
+        self.enterContext(patch.object(provenance, "_full_schema", return_value=(columns, unavailable)))
         self.record = {
             "schema": "amr.v3-run-manifest.v1",
             "source_commit": "a" * 40, "binary_sha256": "b" * 64,

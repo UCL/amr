@@ -168,7 +168,7 @@ class PaperCommandTests(unittest.TestCase):
         index = (output / "index.html").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"href='(?:Tables|Figures)/(\w+?)__", index), [
             "T1", "Supplementary_Table_S2",
-            *(f"Figure_{number}" for number in ("1", "2i", "2ii", "2iii", "2A", "2B", *range(3, 15))),
+            *(f"Figure_{number}" for number in ("1", "2i", "2ii", "2iii", "2A", "2B", *range(3, 16))),
             *(f"Supplementary_Figure_{number}" for number in ("S1", "S2", "S3", "S5", "S6", "S8")),
             "Figure_6A_old", "Figure_6C_old",
         ])

@@ -13,7 +13,7 @@ from unittest.mock import patch
 from amr_simulation_output_analysis import column_selector
 from amr_simulation_output_analysis.column_selector import get_required_columns
 from amr_simulation_output_analysis.config import PlotConfig
-from amr_simulation_output_analysis.plot_provenance import _schema6
+from amr_simulation_output_analysis.plot_provenance import _full_schema
 from amr_simulation_output_analysis.plotting.detail_plots import (
     DETAIL_PLOT_REGISTRY,
     enabled_detail_plot_names,
@@ -118,7 +118,7 @@ def profile_flags(profile):
 
 class DetailColumnSelectionTests(unittest.TestCase):
     def test_combined_patterns_match_individual_families_in_release_order(self):
-        columns, _ = _schema6()
+        columns, _ = _full_schema()
         for profile in ("default", "all"):
             with self.subTest(profile=profile):
                 flags = profile_flags(profile)

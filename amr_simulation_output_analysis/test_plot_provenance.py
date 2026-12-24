@@ -28,11 +28,11 @@ COMMUNITY_POSITIVE = "acinetobacter_baumannii_infected_with_any_r_positive_commu
 
 class MappingTests(unittest.TestCase):
     def test_exact_release_mapping(self):
-        names, unavailable = provenance._schema6()
+        names, unavailable = provenance._full_schema()
         # Header identity from ops/bench/validate_v3_current_full_output.py.
         self.assertEqual(
             hashlib.sha256((",".join(names) + "\n").encode()).hexdigest(),
-            "556c93e52435fa5e31122998c3d03a983fe1d1edd87d8e8d7144bdb71b60c09d",
+            "8d61b26aff815230dd34ec9e6c9aa87411c8545c2e84b7b254c3d625f0965a36",
         )
         self.assertEqual(len(unavailable), 4285)
         self.assertTrue(POLYPHARMACY <= unavailable)
@@ -40,7 +40,7 @@ class MappingTests(unittest.TestCase):
         self.assertNotIn("taking_two_drugs_count", unavailable)
 
     def test_default_projection_omits_only_hospital_sums_with_both_snapshot_counts(self):
-        names, _ = provenance._schema6()
+        names, _ = provenance._full_schema()
         flags = profile_flags("default")
         original = data_loader._requested_source_columns(names, True, False, flags)
         projected = data_loader._requested_source_columns(
@@ -72,7 +72,7 @@ class PlotProvenanceTests(unittest.TestCase):
         self.addCleanup(plt.close, "all")
 
         # Keep integration tests small while using real names and classifications.
-        names, unavailable = provenance._schema6()
+        names, unavailable = provenance._full_schema()
         selected = POLYPHARMACY | {
             "time_step", "simulation_summary_schema_version", "policy_option", "run_id",
             "total_population", "number_in_hospital", "number_severely_immunosuppressed",
@@ -85,7 +85,7 @@ class PlotProvenanceTests(unittest.TestCase):
         ]
         self.enterContext(patch.object(provenance, "_SCHEMA_COLUMNS", len(self.columns)))
         self.enterContext(patch.object(
-            provenance, "_schema6", return_value=(tuple(self.columns), unavailable),
+            provenance, "_full_schema", return_value=(tuple(self.columns), unavailable),
         ))
         self.write_fixture()
         self.config = analysis.PlotConfig(
@@ -95,7 +95,7 @@ class PlotProvenanceTests(unittest.TestCase):
         for index in range(1, 13):
             setattr(self.config, f"create_grouped_figure_{index}", index in {1, 5, 9})
 
-    def write_fixture(self, schema=6, runs=(17, 17), population=10, *, last=None):
+    def write_fixture(self, schema=7, runs=(17, 17), population=10, *, last=None):
         rows = [",".join(self.columns)]
         for index, run in enumerate(runs):
             values = dict(time_step=index, simulation_summary_schema_version=schema,
@@ -223,7 +223,7 @@ class PlotProvenanceTests(unittest.TestCase):
 
     def test_legacy_version_and_partial_header_keep_fallback_and_validation_errors(self):
         flags = profile_flags("default")
-        for schema, missing, reason in ((5, None, "schema version"), (6, COMMUNITY_POSITIVE, "header")):
+        for schema, missing, reason in ((5, None, "schema version"), (7, COMMUNITY_POSITIVE, "header")):
             with self.subTest(schema=schema, missing=missing):
                 if missing:
                     self.columns[self.columns.index(missing)] = "historical_field"

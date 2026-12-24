@@ -5065,6 +5065,7 @@ struct GenotypeShard {
     sepsis_testing_observations: Vec<(u64, usize, usize, bool, bool, f64)>,
     microbiome_disruption_input_by_person: Vec<f64>,
     post_infection_evaluations: PostInfectionEvaluationStore,
+    case_fatality: super::resistant_case_fatality::CaseFatality,
     age_days_at_anchor_by_person: Vec<i32>,
     age_anchor_day: Option<u64>,
     alive_by_person: Vec<u8>,
@@ -6054,6 +6055,7 @@ impl GenotypeShard {
             sepsis_testing_observations: Vec::new(),
             microbiome_disruption_input_by_person: vec![0.0; people],
             post_infection_evaluations,
+            case_fatality: super::resistant_case_fatality::CaseFatality::new(),
             age_days_at_anchor_by_person,
             age_anchor_day: None,
             alive_by_person: initial_alive,
@@ -8108,6 +8110,13 @@ impl GenotypeShard {
 
             let stage_start = Instant::now();
             let mortality = self.progress_mortality(epoch, seed);
+            if collect_calibration {
+                self.case_fatality.finish_due(
+                    epoch,
+                    &self.death_day_by_person,
+                    self.daily_summary.case_fatality_counts_mut(),
+                );
+            }
             mortality_acute_people = mortality_acute_people.wrapping_add(mortality.acute_people);
             mortality_toxicity_groups =
                 mortality_toxicity_groups.wrapping_add(mortality.toxicity_groups);
@@ -11384,6 +11393,10 @@ impl GenotypeShard {
                 }
             }
             if self.daily_summary.enabled() {
+                self.case_fatality
+                    .observe(timestep, event.person, bacteria_idx, || {
+                        self.infection_genotypes.profile(bacteria_idx, profile)
+                    });
                 let serious_marker = self.testing_program.serious_marker_drug_index(bacteria_idx);
                 let has_serious_resistance = serious_marker.is_some_and(|drug| {
                     current_v1_bounded_resistance(

@@ -21,7 +21,7 @@ from .plot_provenance import (
     native_plot_columns,
     unavailable_plot_fields,
     snapshot_projection_digest,
-    verified_schema6_digest,
+    verified_full_schema_digest,
     verified_source_digest,
 )
 from .column_selector import get_required_columns, estimate_memory_savings
@@ -147,7 +147,7 @@ def _requested_source_columns(
         enabled_detail_plots=enabled_detail_plots,
     )
     if omit_hospital_sums:
-        # Schema 6 supplies the split positive counts (S64/S65) for every
+        # Schema 7 supplies the split positive counts (S64/S65) for every
         # snapshot pair. Only the optional hospital chart still needs S67.
         return [name for name in selected if "_sum_any_r_hospital_" not in name]
     return selected
@@ -270,7 +270,7 @@ class DataCache:
         }
         projection_digest = None
         if _default_plot_request(options):
-            projection_digest = verified_schema6_digest(csv_path, fingerprint, source_columns)
+            projection_digest = verified_full_schema_digest(csv_path, fingerprint, source_columns)
         elif (
             use_column_subset and not (include_detail_plots or enabled_detail_plots or force_reload)
             and self._simulation_context is not None and self._simulation_context['source'] == fingerprint

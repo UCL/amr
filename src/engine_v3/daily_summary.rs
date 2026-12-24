@@ -432,6 +432,7 @@ impl DailySummaryLayout {
             acquisition_region_cells,
             DailyClinicalEpisodeCount::COUNT,
             DailyTrailingWindowCount::COUNT,
+            super::resistant_case_fatality::CELLS,
         ]
         .into_iter()
         .try_fold(DailyScalar::COUNT, usize::checked_add)
@@ -557,6 +558,11 @@ impl DailySummaryLayout {
     fn trailing_window_range(self) -> std::ops::Range<usize> {
         let start = self.clinical_episode_range().end;
         start..start + DailyTrailingWindowCount::COUNT
+    }
+
+    #[inline]
+    fn case_fatality_range(self) -> std::ops::Range<usize> {
+        self.trailing_window_range().end..self.count_len
     }
 
     #[inline]
@@ -2283,6 +2289,10 @@ impl<'a> DailyInfectionContextSummaryRow<'a> {
 }
 
 impl<'a> DailySummaryRow<'a> {
+    pub(crate) fn case_fatality_counts(self) -> &'a [u64] {
+        &self.counts[self.layout.case_fatality_range()]
+    }
+
     #[inline]
     pub fn epoch(self) -> u64 {
         self.epoch
@@ -2592,6 +2602,10 @@ pub(crate) struct WorkerDailySummary {
 }
 
 impl WorkerDailySummary {
+    pub(crate) fn case_fatality_counts_mut(&mut self) -> &mut [u64] {
+        &mut self.counts[self.layout.case_fatality_range()]
+    }
+
     pub(crate) fn new(
         layout: DailySummaryLayout,
         people: usize,
@@ -5078,14 +5092,14 @@ mod tests {
             layout.count_len() + 3 * person_words,
             "worker allocation includes current-drug and two B09 person bitsets"
         );
-        assert_eq!(frame.counts.len(), 2_567);
+        assert_eq!(frame.counts.len(), 2_659);
         assert_eq!(frame.s82_scratch_resident_bytes(), 0);
         let exchange = DailySummaryExchange::new(
             3, layout, false, false, false, false, false, false, 62, false, false,
         );
-        assert_eq!(exchange.slot_stride, 2_416);
-        assert_eq!(exchange.slot_counts.len(), 3 * 2_416);
-        assert_eq!(exchange.global_counts.len(), 2_411);
+        assert_eq!(exchange.slot_stride, 2_504);
+        assert_eq!(exchange.slot_counts.len(), 3 * 2_504);
+        assert_eq!(exchange.global_counts.len(), 2_503);
     }
 
     #[test]
@@ -5109,7 +5123,8 @@ mod tests {
         assert_eq!(layout.acquisition_hospital_region_range(), 2_120..2_372);
         assert_eq!(layout.clinical_episode_range(), 2_372..2_405);
         assert_eq!(layout.trailing_window_range(), 2_405..2_411);
-        assert_eq!(layout.count_len(), 2_411);
+        assert_eq!(layout.case_fatality_range(), 2_411..2_503);
+        assert_eq!(layout.count_len(), 2_503);
         assert_eq!(
             (layout.acquisition_hospital_region_range().end - layout.acquisition_context_start())
                 * std::mem::size_of::<u64>(),
@@ -5121,7 +5136,7 @@ mod tests {
             264,
             "B20-B22 add exactly 33 scalar cells to each semantic row"
         );
-        assert_eq!(layout.count_len().next_multiple_of(CACHE_LINE_WORDS), 2_416);
+        assert_eq!(layout.count_len().next_multiple_of(CACHE_LINE_WORDS), 2_504);
         assert_eq!(
             DailyTrailingWindowCount::COUNT * std::mem::size_of::<u64>(),
             48,
@@ -5138,14 +5153,14 @@ mod tests {
         let people = 3_328usize;
         let person_words = people.div_ceil(u64::BITS as usize);
         let frame = WorkerDailySummary::new(layout, people, u64::MAX >> (64 - 42));
-        assert_eq!(frame.counts.len(), 2_411 + 3 * person_words);
+        assert_eq!(frame.counts.len(), 2_503 + 3 * person_words);
         assert_eq!(frame.s82_scratch_resident_bytes(), 0);
         let exchange = DailySummaryExchange::new(
             3, layout, false, false, false, false, false, false, 62, false, false,
         );
-        assert_eq!(exchange.slot_stride, 2_416);
-        assert_eq!(exchange.slot_counts.len(), 3 * 2_416);
-        assert_eq!(exchange.global_counts.len(), 2_411);
+        assert_eq!(exchange.slot_stride, 2_504);
+        assert_eq!(exchange.slot_counts.len(), 3 * 2_504);
+        assert_eq!(exchange.global_counts.len(), 2_503);
 
         let mut log = DailySummaryLog::new(layout);
         log.push(7, &vec![0; layout.count_len()]);

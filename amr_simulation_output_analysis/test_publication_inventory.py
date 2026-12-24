@@ -52,6 +52,7 @@ FIGURES = {
     "Figure_12__modelled_resistance_mechanisms_by_bacterium": False,
     INCIDENCE: True,
     "Figure_14__infection_deaths_by_region_and_age": False,
+    "Figure_15__30_day_case_fatality_by_resistance": False,
     "Supplementary_Figure_S1__potential_activity_retained": False,
     "Supplementary_Figure_S2__microbiome_resistance_reservoir": False,
     "Supplementary_Figure_S3__carrier_vs_non_carrier_infection_incidence": False,
@@ -128,7 +129,7 @@ def daily_stocks(bacterium, hospital, community):
 
 def write_csv(path, counts):
     """Record the same counts on every baseline day of 2022–2025."""
-    daily_frame().assign(simulation_summary_schema_version=6, **counts).to_csv(path, index=False)
+    daily_frame().assign(simulation_summary_schema_version=7, **counts).to_csv(path, index=False)
 
 
 def table(heading, columns, rows):

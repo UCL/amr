@@ -35,7 +35,7 @@ for the snapshot alone. Both standalone commands require `--simulation-csv`.
 Older scripts could select a fixed sample run if the path was omitted. Job
 Runner supplies its own `--csv`, selection and cache directory automatically.
 
-The standard Git run produces a 64,704-column summary and a 31,504-column
+The standard Git run produces a 64,796-column summary and a 31,504-column
 regional resistance CSV. A direct run with flat settings can omit the
 regional companion. Keep the native manifest beside the summary. The plot
 reader uses it to exclude unmeasured compatibility fields. A zero in one
@@ -171,6 +171,7 @@ earlier results and do not mean that the model has been calibrated.
 | Figure 12 | Modelled resistance mechanisms by bacterium |
 | Figure 13 | Simulated infection incidence by bacterium, without targets |
 | Figure 14 | Infection deaths by region and by age group |
+| Figure 15 | All-cause 30-day case fatality by resistance group, with WHO mortality bands |
 | Supplementary Figure S1 | Potential activity retained across available drugs |
 | Supplementary Figure S2 | Resistance carried in the microbiome |
 | Supplementary Figure S3 | Infection incidence in carriers and non-carriers |
@@ -217,6 +218,16 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   people per year in 2022–2025, without targets. The calibration snapshot compares
   incidence with targets. Incidence is set by parameters, so close agreement there
   is not independent evidence for the model.
+- **Figure 15** uses the 92 final columns of the schema-7 main CSV. Each row
+  of the figure compares resistant (red) and susceptible (blue) episodes for
+  one model marker. Shading gives the broad mortality band for the resistant
+  group in [WHO BPPL 2024, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43).
+  The table pools counts across complete baseline runs before calculating
+  percentages and unadjusted risk ratios. No cases means no percentage.
+  A zero susceptible fatality makes the ratio undefined. Review small counts
+  and excluded inputs before interpreting differences. The report requires
+  all 1,460 days in 2022-2025 and excludes acquisitions in the last 30 days
+  to allow complete follow-up. See the [counting rules](v3_full_output_reporting_reference.md#30-day-case-fatality).
 
 ### Match a paper report to its run
 
@@ -335,7 +346,7 @@ scope. Background and toxicity counts have broader coverage. The combined
 curve adds the reported causes. It does not estimate regional all-cause
 mortality. The same distinction applies to the regional age charts.
 
-The calibration snapshot and paper Figure 14 can use the native schema-6
+The calibration snapshot and paper Figure 14 can use the native schema-7
 summary without the optional scoped-death CSV. Keep its matching run manifest.
 The reader checks the summary digest, run and repeat, ordered header, source
 commit and executable identity. Each day, age counts must sum to their region

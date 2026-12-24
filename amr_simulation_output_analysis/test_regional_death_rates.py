@@ -19,7 +19,7 @@ def daily_summary():
     data = {
         "time_step": days,
         "time_in_years": [f"{day / 365:.3f}" for day in days],
-        "simulation_summary_schema_version": 6,
+        "simulation_summary_schema_version": 7,
         "policy_option": 0,
         "regional_resistance_collected": 1,
         "run_id": 42,

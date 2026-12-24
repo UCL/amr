@@ -657,7 +657,7 @@ class NodeAnalysisProtocolTests(NodeAnalysisCLIFixture):
             targets.return_value.target_year = 2025
             cache.return_value.get_simulation_data.return_value = pd.DataFrame({
                 "time_step": steps, "run_id": run_ids,
-                "simulation_summary_schema_version": 6, "policy_option": 0,
+                "simulation_summary_schema_version": 7, "policy_option": 0,
             })
             cache.return_value.get_simulation_csv_path.return_value = self.csv
             code, error = self.run_cli(self.argv, plots, calibration.generate_calibration_summary)

@@ -26,7 +26,7 @@ SCHEMA = "simulation_summary_schema_version"
 def entry(counts=(100, 80, 20, 60, 50), community=None):
     if community is None:
         community = [n // 2 for n in counts]
-    data = {SCHEMA: 6, FLAG: 1, "time_in_years": 92, "policy_option": 0, "run_id": 7}
+    data = {SCHEMA: 7, FLAG: 1, "time_in_years": 92, "policy_option": 0, "run_id": 7}
     for column, total, local in zip(COLUMNS, counts, community, strict=True):
         data[column] = total
         data[column + "_community"] = local

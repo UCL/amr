@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Settings for standalone plots and Job Runner analysis.
 
-The v3 Full CSV has 64,704 columns. The loader selects columns for grouped
+The v3 Full CSV has 64,796 columns. The loader selects columns for grouped
 figures, calibration and the requested detail plots. Memory use depends on
 the chosen plots, row count and data types. A plot can be unavailable even
 when its compatibility columns exist in the CSV.

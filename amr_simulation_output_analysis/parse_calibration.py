@@ -523,7 +523,7 @@ def parse_file(path: Union[str, Path]) -> dict:
 def validate_scoped_death_identity(meta: dict) -> None:
     """Check the evidence named in either supported death report format."""
     schema = meta.get("scoped_death_schema")
-    native = schema == "V3 Full schema 6"
+    native = schema == "V3 Full schema 7"
     if not native and schema != "amr.v3-scoped-infection-deaths.v1":
         raise ValueError(f"Unsupported scoped infection-death schema: {schema}")
     bindings = {

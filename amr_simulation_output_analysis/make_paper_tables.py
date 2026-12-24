@@ -63,6 +63,7 @@ paper_tables_v3/
         Figure_12__modelled_resistance_mechanisms_by_bacterium.html/.png/.svg
         Figure_13__active_infection_incidence_by_bacterium.html/.png/.svg
         Figure_14__infection_deaths_by_region_and_age.html/.png/.svg
+        Figure_15__30_day_case_fatality_by_resistance.html/.png/.svg
         Supplementary_Figure_S1__potential_activity_retained.html/.png/.svg
         Supplementary_Figure_S2__microbiome_resistance_reservoir.html/.png/.svg
         Supplementary_Figure_S3__carrier_vs_non_carrier_infection_incidence.html/.png/.svg
@@ -229,6 +230,10 @@ _REPORT_SECTIONS: dict[str, dict[str, tuple[str, str]]] = {
         "14": (
             "Figures/Figure_14__infection_deaths_by_region_and_age",
             "Figure 14. Annual infection deaths by region and age group, 2022–2025",
+        ),
+        "15": (
+            "Figures/Figure_15__30_day_case_fatality_by_resistance",
+            "Figure 15. 30-day case fatality by bacterial resistance phenotype, 2022–2025",
         ),
     },
     "Supplementary Figures": {
@@ -2383,7 +2388,7 @@ def make_figure_2_calibration_resistance_fit(
 # Figures 2A and 2B — Resistance among active-infection person-days by care setting
 # ---------------------------------------------------------------------------
 
-# Schema 6 records two matching daily counts for each care setting: the active
+# Schema 7 records two matching daily counts for each care setting: the active
 # infection records of a bacterium, and those with a positive stored resistance
 # value for a drug. Both are counted at the end of the day and use the person's
 # hospital tag from the start of that day, so their sums over days are person-days.
@@ -2607,8 +2612,8 @@ def _f2_setting_person_days(
             window = baseline.loc[selected]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("6").all():
-                raise ValueError("schema 6 is required on each selected day")
+            if not window["simulation_summary_schema_version"].eq("7").all():
+                raise ValueError("schema 7 is required on each selected day")
             days.extend(step[selected].tolist())
             run_ids.update(window["run_id"])
             infected = {
@@ -2785,7 +2790,7 @@ def _make_figure_2_setting_resistance_fit(
         unavailable(
             "no-eligible-runs",
             f"No run supplied measured {setting} active-infection person-days for 2022–2025. "
-            "Each run needs the schema 6 simulation CSV recorded by its own calibration summary, "
+            "Each run needs the schema 7 simulation CSV recorded by its own calibration summary, "
             f"with valid daily {setting} counts on every baseline day. Nothing is substituted "
             "for a run that lacks them.",
             problems,
@@ -3384,7 +3389,7 @@ def _figure_7_rows_from_simulation_csv(
     ]
     header = _simulation_csv_columns(csv_path)
     if not header or not set(required).issubset(header):
-        report("missing required schema-6 regional observations or run metadata")
+        report("missing required schema-7 regional observations or run metadata")
         return []
     if any(f"{name}.1" in header for name in required):
         report("duplicate regional input columns")
@@ -3414,8 +3419,8 @@ def _figure_7_rows_from_simulation_csv(
             or not 1 <= int(ids.iloc[0]) <= 1_000_000):
         report("expected one valid baseline run ID")
         return []
-    if not window["simulation_summary_schema_version"].eq("6").all():
-        report("schema 6 is required throughout the baseline window")
+    if not window["simulation_summary_schema_version"].eq("7").all():
+        report("schema 7 is required throughout the baseline window")
         return []
     if not window["regional_resistance_collected"].eq("1").all():
         report("regional observations were not collected throughout the baseline window")
@@ -8466,7 +8471,7 @@ _SF5_TITLE = "Supplementary Figure S5. Diagnostic testing and targeted-treatment
 _SF5_STEM = "Supplementary_Figure_S5__diagnostic_testing_targeted_treatment_cascade"
 _SF5_COLLECTION_ENABLED_COLUMN = "diagnostic_cascade_collection_enabled"
 _SF5_SCHEMA_COLUMN = "simulation_summary_schema_version"
-_SF5_REQUIRED_MESSAGE = "S5 requires a schema-6 simulation summary with diagnostic-cascade collection enabled."
+_SF5_REQUIRED_MESSAGE = "S5 requires a schema-7 simulation summary with diagnostic-cascade collection enabled."
 _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "eligible",
@@ -8665,8 +8670,8 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             problems.append(f"{csv_path.name}: simulation CSV has no rows.")
             continue
 
-        if not df[_SF5_SCHEMA_COLUMN].eq("6").all():
-            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 6.")
+        if not df[_SF5_SCHEMA_COLUMN].eq("7").all():
+            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 7.")
             continue
         run_id = csv_path.stem
         if "run_id" in df.columns:
@@ -10584,6 +10589,253 @@ def make_figure_14_infection_deaths_by_region_age(
     )
     return {"generated": "real data" if n_runs else "placeholder", "n_runs": n_runs, "excluded_runs": len(problems)}
 
+
+# Figure 15. WHO BPPL 2024, Annex 2, Table A2.1. Rows retain the published
+# bands, including the open upper band. The marker is a model proxy only.
+_CFR_STEM = "Figure_15__30_day_case_fatality_by_resistance"
+_CFR_TITLE = "Figure 15. 30-day case fatality by bacterial resistance phenotype, 2022–2025"
+_CFR_SOURCE = "https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43"
+_CFR_BANDS = ((0, 5, "<5%"), (5, 10, "5–10%"), (11, 20, "11–20%"), (21, 30, "21–30%"), (30, 100, ">30%"))
+# Bacterium slug, marker drug, display name, WHO resistance class, band index.
+_CFR_GROUPS = (
+    ("invasive_non_typhoidal_salmonella_spp", "ciprofloxacin", "Invasive non-typhoidal Salmonella", "Fluoroquinolones", 0),
+    ("neisseria_gonorrhoeae", "ciprofloxacin", "N. gonorrhoeae", "Fluoroquinolones", 0),
+    ("neisseria_gonorrhoeae", "ceftriaxone", "N. gonorrhoeae", "3GC", 0),
+    ("streptococcus_pyogenes", "erythromycin", "S. pyogenes (group A)", "Macrolides", 0),
+    ("shigella_spp", "ciprofloxacin", "Shigella spp.", "Fluoroquinolones", 1),
+    ("morganella_spp", "ceftriaxone", "Morganella spp.", "3GC", 1),
+    ("streptococcus_agalactiae", "penicillin_g", "S. agalactiae (group B)", "Penicillin", 1),
+    ("escherichia_coli", "ceftriaxone", "E. coli", "3GC", 2),
+    ("salmonella_enterica_serovar_typhi", "ciprofloxacin", "Salmonella Typhi", "Fluoroquinolones", 2),
+    ("enterobacter_spp", "ceftriaxone", "Enterobacter spp.", "3GC", 2),
+    ("citrobacter_spp", "ceftriaxone", "Citrobacter spp.", "3GC", 2),
+    ("proteus_spp", "ceftriaxone", "Proteus spp.", "3GC", 2),
+    ("serratia_spp", "ceftriaxone", "Serratia spp.", "3GC", 2),
+    ("streptococcus_pneumoniae", "erythromycin", "S. pneumoniae", "Macrolides", 2),
+    ("haemophilus_influenzae", "ampicillin", "H. influenzae", "Ampicillin", 2),
+    ("escherichia_coli", "meropenem", "E. coli", "Carbapenems", 3),
+    ("klebsiella_pneumoniae", "ceftriaxone", "K. pneumoniae", "3GC", 3),
+    ("enterococcus_faecium", "vancomycin", "E. faecium", "Vancomycin", 3),
+    ("staphylococcus_aureus", "flucloxacillin", "S. aureus", "Methicillin", 3),
+    ("klebsiella_pneumoniae", "meropenem", "K. pneumoniae", "Carbapenems", 4),
+    ("acinetobacter_baumannii", "meropenem", "A. baumannii", "Carbapenems", 4),
+    ("pseudomonas_aeruginosa", "meropenem", "P. aeruginosa", "Carbapenems", 4),
+    ("enterobacter_spp", "meropenem", "Enterobacter spp.", "Carbapenems", 4),
+)
+_CFR_COLUMNS = [
+    f"cfr30_{slug}_{drug}_{status}_{metric}"
+    for slug, drug, *_ in _CFR_GROUPS
+    for status in ("resistant", "susceptible")
+    for metric in ("cases", "deaths")
+]
+_CFR_FOLLOW_UP = 30
+
+
+def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
+    """Read one run. Outcome row D contains both totals for episodes starting on D−30."""
+    first = (2022 - _F1_SIM_EPOCH_YEAR) * 365
+    stop = (2026 - _F1_SIM_EPOCH_YEAR) * 365
+    path = csv_path.resolve()
+    stamp = _f2_file_identity(path.stat())
+    index = _f2_setting_window(path, stamp, first, stop)
+    header, offsets = index if index is not None else (_simulation_csv_column_names(path), None)
+    acquisitions = "infection_acquisition_events_by_bacteria"
+    fields = ["simulation_summary_schema_version", "run_id", "time_step", "policy_option",
+              acquisitions, *_CFR_COLUMNS]
+    if not header or not set(fields).issubset(header):
+        raise ValueError("missing 30-day follow-up counts or run information in the main CSV")
+    if len(header) != len(set(header)) or any(f"{name}.1" in header for name in fields):
+        raise ValueError("duplicate input columns")
+
+    # Share Figure 2's index of daily rows, including its row-width and source checks.
+    rows = {}
+    run_ids = set()
+    with closing(_f2_setting_batches(path, stamp, header, offsets, fields, 1460)) as batches:
+        for batch in batches:
+            policy = batch["policy_option"]
+            if not policy.str.fullmatch(r"[0-9]+(?:\.[0-9]+)?", na=False).all():
+                raise ValueError("invalid policy")
+            baseline = batch[policy.str.fullmatch(r"0+(?:\.0+)?", na=False)]
+            if not baseline["time_step"].str.fullmatch(r"[0-9]{1,10}", na=False).all():
+                raise ValueError("invalid model day")
+            days = baseline["time_step"].astype("int64")
+            window = baseline.loc[days.ge(first) & days.lt(stop)]
+            if window.empty:
+                continue
+            if not window["simulation_summary_schema_version"].eq("7").all():
+                raise ValueError("schema 7 required")
+            run_ids.update(window["run_id"])
+            counts = [_f2_setting_exact_counts(window[name]) for name in _CFR_COLUMNS]
+            for day, vector, values in zip(window["time_step"], window[acquisitions], zip(*counts)):
+                step = int(day)
+                if step in rows:
+                    raise ValueError("duplicate baseline day")
+                if step < first + _CFR_FOLLOW_UP and any(values):
+                    raise ValueError("30-day counts before the first complete follow-up")
+                parts = vector.split(";")
+                if len(parts) != len(_F15_KNOWN_BACTERIA_SLUGS) or not all(
+                    re.fullmatch(r"[0-9]{1,20}", token) for token in parts
+                ):
+                    raise ValueError("invalid acquisition counts")
+                rows[step] = (tuple(map(int, parts)), values)
+    if _f2_file_identity(path.stat()) != stamp:
+        raise ValueError("source changed while reading case fatality counts")
+    if sorted(rows) != list(range(first, stop)):
+        raise ValueError("one baseline row per day of 2022–2025 is required")
+    run_id = next(iter(run_ids)) if len(run_ids) == 1 else ""
+    artifact = validated_run_artifact_id(csv_path)
+    if (not re.fullmatch(r"[0-9]{1,7}", run_id) or not 1 <= int(run_id) <= 1_000_000
+            or (artifact and int(artifact.split("_")[0]) != int(run_id))):
+        raise ValueError("expected one matching run ID")
+
+    # Cross-check each day's denominator against independent acquisition counts.
+    positions = {slug.rstrip(".").replace("-", "_"): i
+                 for i, slug in enumerate(_F15_KNOWN_BACTERIA_SLUGS)}
+    totals = []
+    for j, (slug, drug, *_) in enumerate(_CFR_GROUPS):
+        total = [0, 0, 0, 0]
+        for day in range(first, stop - _CFR_FOLLOW_UP):
+            events = rows[day][0]
+            expected = events[positions[slug]]
+            if slug == "enterobacter_spp":
+                expected += events[positions["enterobacter_cloacae"]]
+            values = rows[day + _CFR_FOLLOW_UP][1][4*j:4*j + 4]
+            r, rd, s, sd = values
+            if rd > r or sd > s or r + s != expected:
+                raise ValueError(f"inconsistent follow-up for {slug} / {drug} on acquisition day {day}")
+            for k, value in enumerate(values):
+                total[k] += value
+        totals.append(total)
+    return totals
+
+
+def _cfr_percent(deaths: int, cases: int) -> str:
+    if not cases:
+        return "—"
+    if deaths and 100 * deaths / cases < 0.01:
+        return "<0.01%"
+    return f"{100 * deaths / cases:.2f}%"
+
+
+def _cfr_table(counts: list[list[int]]) -> pd.DataFrame:
+    rows = []
+    for (_, drug, name, group, band), (r, rd, s, sd) in zip(_CFR_GROUPS, counts):
+        ratio = rd * s / (r * sd) if r and sd else None
+        rows.append({
+            "Bacterium": name, "Resistance to": group, "Model marker": drug.replace("_", " "),
+            "WHO band": escape(_CFR_BANDS[band][2]),
+            "R cases": f"{r:,}", "R deaths": f"{rd:,}", "R fatality": escape(_cfr_percent(rd, r)),
+            "S cases": f"{s:,}", "S deaths": f"{sd:,}", "S fatality": escape(_cfr_percent(sd, s)),
+            "Risk ratio (R/S)": "—" if ratio is None else "&lt;0.01" if 0 < ratio < 0.01 else f"{ratio:.2f}",
+        })
+    return pd.DataFrame(rows)
+
+
+def _cfr_plot(counts: list[list[int]]) -> plt.Figure:
+    """Separate the two point rows so identical percentages remain visible."""
+    colours = ("#ba303b", "#145a9b")
+    ink, muted, shade = "#17334a", "#465e71", "#f4d69a"
+    peak = max((100 * d / n for row in counts for n, d in (row[:2], row[2:]) if n), default=0)
+    limit = min(100, max(40, 10 * int(np.ceil((peak + 2) / 10))))
+    fig, ax = plt.subplots(figsize=(14.5, 11.6))
+    fig.subplots_adjust(left=.385, right=.80, top=.865, bottom=.082)
+    fig.suptitle("30-day case fatality by bacterial resistance phenotype", x=.025, y=.98,
+                 ha="left", fontsize=19, fontweight="bold", color=ink)
+    fig.text(.025, .934, "Figure 15   /   Baseline acquisitions in 2022–2025   /   All-cause deaths per 100 infection episodes",
+             fontsize=11, color=muted)
+    for x, label, colour in ((.025, "Resistant", colours[0]), (.148, "Susceptible", colours[1])):
+        fig.text(x, .903, "●", color=colour, size=13, va="center")
+        fig.text(x + .017, .903, label, fontsize=11, va="center", color=ink)
+    fig.add_artist(mpatches.Rectangle((.29, .896), .022, .013, transform=fig.transFigure,
+                                      facecolor=shade, edgecolor="none"))
+    fig.text(.32, .903, "WHO mortality band for resistant infections only", va="center",
+             fontsize=11, color=ink)
+
+    ax.set_xlim(0, limit)
+    ax.set_ylim(len(counts) - .5, -.5)
+    ax.set_yticks([])
+    ax.xaxis.set_major_locator(mticker.MultipleLocator(5 if limit <= 50 else 10))
+    ax.xaxis.set_major_formatter(mticker.PercentFormatter(100, decimals=0))
+    ax.tick_params(axis="x", length=0, labelsize=10, pad=7, colors=muted)
+    ax.spines[:].set_visible(False)
+    ax.grid(axis="x", color="#d6e0e6", linewidth=.6)
+    for x, label, colour, align in (
+        (.025, "Bacterium", ink, "left"), (.232, "Resistance to", ink, "left"),
+        (.847, "Resistant", colours[0], "center"), (.912, "Susceptible", colours[1], "center"),
+        (.971, "WHO", ink, "center"),
+    ):
+        fig.text(x, .873, label, ha=align, color=colour, fontweight="bold", fontsize=10)
+
+    for i, ((_, _, label, group, tier), values) in enumerate(zip(_CFR_GROUPS, counts)):
+        low, high, band = _CFR_BANDS[tier]
+        if i and tier != _CFR_GROUPS[i - 1][-1]:
+            ax.axhline(i - .5, xmin=-.87, xmax=1.47, clip_on=False, lw=.8, color="#b6c7d1")
+        ax.barh(i, min(limit, high) - low, left=low, height=.74, color=shade, zorder=1)
+        if high > limit:
+            ax.plot(limit, i, marker=">", color="#be862d", ms=5, clip_on=False)
+        y = .865 - (i + .5) * (.865 - .082) / len(counts)
+        fig.text(.025, y, label, va="center", fontsize=10.2, color=ink)
+        fig.text(.232, y, group, va="center", fontsize=10, color=muted)
+        fig.text(.971, y, band, va="center", ha="center", fontsize=10, color=ink)
+        for j, (cases, deaths) in enumerate((values[:2], values[2:])):
+            if cases:
+                ax.scatter(100 * deaths / cases, i + (-.14 if j == 0 else .14),
+                           s=43, color=colours[j], edgecolor="white", linewidth=.65,
+                           clip_on=False, zorder=4)
+            fig.text((.847, .912)[j], y, _cfr_percent(deaths, cases), ha="center",
+                     va="center", fontsize=10, color=colours[j], fontweight="bold")
+    fig.text(.025, .027, "3GC = third-generation cephalosporins. A dash indicates no cases. "
+             "WHO BPPL 2024, Table A2.1 combines 30-day and in-hospital mortality evidence.",
+             fontsize=10, color=muted)
+    return fig
+
+
+def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict | None = None) -> None:
+    totals = [[0] * 4 for _ in _CFR_GROUPS]
+    included, excluded = [], []
+    for path in csv_paths:
+        try:
+            counts = _cfr_run_counts(path)
+        except (OSError, ValueError) as error:
+            excluded.append(f"{escape(path.name)} ({escape(str(error))})")
+            continue
+        included.append(escape(path.name))
+        for total, row in zip(totals, counts):
+            for i, value in enumerate(row):
+                total[i] += value
+
+    if not included:
+        _save_figure(None, out_dir, _CFR_STEM, _CFR_TITLE,
+                     "Figure 15 requires a complete 2022–2025 baseline window with schema 7 follow-up counts.",
+                     excluded, status="no-eligible-runs")
+        return
+
+    note = ("Each percentage uses the sum of deaths divided by the sum of new episodes "
+            f"across {len(included)} included run(s). Each episode has 30 complete days of follow-up.")
+    notes = [
+        f'<a href="{_CFR_SOURCE}">WHO Bacterial Priority Pathogens List, 2024, Annex 2, Table A2.1</a>. '
+        "The shaded bands are broad reference ranges for resistant infections. WHO includes 30-day "
+        "and in-hospital mortality. Differences in patient mix and follow-up limit direct comparison.",
+        "Resistance is classified at acquisition using the model marker in the table. "
+        "A stored resistance value above 0.001 defines the resistant group (R). The remaining "
+        "episodes form the susceptible group (S). These proxies do not establish laboratory susceptibility.",
+        "The numerator counts deaths from any cause on days 1–30 after acquisition, including after "
+        "recovery. Cases in the last 30 days of 2025 are excluded from both groups.",
+        "Each new episode counts separately. One death can follow several episodes and an episode can "
+        "qualify for two markers. Do not sum rows. The unadjusted risk ratio divides R fatality by S "
+        "fatality. A dash indicates no cases or an undefined ratio. Small counts can give unstable estimates.",
+        "The Enterobacter rows include E. cloacae and the separate Enterobacter spp. category. "
+        "The model covers only invasive non-typhoidal Salmonella within WHO’s broader category.",
+        "Included runs — " + ", ".join(included),
+    ]
+    if excluded:
+        notes.append("Excluded inputs — " + ", ".join(excluded))
+    extra = "<h2>Episodes, deaths and unadjusted risk ratios</h2>" + _html_table(_cfr_table(totals))
+    _save_figure(_cfr_plot(totals), out_dir, _CFR_STEM, _CFR_TITLE, note, notes,
+                 agg=agg if not excluded else None, extra_html=extra,
+                 status="partial" if excluded else None)
+
+
 def _index_existing_link_items(out_dir: Path, items: list[tuple[str, str]]) -> str:
     """List every item with its status. Link only the pages that exist."""
     body = ""
@@ -10860,6 +11112,7 @@ def _render_report(
         "12": lambda: make_figure_12_resistance_mechanisms_by_bacterium(csv_paths, out, agg=agg),
         "13": lambda: make_figure_13_active_infection_incidence(agg, out, runs=runs),
         "14": lambda: make_figure_14_infection_deaths_by_region_age(runs, out, agg=agg),
+        "15": lambda: make_figure_15_case_fatality(csv_paths, out, agg=agg),
         "S1": lambda: make_supplementary_figure_s1_potential_activity_retained(
             with_columns([_SF1_NUMERATOR_COLUMN, _SF1_DENOMINATOR_COLUMN], "Supplementary Figure S1"),
             out, agg=agg,

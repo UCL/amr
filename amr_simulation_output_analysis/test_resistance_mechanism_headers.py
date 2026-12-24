@@ -60,7 +60,7 @@ class ResistanceMechanismHeaderTests(unittest.TestCase):
         self.assertEqual(names, ["esbl", "fixture"])
 
     def test_tracked_full_schema_yields_exactly_its_mechanism_family(self):
-        current, _ = plot_provenance._schema6()
+        current, _ = plot_provenance._full_schema()
         # The historical mechanism family precedes the regional suffix and
         # was recorded before the diagnostic flag at index 34 was inserted.
         headers = current[:34] + current[35:33203]

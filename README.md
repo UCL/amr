@@ -73,8 +73,9 @@ The build checks the revision and tracked file bytes, including line endings.
 ```
 
 The preview does not start the simulation. Check the memory and disk
-available for the full run. The main CSV has 64,704 columns and one row
-per day. A run with the defaults also writes the regional resistance
+available for the full run. The main CSV has 64,796 columns and one row
+per day. Schema 7 includes 92 counts for 30-day case fatality (Figure 15)
+at the end of the main CSV. A run with the defaults also writes the regional resistance
 CSV, the TOML, effective configuration and a run manifest. Wait for a
 successful exit. Keep the files together. The directory path and Git
 revision contribute to the standalone run ID.
@@ -238,8 +239,8 @@ standard relative output directory `.`. Inspect the destination in the
 preview before starting. Compare the new data file hashes with the original
 manifest. Metadata such as elapsed time can vary.
 
-For an earlier run, use its recorded revision. The last release using the
-previous output format was `c437b6721039a0a21d61745ce94d68e81a767003`. If the run used that
+For an earlier run, use its recorded revision. The last V1 revision was
+`c437b6721039a0a21d61745ce94d68e81a767003`. If the run used that
 revision, create a separate checkout from a repository containing it.
 
 ```bash

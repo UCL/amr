@@ -53,7 +53,7 @@ class Figure12Tests(unittest.TestCase):
         return path
 
     def test_every_input_is_measured_by_the_model(self):
-        names, unmeasured = plot_provenance._schema6()
+        names, unmeasured = plot_provenance._full_schema()
         required = {"time_step", ACTIVE, ACQUIRED, *paper._sf4_exact_required_columns()}
         self.assertEqual(len(required), 3 + 42 * 46)
         self.assertLessEqual(required, set(names))

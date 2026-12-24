@@ -73,6 +73,7 @@ pub mod post_infection;
 pub mod profile_reservoir;
 pub mod regional_resistance_output;
 pub mod resistance;
+mod resistant_case_fatality;
 pub mod rng;
 pub mod science;
 pub mod scoped_death_output;

@@ -16,7 +16,7 @@ from .run_identity import extract_run_artifact_id
 
 
 SCOPED_DEATH_SCHEMA = "amr.v3-scoped-infection-deaths.v1"
-FULL_DEATH_SCHEMA = "V3 Full schema 6"
+FULL_DEATH_SCHEMA = "V3 Full schema 7"
 REGIONS = (
     ("north_america", "North America", "N. America"),
     ("south_america", "South America", "S. America"),
