@@ -16,9 +16,10 @@ For a new run, see the [run guide](../../README.md). For results from the earlie
 10. [Mortality](#10-mortality)
 11. [Potential future model uses](#11-potential-future-model-uses)
 12. [Limitations](#12-limitations)
+
 - [Appendix A — Bacteria, Drugs, Mechanisms and Enums](#appendix-a-bacteria-drugs-mechanisms-and-enums)
 - [Appendix B — Parameter Reference](#appendix-b-parameter-reference)
-  - [B.1 Global Scalar Parameters](#b1-global-scalar-parameters)
+    - [B.1 Global Scalar Parameters](#b1-global-scalar-parameters)
     - [B.2 Drug Properties](#b2-drug-properties)
     - [B.3 Bacteria Properties](#b3-bacteria-properties)
     - [B.4 Drug–Bacteria Potency Matrix](#b4-drugbacteria-potency-matrix)
@@ -30,6 +31,12 @@ For a new run, see the [run guide](../../README.md). For results from the earlie
     - [B.10 Resistance Mechanisms](#b10-resistance-mechanisms)
     - [B.11 Horizontal Gene Transfer Matrix](#b11-horizontal-gene-transfer-matrix)
 - [Appendix C — Output Specification](#appendix-c-output-specification)
+- [Appendix D — Individual-level variable dictionary](#appendix-d-individual-level-variable-dictionary)
+    - [D.1 Reading the dictionary](#d1-reading-the-dictionary)
+    - [D.2 State and observations](#d2-state-and-observations)
+    - [D.3 Daily update rules](#d3-daily-update-rules)
+    - [D.4 Finding a V1 variable in V3](#d4-finding-a-v1-variable-in-v3)
+- [References](#references)
 
 ---
 
@@ -37,13 +44,24 @@ For a new run, see the [run guide](../../README.md). For results from the earlie
 
 ## 1. Overview
 
-**Implementation scope.** This manual describes the V3 base model (`v3_full_horizon`). The ordinary run uses policy 0. V1 options for policy branches, checkpoints and individual journey logs are outside this workflow. In this checkout, `executable_amr` prints guidance and exits. To replay a V1 run, check out its original Git revision. The V1 implementation handled hospital resistance profiles and local persistence differently from V3. The two versions can share field names and parameter defaults while producing different trajectories.
+**Implementation scope.** This manual describes the V3 base model (`v3_full_horizon`). The ordinary run uses policy 0. V1 options for policy branches, checkpoints and individual journey logs are outside this workflow. In this checkout, `executable_amr` prints guidance and exits. To replay a V1 run, check out its original Git revision.
+
+**What changed from final V1.** The comparison here is with the [final V1 manual](../MODEL_DESCRIPTION.md) at `c437b67`. Earlier revision identifiers in the text identify specific rules checked during development.
+
+| Area | How to interpret V3 |
+|---|---|
+| Prescribing (§6.1) | V3 drops the extra initiation incentive when only one to four drugs are available. An empty formulary still prevents a start. |
+| Profile sampling (§3.4) | Both versions distinguish current circulation from a local archive. V3 uses random priorities for the daily sample and a direct probability calculation for hospital enrichment. Draws and individual trajectories can differ even when the intended probabilities agree. |
+| State and timing (§4 and Appendix D) | Workers store a person's infections, carriage and drug exposures separately. A fading infection can still own the episode after leaving active clinical counts. |
+| Reporting (Appendix C) | Full output retains the whole requested time series and measures 210 columns that final V1 left at zero. The current comparison set uses the final V1 targets (§12.1). |
 
 ### 1.1 Framework structure
 
 This document describes an **individual-based modelling framework** for research on historical infection incidence, antibacterial use, resistance emergence, sepsis and death. Its current application is reconstruction of global resistance emergence. Policy comparison is a potential future use (§11), not an application validated by this description. The document is written for research readers, output analysts and developers who need to understand the implemented assumptions and interpret the reported outputs.
 
-A normal V3 run starts on day zero in 1930. Each model year contains 365 daily steps. A full 35,040-day run ends in 2025. The [complete configuration](../../inputs/amr-config.toml) includes all declared scientific inputs. Its `[run]` section sets the population, duration, base seed and worker policy. With `workers = "auto"`, Job Runner supplies the count for this run. Standalone execution uses the CPUs available to the process. Both paths limit workers to the size of the population. The effective count is recorded for replay. Rebuild the standalone binary after a change. Job Runner uses the reviewed commit. An explicit nonzero epoch in the advanced interface starts a fresh population at a later date. It does not resume an earlier run. The six-region weights (§2.1) describe how the model samples the population. A finite sample need not represent the world population.
+A standard run covers 1930–2025 inclusive, or 96 years of 365 days (35,040 steps). The [committed settings](../../inputs/amr-config.toml) specify 50 million people including future births, `base_seed = "random"` and `workers = "auto"`. Job Runner allocates workers. Standalone execution uses available CPUs. Both limit workers to the cohort size. Record the effective seed and worker count from the run manifest.
+
+Job Runner uses the reviewed Git revision. Rebuild a standalone binary after changing the inputs. An explicit nonzero starting epoch in the advanced interface creates a fresh population at the later date. It does not resume a previous trajectory.
 
 As currently structured, the framework tracks 42 bacterial species, 62 antibiotics (grouped into 39 internal drug classes), and 46 resistance mechanisms. The population is distributed across 6 world regions (North America, Europe, Asia, Oceania, South America, Africa), each with distinct epidemiological, travel, hospitalisation, and healthcare profiles.
 
@@ -59,7 +77,14 @@ The simulation advances in discrete daily steps. Each simulated day, every livin
 - Resistance emergence via de novo mutation or horizontal gene transfer
 - Mortality from infection, sepsis, or drug toxicity
 
-**Implementation order within a simulated day.** V3 applies the following rules in order. age/living-state checks and birth-cohort vaccination; reset daily microbiome flags; immunodeficiency onset/recovery; hospital admission or discharge; travel; pending lingering-sepsis clears and sepsis onset; ordinary antibiotic stopping and pharmacokinetic decay; all due treatment-response and restart observations; at most one person-level failure, abandonment, restart, or routine initiation/refresh action; toxicity; mortality and sepsis recovery, including defensive cleanup of stale below-threshold sepsis; rebuild current drug activity; infection and microbiome acquisition plus due microbiome progression; D16 infection activity/resistance emergence; D17 diagnostic testing and the infection-clearance hazard draw; D18 majority-mechanism reversion, infection-level progression, symptom update, active-to-lingering cleanup or physical retirement; post-D18 episode observation; and finally HGT. Failure replacement or abandonment has precedence over a successful restart, which has precedence over routine initiation or refresh. An unsuccessful restart attempt leaves the person eligible for the routine route. This order matters: sepsis onset is evaluated before new infections acquired later that same day; a newly acquired episode receives same-day D18 reversion and level progression but defers D16 activity until the following day; and testing observes the pre-D18 profile and level rather than a state that has already progressed or cleared.
+**One simulated day.** The order below describes when a change can first affect another decision. [Appendix D](#d3-daily-update-rules) connects each stage to its state and implementation.
+
+1. Capture the opening observations, including the profiles to be considered at the next library refresh. Apply vaccination to the entering birth cohort and update age and immune status.
+2. Evaluate hospital care and travel. Clear carried sepsis flags that are due to expire, then assess new sepsis.
+3. Check ordinary antibiotic stopping and update drug levels. Observe all due response and restart decisions. Failure replacement or abandonment takes precedence over a successful restart, then routine initiation or refresh. Each person has at most one such action. An unsuccessful restart can leave routine initiation available.
+4. Process toxicity, mortality and sepsis recovery. Rebuild the drug exposure snapshot for survivors.
+5. Evaluate candidate infections and carriage updates. Apply activity to eligible infections (D16). For each organism, assess testing and immune clearance (D17), then update the infection level, symptoms and episode status (D18). A new infection can progress on its acquisition day. Ordinary D16 activity begins on the next eligible day (§4.2).
+6. Reconcile clinical episode observations after D18, then process horizontal gene transfer, due follow-up observations and births. Refresh the circulating library from the opening records. Different output families observe different stages (§C.2).
 
 **Stochastic processes.** The model samples events such as infection, testing, treatment and death. A different seed or worker count can change the trajectory. For a replay, retain the exact Git revision, effective seed, actual worker count, model inputs, configuration and run manifest. A single trajectory cannot quantify variability between runs or uncertainty in the parameters, evidence and model structure.
 
@@ -85,7 +110,7 @@ The document is organised to follow the progression of an individual through the
 | **10. Mortality** | Case fatality rates, sepsis mortality |
 | **11. Potential future model uses** | Prospective research applications and their current status |
 | **12. Limitations** | What the framework does not capture / caveats for interpretation |
-| **Appendices** | Organisms, drugs, selected parameter defaults and output definitions |
+| **Appendices** | Organism and drug catalogues, selected parameter defaults, output definitions and an individual-level variable dictionary |
 
 
 Each section describes the modelling choices, their rationale, and the specific rules and parameter values.
@@ -101,7 +126,7 @@ This section describes the virtual people in the model — who they are, where t
 
 The population is created at day 0 (representing the calendar year 1930). Each individual is assigned:
 
-- **Age**: Drawn from a continuous demographic distribution that encodes both living individuals and future births. Negative age values at initialisation represent individuals who have not yet been born; they enter the simulation exactly when their age reaches zero. This is how the model handles births over the 105-year simulation period without needing a separate birth process.
+- **Age.** A joint region and age-band draw is followed by a draw of an integer age in days within the band. Negative ages represent future births. A person reaching zero enters the population at the close of that step and first participates in ordinary disease rules on the next step. Some future births fall beyond the run horizon.
 - **Birth sex**: Male or female, assigned with equal probability.
 - **Region**: Sampled from demographic weights reflecting the global population distribution.
 
@@ -141,23 +166,23 @@ Each day, every individual's age increments by one day. The model groups people 
 
 
 
-Within the broad 0–1 year category, the neonatal period (0–28 days) carries especially high infection risk and infection-attributable mortality. We keep neonates inside the general infant category for most risk calculations, but treat them separately where that distinction is most clinically important, namely sepsis onset and infection-related mortality (GBD 2019 Lower Respiratory Infections Collaborators, 2022).
+The onset calculation distinguishes ages 0 through 28 days inclusive. Sepsis recovery and infection mortality use the whole first year as their youngest band. See the exact boundaries below.
 
 Likewise, the broad 70+ category compresses clinically important heterogeneity within later life: the risk of poor infection outcomes rises further with increasing age, especially above age 80. We retain a single elderly category, while continuous age effects and the separate sepsis/mortality classification capture part of that additional late-life risk.
 
 
-**Sepsis/mortality age categories** :
+**Age boundaries in the clinical rules**
 
-Neonates (0–28 days) have dramatically different case-fatality rates compared to older infants and the model uses a separate age classification for sepsis onset and infection-related mortality:
+Each year here is exactly 365 days. The comparisons use the person's age in days at the rule, before rounding to a displayed age.
 
-| Category | Age Range |
-|----------|-----------|
-| Neonatal | 0–28 days |
-| Paediatric | 28 days–18 years |
-| Adult | 18–65 years |
-| Older adult | 65+ years |
+| Band | Sepsis onset | Sepsis recovery and infection mortality |
+|---|---|---|
+| 1 | Birth through day 28 inclusive | Birth to under 1 year |
+| 2 | Day 29 through the exact 18-year day | 1 to under 18 years |
+| 3 | After the 18-year day through the exact 65-year day | 18 to under 65 years |
+| 4 | After the 65-year day | 65 years and older |
 
-The model rules split the two adult groups at 65 years. Boundary inclusion is rule-specific: sepsis onset keeps the exact 65-year day in the adult bucket, whereas sepsis recovery and infection-mortality rules place it in the older-adult bucket.
+For example, someone on their 65th birthday belongs to band 3 for onset and band 4 for recovery and mortality. The [clinical rules](../../src/engine_v3/clinical.rs) and [mortality rules](../../src/engine_v3/mortality.rs) implement these boundaries independently.
 
 
 
@@ -165,15 +190,15 @@ The model rules split the two adult groups at 65 years. Boundary inclusion is ru
 
 Since immunocompromised hosts — from HIV, chemotherapy, transplantation, advanced frailty — face substantially greater clinical vulnerability (Fishman JA, 2007; Taplitz RA et al., 2018), the model captures selected consequences through two types of immunosuppression. The current acquisition equation does not include a direct immunodeficiency term; the state instead affects testing, treatment initiation, infection growth and clearance, sepsis, and mortality.
 
-**Temporary immunosuppression** represents medium-duration higher-risk episodes more compatible with prolonged corticosteroid exposure, chemotherapy or radiotherapy-related suppression, or other treatment-associated immunosuppression lasting weeks to months than with a brief viral illness or only a few post-operative days.   In the initial set-up we are presenting here people enter this state at a rate of `0.00005` per day and recover at `0.01` per day (average duration ~100 days).
+**Temporary immunosuppression** represents a reversible period of increased vulnerability. The daily recovery probability is `0.01`, equivalent to a mean duration of 100 days if this process acts alone.
 
 Pregnancy is not currently represented as a separate maternal immunologic state within this immunosuppression framework, but future users of the framework may wish to incorporate this.
 
-**Chronic immunosuppression** represents long-term conditions like HIV/AIDS with low CD4 count, solid organ transplant, or autoimmune disease requiring ongoing immunosuppressive therapy. It develops at `0.00006` per day and recovers much more slowly at `0.0012` per day.
+**Chronic immunosuppression** represents longer periods of vulnerability. Its daily recovery probability is `0.0012`. The model can therefore record recovery from either type.
 
-At simulation start, a configurable fraction (currently 5%) of the population are allocated to having immmunodeficiency (e.g. Martinson ML et al., 2024).
+At initialisation each cohort member has a 5% probability of an immunodeficiency state, controlled by `immunosuppression_startup_seed_fraction`. This includes people assigned a future birth date.
 
-When a new immunodeficiency episode occurs in the model, the following age-band probabilities determine whether that episode is typed as **chronic** rather than **temporary**. They are therefore best read as a structural mapping from age to chronic-vs-temporary assignment, not as literal age-specific prevalence estimates of diagnosed immunodeficiency in the underlying population:
+For someone without immunodeficiency the two onset inputs, 0.00005 and 0.00006, sum to a daily onset probability of 0.00011. The engine then assigns the type according to age. The probability of a chronic episode is 0.30 through the first birthday, 0.20 thereafter through age 18, 0.40 after 18 through age 65 and 0.60 above 65. These boundaries include the exact birthday in the younger band. See [Appendix B.9](#b9-immunodeficiency-sex-and-vaccination-parameters) and the [life event rules](../../src/engine_v3/lifecycle.rs).
 
 These immunodeficiency probabilities should be read as part of a **composite infection-vulnerability state**, not as literal prevalence estimates of formal immunodeficiency diagnoses. The model therefore aggregates classic immunodeficiency, transplant medicine, chemotherapy-related neutropenia, advanced HIV, frailty, and other clinically important causes of impaired host defence into one tractable state variable (Fishman JA, 2007; Taplitz RA et al., 2018).
 
@@ -183,13 +208,13 @@ The table below summarises all the ways immunosuppression changes a person's tra
 
 | Effect | Parameter | Value | Clinical effect |
 |--------|-----------|-------|-----------------------------|
-| Weaker direct empiric-start trigger in the absence of symptoms | `antibiotic_initiation_log_odds_immunodeficiency` | +0.2 | Immunodeficiency alone does not usually trigger treatment in the current model; symptoms, sepsis, and test results drive most starts |
+| Antibiotic initiation | `antibiotic_initiation_log_odds_immunodeficiency` | +0.2 | Also removes the no-indication penalty and allows the prophylaxis route in the absence of symptoms (§6.2). |
 | More diagnostic testing | `testing_immunosuppressed_multiplier` | ×2.5 | Clinicians investigate more aggressively in immunocompromised hosts |
-| Higher sepsis risk | `log_odds_sepsis_onset_immunosuppressed` | +0.7 | ~2× higher daily risk of developing sepsis for a given bacteria level |
+| Higher sepsis risk | `log_odds_sepsis_onset_immunosuppressed` | +0.7 | Approximately twice the daily odds of developing sepsis for a given bacteria level |
 | Harder to recover from sepsis | `sepsis_recovery_log_odds_immunosuppressed` | −1.0 | ~2.7× lower odds of daily recovery, reflecting poor immune clearance |
-| Higher mortality from sepsis | sepsis death log-odds | +1.5 | ~4.5× higher risk of dying during sepsis |
+| Higher mortality from sepsis | sepsis death log-odds | +1.5 | Approximately 4.5 times the daily odds of sepsis death |
 | Higher mortality from drug toxicity | `toxicity_immunosuppressed_multiplier` | ×2.5 | Higher risk reflecting drug interactions and organ dysfunction |
-| Higher background mortality | `log_odds_mortality_immunosuppressed` | +0.916 | ~2.5× overall mortality uplift |
+| Higher background mortality | `log_odds_mortality_immunosuppressed` | +0.916 | Approximately 2.5 times the daily odds of background death |
 
 
 Clinically, severely immunocompromised patients often also receive broader empiric antibiotic cover, sometimes extending to agents such as carbapenems or aminoglycosides because of opportunistic pathogens, resistant organisms, repeated prior antibiotic exposure, and heavier healthcare contact. The current model does not encode a separate immunodeficiency-specific bonus for broad-spectrum drug selection. Instead, that real-world tendency is captured indirectly through the model's general empiric preference for broader-spectrum therapy, increased testing, higher sepsis risk, higher hospitalization exposure, and a small constrained prophylaxis pool for some immunocompromised hosts.
@@ -201,7 +226,7 @@ Clinically, severely immunocompromised patients often also receive broader empir
 - Positive log-odds mean the event is likely (log-odds of +2 ≈ 88%; +4 ≈ 98%).
 - The model adds together multiple log-odds terms (e.g., a baseline term, an age term, a severity term) and then converts the total into a probability using the standard logistic function.
 
-For example, the daily probability of starting antibiotics for a hospitalised septic immunocompromised patient with symptoms would include: *baseline log-odds (-5.5) + symptomatic infection (+6.2) + sepsis (+6.5) + hospitalised (+0.7) + immunodeficiency (+0.2) = +8.1*, yielding near-certainty because the acute clinical syndrome dominates the decision.
+For example, the selected initiation terms for a symptomatic, hospitalised, septic person with immunodeficiency sum to −5.5 + 6.2 + 6.5 + 0.7 + 0.2 = 8.1. This is a subtotal. The syndrome, region, current treatment, identification status and eligibility checks in §6.1 also matter.
 
 ### 2.4 Hospitalisation
 
@@ -215,13 +240,14 @@ Given the concentration of resistant organisms, broad-spectrum antibiotic use, a
 | Age | +0.02 per year | Older patients are progressively more likely to be admitted |
 | Symptomatic infection (severity > 3.0) | +9.5 | Severe symptomatic infection materially increases admission probability even without sepsis |
 | Sepsis | +13.0 | Sepsis is a strong driver of admission, producing near-immediate inpatient escalation in most cases |
-| Regional healthcare access | varies | Reflects real-world differences in hospital capacity |
+| Reported resistance to the organism's marker drug | +2.0 | A positive reported marker result contributes to the admission calculation (§5.4). |
+| Regional healthcare access | Varies | Uses the region of residence. |
 
 
-Independent of this baseline logistic admission process, starting a **hospital-managed antibiotic** also triggers inpatient management. In the current model this includes a broad set of parenteral hospital drugs plus a narrow oral reserve subset (`linezolid`, `tedizolid`) used as a proxy for infections that would usually be managed in hospital. This is a simplification: in real practice, some prolonged IV courses are delivered through outpatient parenteral antimicrobial therapy (OPAT), especially in higher-income settings and particularly for infections such as bone and joint disease that may require 4-6 weeks of IV treatment.
+A successful treatment start or refresh can also lead to admission. The rule distinguishes drugs requiring inpatient management from drugs eligible for outpatient parenteral antimicrobial therapy (OPAT). The latter have a probabilistic admission rule and do not themselves prevent discharge (§6.2).
 
 
-**Length of stay:** Once admitted, patients face a baseline discharge hazard of `0.28` per day (average stay ~3.6 days), with a hard maximum of 30 days. This baseline applies only to relatively uncomplicated admissions. Patients with active sepsis, any still-active infection above the model threshold, or a current **hospital-managed antibiotic** cannot be discharged; in the current model, septic patients therefore remain admitted until the sepsis episode has resolved, the infection has cleared below the discharge threshold, and any hospital-managed treatment course has finished. Real systems are less rigid because some patients complete part of a prolonged IV course via OPAT rather than remaining continuously hospitalised. The `0.28` figure should therefore be interpreted as an **effective all-cause discharge hazard for clinically stable inpatients**, not as a claim that sepsis admissions average only 3.6 days or that every real-world admission has the same geometric length-of-stay distribution.
+**Length of stay.** Discharge requires no infection above `INFECTION_EPS` and no current discharge-blocking drug. With the default sepsis safeguard, any remaining sepsis flag also blocks discharge. An eligible patient has a 0.28 daily discharge probability. The 30-day fallback applies only when eligible. For example, a patient still ineligible on day 30 can stay longer and will be discharged on the first subsequent eligible assessment. The approximate mean of 3.6 days applies only to the daily probability acting alone. Some drugs can trigger admission without blocking discharge (§6.2).
 
 **Regional healthcare access:**
 
@@ -247,18 +273,17 @@ Negative values mean patients are *less* likely to be admitted — not because t
 
 **Nosocomial (hospital-acquired) risks:**
 
-The model captures pathogen-specific increased risk of infection acquisition for hospitalised people:
+The effect of hospitalisation on acquisition varies by organism. Section 08 of the [configuration](../../inputs/amr-config.toml) lists the organism-specific terms.
 
-| Pathogen group | Current pattern in the live configuration | Clinical context |
+| Organism group | Sign of hospital term | Interpretation |
 |----------|-----------------------------------------|-----------------|
-| Classic nosocomial opportunists | Strongly positive bacterium-specific hospital-acquisition terms | *A. baumannii*, *P. aeruginosa*, *S. maltophilia*, and related device-associated pathogens remain heavily hospital-enriched |
-| Hospital-enriched Enterobacterales and enterococci | Moderate-to-strong positive bacterium-specific hospital-acquisition terms | Reflects line infections, postoperative infections, ICU outbreaks, and ward-level amplification |
-| Mixed hospital/community organisms | Small positive or near-neutral values | Captures organisms such as *S. aureus*, *E. coli*, and respiratory pathogens that remain important in both settings |
-| Primarily community or STI pathogens | Neutral or only modestly positive values | These organisms are still more often acquired in community transmission networks than from ward ecology |
+| Organisms with a positive hospital term | Positive | Hospitalisation raises the daily acquisition odds, with a separate value for each organism. |
+| Organisms with no hospital effect | Zero | The hospital term leaves the underlying log-odds unchanged. |
+| Organisms with a negative hospital term | Negative | Hospitalisation reduces the odds. A low probability remains distinct from a categorical exclusion. |
 
 
 
-Hospital patients also face higher baseline mortality (+0.262 log-odds, ~1.3×) and higher sepsis onset risk (+0.5 log-odds, ~1.6×), but they also have a higher probability of *recovering* from sepsis (+0.8 log-odds) because of access to intensive care. The background-mortality term here should be read as a residual inpatient case-mix / frailty adjustment, not as a hospital-acquired-infection term; HCAI pressure is modelled separately through the hospital-acquisition modifiers above.
+Hospital status enters three distinct logistic calculations. It adds 0.262 to background mortality log-odds, 0.5 to sepsis onset log-odds and 0.8 to sepsis recovery log-odds. Each effect multiplies the odds within its own calculation. The model does not separately simulate admission to intensive care.
 
 
 ### 2.5 Travel
@@ -281,9 +306,9 @@ Source:  UN Tourism, 2025; World Bank, `ST.INT.DPRT`; World Bank, `IS.AIR.PSGR`
 
 These multipliers are intended as a semi-quantitative ranking of cross-region mixing intensity, not as literal estimates of per-capita trip counts. The ordering is supported by broad regional patterns in UN Tourism's global and regional tourism dashboard and World Bank indicators for international tourism departures and air passenger volumes, which collectively show very high international mobility in Europe and North America, strong air-travel dependence in Oceania, rapid growth but substantial heterogeneity across Asia, intermediate volumes in South America, and lower outbound tourism and aviation intensity across much of Africa (UN Tourism, 2025; World Bank, `ST.INT.DPRT`; World Bank, `IS.AIR.PSGR`).
 
-When a person travels, they are temporarily exposed to the infection risks and drug availability of the destination region. This can mean acquiring bacteria with resistance patterns typical of that region. In the current implementation, travel can only start while the person is at home and not hospitalised. A trip lasts 30 days, then the person returns to their home region. Destinations are sampled from a fixed origin-specific matrix and the home region is excluded from the candidate destinations for that trip.
+Travel can begin only at home and outside hospital. The model samples a destination other than the person's home region from an origin-specific distribution. The scheduled visit lasts 30 days, counting the departure day as day one. The destination affects acquisition and drug availability while the person is away.
 
-**Age-specific travel risk.** Age-specific modifiers capture the higher risk of travel-related enteric diseases in younger adults — for example, young European adults travelling to endemic areas face elevated risk of *Salmonella enterica* serovar Typhi (+0.8 log-odds) and *Shigella* spp. (+0.5 log-odds), while *V. cholerae* risk is suppressed (−1.0) for these demographics unless visiting highly endemic zones. These modifiers reflect both behavioural factors (young adults engaging in higher-risk food/water exposure, street food consumption, water sports) and biological factors (previously unexposed immune systems). Older travellers and children show different risk profiles, with older adults generally having lower risk for enteric infections (likely due to prior exposure immunity, more conservative food/water behaviour, and sometimes reduced travel frequency) and very young children having elevated risk for multiple enteric pathogens but no risk for sexually transmitted infections acquired during travel.
+**Age and location during travel.** The acquisition rule uses the effective region on the day of exposure. It applies that region's organism and age adjustments. A visitor and a resident with the same modelled acquisition context therefore use the same acquisition calculation. The engine does not assign a separate traveller-specific hazard on the basis of their origin. Residence continues to determine several other quantities, including the regional terms for sepsis onset and recovery.
 
 ---
 
@@ -298,7 +323,7 @@ The production `CurrentDemography` initialisation starts with no active infectio
 
 ### 3.1 Community acquisition
 
-Each day, the model evaluates each of the 42 bacterial species separately. A person can acquire a bacterium if they are not already actively infected with that same bacterium; having another active infection does not block acquisition. Co-infections are therefore possible. The model calculates a separate probability for each species using a logistic model (see Section 1.2) that combines several risk factors:
+A person can have concurrent infections with different bacteria. For a given bacterium, any positive infection level blocks a new episode, even while the level is at or below the clinical threshold (§4.2). Only after the old record retires can the same person acquire that organism again. For an eligible pair the following factors enter the daily acquisition calculation.
 
 - **Baseline acquisition rate** for the specific bacterium — some bacteria (e.g., *E. coli*) cause infections far more frequently than others (e.g., *L. monocytogenes*)
 - **Region** — infection rates vary by geography due to climate, sanitation, and population density
@@ -314,16 +339,16 @@ Immunodeficiency is not a direct covariate in the current acquisition equation: 
 
 | Variable pattern | Function |
 |------------------|-----------------|
-| `bacteria_{name}_acquisition_log_odds` | How common this bacterium is overall |
-| `{region}_bacteria_{name}_acquisition_log_odds` | Regional differences for this bacterium |
-| `bacteria_{name}_log_odds_{age_category}` | Age-specific risk for this bacterium |
-| `{bacteria}_{region}_log_odds_{age_category}` | Interaction between bacterium, region, and age |
+| `{bacterium}_acquisition_log_odds_baseline` | Baseline log-odds for this organism |
+| `{region}_{bacterium}_acquisition_log_odds` | Regional adjustment, with a regional default if supplied |
+| `{bacterium}_log_odds_{age_category}` | Organism-specific age effect, falling back to the default for that age |
+| `{bacterium}_{region}_log_odds_{age_category}` | Organism-specific regional age effect, falling back to `{region}_log_odds_{age_category}` |
 
 For bacterium $b$, the daily probability is the logistic transform of the additive baseline, region, age, region-by-age, historical sanitation, vaccination, same-bacterium carriage and (when hospitalised) hospital-acquisition log-odds. For an existing *C. difficile* carrier, the bounded disruption term defined in Section 3.3 is added on the same log-odds scale. The applicable MDR-TB or gonococcal calendar multiplier is then applied and the result is bounded to $[0,1]$. The carriage state used here is the state at the start of the bacterium's update; same-day carriage changes occur later. The model computes these hazards without simulating direct contacts between people.
 
 #### Vaccination
 
-Vaccination is implemented as a per-bacterium prevention layer that acts before infection or carriage is acquired. Each person therefore has a yes/no vaccination record (`vaccination_status` in the code) for every bacterium. Vaccination is assigned once, at cohort entry: at the start of the first active day, while a newborn's age is zero and before the daily age increment, the code checks the historically available vaccines and vaccinates that birth cohort with a probability determined by the vaccine's rollout progress at that calendar year. Once that record is set to `true`, it remains on for the rest of the simulation; there is currently no waning, revaccination, booster logic, or catch-up campaign.
+V3 stores a vaccination flag for each person and organism. On the first active day of an entering cohort, the model uses that year's rollout probability for each available vaccine before acquisition. Protection applies to infection and carriage. The model does not simulate waning, boosters or catch-up campaigns.
 
 The vaccine layer currently supports four bacterial vaccines:
 
@@ -345,25 +370,11 @@ Under the current default parameter map, vaccination is active rather than dorma
 
 
 
-#### Age risk templates
+#### Age and region interactions
 
-Since age-specific infection risk varies by organism and syndrome, the model assigns each bacterium a **risk template** — a pattern describing how acquisition probability varies across six age bands. The multipliers below are applied to the baseline acquisition rate:
+The six age bands in §2.2 enter the [acquisition calculation](../../src/engine_v3/acquisition.rs) through **additive log-odds**. V3 adds an organism-age term and a regional age term to the organism and region baselines. Where an organism-specific regional age value exists, it replaces the regional age term. There is no extra syndrome multiplier in this calculation. The syndrome is sampled only after a candidate passes prevention.
 
-| Template | Typical use | 0–1y | 1–5y | 5–18y | 18–50y | 50–70y | 70+y | Clinical rationale |
-|----------|------------|------|------|-------|--------|--------|------|--------------------|
-| `respiratory` | *S. pneumoniae*, *H. influenzae* | 3.0 | 1.8 | 0.8 | 1.0 | 1.3 | 2.5 | U-shaped: infants and elderly most vulnerable |
-| `gastrointestinal` | *Salmonella*, *Shigella* | 2.5 | 2.0 | 1.2 | 1.0 | 1.1 | 1.8 | Young children and elderly via food/water |
-| `urogenital` | *E. coli* (UTI) | 1.2 | 0.8 | 0.9 | 1.0 | 1.4 | 2.2 | Female risk is bimodal: sexually active adult women and postmenopausal ages; coarse bands mainly capture the later-life rise |
-| `skin_soft_tissue` | *S. aureus* | 1.5 | 1.3 | 1.1 | 1.0 | 1.2 | 1.8 | Moderate age variation |
-| `bloodstream` | *P. aeruginosa* | 4.0 | 2.0 | 0.7 | 1.0 | 1.5 | 3.0 | Neonates and elderly at highest risk |
-| `largely sexually_transmitted` | *N. gonorrhoeae*, *C. trachomatis* | 0.1 | 0.2 | 0.8 | 1.0 | 0.8 | 0.3 | Peaks in sexually active adults |
-| `flat` | Default | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | Equal risk across all ages |
-
-
-
-A multiplier of 3.0 for infants with the `respiratory` template means that an infant is three times as likely to acquire that bacterium compared to a young adult (the reference group at 1.0).
-
-These community-acquisition templates should be read as structured relative-risk shapes rather than literal incidence-rate estimates for each age-region-organism cell. They preserve broad, globally observed patterns including the concentration of enteric disease in children (Troeger C et al., 2018), respiratory vulnerability at the extremes of age (GBD 2019 Lower Respiratory Infections Collaborators, 2022), and young-adult concentration of sexually transmitted infections (Rowley J et al., 2019). The simulated burden for each organism also depends on its configured baseline and interaction terms.
+The baseline is shared by infection and carriage acquisition. Separate terms distinguish the two outcomes (§3.1 and §4.4). For that reason the acquisition intercept in Appendix B.3 cannot, on its own, be read as the observed annual infection incidence. See [Appendix B.6](#b6-age-dependent-parameters) for the resolved age terms.
 
 ### 3.2 Hospital acquisition
 
@@ -379,7 +390,7 @@ For pathogens whose transmission is overwhelmingly sexual or foodborne, the curr
 Asymptomatic carriage (see Section 8) can give rise to endogenous infection when commensal organisms transition to an active infection site. This pathway is important for AMR because:
 
 - The carried bacteria may already be resistant (having been selected by previous antibiotic courses)
-- The person's resistance profile passes directly from carriage to infection and each resistance mechanism present in the microbiome compartment (`mechanism_microbiome`) is independently considered for transfer to the infection compartment (`mechanism_any`)
+- A person who already carries the organism can contribute to the incoming infection profile. This is a separate draw from sampling a circulating profile.
 
 #### Disruption-associated C. difficile progression
 
@@ -409,32 +420,46 @@ does not change carriage acquisition or clearance, other organisms, resistance
 inheritance, treatment, existing-therapy prevention, state shape, or draw
 multiplicity.
 
-This pathway is governed by two parameters:
+#### Inheritance from existing carriage
+
+Two probabilities govern the carriage contribution to a candidate infection. They do not govern the disruption term above.
 
 | Parameter | Value | Interpretation |
 |-----------|-------|---------------|
 | `carrier_resistance_inheritance_probability` | 0.50 | 50% chance that the carrier-inheritance pathway fires at all — when it does, individual mechanisms are copied from the microbiome to the infection compartment |
 | `infection_from_microbiome_dampening` | 0.70 | Per-mechanism transfer probability: each mechanism in the microbiome has a 70% chance of being copied to the infection site, reflecting that not all colonising lineages successfully transition to the infection site |
 
-If the carrier-inheritance pathway fires, only mechanisms already present in the person's carriage compartment are eligible, and those mechanisms are copied into `mechanism_any` before infection resistance is re-derived. In practice, this bridge is checked after a new infection has been established, provided the person is already carrying the same organism in `presence_microbiome`. It is distinct from sampling from the regional stored profile library during acquisition (Section 3.4), because it uses the person's own carriage profile rather than importing a profile from the surrounding community or hospital pool.
+The first draw applies to the whole candidate. If it succeeds, a separate draw is made for each eligible carried mechanism absent from the candidate. A copied mechanism enters the infection's full set without automatically entering the majority set. The model checks the completed candidate against existing therapy **before** accepting an infection (§6.8).
 
 
 
 ### 3.4 Resistance at acquisition
 
-When a new active infection is established, the modelling framework determines whether (and, if so, what) resistance is present. The framework uses a set of linked mechanism-level pathways that reflect how resistance co-occurs in bacterial populations in the baseline simulation.
+A draw under §3.1 creates a **candidate**. The model assembles the incoming profile before it knows whether existing therapy will prevent that infection. The source routes below describe simulation categories. They do not trace contacts between named people.
+
+![Assembly of a candidate infection profile](../resistance_profile_at_acquisition.svg)
+
+*Figure 3a. Profile assembly.* The diagram ends before prevention. A candidate that fails the prevention check contributes no accepted infection, even if a profile was sampled. The hospital path also checks its local archive as described below.
 
 **Step 1 — Stored library of circulating resistance profiles and prevalence tracking**
 
-After every simulated day, the model refreshes a **stored library of circulating resistance profiles** (`MechanismCache` in the code) containing up to 1000 complete resistance profiles for each combination of region × care setting (community / hospital) × bacterium. Each eligible active infection contributes its current majority-mechanism profile to that day's collection, including a zero mask for a fully susceptible majority strain. Every eligible active infection-day has an equal chance of entering its daily region × setting × bacterium reservoir, but a persistent infection can contribute again on successive days. The retained library is therefore infection-day weighted rather than a sample of unique people, incident infections, or unique bacterial lineages. Profiles are assigned according to the person's **current location** (region and hospital/community status) at the time of collection. Thread-local samples are combined using their full observation counts: an exact hypergeometric draw determines how many profiles to take from each local reservoir, followed by uniform sampling within each reservoir. Unequal processing-chunk sizes therefore do not bias which eligible infection-days are represented.
+The [profile reservoir](../../src/engine_v3/profile_reservoir.rs) has a separate library for each effective region, current care setting and organism. V3 records the opening state of active infections above `INFECTION_EPS` before the day's clinical updates. Each contributes its majority profile, including an empty profile where appropriate. A continuing infection can contribute on successive days. The sample therefore represents infection-days. A new infection can contribute only at a later opening snapshot.
 
-The stored profile library blends retained profiles with newly collected profiles each day. Every old profile has the same marginal probability of retention, implemented by stochastic rounding of the retained count followed by uniform removal; survival is therefore independent of profile position, resistance status, and care setting. Hospital and community groups can both become all-susceptible when that is what retained and newly observed active profiles contain. In the live configuration, both `community_profile_cache_retention` and `hospital_profile_cache_retention` remain 0.999. For an existing cache entry this corresponds to an expected marginal half-life of roughly 693 daily refreshes. It is a memory parameter for retained cache entries, not a biological half-life for host carriage, a bacterial clone, or a resistance mechanism.
+Final V1 merged worker samples using hypergeometric draws. V3 gives each fresh observation a keyed random priority and retains the highest priorities across workers, up to 1,000 per stratum. This samples observations across the whole stratum without giving each worker an equal quota. The two implementations need not select identical records.
 
-Separately from the active-prevalence library, V3 maintains a local mechanism-persistence archive. From the globally merged fresh reservoir before retention, it permanently records the first complete nonzero genotype observed for each local mechanism slot. During acquisition the archive is consulted through the bounded gate `min(v / (n + v), cap)`, with live defaults enabled, `v = 10.0`, and `cap = 0.10`; archive draws carry typed `from_local_persistence` provenance. Archived profiles never write back into the active library and never contribute to active-cache prevalence.
+At refresh, V3 stochastically rounds the number of old entries to retain, selects survivors uniformly and fills vacancies from the merged fresh sample. Both retention settings are 0.999. That gives an existing entry a marginal half-life of about 693 refreshes. This describes memory in the library, separate from the duration of carriage in a person.
+
+![Daily refresh of the circulating profile library and its separate archive](../resistance_profile_library_lifecycle.svg)
+
+*Figure 3b. Library refresh.* Reading from left to right, the day's collection uses opening observations. The archive sees the merged fresh sample before retention can discard any of those entries. Only the current library supplies the prevalence used in prescribing.
+
+**Local persistence.** For each region, organism and setting, V3 remembers the first complete profile in the merged fresh sample to represent each previously unrecorded mechanism. It stores distinct profiles once. When several first observations coincide, their priority order decides which one is recorded. This also works when the current library is full. The archive can supply a later draw even after all current profiles have disappeared.
+
+At a profile request, V3 consults the archive of the **requested** setting first. For a non-empty archive and enabled sampling, its probability is `min(v / (n + v), cap)`, where `n` counts the active candidates selected under Step 3 before weighting. The defaults are `v = 10` and `cap = 0.10`. A successful draw returns one uniformly chosen distinct archived profile. Otherwise the model tries the current library. The archive itself contributes no entries to current prevalence estimates.
 
 Because the stored profile library includes both resistant and susceptible profiles, the **prevalence** of resistance to any given drug can be estimated directly from it: for each stored profile, the model checks whether at least one recorded mechanism would affect that drug, and the resistant fraction across all stored profiles gives the current prevalence estimate. The same stored profile library therefore supplies both the profiles sampled at acquisition and the prevalence estimates used later by prescribing logic (Section 6).
 
-**Hospital enrichment lever.** Hospital-acquired active infections can be made more likely to draw already-observed resistant profiles through `hospital_resistance_prune_susceptible_percent`, written p below (default 50%; organism-specific values range from 20% to 75%, with the highest values for classic nosocomial pathogens). The model draws a profile uniformly from the candidate pool. A profile with at least one resistance mechanism is always accepted. A drawn mechanism-free profile is rejected with probability p, and the draw is then repeated. With R resistant and S mechanism-free profiles in the pool, the chance of drawing a resistant profile is therefore R / (R + (1 − p)S); for example, with R = 10, S = 90 and p = 50% it is 10/55 ≈ 0.18 rather than 0.10. A pool with no resistant profile is sampled uniformly, even at p = 100%. The separate local mechanism-persistence archive is consulted before this step. The former `hospital_resistance_concentration_factor` weighted-sampling lever has been removed. This lever changes the probability of selecting already-observed profiles; it does not create artificial new combinations of mechanisms. V3 implements the calculation in `resistant_selection_probability` in [profile_reservoir.rs](../../src/engine_v3/profile_reservoir.rs).
+**Hospital sampling.** Hospital enrichment changes the weights of existing profiles in the active candidate pool. Let `R` and `S` denote counts with and without a represented mechanism, and let `p` be `hospital_resistance_prune_susceptible_percent` divided by 100. When `R > 0`, the probability of selecting a profile with a mechanism is `R / (R + (1 − p)S)`. For 10 such profiles, 90 empty profiles and `p = 0.5`, this is 10/55. V3 samples the category directly, then a profile within that category. Final V1 obtained the same weighting by repeated proposals and rejection. If all profiles are empty the draw is uniform, including at 100% pruning.
 
 **Step 2 — Community dilution**
 
@@ -454,54 +479,48 @@ The factor is assigned by broad ecological category, reflecting the strength of 
 
 The global fallback for `community_human_reservoir_profile_probability` is 0.30. Appendix B.3 lists the bacterium-specific values.
 
-**Step 3 — Correlated mechanism profiles — weighted profile sampling**
+**Step 3 — Select one complete profile on the human-reservoir route**
 
-Rather than deciding each mechanism independently from a separate prevalence estimate, the framework draws a **complete resistance profile** from the stored profile library described in Step 1, assigning all mechanisms recorded in that profile to the newly infected individual at the same time. The result is that newly acquired *E. coli*, for example, arrives with a resistance profile that mirrors an actual circulating strain — e.g., ESBL CTX-M together with fluoroquinolone resistance, as these co-occur on real plasmids (Partridge SR et al., 2018).
+Profiles preserve the co-occurrence of mechanisms within a sampled record. The active pool depends on the requested care setting. Its size enters the archive calculation in Step 1.
 
-**Community-acquired infections** that pass the Step 2 dilution gate — meaning the model treats them as arising from the human circulating reservoir rather than from a wholly exogenous environmental exposure — draw a profile uniformly at random from the community profile group for the relevant region and bacterium. Because that stored group already includes susceptible as well as resistant profiles, this uniform draw reproduces the resistance prevalence already present in the community library after the ecological dilution step has done its work. In the very early warm-up phase, if the requested community profile group is still empty, the model temporarily falls back to the other stratum rather than inventing a synthetic profile.
+**Community infection.** Use the local community pool when it has entries. Otherwise use the local hospital pool. After an unsuccessful archive draw, sample the selected pool uniformly.
 
-**Hospital-acquired enriched sampling.** Hospital-acquired active infections draw from the hospital version of the stored local profile group. Early in a run, before the hospital profile group for that region and bacterium has accumulated a resistant example of its own, the model temporarily samples from the combined local community-plus-hospital set, so early hospital acquisitions can bootstrap from resistance already circulating nearby. Once resistant hospital profiles exist, sampling reverts to the hospital group alone. Within the selected pool, the enrichment lever in Step 1 down-weights mechanism-free profiles: a drawn mechanism-free profile is rejected with probability p and the draw repeated, while resistant profiles are always accepted. A pool with no resistant profile is sampled uniformly. The former $f^k$ concentration weighting (`hospital_resistance_concentration_factor`) has been removed; apart from this rejection step, sampling is uniform. The chosen profile is therefore always one that already exists in the stored library; this step changes the probability of selecting previously observed profiles, but does not create artificial new resistance combinations.
+**Hospital infection.** With enrichment enabled, use the hospital pool alone if it contains a profile with a mechanism. Otherwise combine the hospital and community pools, using whichever is available if one is empty. This check depends on current contents and can recur later in a run. Apply the weighting in Step 1 only after an unsuccessful hospital archive draw. With pruning set to zero the ordinary setting-first sampler applies.
 
-Carriage acquisition (Section 8.2) is related but not identical. Hospitalized carriage acquisitions draw from the hospital profile stratum without the enrichment step reserved for active hospital infections; the former weighted sampling (`hospital_resistance_concentration_factor`) and the hospital carriage boost (`hospital_microbiome_r_multiplier`) have been removed. The carriage acquisition gate is `run_pathway_microbiome_acquisition_multiplier` (neutral default 1.0) times `counterfactual_resistance_multiplier`, with the per-bacterium community dilution factor applied to non-hospital acquisitions; the former `microbiome_resistance_multiplier_on_acquisition` gate has been removed. A sampled carriage profile is recorded only in `mechanism_microbiome` and projected to `microbiome_r`; it does not create active-infection `mechanism_any` or `any_r` state. Transfer into a later same-organism infection occurs through the separate carrier-inheritance pathway.
+**Carriage.** Carriage has a separate inheritance gate (§8.2). A hospital carriage request uses ordinary setting-first sampling without hospital enrichment. A sampled profile updates carriage only. A later infection can inherit from that carriage through §3.3.
 
-If no profile exists in either relevant care-setting stratum for a given region and bacterium (early in the simulation, before enough infections have accumulated), no profile is assigned and the individual remains susceptible through the profile-sampling pathway.
+If neither active pool has an entry and the archive supplies none, this route contributes an empty profile. Subsequent candidate assembly can still use the person's existing carriage.
 
 **Policy scope.** V3 runs the baseline with `counterfactual_resistance_multiplier` fixed at 1.0 and makes no extra sampling draw for this gate. Descriptions of alternative multiplier values and policy branches refer to the earlier V1 framework. They are outside the V3 run settings.
 
 
-**Step 4 — Exogenous reseeding and extinction-guard floors**
+**Step 4 — Alternative community source**
 
-After profile sampling, the model applies two distinct floor-style preservation mechanisms.
-
-First, when a community acquisition falls into the **non-human / exogenous fraction** (`!from_human_reservoir`), the code rolls each mechanism against an effective floor equal to:
+For a community candidate assigned to the exogenous route, the model uses the larger of the two configured contributions for each eligible mechanism (§7.7–7.8). This route is an alternative to sampling a human profile.
 
 $$\text{effective floor} = \max(\text{environmental floor}, \text{ratchet floor})$$
 
 The **environmental floor** is configured only for selected bacteria-mechanism pairs and represents resistance maintained outside the local human circulating pool, for example in agricultural, food-chain, wastewater, or other exogenous reservoirs (see Section 7.7). The **ratchet floor** is dynamic and is derived from stepped historical peak values in the acquiring region's stored community profile library (see Section 7.8). Despite the word “floor,” both values are Bernoulli mechanism-assignment probabilities on each exogenous acquisition. They provide reseeding pressure but do not mathematically guarantee that resistance prevalence across all infections remains above the same percentage.
 
-Second, independently of the exogenous floor path, the model previously retained an optional **universal 1% acquisition reseeding guard** through `calculate_resistance_floor(bacteria, drug, current_day)`. That guard has been **removed**: its routes were unreachable under every supported configuration, and the `resistance_floor_*` parameter family no longer exists. Resistance is generated and maintained through profile inheritance, de novo emergence, HGT, carriage, explicit environmental reseeding probabilities, and ratchet support through the exogenous pathway.
+V3 has no universal reseeding guard or automatic *S. aureus* lineage-completion step. The historical controls for those rules are absent from the committed inputs.
 
-**S. aureus lineage enrichment (removed).** Earlier versions applied a completion step to human-reservoir *Staphylococcus aureus* acquisitions: when the sampled profile already contained `TargetSitePbp2aMecA`, the model could add a linked package of co-travelling mechanisms (blaZ, ErmB, AAC/APH, gyrA/parC, TetM, FusB) to approximate MRSA co-resistance lineages. This synthetic lineage-completion rule has been **removed**; correlated resistance in *S. aureus* is now represented only through the sampled genotype profile itself, HGT, floors, and de novo selection, exactly as for other organisms.
+**Step 5 — Complete the candidate**
 
-**Step 5 — Converting recorded mechanisms into the summary resistance measure `any_r`**
+For the model's MDR/RR-TB stratum from 1966, the configured rifampicin rule applies to the prospective profile. A positive setting enables the rule. The value 0.90 is an enable condition in the implementation, not a separate 90% draw. See §5.4 for the scope of this stratum.
 
-After the resistance profile has been recorded (by profile sampling, floor enforcement, or both), the model calls `propagate_mechanism_resistance()` to translate the mechanisms recorded as present into the summary resistance measure `any_r` reported in outputs. For every drug, this function computes the **multiplicative susceptibility** across all active mechanisms:
+V3 then evaluates the same-person carriage contribution in §3.3. For a drug, the combined model effect of the applicable mechanisms in the full profile is
 
 $$\text{any\_r} = 1 - \prod_{m : \text{mechanism\_any}_m = \text{true}} (1 - e_m)$$
 
-where $e_m$ is the enhancement multiplier for mechanism $m$ against that drug (see Section 7.2). At this stage the function recalculates resistance from the full recorded mechanism profile (`raise_only = false` in the code), so the derived value replaces whatever was there before. If later steps add additional mechanisms, the same function is called again in an upward-only update mode (`raise_only = true`), so `any_r` can rise when new mechanisms are added but is not reduced by that partial update.
+where each term is the applicable enhancement for that drug (§7.2). The symbols in this equation describe logical membership. V3 represents the set with a mask and shares derived drug values through a profile identifier ([Appendix D](#d2-state-and-observations)).
 
-**Step 6 — MDR-TB guaranteed rifampicin resistance**
+**Step 6 — Prevention and establishment**
 
-Clinically, multidrug-resistant TB (MDR-TB) means resistance to at least rifampicin and isoniazid, so every MDR-TB isolate carries rifampicin resistance. Rifampicin resistance alone defines rifampicin-resistant TB (RR-TB), and WHO groups the two as MDR/RR-TB (World Health Organization drug-resistant TB treatment guidelines, 2020). The model's `mdr_mycobacterium_tuberculosis` organism is a model (legacy-named) MDR/RR-TB stratum (Section 5.4), and isoniazid is not modelled. The model represents the rifampicin resistance shared by this stratum with a dedicated post-sampling step. For all MDR-TB acquisitions occurring in or after 1966 (when rifampicin was introduced), the current code records every resistance mechanism applicable to rifampicin for that bacterium — specifically the `rpoB` RNA-polymerase mutation — in both `mechanism_any` and `mechanism_majority`, regardless of what the earlier profile-sampling step assigned. `propagate_mechanism_resistance()` is then called again in upward-only mode so that the rifampicin `any_r` is updated to reflect this guaranteed mechanism. The acquisition provenance for rifampicin is stamped with `ResistanceAcquisitionType::AtInfectionTB` rather than `AtInfectionCommunity`, which allows the model to track this pathway separately in output statistics. The parameter `mdr_mycobacterium_tuberculosis_guaranteed_rifampicin_resistance` is currently used as an on/off gate: any positive value enables the hard-set rule, so the live default 0.90 behaves as "enabled" rather than as a 90% random probability check.
-
-**Note**
-
-After these six steps, the carrier-inheritance bridge described in Section 3.3 may apply additional mechanisms from `mechanism_microbiome` if the individual is already a carrier of the same organism. That step is separate from acquisition from the regional stored profile library: it is evaluated for any newly established same-organism infection with pre-existing carriage and is governed by `carrier_resistance_inheritance_probability` and the per-mechanism `infection_from_microbiome_dampening` transfer probability.
+Existing treatment is assessed against the completed incoming profile (§6.8). If prevention succeeds, the candidate is discarded. Otherwise the model samples the syndrome, creates the episode and records the accepted acquisition. A profile-sampling event and an accepted acquisition are distinct observations.
 
 #### Resistance appearance and expression summary
 
-The model distinguishes three related but different records of resistance: mechanisms present anywhere in the active infection, mechanisms present in the dominant infecting strain, and mechanisms present in asymptomatic carriage. In the code these are `mechanism_any`, `mechanism_majority`, and `mechanism_microbiome`, respectively. `mechanism_any` is the source of `any_r`. `mechanism_majority` is what active infections contribute back into the stored profile library and it also affects HGT donor strength. `mechanism_microbiome` is the carriage compartment and is the source of `microbiome_r`. Mechanism acquisition, dominant-strain evolution, and drug-level resistance calculation are therefore separate operations.
+The full infection set (`mechanism_any`), majority subset (`mechanism_majority`) and carriage set (`mechanism_microbiome`) are the conceptual labels used in this table. The full infection set determines `any_r`, while the majority subset supplies a profile to the daily sample. [Appendix D](#d4-finding-a-v1-variable-in-v3) maps these V1 labels to the V3 stores.
 
 | Pathway | When it runs | What changes in the model | Interpretation |
 |---------|--------------|---------------|----------------|
@@ -511,12 +530,12 @@ The model distinguishes three related but different records of resistance: mecha
 | Static environmental floors | Community acquisition not sampled from the human reservoir | Records one or more mechanisms as present in `mechanism_any` and `mechanism_majority` | Explicit exogenous reseeding for configured bacteria-mechanism pairs |
 | Dynamic ratchet floors | Same exogenous path, for mechanisms below the configured reversion-rate threshold | Records one or more mechanisms as present in `mechanism_any` and `mechanism_majority` | Uses stepped historical regional cache peaks as exogenous reseeding probabilities; does not impose a hard prevalence bound |
 | MDR-TB rifampicin rule | MDR-TB acquisition from 1966 onward when the gate is enabled | Sets rifampicin-applicable mechanisms in `mechanism_any` and `mechanism_majority` | Enforces the rifampicin resistance shared by MDR-TB and RR-TB in the model's MDR/RR-TB stratum |
-| Same-person microbiome inheritance | New infection when the person already carries the same organism | Copies eligible mechanisms from `mechanism_microbiome` into `mechanism_any` only | Carrier-to-infection bridge; copied mechanisms start as active-infection minority mechanisms |
+| Same-person microbiome inheritance | Candidate infection before prevention when the person already carries the same organism | Copies eligible mechanisms from `mechanism_microbiome` into `mechanism_any` only | Carrier-to-infection bridge; copied mechanisms start as active-infection minority mechanisms |
 | De novo infection emergence | Existing active infection under drug pressure | Adds newly emerged mechanisms to `mechanism_any` | Within-host emergence under selection; majority status can follow later under drug pressure |
 | De novo microbiome emergence | Existing carriage with at least one positive-level active drug applicable to an absent mechanism | Gives each eligible mechanism one daily emergence roll and records successful transitions in `mechanism_microbiome` | Carriage-compartment emergence under binary drug pressure without multiplying the daily rate by the number of selecting drugs |
 | Microbiome mechanism reversion | Existing carriage, evaluated independently for each present mechanism when no positive-level active drug is clinically applicable to that bacterium-mechanism pair | Removes successful transitions from `mechanism_microbiome` and recalculates `microbiome_r` | Effective loss of an unselected carriage mechanism; pressure selecting another mechanism does not block the transition |
 | Majority-strain evolution | Existing active infection with at least one active drug applicable to a minority mechanism | Gives each eligible mechanism one daily promotion roll and records successful transitions in `mechanism_majority` | Converts a minority resistant subpopulation into the dominant/circulating strain without multiplying the daily rate by the number of selecting drugs |
-| Infection-microbiome transfer | Same organism present in both compartments and they contain different mechanisms | Copies mechanisms so `mechanism_any` and `mechanism_microbiome` contain the combined profile | Within-host spillover between active infection and carriage |
+| Infection-microbiome transfer | Existing positive episode and carriage with different profiles, from the first eligible activity day | Copies mechanisms so `mechanism_any` and `mechanism_microbiome` contain the combined profile | Within-host spillover between active infection and carriage |
 | HGT | After the per-bacterium loop, between co-present bacteria | Adds transferable donor mechanisms to each recipient compartment where that organism is present: `mechanism_any` for active infection and `mechanism_microbiome` for carriage | Inter-species mechanism transfer, scaled by context and donor majority/minority status |
 | Mechanism-to-drug propagation | After mechanism changes | Recalculates `any_r` and/or `microbiome_r` from the mechanisms recorded as present | Drug-level resistance is recalculated according to which mechanisms affect which drugs |
 
@@ -657,7 +676,7 @@ Each day, for each active infection that is not already septic, the model calcul
 
 | Component | Parameter(s) | Current value / pattern | Interpretation |
 |-----------|--------------|-------------------------|----------------|
-| Per-bacterium baseline sepsis propensity | `<bacterium>_sepsis_baseline_log_odds`; fallback `sepsis_baseline_log_odds` | Fallback −10.5, used by the four organisms without an explicit value (Section 10.2). Explicit organism values range from effectively non-septic values such as *H. pylori* (−500.0), *N. gonorrhoeae* (−50.0) and MDR-TB (−37.0), through low-sepsis organisms, to higher-risk invasive pathogens such as *E. faecalis* and *E. faecium* (−0.8), *P. aeruginosa* (−1.0) and *S. agalactiae* (−1.2). | Captures organism-level invasive potential and virulence at a given bacterial burden. This is separate from the syndrome/site term below: it says how septic this organism tends to be, not where the infection is. |
+| Per-bacterium baseline | `<bacterium>_sepsis_baseline_log_odds` | 38 explicit intercepts. Four organisms use the −10.5 global fallback. | See [Appendix B.3](#b3-bacteria-properties) for values. They describe onset at the reference conditions. |
 | Bacterial burden | `<bacterium>_log_odds_sepsis_infection_level`; fallback `log_odds_sepsis_infection_level` | Default +0.93 per unit of infection level. Current organism-specific overrides include smaller level effects for *S. epidermidis* (+0.04) and *S. maltophilia* (+0.08). | Higher simulated bacterial burden increases daily sepsis-onset risk. |
 | Duration of infection | `<bacterium>_log_odds_sepsis_infection_duration`; fallback `log_odds_sepsis_infection_duration` | Default +0.005 per day since acquisition. Current organism-specific overrides include *S. epidermidis* (+0.005) and *S. maltophilia* (+0.012). | Longer-standing infections gradually become more dangerous, especially if not brought under control. |
 | Age and bacterium-age interaction | `sepsis_age_log_odds_baseline`, `sepsis_age_log_odds_neonatal`, `sepsis_age_log_odds_pediatric`, `sepsis_age_log_odds_young_adult`, `sepsis_age_log_odds_elderly`, plus `<bacterium>_<age_category>_sepsis_log_odds` | General age terms: baseline 0.0; neonatal (≤28 days) +1.10; pediatric (>28 days to 18 years) +0.18; young adult (>18 to 65 years) 0.0; elderly (>65 years) +0.69. Selected organisms add extra age-specific deltas, e.g. neonatal GBS, neonatal *E. coli*, pediatric pneumococcus/*H. influenzae*/*N. meningitidis*, elderly pneumococcus/*E. coli*/*Klebsiella*/*Pseudomonas*/*Acinetobacter*/VRE/*S. aureus*, and young-adult meningococcus/*S. aureus*. | Captures both general host vulnerability and pathogen-specific age patterns. The model specifies the detailed organism-age terms as assumptions. They do not measure case fatality. |
@@ -666,15 +685,24 @@ Each day, for each active infection that is not already septic, the model calcul
 | Immunodeficiency | `log_odds_sepsis_onset_immunosuppressed` | +0.7 if the person currently has an immunodeficiency state; otherwise 0.0. | Immunocompromised people have higher daily risk of progressing from infection to sepsis. |
 | Hospitalisation | `log_odds_sepsis_onset_hospitalized` | +0.5 if the person is currently hospitalised; otherwise 0.0. | Hospitalised people are a higher-risk case mix and often have more severe or device-associated infections. |
 | Not currently under medical care | `log_odds_sepsis_onset_not_under_care` | +1.0 unless the person is taking any antibiotic, is hospitalised, or has a bacterium identified for a still-active infection; otherwise 0.0. This is a person-level supportive-care proxy and does not require the antibiotic or test to concern the particular bacterium whose sepsis risk is being evaluated. | Represents the nonspecific benefits of clinical attention, monitoring, oxygen, fluids, and other supportive care in addition to antimicrobial treatment. |
-| Special *H. pylori* handling | Hard-coded onset override in `apply_rules()` plus `helicobacter_pylori_sepsis_baseline_log_odds` | If *H. pylori* is the only active infection, its daily sepsis-onset probability is forced to 0.0. Its baseline is also set to −500.0, so it has effectively no intrinsic sepsis propensity in normal model use. | Keeps *H. pylori* as a localized chronic disease/gastric-cancer organism rather than a classic invasive sepsis pathogen. Other active organisms in polymicrobial infection can still cause sepsis through their own calculations. |
+| Special *H. pylori* handling | Hard-coded onset override in `ClinicalProgressionProgram::sepsis_onset_probability` plus `helicobacter_pylori_sepsis_baseline_log_odds` | If *H. pylori* is the only active infection, its daily sepsis-onset probability is forced to 0.0. Its baseline is also set to −500.0, so it has effectively no intrinsic sepsis propensity in normal model use. | Keeps *H. pylori* as a localized chronic disease/gastric-cancer organism rather than a classic invasive sepsis pathogen. Other active organisms in polymicrobial infection can still cause sepsis through their own calculations. |
 
-The result is converted to a daily probability using the logistic function. The terms aim to preserve a plausible clinical ordering. Their exact values cannot be read as direct empirical estimates of sepsis risk across settings. The table gives the configured baseline intercepts for individual bacteria and the −10.5 fallback. The mechanism audit did not establish how each value was chosen or how well it represents observed risks. Reporting the inputs does not independently validate them.
+The logistic transform gives the daily probability for an eligible infection. See §10.2 for the separate mortality calculation. The configured intercepts are model assumptions.
 
 **Sepsis recovery.** After mortality, each surviving septic infection is considered separately. If its level is at or below `INFECTION_EPS`, sepsis clears without a recovery draw. Otherwise, once sepsis has lasted at least one day, that infection receives the daily logistic recovery draw. Recovery log-odds are the sum of a 0.0 baseline, infection level × −0.3, +0.8 in hospital, an age term (infant −0.5, child +0.4, adult 0.0, older adult −0.7), −1.0 for immunodeficiency, and a home-region term: North America +0.4, Europe +0.4, Oceania +0.3, Asia +0.1, South America +0.1, Africa −0.7, or Home 0.0. The regional term uses the person's home region, including while travel changes the current region. The regional table in Appendix B.5 now labels this input explicitly. The table records the coefficients used in the calculation. It does not establish independent validation of each coefficient.
 
 **Sepsis at the active-to-lingering boundary.** When a septic infection falls from strictly above `INFECTION_EPS` to a positive level at or below it during the later level update, its physical episode remains owned. Symptom, diagnostic and other active clinical memberships are stripped, but the sepsis flag and its counters remain through the end-of-step stocks and the next hospital evaluation. A sparse pending-clear list then clears the lingering flag at the start of the next sepsis-onset stage, before new onset draws, treatment and mortality. Physical zero, immune clearance and death still remove the state immediately through canonical retirement. An ordinary rebound occurs after that early clear and must earn sepsis again through the onset rule. The post-mortality low-level clear remains a defensive guard for stale or seeded inconsistent state.
 
-Diagnostic testing reads each bacterium before its own later level update. Retaining a septic fading flag through the rest of the bacterium loop makes the person-level testing multiplier independent of which bacterium down-crosses first; exact-zero retirement remains immediate. This flag timing aligns with the V1 comparison at `775ab76`. The flag clears at the next early onset stage, while its output episode closes at that next day's end-of-day reconciliation. The existing effective-therapy observer still uses the stored activity mask, which ordinary v3 activity calculation clears for a record already at or below EPS; this alignment does not make that observer equivalent to the V1 activity calculation for retained positive episodes. Probability formulas, parameters and keyed random streams are unchanged; computed probabilities can change with the retained context, and mortality remains active-level gated. The timing convention is not clinically validated, and its integrated biological effect is unmeasured. Earlier results follow the timing rules of their own source revisions.
+Testing reads each organism before its own later level update. The carried sepsis flag preserves the person's testing context when a level fades. The clinical observer reconciles surviving episodes after the level update. An owned low-level infection can still receive a recalculated treatment effect even when it contributes no active-infection activity observation. This is why an output of zero need not mean the progression rule ignored the episode.
+
+**How to count sepsis.** The headline measure (`sepsis_episode_onset_people_count`) counts a person when their number of septic infections rises from zero to one. A second organism becoming septic during an existing episode adds an organism onset but no additional person onset. If sepsis resolves while an infection persists, another onset can count on a later day. Consequently a person can contribute more than once during the four-year comparison window.
+
+| Question | Observation |
+|---|---|
+| How many people entered a sepsis episode today? | Person-level onsets (B07), used for the annualised headline in paper Figure 1. |
+| Which organisms had new onsets? | Organism-level onset events, used in Supplementary Figure S8. Recurrence means the count can exceed new acquisitions. |
+| How many people have sepsis at the end of the day? | End-of-step flags (B06), including the temporary carry described above. |
+| What treatment was present at onset? | The organism episode observer (B21–B22) uses the onset day for context and subsequent delay or outcome. |
 
 
 ### 4.4 Natural clearance and microbiome dynamics
@@ -692,7 +720,7 @@ This part of the model contains two related but distinct processes:
   - the adjusted antibiotic effect exceeds 1e-6. That effect is the summed drug activity plus any MDR-TB multidrug bonus (Section 4.2), multiplied by the episode's response multiplier and by min(previous level, 1).
 
   A successful draw clears carriage presence, the carriage acquisition date, the carriage mechanisms and `microbiome_r`, and counts as a carriage clearance on that day. Otherwise carriage resumes ordinary updates from the next day. The 0.80 is therefore a conditional probability per drug-assisted resolution in a carrier of the same bacterium. It does not mean that 80% of all treated infections clear carriage. Immune-clearance resolutions, and resolutions whose final drug effect is 1e-6 or less, get no extra carriage draw. The draw follows the V1 comparison at `775ab76`. Earlier V3 revisions resumed carriage without it.
-- **Microbiome acquisition on active drug therapy**: The model tracks a separate flag `microbiome_acquired_on_drug_today` that identifies when carriage is acquired while the individual is already on antibiotic treatment. This captures "opportunistic overgrowth" — bacteria that would normally be outcompeted but thrive in the antibiotic-disrupted microbiome (example: *Clostridioides difficile* overgrowth during broad-spectrum therapy). This is distinct from acquisition in the absence of treatment.
+- **Carriage reporting.** The reporting split for new carriage uses the exposure snapshot above 0.1. The clearance split uses current treatment membership. These two counts can classify residual drug exposure differently. See [the reporting reference](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences).
 
 **Infection resolution.** Infection level changes each day according to the additive update in §4.2. Before that update, the model samples an immune-clearance event from a logistic hazard whose log-odds combine the configured base, bacterium, age, immunodeficiency and level terms with `0.25 × stored episode-duration days`. This duration is the infection episode's progression counter, not time on treatment. The current level term is `clearance_level_log_odds_per_unit × max(level, 0)` (default coefficient −0.3).
 
@@ -706,14 +734,14 @@ This distinction matters for AMR because there can be a delay between infection 
 
 ## 5. Diagnostic Testing
 
-Since the transition from empiric to targeted prescribing depends on laboratory turnaround — culture followed by AST, often taking days during which empiric therapy continues — the model simulates the decision to send a test, the delay in getting results, the possibility of laboratory errors, and the historical availability of testing technology. In modern laboratories, species identification from a blood-culture bottle that has flagged positive and some genotypic resistance calls can often be available within hours rather than days, but the current model collapses that heterogeneity into a single simplified turnaround parameter.
+The model separates bacterial identification from antimicrobial susceptibility testing (AST). It represents the delay before identification, an opportunity to request AST, and the time until the panel is ready. These are daily model events. They do not capture the full range of laboratory turnaround times.
 
 We do not attempt to reproduce the full heterogeneity of specimen quality, breakpoint revision, platform-specific AST performance, MIC levels, or local reporting conventions; instead we include the parts of the laboratory pathway most likely to alter prescribing and therefore policy-relevant resistance dynamics.
 
 
 ### 5.1 Historical introduction
 
-Since diagnostic microbiology did not exist in 1930 the framework introduces testing capabilities at historically appropriate time points:
+Two dates govern access to laboratory information in the simulation. They are historical modelling conventions.
 
 | Technology | Available from | ~ Calendar year | Clinical context |
 |------------|---------------|-----------------|-----------------|
@@ -722,36 +750,38 @@ Since diagnostic microbiology did not exist in 1930 the framework introduces tes
 
 
 
-Before these dates, all prescribing in the model is entirely empiric — clinicians have no laboratory information to guide drug choice. This represents the early antibiotic era, when penicillin was prescribed without knowing the susceptibility of the infecting organism.
+Before the first date the model cannot identify an organism through testing. Between the two dates it can identify the organism and use targeted prescribing without a susceptibility result. After the second date, an identified organism can also have an AST panel ordered. Access does not guarantee either observation.
 
 After each technology becomes available, its base testing rate is multiplied by a logistic adoption curve. Culture uses a 40-year curve with lower asymptote 10%, midpoint 20 years after availability, and maximum multiplier 100%; AST uses a 50-year curve with lower asymptote 5%, midpoint 25 years after availability, and the same maximum. Because the logistic component is already positive at the availability date, the actual multipliers on that date are about 14.3% and 9.5%, respectively. An optional per-organism `{bacterium}_test_availability_year` can delay identification further; no such overrides are present in the live defaults, so the hook is inert unless a declared configuration supplies one.
 
 
 ### 5.2 The testing process
 
-Once testing is available and ordered, the model simulates a laboratory workflow:
+A successful identification draw records the organism immediately. There is no separate pending culture order. AST, by contrast, has an order date and a result date.
 
 | Step | Parameter | Value | Interpretation |
 |------|-----------|-------|-------------|
 | **Bacterial identification delay** | `test_delay_days` | 3 days | Bacterial identification cannot be recorded until 3 days after infection acquisition. This is a simplified aggregate representation of specimen collection, culture, and identification. |
 | **AST result delay** | `resistance_test_result_delay_days` | 2 days | Once AST is ordered following bacterial identification, its result panel remains pending for 2 days. Treatment selection cannot use that panel during the pending interval. |
-| **Reporting error rate** | `test_r_error_probability` | 2% per drug result | Each drug entry in a completed AST panel independently receives an error draw. If the simulated resistance value is effectively zero, an error reports `test_r_error_value = 0.25`; if resistance is positive, an error reports 0.0. Otherwise the reported value equals the simulated resistance value. This simplified asymmetric false-positive/false-negative process is not a platform-specific measurement-error model. |
+| **Reporting error** | `test_r_error_probability` | 2% per drug result | At panel completion an error replaces a value below `INFECTION_EPS` with 0.25 and any other value with zero. Without an error the panel retains the model value at that time. |
 
 
 
-AST has three explicit states: not ordered, ordered but pending, and result ready. A ready fully susceptible panel contains zero resistance values, so panel readiness is stored separately and is not inferred from whether any reported resistance value is positive. Reporting error is sampled once when the complete panel becomes ready, and the reported panel remains a snapshot until the infection clears. Until bacterial identification and the subsequent AST delay have elapsed, treatment proceeds without patient-specific susceptibility information.
+For each identified infection the AST state is unrequested, pending or ready. An all-zero panel can be ready. The model retains the result and its reporting errors until the diagnostic record is cleared, including on a fall below the active threshold. Selection uses only reported results already available when the decision is made. Today's testing follows today's treatment decisions.
 
 The schema-6 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
 
 
 ### 5.3 Testing criteria and rates
 
-Since culture ordering rates vary by care setting and clinical urgency — from selective but still often clinically useful urine cultures in outpatient UTIs to higher, though still imperfect, blood-culture use in sepsis — the model captures these differences:
+**Eligibility.** A new identification requires a symptomatic, active infection with no previous identification, sufficient elapsed time since acquisition and an available test. The model can first attempt to order AST on the same day that identification succeeds. A pending panel is checked for completion without another order draw. There is no routine asymptomatic screening pathway.
+
+For each eligible draw, the model multiplies the era-adjusted base probability by the applicable hospital, region, immunodeficiency and sepsis factors, with a ceiling of one. The base rates below are therefore conditional inputs.
 
 | Factor | Parameter | Value | Clinical meaning |
 |--------|-----------|-------|-----------------|
-| **Baseline culture rate** | `bacterial_testing_base_rate_per_day` | 15% per day | A symptomatic outpatient has a 15% daily chance of having a culture sent |
-| **AST reflex rate** | `resistance_testing_base_rate_per_day` | 95% per day | Once a culture is positive, AST is almost always performed |
+| **Bacterial identification** | `bacterial_testing_base_rate_per_day` | 15% per eligible day | Base probability of recording identification before the time and context adjustments. |
+| **AST request** | `resistance_testing_base_rate_per_day` | 95% per eligible day | Base probability of starting a panel once the bacterium is identified and AST is available. |
 | **Sepsis** | `testing_sepsis_multiplier` | ×4.0 | Sepsis makes clinicians much more likely to send cultures, although recommended blood cultures are still not obtained in every real-world case; this changes testing probability, not laboratory turnaround time |
 | **Immunosuppressed** | `testing_immunosuppressed_multiplier` | ×2.5 | Clinicians investigate more aggressively |
 | **Hospitalised (culture)** | `bacterial_testing_hospital_multiplier` | ×8.0 | Hospital patients have far greater access to microbiology labs |
@@ -779,7 +809,7 @@ As with the admission and travel modifiers above, these testing multipliers shou
 
 ### 5.4 Serious resistance marker drugs
 
-In v3, "serious resistance" is an organism-specific model sentinel: modelled acquired resistance to the one marker drug listed for that organism. The lookup `serious_resistance_marker_drug` (`src/engine_v3/testing.rs`, mirrored by the legacy `serious_resistance_marker_drugs` in `src/rules/mod.rs`) assigns at most one marker drug to each organism. Organisms not listed below have no marker. The marker serves two separate purposes:
+V3 uses an organism-specific marker drug to classify serious resistance. The [Rust marker lookup](../../src/engine_v3/testing.rs) assigns at most one marker to each organism. Organisms absent from the table have no marker. Two observations use this mapping.
 
 1. **Acquisition burden outputs.** The daily acquisition outputs `infection_acquisition_people_serious_r_marker_eligible_count` and `infection_acquisition_people_with_serious_r_count` (B17) classify each accepted infection acquisition from the stored modelled resistance value for the marker drug at acquisition. Diagnostic testing is not involved.
 2. **Care input.** When a completed AST panel reports the marker drug as resistant (after the reporting-error model of Section 5.2), the infection carries a serious-resistance flag. While the flag is present, `hospitalization_log_odds_serious_resistance_test_positive` (+2.0) is added to the daily hospital-admission log-odds (Section 2.4).
@@ -801,13 +831,13 @@ The marker is not a clinical breakpoint system and not a complete MDR/XDR or pri
 | *L. monocytogenes* | `ampicillin` |
 | *H. pylori* | `clarithromycin` |
 
-**MDR-TB exclusion.** MDR *M. tuberculosis* is excluded from this classification because rifampicin resistance is part of the definition of MDR-TB. Additional resistance within MDR-TB would require a separate measure. The exclusion applies to both marker uses: MDR-TB acquisitions are not marker-eligible in the B17 outputs and cannot count as serious-resistance positive there, and a completed AST panel reporting rifampicin resistance does not set the serious-resistance flag or the admission term it feeds. The modelled rifampicin resistance itself is unchanged: from 1966 the rifampicin rule of Section 3.4 (Step 6) still gives each MDR-TB acquisition the rifampicin-applicable mechanisms, the stored resistance value and the reported AST result remain, and the any-resistance outputs still count them.
+**MDR-TB exclusion.** The baseline rule in §3.4, Step 5 makes rifampicin resistance part of this model stratum from 1966 onward. MDR-TB therefore has no serious-resistance marker in the B17 counts or the test-positive care flag. This exclusion leaves the underlying profile, any reported AST result and the any-resistance counts intact.
 The V3 classification follows the V1 exclusion recorded at `95c9a51`.
 
 
-**Python analysis.** The calibration summary's serious-resistance hospital/community locus table (`_SERIOUS_R_DRUGS` and `_calculate_serious_resistance_locus_table` in `amr_simulation_output_analysis/calibration_summary.py`) deliberately omits MDR-TB. That table asks a within-organism question: how much more common marker resistance is in hospital than in community infections of the same organism. For MDR-TB the modelled rifampicin resistance is present in essentially every infection, so that contrast is uninformative. The omission applies to that table only. The Rust classification now excludes MDR-TB from the B17 outputs and the care flag as well, so the table and the engine agree.
+**Python analysis.** The [calibration summary](../../amr_simulation_output_analysis/calibration_summary.py) also excludes MDR-TB from the hospital and community marker comparison. The displayed hospital-to-community reference ratio concerns any resistance and provides context only. There is no independent marker-specific target for that table.
 
-**MDR-TB terminology.** Clinically, MDR-TB means resistance to at least rifampicin and isoniazid. Rifampicin-resistant TB (RR-TB) is defined by rifampicin resistance, and WHO groups the two as MDR/RR-TB for treatment (World Health Organization drug-resistant TB treatment guidelines, 2020). The model's code slug `mdr_mycobacterium_tuberculosis` should be read as a model (legacy-named) MDR/RR-TB stratum. From 1966 every acquisition in this stratum receives the rifampicin-applicable mechanisms (Section 3.4, Step 6), and isoniazid is not among the modelled drugs. This note clarifies naming only; it neither changes nor approves the modelled phenotype or acquisition rule.
+**MDR-TB terminology.** Clinically, MDR-TB means resistance to at least rifampicin and isoniazid. Rifampicin-resistant TB (RR-TB) is defined by rifampicin resistance, and WHO groups the two as MDR/RR-TB for treatment (World Health Organization drug-resistant TB treatment guidelines, 2020). The model's code slug `mdr_mycobacterium_tuberculosis` should be read as a model (legacy-named) MDR/RR-TB stratum. From 1966 every acquisition in this stratum receives the rifampicin-applicable mechanisms (Section 3.4, Step 5), and isoniazid is not among the modelled drugs. This note clarifies naming only; it neither changes nor approves the modelled phenotype or acquisition rule.
 
 ---
 
@@ -824,21 +854,21 @@ The model aims to reproduce how antibiotics are prescribed in clinical practice 
 
 ### 6.1 Treatment initiation — deciding to start antibiotics
 
-Each day, the model decides whether to start a new antibiotic course for each person, using a logistic model (see Section 1.2). The probability of starting antibiotics depends on the person's clinical state:
+The model makes a daily decision about starting or refreshing treatment separately from the choice of drug. The following terms contribute to the routine initiation log-odds (§2.3).
 
 | Factor | Log-odds | Approximate effect | Clinical rationale |
 |--------|----------|-------------------|-------------------|
-| Baseline (no symptoms) | −5.5 | ~0.4% daily chance | Represents the fact that the person may not have presented for care, so represents background prescribing without a clear indication, including non-specific or precautionary use seen in ambulatory care (Fleming-Dutra KE et al., 2016) |
+| Intercept | −5.5 | About 0.4% before other terms | The no-indication penalty can also apply to an asymptomatic person. |
 | Symptomatic infection | +6.2 | Jumps to ~67% before other modifiers | Once a patient has obvious symptoms (fever, pain, etc.), prescribing becomes likely |
 | Sepsis | +6.5 | Strong additional boost | Sepsis is a medical emergency requiring immediate antibiotics |
 | Hospitalised | +0.7 | About 2-fold higher odds | Inpatients have faster access to empiric treatment once infection is suspected |
 | Immunodeficiency | +0.2 | weak positive effect in isolation | Immunodeficiency alone is not usually a stand-alone treatment indication; symptoms, sepsis, test confirmation, and the constrained prophylaxis pool drive most starts |
-| No clinical indication | −1.1 | About two-thirds lower odds (odds ratio 0.33) | A protective factor: if there is no active bacterial infection prescribing is non-zero (for example, symptoms not caused by a modelled bacterial infection) |
+| No indication | −1.1 | Odds multiplier about 0.33 | Applies when both symptomatic infection and immunodeficiency are absent. This can include a person with an asymptomatic active infection. |
 | Lab-confirmed infection | +0.92 | ~2.5× more likely | Positive culture results prompt targeted therapy |
 | Already on an antibiotic | +0.18 | ~1.2× more likely | People taking an antibiotic may be started on an additional agent (combination therapy) |
 
 
-**Syndrome antibiotic-initiation odds ratios.** The parameters named `syndrome_<id>_initiation_multiplier` belong to this start-any-antibiotic step. They are odds ratios, not drug-choice scores. In the Rust code, the model looks across the person's active infectious syndromes, takes the largest configured syndrome multiplier, converts it to a log-odds increment with `ln(multiplier)`, and adds that to the treatment-initiation log-odds. Taking the maximum rather than multiplying all syndromes together prevents polymicrobial or multi-site infections from inflating the initiation probability simply because several syndrome records are present.
+**Syndrome antibiotic-initiation odds ratios.** For the observed symptomatic syndromes, V3 takes the largest applicable `syndrome_<id>_initiation_multiplier` and adds its natural logarithm to the initiation log-odds. It uses this increment once even when several infections share a syndrome. An asymptomatic infection does not by itself supply a visible syndrome. These multipliers affect the decision to initiate treatment.
 
 | Syndrome parameter | Live value | Log-odds contribution | Interpretation |
 |--------------------|------------|----------------------|----------------|
@@ -882,13 +912,15 @@ These access barriers produce a well-recognised tension: in settings where antib
 
 ### 6.2 Drug selection — choosing which antibiotic to use
 
-Once it is decided that a person is being started on an antibiotic it must choose *which* antibiotic. The choice depends on the information available at the time of prescribing and on the reason the start was triggered.
+The information available to the prescriber changes as results arrive. A course can be recorded as targeted before susceptibility testing is complete.
 
-**Two modes of prescribing:**
+| Information at the decision | How the model chooses | Recorded context for symptomatic infection |
+|---|---|---|
+| Organism unidentified | Use observed syndrome templates and regional information. The hidden organism does not enter empiric scoring. | `Empiric` |
+| Organism identified, AST unavailable or pending | Use baseline potency, organism-specific preferences and applicable surveillance information. There is no reported susceptibility result for that infection yet. | `Targeted` |
+| AST result ready | Also use the reported panel. A drug with reported resistance is excluded. Reporting errors can make the panel differ from the underlying simulated state. | `Targeted` |
 
-1. **Empiric therapy** — the treater (or individual self-treating in some situations) has no lab results (yet) and must choose a drug on syndromic grounds. The model uses syndrome-specific scoring templates (see below) to approximate this guideline-anchored prescribing, and does not use hidden knowledge of the true causative bacterium or the bacterium-drug potency matrix at this stage. If there is no positive syndrome-specific empiric prescribing signal, the candidate drug is heavily penalised as having no usual empiric role for that syndrome, rather than being allowed to compete only because it is broad-spectrum or widely available. In the current implementation, a positive empiric signal means a syndrome-template score above the neutral baseline; a score of 1.0 is neutral/background and is not treated as positive. This is distinct from intrinsic bacterium-drug potency, which is used once the organism is identified.
-
-2. **Targeted therapy** — lab results have identified the bacterium and its susceptibility profile. The model can now use intrinsic bacterium-drug potency and the simulated susceptibility profile to identify drugs with adequate activity. It strongly rewards narrow-spectrum choices at this stage (×5.0 bonus for narrow-spectrum drugs) and penalises unnecessary broad-spectrum use (×0.45 penalty), reflecting the principle of antibiotic de-escalation that sits at the core of antimicrobial stewardship guidance and is supported by hospital stewardship evidence from Europe and Asia (Barlam TF et al., 2016; Schuts EC et al., 2016; Lee CF et al., 2018).
+When several organisms are identified, a ready panel can exclude a drug while another panel is pending. The regional adjustment still applies until all identified panels are ready. This distinction matters when interpreting the diagnostic cascade and the time to effective therapy. The targeted scoring preferences reflect the model's interpretation of stewardship and de-escalation (Barlam TF et al., 2016, Schuts EC et al., 2016, Lee CF et al., 2018).
 
 **Drug scoring algorithm:**
 
@@ -897,7 +929,7 @@ For each candidate drug, the model calculates a score based on several factors. 
 The live implementation also records the **context** in which a course starts. This is important for interpreting drug-use outputs:
 
 - A symptomatic infection without organism identification is recorded as `Empiric` and uses the active syndrome templates.
-- A symptomatic, identified infection is recorded as `Targeted` and uses potency, susceptibility, and organism-specific prescribing preferences.
+- A symptomatic, identified infection leads to `Targeted` prescribing in both identified states above. A result arriving later does not relabel an earlier course start.
 - An immunodeficient person without symptomatic infection enters a small `Prophylaxis` pool rather than the general empiric pool.
 - A person with an active modelled bacterial infection that has not caused symptoms can still start treatment through the background syndrome-0 scoring path, but the course is recorded as `OtherActiveAsymptomaticModelledBacterialInfection`. The unobserved infection syndrome is not supplied to drug selection.
 - A start with **no active modelled bacterial infection** and no prophylaxis indication is recorded as `OtherNoActiveModelledInfection` and uses syndrome 0 as a background prescribing template.
@@ -911,7 +943,7 @@ These syndrome-era scores are separate from drug-bacterium `initiation_multiplie
 | Scoring factor | Empiric phase | Targeted phase | What it captures |
 |---------------|---------------|----------------|-----------------|
 | Syndrome-specific template score | Primary driver; may be static or era-specific; scores >1.0 count as positive empiric signals | Not used directly | How well this drug matches usual empiric prescribing for the infection site and calendar era |
-| Spectrum width | Slight bonus (×1.15) for broad-spectrum | Penalty (×0.45) for broad-spectrum | Empiric phase favours broader coverage; targeted phase rewards spectrum minimisation |
+| Spectrum width | With a positive syndrome signal, ×1.15 for breadth ≥3.5 and ×1.2 for breadth ≤2.0 | With adequate potency, ×0.45 for breadth ≥4.0 | Drug selection uses different thresholds in the two contexts. |
 | No usual empiric role for syndrome | Strong penalty (×0.001) when no positive syndrome-template signal is present | — | Prevents drugs from competing empirically on generic breadth or availability alone; this is not a claim about intrinsic activity against the hidden true organism |
 | Insufficient intrinsic bacterium-drug activity | — | Near-zero score (×0.001) or exclusion when potency is below the targeted threshold | Once the organism is identified, potency and susceptibility guide whether the drug can work |
 | Drug-bacterium initiation multiplier | — | Score multiplier, default 1.0 | Organism-specific prescribing preference for identified infections; distinct from potency and susceptibility |
@@ -948,21 +980,20 @@ These restrictions substantially reduce empiric broad-spectrum therapy by preven
 The syndrome scoring tables below are therefore stylised prescribing-preference weights, not literal market-share estimates for each antibiotic. They are designed to preserve broad world-recognisable clinical tendencies such as narrower outpatient UTI therapy, broader empiric treatment for sepsis and intra-abdominal infection, and de-escalation after microbiology results, while allowing the realised prescribing mix to emerge from access constraints, testing availability, and resistance feedback.
 
 
-#### Treatment cessation — stopping antibiotics
+#### Treatment cessation — daily stopping decisions
 
-People stop antibiotics based on several factors.
+Each current drug has an ordinary stopping decision. The model skips the day immediately after its recorded start or refresh. It selects the highest-level positive infection record with a recognised organism and positive baseline potency for that drug. A positive fading record can still qualify even when it is absent from active clinical counts.
 
-These values are best interpreted as **daily probabilities of prematurely stopping treatment**, not as the inverse of total course length. These daily dropout probabilities reflect the assumption that most patients remain on therapy through a guideline-like treatment window, recognising that shorter courses may often be preferred (Llewelyn MJ et al., 2017).
+| Situation | Daily probability on an eligible day |
+|---|---|
+| Relevant infection present | Organism base probability × current-region multiplier × syndrome multiplier, capped at 0.99 |
+| No relevant infection | `random_drug_cessation_probability_if_no_active_infection`, currently 0.15, capped at 0.99 without region or syndrome adjustment |
 
-| Scenario | Daily stop probability | Approximate implication | Real-world parallel |
-|----------|----------------------|-------------------------|-------------------|
-| Default course | 0.45% per day | About 94% of patients are still on treatment by day 14 | Standard course for many infections |
-| No relevant active infection remains | 15% per day | Rapid discontinuation over the next few days once the presentation no longer seems to reflect an ongoing bacterial infection | Antibiotics stopped when the patient improves and ongoing bacterial infection is no longer thought likely, even if no bacterium was identified |
-| Cholera / *E. coli* GI | 2.5% per day | Supports short-course therapy, with most patients still on treatment through about 3-5 days | Short courses per guidelines |
-| *S. aureus* / *S. pneumoniae* | 1.5% per day | About 90% of patients are still on treatment by day 7 | Representative shorter courses for milder skin/soft-tissue or respiratory infection; more serious invasive infections can still require longer treatment |
-| MDR-TB | 0.06% per day | About 90% of patients are still on treatment by 6 months before regional adherence modifiers | Prolonged anti-TB regimens |
+The default base probability is 0.0045. [Appendix B.3](#b3-bacteria-properties) gives each organism's value. The regional factors are 0.85 in Europe, North America and Oceania and 1.10 in Africa, Asia and South America. The syndrome factors are 0.5 for bloodstream, 0.8 for intra-abdominal, 0.3 for CNS, 0.5 for genital/STI, 0.15 for bone/joint and 1 otherwise.
 
-A constant daily stop probability of 0.45% does not imply an average course of 14 days; rather, it means treatment is only rarely interrupted on any given day, so most courses extend to approximately two weeks.
+For example, with an unchanged probability of 0.0045 and no other reason to stop, the chance of continuing through 14 eligible decisions is `(1 − 0.0045)^14 ≈ 93.9%`. This gives survival through a specified number of decisions. It does not prescribe a 14-day course or estimate the average duration of all courses. Infection resolution, replacement, adverse effects and death can change the outcome.
+
+#### Response, failure and restart
 
 **Treatment-response reference.** The current implementation measures response from the most recent treatment start or refresh that was recorded for the infection, rather than from infection onset. A successful ordinary start or same-drug refresh, failure-driven replacement, or restart records each infection then present in that person at its own current bacterial level, resets its treatment-day clock and one-assessment flag, and uses that recorded level as the reference for the later failure check. The treatment courses themselves are person-wide and are not attributed to individual infections; consequently, a new start, refresh, or replacement re-anchors all of that person's existing infection records, including co-infections, even when more than one drug is current. The response reference is therefore per infection record but belongs to the person's latest recorded regimen event, not to a bacterium-specific drug assignment.
 
@@ -971,6 +1002,12 @@ For example, suppose an infection begins at level 10, falls to 4 before the late
 Tracking is cleared when the infection level reaches zero, when a tracked drug is stopped (including toxicity or abandonment without replacement), or when the infection record is removed. Because the regimen is person-wide and has no infection-to-drug attribution, stopping any component clears the linked response trackers even if another drug remains current. A positive level below the model's active-infection epsilon still retains and advances its tracker; zero does not. An infection acquired after a regimen start has no reference to that earlier start and is not assessed against it unless a later start, replacement, or restart records a new reference. Each recorded reference is assessed at most once. These are descriptions of current bookkeeping, not evidence that the response rule or its biological kinetics are scientifically valid.
 
 The assessment-day value counts completed daily infection-response updates since the latest reference reset. The reset day records clock zero; infection progression later that day supplies the first completed update. An assessment value `N` is first observed at the opening treatment stage on reset day plus `N`, before that day's routine selection, toxicity, mortality, or infection progression. Ordinary starts, same-drug refreshes, routine replacements, failure replacements, and restarts use this same clock origin. Ordinary stochastic cessation remains earlier than the observation and therefore censors a due assessment; toxicity remains later and cannot erase an observation already recorded that day. These timing rules define simulation order and do not establish that the configured assessment-day values are clinically optimal.
+
+**Assessment and response.** With the current settings the usual check is on day 4. Respiratory, bloodstream, intra-abdominal and CNS syndromes use day 3. The minimum is six days for *H. pylori* or bone/joint infection and ten for MDR-TB. A level at least 50% of the reference level constitutes failure. The model records the failure against that person and organism. The 14-day memory can survive clearance and become relevant again if the same organism is active.
+
+A failure can stop the current regimen without immediate replacement. Otherwise the selector attempts a switch using the information then available, excluding the failing regimen and recently used drugs. This decision bypasses the routine initiation draw. The outcome can depend on identification even if AST is still pending.
+
+**Restart.** An ordinary stop with a tracked level above 0.1 records that level, the drug and the day. The model makes one assessment on the first eligible subsequent day within the five-day window. The level must still exceed 0.1 and either reach 1.5 times the cessation level or exceed 2.0. The return probability is 0.30. Restart requires no current course and uses the ordinary selection rules, with preference for the stopped drug only if eligible. The five-day window does not imply five independent return draws.
 
 
 
@@ -1071,14 +1108,14 @@ Always-inpatient drugs and hospital-restricted reserve drugs force admission and
 
 ### 6.3 Drug pharmacokinetics
 
-The model uses a simplified pharmacokinetic representation in which each drug has a **half-life** and a **starting level** at administration. Since the mutant selection window — where sub-therapeutic concentrations select for resistance rather than clearing it — is a key driver of emergence (see Section 7.3), the shape of the drug-level decay matters for downstream resistance dynamics.
+Each drug has a **half-life** and an **initial level**. A successful start or refresh sets the level. With identification the model allows an initial double dose with probability 0.25. On later daily level updates a current course refills to the configured initial level. After cessation its remaining level decays with the drug half-life until it falls below `INFECTION_EPS`. Exposure can therefore persist beyond the period counted as current treatment.
 
 | Parameter | Default | What it represents |
 |-----------|---------|-------------------|
 | `drug_{name}_half_life_days` | Drug-specific | How quickly the drug is cleared from the body |
 | `drug_{name}_initial_level` | 10.0 | Drug level immediately after dosing |
-| `drug_{name}_double_dose_multiplier` | 2.0 | Level when a double dose is given |
-| `drug_{name}_spectrum_breadth` | 3.0 | How broadly the drug disrupts the microbiome (higher = kills more bystander bacteria = more collateral damage) |
+| `drug_{name}_double_dose_multiplier` | 2.0 | Factor applied to the initial level on a double-dose draw |
+| `drug_{name}_spectrum_breadth` | 3.0 | Ordinal breadth used in drug selection. A separate property controls the disruption input (§6.3 below). |
 
 
 
@@ -1105,32 +1142,26 @@ Half-lives vary enormously — from penicillin G (cleared within about an hour, 
 
 
 
-#### Spectrum breadth — collateral damage to the microbiome
+#### Spectrum breadth and ecological disruption
 
-Since broad-spectrum agents exert collateral selection pressure on the commensal microbiome — creating ecological niches for resistant organisms — the model represents spectrum breadth in two related but distinct ways.
+Two drug properties enter different calculations.
 
-Specifically:
+1. **Spectrum breadth** affects prescribing. Under empiric treatment the score can favour broad agents. Under targeted treatment, a candidate with adequate potency receives the narrow bonus for breadth at most 2.5 or the broad penalty for breadth at least 4.0.
+2. **Microbiome disruption** accumulates separately. Each drug with a level above 0.1 contributes its disruption input (currently 0.3 for each of the 62 drugs) to the person-level reservoir. The default decay half-life is 30 days. This reservoir can affect carriage acquisition after treatment ends and contributes to the carrier-specific term in §3.3.
 
-1. `spectrum_breadth` is a stewardship-facing drug property used when scoring treatment choices. In empiric therapy it favors broader agents when coverage is uncertain, while in targeted therapy it rewards de-escalation toward narrower agents once the pathogen is identified.
-2. The longer ecological consequence is handled through each drug's `microbiome_disruption_log_odds`, which accumulates into a persistent `microbiome_disruption_level` reservoir. That reservoir decays over time rather than disappearing immediately when treatment stops, and it directly raises the log-odds of later microbiome acquisition events.
-
-The model consequence is not limited to broader initial coverage. Broader therapy influences prescribing behavior up front, and microbiome disruption leaves a persistent ecological effect that can increase later carriage risk even after the course has finished.
+The two properties are independently configurable. In this revision drugs with different breadth scores have the same disruption input per qualifying day.
 
 Illustrative `spectrum_breadth` values:
 
-| Drug | Breadth | Meaning |
-|------|---------|---------|
-| nitrofurantoin | 1.0 (Minimal) | Renally concentrated and rapidly metabolised; negligible gut microbiome disruption |
-| penicillin_g | 2.0 (Narrow) | Minimal disruption to the microbiome |
-| linezolid | 2.0 (Narrow) | Targets Gram-positives only |
-| vancomycin | 2.5 (Narrow-medium) | Mainly Gram-positive spectrum |
-| trim_sulf | 3.5 (Medium-broad) | Moderate disruption |
-| azithromycin | 4.0 (Broad) | Significant microbiome disruption |
-| ceftriaxone | 4.0 (Broad) | Major disruption; linked to *C. difficile* risk (Slimings C et al., 2021) |
-| ciprofloxacin | 4.5 (Very broad) | Extensive gut microbiome disruption |
-| meropenem | 5.0 (Very broad) | Maximum disruption — the broadest-spectrum agent |
-
-Operationally, this means broad-spectrum therapy can affect the simulation in two downstream places: first by making a drug more attractive for empirical cover but less attractive for narrow targeted de-escalation, and second by increasing later colonization pressure through the microbiome-disruption reservoir that feeds carriage acquisition.
+| Drug | Breadth | Category in targeted scoring when potency is adequate |
+|---|---:|---|
+| Nitrofurantoin | 1.0 | Narrow |
+| Penicillin G, linezolid | 2.0 | Narrow |
+| Vancomycin | 2.5 | Narrow |
+| Trimethoprim–sulfamethoxazole | 3.5 | Intermediate |
+| Azithromycin, ceftriaxone | 4.0 | Broad |
+| Ciprofloxacin | 4.5 | Broad |
+| Meropenem | 5.0 | Broad |
 
 
 
@@ -1184,7 +1215,9 @@ These penetration values directly affect treatment outcomes in the model: a drug
 
 Since intrinsic susceptibility differs by organism, the model encodes a **potency matrix** — a 42×62 table (42 bacteria × 62 named drugs) where each cell represents the baseline activity of that drug against that bacterium when no acquired resistance is present. Resistance mechanisms are then applied on top of that baseline through the separate 39-class enhancement system described in Section 7.2.
 
-Values range from 0.0 (no activity) to 1.0 (maximum activity). These potency values are based on published MIC data and clinical breakpoints. If an organism is intrinsically resistant to a drug (baseline potency $< 0.15$, the `minimal_potency_threshold_for_drug_selection` parameter), the model strictly prevents any *acquired* resistance mechanisms from being assigned to that organism-drug pair — for example, *Mycoplasma*, which lacks a cell wall, cannot acquire PBP mutations against penicillins.
+Potency is a dimensionless model input between 0 and 1. It summarises baseline activity separately from a person's drug exposure, site penetration and acquired resistance. MIC data, breakpoints and clinical use informed the modelling choices. These numbers are neither laboratory MICs nor breakpoint classifications.
+
+The [applicability lookup](../../src/rules/mod.rs) first checks the host group. For an eligible host it uses an explicit organism-specific or general override where configured. Otherwise the default rule excludes an acquired effect for a pair below the 0.15 potency threshold. Applicability of a drug effect and storage of a mechanism for the organism are separate questions.
 
 Prescribing preference signals are represented through the `initiation_multiplier` parameter (e.g., fidaxomicin for *C. difficile* receives `initiation_multiplier = 1.05`).
 
@@ -1261,7 +1294,7 @@ Toxicity can cause two outcomes:
 | Avoidance window | `toxicity_discontinuation_avoidance_days` | 30 days | How long the prescriber avoids re-prescribing the toxicity-stopped drug |
 
 
-**2. Drug-related death (lethal toxicity):** Rarely, severe drug toxicity can be fatal — for example, acute kidney injury from colistin leading to multiorgan failure.  The model uses a **multiplicative hazard** model: each drug has a per-unit daily hazard rate (0 to 2.5×10⁻⁸ in the current configuration), and the total risk is the sum of (drug level × drug-specific hazard) across all active drugs, multiplied by patient-specific vulnerability factors.
+**2. Drug-related death.** The model decays each drug's toxicity reservoir and adds the day's positive drug level multiplied by its hazard per unit. The person-level hazard therefore includes residual toxicity from previous days. The model applies age, immune and hospital multipliers to that hazard and bounds the resulting daily probability between zero and one.
 
 | Factor | Parameter | Value | Effect |
 |--------|-----------|-------|--------|
@@ -1290,7 +1323,7 @@ Prevention is evaluated before syndrome assignment and episode incorporation, so
 
 This section describes how the model represents the biology of resistance emergence and spread. The model tracks resistance at the level of individual **mechanisms**. This matters because the same phenotype (e.g., "carbapenem-resistant *K. pneumoniae*") can arise from very different mechanisms (KPC, NDM, OXA-48), each with different implications for treatment, spread, and even which novel drugs might still work.
 
-**Mechanism-centred architecture.** For each person and bacterium, the model records which resistance mechanisms are present in the active infection and in any bacteria being carried / in the microbiome. Drug-level resistance is then calculated from those mechanisms. In the code these three records are `mechanism_any`, `mechanism_majority`, and `mechanism_microbiome`, while the derived summary resistance measures are `any_r` and `microbiome_r`. A single stored profile library (`MechanismCache` in the code) holds up to 1000 retained majority-mechanism profiles per region × care setting × bacterium for use in profile-based acquisition (Section 3.4). It is assembled from active infection-days rather than unique isolates or people. This library keeps separate hospital and community collections, retains profiles neutrally in both care settings, remembers previously established local genotypes in a bounded persistence archive consulted at acquisition, derives cache prevalence directly from the active stored profiles, and applies per-bacterium hospital enrichment when configured. It also maintains a `peak_mechanism_prevalence` table (Section 7.8) containing, separately for each region, the highest annually sampled marginal prevalence of each bacterium-mechanism pair in that region's community cache; stepped values derived from that table can support later exogenous reseeding in the same region.
+**Mechanism-centred architecture.** V3 stores an infection's full mechanism set, its majority subset and the separate carriage profile. Drug effects are derived from these sets. Section 3.4 describes how the [circulating profile library](../../src/engine_v3/profile_reservoir.rs) separates current prevalence from historical observations. [Appendix D](#d2-state-and-observations) describes the corresponding records.
 
 The architecture is primarily mechanism-by-mechanism for **de novo** emergence under active drug pressure.
 
@@ -1432,7 +1465,7 @@ emergence_rate = mechanism_rate
 ```
 
 | Factor | What it represents |
-|--------|-------------------|------------------|
+|---|---|
 | `mechanism_rate` | How biologically likely this bacterium is to acquire this specific mechanism |
 | `run_pathway_infection_de_novo_multiplier` / `counterfactual_resistance_multiplier` | Run-level and scenario-level scaling applied on top of the organism-specific baseline |
 | `bacteria_level_factor` | Logarithmic scaling by bacterial load |
@@ -1595,7 +1628,7 @@ At finite simulated population sizes, uncommon infections and mechanisms can be 
 
 Stenotrophomonas maltophilia. Intrinsic non-susceptibility to carbapenems, unprotected penicillins, 1st/2nd-generation cephalosporins, macrolides, and most aminoglycosides is encoded directly as near-zero potency values (`potency_when_no_r` ≤ 0.05). Acquired resistance to TMP-SMX, fluoroquinolones, and tetracyclines is generated and maintained through the standard emergence, carriage, HGT, profile-transmission, ratchet, and explicit exogenous pathways where applicable.
 
-Helicobacter pylori. Resistance is driven primarily by chromosomal mutation during treatment courses. A major persistence pathway is treatment failure without second-line rescue therapy (`helicobacter_pylori_treatment_failure_no_second_line_probability = 0.80`). When first-line clarithromycin-based triple therapy fails, approximately 80% of patients in the model do not proceed to bismuth quadruple rescue therapy — reflecting real-world loss to follow-up, access barriers, poor tolerability of the quadruple regimen, and incomplete prescriber uptake. These patients are left chronically infected with an *H. pylori* strain that has been under macrolide selection pressure; each minority mechanism receives one 0.18/day promotion roll whenever any applicable drug pressure is present, and successful transitions enter the `mechanism_majority` profile recorded in the community mechanism cache. Over a 35-year simulation, this persistent-carrier pool builds up the circulating resistant-strain reservoir through the standard mechanism-inheritance pathway at acquisition. Incidental macrolide and fluoroquinolone exposure from courses prescribed for other organisms contributes additional selection pressure.
+**Helicobacter pylori.** The value 0.80 for `helicobacter_pylori_treatment_failure_no_second_line_probability` applies at an eligible failure decision. A successful draw stops the current drugs and bypasses immediate replacement. The model does not encode a fixed sequence of named triple and quadruple regimens, a permanent refusal of treatment, or an automatic transition to chronic infection. An episode can still clear through the ordinary rules (§4.4) and later treatment can be considered. The organism has no separate carriage record.
 
 Enterococcus faecium. VRE clonal lineages (CC17) are globally disseminated hospital-adapted strains. Glycopeptide resistance is maintained through the standard selection, carriage, HGT, profile-transmission, and other explicit persistence pathways.
 
@@ -1711,7 +1744,7 @@ As throughout the model, the microbiome layer is intentionally simplified. We re
 
 ### 8.1 Carriage compartments
 
-Each bacterium in the model has a designated ecological niche — where it naturally lives in (or on) the body:
+The ecological labels below group organisms for the model. A label in the catalogue does not by itself establish that the organism has a separate carriage record. V3 excludes *H. pylori* from that record, even though its anatomical label is gut.
 
 | Compartment | Example bacteria | Clinical relevance |
 |-------------|-----------------|-------------------|
@@ -1719,7 +1752,7 @@ Each bacterium in the model has a designated ecological niche — where it natur
 | Respiratory | *S. pneumoniae*, *H. influenzae*, *P. aeruginosa*, *A. baumannii*, *M. catarrhalis* | Carriage often precedes pneumonia |
 | Respiratory (latent proxy) | MDR *M. tuberculosis* | Uses the general respiratory carriage compartment as a compressed latent-reservoir proxy; the current model does not include a separate LTBI reactivation hazard or detailed tuberculosis natural-history model |
 | Skin/Soft tissue | *S. aureus*, *S. epidermidis* | Nasal/skin MRSA carriage drives surgical wound infections |
-| Genitourinary | *N. gonorrhoeae*, *C. trachomatis*, *M. genitalium*, *T. pallidum*, *S. agalactiae* | Modelled as asymptomatic infection rather than commensal carriage — these are obligate pathogens present without causing symptoms, which enables onward transmission |
+| Genitourinary | *N. gonorrhoeae*, *C. trachomatis*, *M. genitalium*, *T. pallidum*, *S. agalactiae* | Carriage is a simplified representation of asymptomatic presence. The model has no direct contact network. |
 
 
 
@@ -1728,9 +1761,9 @@ These compartment assignments are simplified ecological defaults rather than a f
 
 ### 8.2 Resistance in the microbiome
 
-The microbiome serves as a hidden reservoir of resistance. For each organism carried asymptomatically, the model records which resistance mechanisms are present in the carriage compartment. It then calculates a drug-level microbiome resistance measure from those mechanisms using the same multiplicative susceptibility formula used for active infection (Section 7.2). In the code, the carriage mechanism record is `mechanism_microbiome`, the active-infection record is `mechanism_any`, and the derived carriage resistance measure is `microbiome_r`. This keeps carriage and infection resistance biologically aligned rather than tracking them as separate unrelated numerical scores. Clearing a carriage episode resets `mechanism_microbiome` and `microbiome_r` together without altering active-infection mechanisms or `any_r`.
+Carriage stores a separate profile for each occupied person–organism pair. Its derived drug values are called `microbiome_r` here. Clearing the record removes its contribution without clearing the person's infection profile. The full infection set, majority subset and carriage profile can differ (§3.4).
 
-Key dynamics:
+Ordinary carriage updates pause during a positive infection episode of the same organism, including a fading episode (§4.4). The following table distinguishes the ordinary updates from exchange between existing records.
 
 | Process | Parameter | Value | Effect |
 |---------|-----------|-------|---------------|
@@ -1738,8 +1771,8 @@ Key dynamics:
 | Established colonies harder to clear | `carriage_duration_log_odds_coefficient` | −0.01/day (caps at −2.0) | The longer a resistant strain has been carried, the harder it is to eradicate — mature colonies are ~7× harder to clear than newly acquired ones |
 | Mechanism-level reversion | `run_pathway_reversion_rate_multiplier` | 1.0 | Per-mechanism reversion operates in the microbiome compartment using the same rates, pathway multiplier, and potency-filtered applicability predicate as in the infection compartment (Section 7.4). Each mechanism can only revert when no positive-level active drug is clinically applicable to that bacterium-mechanism pair; selection for another mechanism does not block reversion. |
 | De-novo emergence under treatment | (baseline table only) | — | When at least one positive-level active drug applies to an absent carriage mechanism, that mechanism receives one daily emergence attempt via the microbiome pathway (Section 7.3), scaled only by the counterfactual branch multiplier. Concurrent applicable drugs do not add attempts. Emergence writes directly to `mechanism_microbiome`; transfer into infection occurs through the separate bridge pathways below. The former `run_pathway_microbiome_de_novo_multiplier` and `microbiome_de_novo_multiplier` controls have been removed. |
-| Carrier → infection bridge | `carrier_resistance_inheritance_probability` | 0.50 | When a new same-organism infection is established in a carrier, each mechanism in `mechanism_microbiome` is independently considered for transfer to `mechanism_any` (see Section 3.3) |
-| Infection ↔ microbiome transfer | `microbiome_resistance_transfer_probability_per_day` | 0.0001 | When both compartments are present and contain different mechanisms, a daily random probability check can trigger copying in both directions so that `mechanism_any` and `mechanism_microbiome` end up containing the combined profile. The drug-level resistance measures are then recalculated. |
+| Carrier contribution to a candidate | `carrier_resistance_inheritance_probability` | 0.50 | One whole-profile gate precedes the individual inheritance draws (§3.3). This happens before prevention and acceptance. |
+| Infection and carriage exchange | `microbiome_resistance_transfer_probability_per_day` | 0.0001 | The existing episode and carriage record can exchange information when their sets differ. This includes retained positive episodes. A newly accepted infection first reaches this step on a later day. |
 | HGT into the microbiome | (see Section 9) | — | When a horizontal gene transfer event fires, the mechanism is written only to recipient compartments where that bacterium is present: `mechanism_microbiome` for carriage and `mechanism_any` for active infection |
 
 
@@ -1819,7 +1852,7 @@ Every individual faces a baseline daily death risk shaped by age, sex, region, i
 | Immunosuppression | `log_odds_mortality_immunosuppressed` | +0.916 | ≈ ×2.5 higher risk when `immunodeficiency_type` is set |
 | Hospital status | `log_odds_mortality_hospitalized` | +0.262 | ≈ ×1.3 higher risk while in hospital (captures inpatient case-mix and residual non-infectious acuity rather than HCAI, which is modelled separately) |
 
-All parameters operate on a log-odds scale and sum additively before the logistic transform, so their effects multiply on the probability scale.
+An additive change of one unit in log-odds multiplies the odds by the base of the natural logarithm. The ratio of probabilities depends on the starting probability. For example, doubling odds takes a probability of 0.5 to about 0.667.
 
 They should be read as effective demographic mortality-shape terms rather than direct life-table fits for any single country or year. Their role is to preserve the globally familiar pattern of sharply rising all-cause mortality with age and frailty while allowing the simulation's infection-specific pathways to add the AMR-relevant excess risk on top.
 
@@ -1830,37 +1863,52 @@ Background mortality is treated as a competing risk alongside infection-specific
 
 ### 10.2 Sepsis mortality
 
-Sepsis is the primary death pathway for classic invasive bacterial pathogens. When an individual's infection progresses to sepsis (see Section 4.3), the model applies an escalated daily death risk using a logistic model. The probability of dying from sepsis each day depends on age, immune status, bacterial burden, and access to hospital care. Without effective antibiotics, sepsis is rapidly fatal, and resistant organisms that are untreatable with empiric therapy represent the principal scenario of concern (Murray CJL et al., 2022).
+The [mortality calculation](../../src/engine_v3/mortality.rs) makes **one sepsis death decision per person per day** for a person with at least one active septic infection. It first sums the terms below on the log-odds scale, then applies the logistic transform.
 
-The mortality model also applies the existing `sepsis_death_log_odds_not_under_care` penalty (+1.4) when none of the three person-level care signals is present: current antibiotic use, hospitalisation, or bacterial identification for a still-active infection. This term represents nonspecific medical and supportive care rather than organism-specific antimicrobial effectiveness. Effective antibiotics additionally alter bacterial activity, burden, and clearance through the separate treatment pathways described in Section 6.
+| Term | Current contribution |
+|---|---|
+| Intercept | −6.2 |
+| Age | Under 1 year +1.1, 1 to under 18 −0.7, 18 to under 65 zero, 65 and over +0.9 |
+| Residence | Natural logarithm of the regional mortality multiplier. North America and Europe 0.7, Oceania 0.8, Asia and South America 1.0, Africa 1.1, technical Home 1.0. |
+| Immunodeficiency | +1.5 if present |
+| Infection level | +0.35 times the highest level among active septic infections |
+| Sepsis duration | For the longest current duration `d`, add `0.8 × (1 − d/3)` on days 0–3 and `0.04 × (d − 3)` thereafter. |
+| No current care signal | +1.4 if the person is outside hospital, has no current antibiotic and has no identified active infection |
+| Organism | Largest current organism-specific adjustment among active septic infections (§10.2.1) |
 
-Sepsis entry and sepsis death use distinct organism terms. The per-bacterium `{bacterium}_sepsis_baseline_log_odds` values below feed the **sepsis-onset** equation in Section 4.3; they do not enter the daily death calculation. They are retained here as a source-bound cross-reference because onset determines exposure to the mortality pathway. Organism-specific death effects use the separate `{bacterium}_sepsis_death_log_odds_override` family in Section 10.2.1.
+The maxima for level, duration and organism adjustment are taken separately. They can come from different infections. The onset day counts as day zero. Onset uses care status before the day's treatment decisions. Mortality checks it again afterwards, so starting an antibiotic or entering hospital that day can change this term. A current antibiotic counts as a care signal regardless of its effectiveness against the organism.
+
+Recovery is assessed separately for each surviving septic infection (§4.3). The calibration headline for infection deaths combines in-scope sepsis and non-sepsis deaths. Dividing that total by the sepsis onset count does not estimate sepsis case fatality.
+
+#### Organism-specific sepsis onset values
+
+The table below gives the intercepts for the **onset** rule in §4.3. They affect entry into the septic state. The separate mortality adjustments in §10.2.1 apply after entry. [Appendix B.3](#b3-bacteria-properties) reports the same onset values alongside the acquisition settings.
 
 | Bacterium | Sepsis-onset baseline log-odds | Configuration status |
 |-----------|-------------------------------:|----------------------|
-| *Acinetobacter baumannii* | -1.8 | Explicit override |
+| *Acinetobacter baumannii* | -1.2 | Explicit override |
 | *Citrobacter* spp. | -4.8 | Explicit override |
-| *Enterobacter* spp. | -1.0 | Explicit override |
+| *Enterobacter* spp. | -1.3 | Explicit override |
 | *Enterococcus faecalis* | -0.8 | Explicit override |
 | *Enterococcus faecium* | -0.8 | Explicit override |
 | *Escherichia coli* | -9.0 | Explicit override |
-| *Klebsiella pneumoniae* | -6.2 | Explicit override |
+| *Klebsiella pneumoniae* | -5.5 | Explicit override |
 | *Morganella* spp. | -5.9 | Explicit override |
 | *Proteus* spp. | -5.0 | Explicit override |
 | *Serratia* spp. | -1.5 | Explicit override |
 | *Providencia stuartii* | -10.5 | Global fallback; no organism override |
-| *Pseudomonas aeruginosa* | -1.0 | Explicit override |
+| *Pseudomonas aeruginosa* | -1.3 | Explicit override |
 | *Stenotrophomonas maltophilia* | -6.1 | Explicit override |
 | *Staphylococcus aureus* | -7.4 | Explicit override |
 | *Staphylococcus epidermidis* | -6.1 | Explicit override |
-| *Streptococcus pneumoniae* | -8.3 | Explicit override |
+| *Streptococcus pneumoniae* | -8.0 | Explicit override |
 | *Salmonella enterica* serovar Typhi | -5.5 | Explicit override |
 | *Salmonella enterica* serovar Paratyphi A | -7.9 | Explicit override |
 | Invasive non-typhoidal *Salmonella* spp. | -6.5 | Explicit override |
 | *Shigella* spp. | -24.0 | Explicit override |
 | *Neisseria gonorrhoeae* | -50.0 | Explicit override (effectively non-septic) |
-| *Streptococcus pyogenes* | -5.0 | Explicit override |
-| *Streptococcus agalactiae* | -1.2 | Explicit override |
+| *Streptococcus pyogenes* | -4.5 | Explicit override |
+| *Streptococcus agalactiae* | -2.1 | Explicit override |
 | *Haemophilus influenzae* | -10.0 | Explicit override |
 | *Chlamydia trachomatis* | -17.1 | Explicit override |
 | *Mycoplasma genitalium* | -10.5 | Global fallback; no organism override |
@@ -1905,13 +1953,13 @@ All other organisms, including *S. aureus*, default to 0.0 (no adjustment). Thes
 
 ### 10.3 Non-sepsis infection death
 
-Not all infection-related deaths involve sepsis. Many pathogens kill through tissue-specific mechanisms: *V. cholerae* through fatal dehydration (Ali M et al., 2015), *B. pertussis* through infantile respiratory failure (Yeung KHT et al., 2017), *H. pylori* through gastric adenocarcinoma (Plummer M et al., 2015), *T. pallidum* through tertiary and congenital syphilis (Korenromp EL et al., 2019), and *C. difficile* through toxic megacolon (Guh AY et al., 2020). These deaths would not be captured by the sepsis pathway alone.
+This pathway approximates deaths associated with non-septic infections. Some organism-specific terms represent effects of tissue damage, fluid loss or chronic sequelae. The model applies the risk during an eligible active episode. It does not explicitly simulate, for example, latency to gastric cancer after an earlier *H. pylori* infection (Plummer M et al., 2015).
 
-The model evaluates a **daily non-sepsis infection death probability** for every active infection that is *not* already progressing through the sepsis pathway. The probability is computed via a logistic model:
+An infection contributes only when it is non-septic and its level is **strictly above** `infection_non_sepsis_minimum_bacteria_level` (0.5). For each eligible infection the model calculates a probability with the logistic transform. It combines these probabilities into a single person-level probability by subtracting the product of their survival probabilities from one. This cause is checked only if earlier mortality checks have not assigned a death.
 
-$$P(\text{non-sepsis death}) = \frac{1}{1 + \exp(-\text{log-odds})}$$
+$$p_b = \frac{1}{1 + \exp(-L_b)}, \qquad P(\text{non-sepsis infection death}) = 1 - \prod_b (1-p_b)$$
 
-where the total log-odds combines:
+The product includes only eligible infections. With none, the probability is zero. The log-odds $L_b$ for each contributing infection use the following inputs.
 
 | Component | Default | What it captures |
 |-----------|---------|-----------------|
@@ -1948,7 +1996,7 @@ The configuration specifies adjustments for individual bacteria. **Negative valu
 
 
 
-This dual-pathway design means that the model can reproduce both the typical sepsis mortality pattern (where broad-spectrum antibiotics and ICU care determine survival) and the non-sepsis mortality pattern (where the primary driver may be dehydration, organ-specific damage, or chronic sequelae).
+The two infection-related causes are mutually exclusive at the person level. If several non-septic infections qualify, their contributions enter one probability. The resulting death can appear in several organism rows, but contributes at most once to the person-level headline.
 
 The non-sepsis adjustments are therefore best viewed as compensating structural terms for important death pathways that a pure sepsis model would miss, rather than as direct organism-specific fatality estimates. That is especially important for globally important syndromes such as cholera, pertussis, diarrhoeal disease, and chronic sequelae-associated infections, where the pathway to death is real but not well represented by bloodstream invasion alone.
 
@@ -1998,16 +2046,18 @@ The table labels each target family by its evidential role: reported observation
 | Target block | Target value or target family | Main source(s) | Direct estimate vs derived calibration anchor | Important caveat |
 |--------------|-------------------------------|----------------|----------------------------------------------|------------------|
 | Infection deaths | 7.7 million per year (95% uncertainty interval 5.7–10.2 million) | Ikuta KS et al., 2022 | GBD 2019 estimate for 33 pathogens | The model covers a different set of organisms. Deaths involving only H. pylori or MDR-TB are excluded from the headline. |
-| People on antibiotics on an average day | 100 million people | WHO Collaborating Centre for Drug Statistics Methodology, accessed 2026; Browne AJ et al., 2021; Klein EY et al., 2018; ECDC ESAC-Net, 2024; World Health Organization GLASS-AMU report, 2025 | Derived person-day calibration anchor | Derived from DDD-based consumption evidence and class-use patterns, but DDDs are not identical to unique people treated because dose, duration, combination therapy, stock buffering, wastage, and non-human channels differ by setting. |
-| Annual bacterial infection incidence | 20% of world population per year (15–30%) | WHO FERG estimates, Majowicz et al., 2026 (PMID 42296981) | Derived benchmark | The person-level headline counts at most one acquisition day per person per day. Individual organism targets can overlap. |
+| People on antibiotics on an average day | 100 million people (plausible range 70–150 million) | WHO Collaborating Centre for Drug Statistics Methodology, accessed 2026; Browne AJ et al., 2021; Klein EY et al., 2018; ECDC ESAC-Net, 2024; World Health Organization GLASS-AMU report, 2025 | Derived person-day calibration anchor | Derived from DDD-based consumption evidence and class-use patterns, but DDDs are not identical to unique people treated because dose, duration, combination therapy, stock buffering, wastage, and non-human channels differ by setting. |
+| Annual bacterial infection incidence | 20% of world population per year (15–30%) | WHO FERG estimates, Majowicz et al., 2026 (PMID 42296981) | Derived benchmark | The person-level headline counts a person once per day with one or more acquisitions. Individual organism targets can overlap. |
 | Incident bacterial sepsis | 70 million episodes per year (50–100 million) | GBD 2021 Global Sepsis Collaborators, 2025 (PMID 41135560) | Derived bacterial subset | The published estimate covers all causes. The bacterial subset and its range are assumptions for this model. |
-| Per-bacteria infection incidence | Per-organism annual infection targets in the calibration summary | Ikuta KS et al., 2022; Murray CJL et al., 2022; Rowley J et al., 2019; WHO STI fact sheet, 2025; Havelaar AH et al., 2015; WHO Global Tuberculosis Report 2025 | Mix of direct disease estimates and derived calibration anchors | Common pathogens and named diseases are better anchored; smaller healthcare-associated organisms use placeholder estimates with high uncertainty. |
+| Per-bacteria infection incidence | Per-organism annual infection targets in the calibration summary | Ikuta KS et al., 2022; Murray CJL et al., 2022; Rowley J et al., 2019; WHO STI fact sheet, 2025; Havelaar AH et al., 2015 and Majowicz SE et al., 2026; WHO Global Tuberculosis Report 2025 | Mix of direct disease estimates and derived calibration anchors | Common pathogens and named diseases are better anchored; smaller healthcare-associated organisms use placeholder estimates with high uncertainty. |
 | Per-bacteria mortality | Per-organism death targets in the calibration summary | Ikuta KS et al., 2022; Murray CJL et al., 2022; WHO Global Tuberculosis Report 2025; Plummer M et al., 2015; Troeger C et al., 2018; Guh AY et al., 2020 | Mix of direct estimates, modelled burden estimates, and derived anchors | Pathogen attribution differs between sources, and polymicrobial attribution can make summed organism deaths exceed headline infection deaths. |
 | Carriage prevalence | Per-organism carriage target percentages | Human Microbiome Project Consortium, 2012; Wertheim HFL et al., 2005; Bogaert D et al., 2004; Gorrie CL et al., 2017; Verani JR et al., 2010; Forslund K et al., 2013 | Mix of colonisation estimates and model-design anchors | Some entries are model-design zeros or structural reservoirs rather than direct carriage prevalence estimates; microbiome resistance prevalence is a simulated state, not a direct target for every species. |
 | Drug-class shares | Drug-use and class-share targets | Browne AJ et al., 2021; Klein EY et al., 2018; van Boeckel TP et al., 2014; ECDC ESAC-Net, 2024; World Health Organization GLASS-AMU report, 2025 | Derived consumption anchor | Sales and DDD/1000/day data inform relative exposure but do not map one-to-one to active simulated users or syndrome-specific prescribing decisions. |
 | Bacteria/drug resistance targets | Infection prevalence and mean resistance level among positives | Reviewed resistance_targets_v2 and its source register | Mixed references and model assumptions | The two components have separate eligibility flags. An unassigned target is distinct from a zero prior. |
 
-The V3 reference definition `amr.v3.summary.v2` restores the final V1 comparison values and eligibility rules. The [report guide](../../docs/V3_REPORTS.md#reference-sets-and-reporting-windows) describes the versioned inputs. Target ranges are for display only.
+The current reference definition `amr.v3.summary.v2` restores the final V1 comparisons. It includes reviewed targets for 1,161 prevalence pairs and 1,043 conditional resistance pairs before checks for available observations. A component can be excluded even when its reference is numeric. The [review](../../data/RESISTANCE_TARGETS_V2_REVIEW.md) records 15 withdrawn prevalence targets and three explicit zero priors. A withdrawal leaves a missing reference. A zero prior participates in an eligible comparison.
+
+The [manifest](../../data/v3/v3_summary_references_v2.json) binds the reference files. The [158 ranges](../../data/v3/calibration_target_ranges_v1.csv) describe reference uncertainty for display only. They do not enter the score or measure variation between simulated runs. Compare snapshots within the same reference definition. See the [report guide](../../docs/V3_REPORTS.md#reference-sets-and-reporting-windows) for revision and replay instructions.
 
 ### 12.2 Structural and interpretation limitations
 
@@ -2017,13 +2067,13 @@ The V3 reference definition `amr.v3.summary.v2` restores the final V1 comparison
 
 3. **No within-host spatial structure**: Infections are treated as homogeneous within a body compartment. Biofilm formation, abscess walling-off, source control, and planktonic-versus-sessile distinctions are not modelled. The model therefore cannot reproduce the full treatment implications of deep-seated infection architecture, even though such structure is often decisive in real clinical microbiology and infectious diseases practice.
 
-4. **Static vaccine model**: Vaccinated individuals have a fixed proportional reduction in infection risk. Vaccine effects do not depend on background prevalence (no herd immunity dynamics), and vaccine-driven serotype or lineage replacement is not captured. The vaccine layer should therefore be interpreted as a simplified background modifier on acquisition risk rather than a full transmission model of vaccine ecology. The current implementation improves on the earlier dormant design by assigning vaccination to birth cohorts, but it still does not model herd effects, serotype replacement, waning, boosters, or catch-up campaigns.
+4. **Static vaccine model.** Vaccine protection is a fixed shift in acquisition log-odds. The relative reduction in probability depends on baseline risk. The model omits waning, boosters, catch-up, serotype replacement and indirect protection through herd effects.
 
 5. **Broad regional groupings**: The model uses continental-level regions (e.g., "Europe", "Africa") rather than country-level or hospital-level variation. Antibiotic consumption patterns, testing capacity, pathogen mix, and resistance rates can vary dramatically between countries and institutions within the same region. The regional layer should therefore be read as a coarse structuring device for global comparisons, not as a substitute for country-specific or centre-specific epidemiology.
 
-6. **No person-to-person transmission network**: The model uses configured organism-specific log-odds parameters to calculate community infection rates. There is no explicit transmission network, no basic reproduction number (R₀), and no herd-immunity dynamic. Hospital acquisition is the one partial exception: nosocomial infection rates scale with the current hospital census, creating an implicit density-dependence within the inpatient population. The absence of a transmission model means the simulation cannot reproduce epidemic waves, outbreak amplification, or the impact of interventions — such as isolation, contact tracing, or infection-control procedures — that primarily work through blocking transmission chains. It also means community resistance prevalence is driven by selection, reversion, HGT, and modelled acquisition rates. The model does not simulate strain spread through direct contacts between people. This is a deliberate trade-off: adding a full population-transmission layer for 42 organisms would require extensive additional parameterisation and would substantially increase runtime, while the primary policy questions addressed here (prescribing, stewardship, diagnostics, and access) are primarily mediated through selection pressure rather than transmission dynamics.
+6. **No person-to-person transmission network.** The acquisition equation uses organism, host and setting inputs. It has no direct contact term or hospital-census multiplier. More patients in hospital can contribute more inpatient person-days at risk even when individual daily probabilities stay constant. The shared profile libraries can change the resistance composition of incoming infections. The model cannot attribute episodes to specific contacts or directly measure interruption of transmission chains.
 
-7. **Constant infection acquisition rates for most organisms**: With the exception of a global sanitation-improvement adjustment that raises community- and hospital-acquisition log-odds by +0.2 in 1930 and declines linearly to zero by 1950, bacterial infection acquisition rates are treated as constant over the simulation period. This is defensible for most of the 42 modelled organisms, where secular incidence trends have been small relative to the magnitude of resistance-selection effects. Two organisms are worth noting as caveats. First, *Helicobacter pylori*: birth-cohort prevalence in high-income countries was substantially higher in populations that grew up before 1960 (approximately 70–80%) than in those born after 1970 (approximately 30%), a consequence of improved sanitation and reduced intrafamilial transmission. Since clarithromycin-based triple therapy was introduced in the 1990s and most patients treated in that era were adults who had acquired *H. pylori* in childhood, the model's constant acquisition rate may underestimate the size of the treated pool that generated early clarithromycin and metronidazole resistance. Second, *Campylobacter jejuni*: community incidence in high-income countries rose approximately 4–6-fold between 1960 and 1990 as a consequence of intensification of industrial poultry farming (Blaser MJ, 1997). The model therefore applies nalidixic acid selection pressure to a *Campylobacter* population that is implicitly larger than it would have been in reality during the 1963–1975 period, which may slightly overestimate early quinolone-driven GyrA selection for this organism. Neither effect is expected to alter the model's resistance trajectories in a clinically meaningful way given the logarithmic relationship between drug-pressure volume and equilibrium resistance prevalence, but both are limitations to bear in mind when interpreting *H. pylori* clarithromycin resistance trends and the early phase of *Campylobacter* fluoroquinolone resistance.
+7. **Simplified acquisition history.** Most organisms have constant baseline log-odds. The common sanitation adjustment declines from +0.2 in 1930 to zero in 1950. Selected organisms have additional calendar multipliers (§3.1). Age, location, vaccination and carriage can still change an individual's probability over time. The model does not reconstruct detailed birth-cohort trends in *H. pylori* or a separate long-term natural history for it. Its episodes can clear through the same general rules as other infections.
 
 8. **Simplified historical gonorrhoea incidence decline**: Gonorrhoea incidence in high-income countries was approximately 3-fold higher in the 1960s–1970s than in the present day, before sexual health programmes, contact tracing, and partner notification services substantially reduced transmission. The model now applies coarse historical acquisition multipliers for *N. gonorrhoeae* so that the pre-1980 and transitional pre-2000 eras generate a larger organism pool than the modern era, which better aligns the volume of penicillin, tetracycline, sulfonamide, and early fluoroquinolone treatment with the historical period that seeded the major resistance layers. This is still a compressed approximation rather than a full epidemiological reconstruction: the era multipliers are global and intentionally simple, so resistance trajectories for *N. gonorrhoeae* should still be interpreted as reflecting the broad timing and scale of historical selection rather than an exact quantitative reconstruction of country-specific gonorrhoea incidence.
 
@@ -2031,7 +2081,11 @@ The V3 reference definition `amr.v3.summary.v2` restores the final V1 comparison
 
 10. **No explicit background rifampicin exposure pathway for non-target organisms**: Outside directly modelled treatment-linked uses such as staphylococcal combination therapy and selected ICU combination regimens, the simulation does not currently place people on rifampicin simply because they are receiving TB treatment or another non-modelled indication. As a result, bystander selection of `rpoB` resistance in coincident gut or enteric carriage is only represented indirectly through the existing floor and persistence machinery, not through an explicit infection-independent rifampicin-use process. This can lead the model to understate rifampicin resistance prevalence for some non-target organisms, but that limitation is currently accepted because it is unlikely to materially alter the main stewardship-policy comparisons the model is being used for.
 
-11. **Residual high-emergence-rate mechanisms are now treated as reviewed coarse-graining rather than open calibration defects**: The remaining bacteria–mechanism pairs with nominal `emergence_rate > 1.0` have been re-audited using the four-lever framework. Where the audit exposed a clean local miss, the model was changed: for example, gonorrhoea now has a simplified historical acquisition-volume correction, syphilis now has explicit historical macrolide alternative-treatment pressure, and *M. genitalium* no longer treats `erm_b` or `tet_m` as dominant pathways. The remaining high values are therefore not currently being interpreted as “obvious next bugs to fix”, but as coarse surrogate parameters sitting on top of other accepted abstractions already in the model, such as simplified exogenous reservoirs, coarse historical incidence trajectories, and omitted off-model drug exposures. Unless a future use case reveals another equally local, mechanistically defensible missing pathway, these residual high-emergence settings should be read as accepted limitations of the current policy-scale representation rather than as active pending calibration work.
+11. **Interpretation of model coefficients.** Some emergence coefficients exceed one. These are inputs to the probability calculations in §7.3. Reading them as observed daily probabilities would be incorrect. Their values can reflect the model's simplified representation of exposure, circulation and historical conditions.
+
+12. **No systematic screening of asymptomatic infections.** Identification requires the modelled symptom flag and the timing and availability conditions in §5.3. Detection through routine screening of people without symptoms is outside this pathway. Simulated identification and susceptibility-testing fractions therefore depend on the symptom model.
+
+13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 6, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
 
 ---
 
@@ -2041,7 +2095,7 @@ The V3 reference definition `amr.v3.summary.v2` restores the final V1 comparison
 
 ## Appendix A — Bacteria, Drugs, Mechanisms and Enums
 
-This appendix lists every entity in the model. Use it as a lookup reference when you encounter a specific bacterium, drug, or mechanism code in the main text.
+This appendix indexes the model's organisms, drugs and mechanisms. [Appendix D](#appendix-d-individual-level-variable-dictionary) describes how the engine stores and updates individual observations.
 
 The appendix is implementation-facing. Names, groupings, and enum labels are the simulation's internal vocabulary for representing major clinical categories; they are not meant to imply that every organism, drug, or ecological niche is exhaustively or uniquely represented by a single real-world classification scheme. They are included so that readers can see exactly how clinically familiar categories were operationalised inside a policy-scale simulation.
 
@@ -2093,6 +2147,8 @@ The appendix is implementation-facing. Names, groupings, and enum labels are the
 | 39 | Mycoplasma pneumoniae | Fastidious | Respiratory |
 | 40 | Legionella pneumophila | Fastidious | Respiratory |
 | 41 | Burkholderia cepacia complex | NonFermenter | Respiratory |
+
+The compartment column is an anatomical classification. The [population catalogue](../../src/simulation/population.rs) separately excludes *H. pylori* from carriage. Its gut label does not create a second record.
 
 
 
@@ -2222,13 +2278,14 @@ See [Section 7.1](#71-resistance-mechanisms) for the full table.
 
 
 
-#### BacteriaGroup (9 groups)
+#### BacteriaGroup (10 groups)
 
 | Group | Description |
 |-------|-------------|
 | `Enterobacterales` | Gram-negative enteric rods |
 | `NonFermenter` | Non-fermenting Gram-negatives |
-| `GramPositive` | Gram-positive cocci and rods |
+| `Staphylococci` | Staphylococcal species |
+| `Streptococci` | Streptococci, enterococci and *Listeria* in the model grouping |
 | `Fastidious` | Fastidious Gram-negatives and atypicals |
 | `EntericPathogen` | Specific enteric pathogens (V. cholerae) |
 | `Anaerobe` | Obligate anaerobes |
@@ -2244,51 +2301,26 @@ See [Section 7.1](#71-resistance-mechanisms) for the full table.
 
 
 
-#### ResistanceAcquisitionType (5)
+#### Person and episode categories
 
-| Type | Description |
-|------|-------------|
-| `AtInfection` | Acquired at community infection |
-| `AtInfectionHosp` | Acquired at hospital infection |
-| `AtInfectionTB` | Acquired at an infection event in the model's MDR/RR-TB stratum (`mdr_mycobacterium_tuberculosis`); rifampicin resistance (`rpoB`) is pre-seeded deterministically from 1966 because every MDR-TB or RR-TB isolate is rifampicin-resistant |
-| `DuringInfection` | De novo emergence during treatment |
-| `HGT` | Horizontal gene transfer |
+The [population module](../../src/simulation/population.rs) defines the following Rust enums. Use the explicit order in the [field mapping](../../docs/v1_current_v3_full_field_mapping.tsv) when interpreting output vectors.
 
+| Type | Variants |
+|---|---|
+| `AgeCategory` | `Prenatal`, `Age0To1`, `Age1To5`, `Age5To18`, `Age18To50`, `Age50To70`, `Age70Plus` |
+| `Region` | `NorthAmerica`, `SouthAmerica`, `Africa`, `Asia`, `Europe`, `Oceania`, `Home`. The last value refers to residence. |
 
+Other categories are stored as flags, integer codes or observation records. The following names describe the V3 representation.
 
-#### InfectionResolutionType (6)
-
-`DrugTreatment`, `NaturalClearance`, `Death`, `SepsisDeath`, `ToxicityDeath`, `BackgroundDeath`
-
-
-
-#### ImmunodeficiencyType (2)
-
-`Temporary`, `Chronic`
-
-
-
-#### AgeCategory (7)
-
-`Infant`, `Preschool`, `SchoolAge`, `YoungAdult`, `MiddleAge`, `Elderly`, `NotYetBorn`
-
-
-
-#### HospitalStatus (2)
-
-`Community`, `Hospital`
-
-
-
-#### Region (7)
-
-`NorthAmerica`, `Europe`, `Asia`, `Oceania`, `SouthAmerica`, `Africa`, `Home` (fallback)
-
-
-
-#### MicrobiomeResistanceLevel (4)
-
-`None`, `Low`, `Medium`, `High`
+| Concept | Representation |
+|---|---|
+| Immune status | `IMMUNODEFICIENCY_NONE` (0), `IMMUNODEFICIENCY_TEMPORARY` (1), `IMMUNODEFICIENCY_CHRONIC` (2) |
+| Care setting | Hospital membership in `CarePopulation`. Acquisition setting is a separate infection flag. |
+| Death cause | No cause (0), background (1), sepsis (2), non-sepsis infection (3), drug toxicity (4). These numbers encode the outcome. See §10.1 for the decision order. |
+| Treatment context | `TreatmentUseContext` records `None`, `Empiric`, `Targeted`, `Prophylaxis`, `OtherNoActiveModelledInfection` or `OtherActiveAsymptomaticModelledInfection`. Optional prophylaxis telemetry also reserves `Other`. |
+| Course action | `TreatmentStartOutcome` distinguishes `Started`, `Refreshed` and `AtCapacity`. Only a genuine new course can count as a targeted start in the diagnostic cascade. |
+| Resistance source and resolution | Acquisition, prevention, clearance and death have separate events or counters. V3 has no general per-drug `ResistanceAcquisitionType` history or persistent `InfectionResolutionType` per infection. |
+| Carriage resistance | An occupied carriage record references a profile. The model derives a value for each drug. Legacy categorical reporting fields do not imply a stored `MicrobiomeResistanceLevel` enum. |
 
 ---
 
@@ -2298,7 +2330,7 @@ See [Section 7.1](#71-resistance-mechanisms) for the full table.
 
 ## Appendix B — Parameter Reference
 
-This appendix is auto-generated from the live Rust configuration. Parameters are organized thematically into resolved tables derived from the internal data structures. All values shown are the effective defaults before any run-level sampling multipliers are applied.
+These tables show selected defaults resolved by Rust from [the committed configuration](../../inputs/amr-config.toml) when this appendix was generated. For an individual run use its saved inputs and effective configuration. The [refresh instructions](README.md#refresh-appendix-b) describe how to update these tables.
 
 ### B.1 Global Scalar Parameters
 
@@ -2623,40 +2655,40 @@ Per-bacteria parameters governing acquisition, growth, symptom onset, and clinic
 
 See: [§3.1 Community acquisition](#31-community-acquisition), [§4.2 Infection dynamics](#42-infection-dynamics), [§4.3 Sepsis](#43-sepsis), [§4.4 Natural clearance](#44-natural-clearance-and-microbiome-dynamics), [§8.1 Carriage compartments](#81-carriage-compartments).
 
-| Bacteria | Acq log-odds | Init level | Δ level/day | Max level | Microb clr/day | Microb vs inf | Drug cess prob | Sx threshold | Sx delay (d) | Sepsis log-odds | Mech-less rev rate | Community human-profile probability | Hosp prune % |
+| Bacteria | Acq log-odds | Init level | Δ level/day | Max level | Microb clr/day | Microb vs inf | Drug cess prob | Sx threshold | Sx delay (d) | Sepsis onset log-odds | Mech-less rev rate | Community human-profile probability | Hosp prune % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| acinetobacter_baumannii | -18.4 | 0.01 | 0.55 | 5 | 0.1 | 8 | 0.0075 | 0.5 | 1 | -1.8 | 4e-4 | 0.3 | 75 |
+| acinetobacter_baumannii | -18.4 | 0.01 | 0.55 | 5 | 0.1 | 8 | 0.0075 | 0.5 | 1 | -1.2 | 4e-4 | 0.3 | 75 |
 | citrobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.08 | 9.8 | 0.0045 | 0.5 | 1 | -4.8 | 4e-4 | 0.35 | 65 |
-| enterobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.07 | 10.6 | 0.0045 | 0.5 | 1 | -1 | 4e-4 | 0.3 | 75 |
+| enterobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.07 | 10.6 | 0.0045 | 0.5 | 1 | -1.3 | 4e-4 | 0.3 | 75 |
 | enterococcus_faecalis | -17.4 | 0.01 | 0.48 | 5 | 0.003 | 11 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.8 | 75 |
 | enterococcus_faecium | -17.7 | 0.01 | 0.48 | 5 | 0.008 | 8.5 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.8 | 75 |
 | escherichia_coli | -11.8 | 0.01 | 0.5 | 5 | 0.005 | 6.3 | 0.025 | 0.5 | 1 | -9 | 4e-4 | 0.75 | 50 |
-| klebsiella_pneumoniae | -14.9 | 0.01 | 0.52 | 5 | 0.03 | 7.4 | 0.0075 | 0.5 | 1 | -6.2 | 4e-4 | 0.45 | 75 |
+| klebsiella_pneumoniae | -14.9 | 0.01 | 0.52 | 5 | 0.03 | 7.4 | 0.0075 | 0.5 | 1 | -5.5 | 4e-4 | 0.45 | 75 |
 | morganella_spp. | -17.2 | 0.01 | 0.48 | 5 | 0.1 | 10 | 0.0045 | 0.5 | 1 | -5.9 | 4e-4 | 0.35 | 65 |
 | proteus_spp. | -16.1 | 0.01 | 0.5 | 5 | 0.08 | 8.5 | 0.0045 | 0.5 | 1 | -5 | 4e-4 | 0.35 | 65 |
 | serratia_spp. | -17.3 | 0.01 | 0.48 | 5 | 0.1 | 10 | 0.0045 | 0.5 | 1 | -1.5 | 4e-4 | 0.3 | 65 |
 | p_stuartii | -17.5 | 0.01 | 0.5 | 5 | 0.09 | 8.7 | 0.0045 | 0.75 | 1 | -10.5 | 4e-4 | 0.35 | 65 |
-| pseudomonas_aeruginosa | -16 | 0.01 | 0.55 | 5 | 0.12 | 7.7 | 0.0075 | 0.8 | 1 | -1 | 4e-4 | 0.3 | 75 |
+| pseudomonas_aeruginosa | -16 | 0.01 | 0.55 | 5 | 0.12 | 7.7 | 0.0075 | 0.8 | 1 | -1.3 | 4e-4 | 0.3 | 75 |
 | stenotrophomonas_maltophilia | -18 | 0.01 | 0.45 | 5 | 0.2 | 7 | 0.0045 | 0.9 | 2.5 | -6.1 | 4e-4 | 0.3 | 75 |
 | staphylococcus_aureus | -12.9 | 0.01 | 0.6 | 5 | 0.05 | 7.1 | 0.015 | 0.5 | 1 | -7.4 | 4e-4 | 0.8 | 65 |
 | staphylococcus_epidermidis | -16.7 | 0.01 | 0.35 | 4 | 0.002 | 13.5 | 0.0045 | 1 | 3 | -6.1 | 4e-4 | 0.5 | 65 |
-| streptococcus_pneumoniae | -12.5 | 0.01 | 0.6 | 5 | 0.05 | 7 | 0.015 | 0.5 | 1 | -8.3 | 4e-4 | 0.95 | 50 |
+| streptococcus_pneumoniae | -12.5 | 0.01 | 0.6 | 5 | 0.05 | 7 | 0.015 | 0.5 | 1 | -8 | 4e-4 | 0.95 | 50 |
 | salmonella_enterica_serovar_typhi | -17.3 | 0.01 | 0.45 | 5 | 0.003 | -8 | 0.0045 | 0.5 | 1 | -5.5 | 4e-4 | 0.95 | 20 |
 | salmonella_enterica_serovar_paratyphi_a | -16.8 | 0.01 | 0.45 | 5 | 0.15 | -1 | 0.0045 | 0.5 | 1 | -7.9 | 4e-4 | 0.75 | 20 |
 | invasive_non-typhoidal_salmonella_spp. | -17.1 | 0.01 | 0.5 | 5 | 0.12 | 3.2 | 0.0045 | 0.5 | 1 | -6.5 | 4e-4 | 0.3 | 65 |
-| shigella_spp. | -13.9 | 0.01 | 0.55 | 5 | 0.15 | -1.573 | 0.0045 | 0.5 | 1 | -24 | 4e-4 | 0.72 | 25 |
+| shigella_spp. | -14.9 | 0.01 | 0.55 | 5 | 0.15 | -1.573 | 0.0045 | 0.5 | 1 | -24 | 4e-4 | 0.72 | 25 |
 | neisseria_gonorrhoeae | -13.8 | 0.01 | 0.55 | 5 | 0.2 | 3 | 0.0045 | 0.5 | 1 | -50 | 4e-4 | 1 | 50 |
-| streptococcus_pyogenes | -14.4 | 0.01 | 0.7 | 5 | 0.08 | 8 | 0.015 | 0.5 | 1 | -5 | 4e-4 | 0.75 | 50 |
-| streptococcus_agalactiae | -15.9 | 0.01 | 0.52 | 5 | 0.06 | 10.2 | 0.015 | 0.5 | 1 | -1.2 | 4e-4 | 0.6 | 50 |
+| streptococcus_pyogenes | -14.4 | 0.01 | 0.7 | 5 | 0.08 | 8 | 0.015 | 0.5 | 1 | -4.5 | 4e-4 | 0.75 | 50 |
+| streptococcus_agalactiae | -15.9 | 0.01 | 0.52 | 5 | 0.06 | 10.2 | 0.015 | 0.5 | 1 | -2.1 | 4e-4 | 0.6 | 50 |
 | haemophilus_influenzae | -16.5 | 0.01 | 0.55 | 5 | 0.1 | 14 | 0.015 | 0.5 | 1 | -10 | 4e-4 | 0.65 | 50 |
 | chlamydia_trachomatis | -13 | 0.01 | 0.25 | 5 | 0.2 | 4.2 | 0.007 | 0.8 | 1 | -17.1 | 4e-4 | 1 | 50 |
 | mycoplasma_genitalium | -12.1 | 0.01 | 0.28 | 5 | 0.18 | 4.7 | 0.0045 | 0.9 | 5 | -10.5 | 4e-4 | 1 | 50 |
 | vibrio_cholerae | -18.7 | 0.01 | 0.7 | 5 | 0.15 | 0.3 | 0.025 | 0.5 | 1 | -5 | 4e-4 | 0.3 | 50 |
 | neisseria_meningitidis | -17.9 | 0.01 | 0.65 | 5 | 0.05 | 10.9 | 0.01 | 3 | 1 | -3.2 | 4e-4 | 1 | 50 |
-| listeria_monocytogenes | -19 | 0.01 | 0.25 | 5 | 0.1 | 12.5 | 0.0045 | 0.5 | 1 | -5.4 | 4e-4 | 0.3 | 50 |
+| listeria_monocytogenes | -19.7 | 0.01 | 0.25 | 5 | 0.1 | 12.5 | 0.0045 | 0.5 | 1 | -5.4 | 4e-4 | 0.3 | 50 |
 | clostridioides_difficile | -15.9 | 0.01 | 0.55 | 5 | 0.02 | 6 | 0.005 | 0.5 | 1 | -8.6 | 4e-4 | 0.3 | 55 |
 | bacteroides_fragilis | -15.1 | 0.01 | 0.42 | 5 | 0.004 | 9.9 | 0.0045 | 1.2 | 2 | -10.5 | 4e-4 | 0.65 | 50 |
-| campylobacter_jejuni | -12.1 | 0.01 | 0.52 | 5 | 0.12 | 1.415 | 0.015 | 0.5 | 1 | -19 | 4e-4 | 0.9 | 25 |
+| campylobacter_jejuni | -13.2 | 0.01 | 0.52 | 5 | 0.12 | 1.415 | 0.015 | 0.5 | 1 | -19 | 4e-4 | 0.9 | 25 |
 | enterobacter_cloacae | -17.3 | 0.01 | 0.5 | 5 | 0.04 | 10.5 | 0.0045 | 0.5 | 1 | -2.2 | 4e-4 | 0.3 | 75 |
 | yersinia_enterocolitica | -16.6 | 0.01 | 0.45 | 5 | 0.25 | 5.5 | 0.0045 | 0.5 | 1 | -7.6 | 4e-4 | 0.3 | 50 |
 | moraxella_catarrhalis | -14.6 | 0.01 | 0.55 | 5 | 0.05 | 10.4 | 0.0045 | 2 | 1 | -12.5 | 4e-4 | 0.6 | 50 |
@@ -2670,7 +2702,7 @@ See: [§3.1 Community acquisition](#31-community-acquisition), [§4.2 Infection 
 
 ### B.4 Drug–Bacteria Potency Matrix
 
-Baseline potency (MIC-derived effectiveness when no resistance is present) and initiation multiplier (stewardship weighting for drug selection) across the complete effective surface: 42 bacteria × 62 drugs = 2604 pairs. The table lists only non-default pairs; omitted pairs have potency within 1e-12 of 0 and initiation multiplier within 1e-12 of 1.
+The matrix gives dimensionless baseline activity and the prescribing preference multiplier for 42 bacteria × 62 drugs = 2604 pairs. It lists only non-default pairs. Omitted pairs have potency within 1e-12 of 0 and initiation multiplier within 1e-12 of 1.
 
 See: [§6.5 Drug potency matrix](#65-drug-potency-matrix), [§6.2 Drug selection](#62-drug-selection-choosing-which-antibiotic-to-use).
 
@@ -4946,7 +4978,7 @@ See: [§2.5 Travel](#25-travel), [§3.1 Community acquisition](#31-community-acq
 
 #### Region Scalars
 
-| Region | Travel mult | Cessation mult | Mortality log-odds | Sepsis log-odds | Sepsis mort mult | Testing mult | Abx init log-odds | Hosp log-odds |
+| Region | Travel mult | Cessation mult | Mortality log-odds | Sepsis recovery log-odds | Sepsis mort mult | Testing mult | Abx init log-odds | Hosp log-odds |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | north_america | 3 | 0.85 | 0 | 0.4 | 0.7 | 1.1 | 0 | 0.5 |
 | south_america | 0.8 | 1.1 | 0.3 | 0.1 | 1 | 0.6 | -0.6 | -0.2 |
@@ -7620,28 +7652,28 @@ How much resistance each mechanism confers against each drug class. Only non-zer
 
 #### Bacteria–Mechanism Emergence Rates
 
-De novo emergence rate per day for each bacteria–mechanism pair. Only non-zero entries shown.
+These are the non-zero input coefficients for each bacterium and mechanism. The model converts them to daily event probabilities as described in §7.3.
 
-| Bacteria | Mechanism | Emergence rate/day |
+| Bacteria | Mechanism | Emergence coefficient |
 | --- | ---: | ---: |
-| acinetobacter_baumannii | enzyme_esbl_ctx_m | 0.001 |
-| acinetobacter_baumannii | enzyme_esbl_tem | 0.001 |
-| acinetobacter_baumannii | enzyme_esbl_shv | 0.001 |
-| acinetobacter_baumannii | enzyme_kpc | 2e-4 |
-| acinetobacter_baumannii | enzyme_ndm_vim | 2e-4 |
-| acinetobacter_baumannii | enzyme_oxa_48 | 2e-4 |
-| acinetobacter_baumannii | enzyme_ampc_cmy | 3e-4 |
-| acinetobacter_baumannii | enzyme_ampc_dha | 3e-4 |
+| acinetobacter_baumannii | enzyme_esbl_ctx_m | 0.0015 |
+| acinetobacter_baumannii | enzyme_esbl_tem | 0.0015 |
+| acinetobacter_baumannii | enzyme_esbl_shv | 0.0015 |
+| acinetobacter_baumannii | enzyme_kpc | 3e-4 |
+| acinetobacter_baumannii | enzyme_ndm_vim | 3e-4 |
+| acinetobacter_baumannii | enzyme_oxa_48 | 3e-4 |
+| acinetobacter_baumannii | enzyme_ampc_cmy | 5e-4 |
+| acinetobacter_baumannii | enzyme_ampc_dha | 5e-4 |
 | acinetobacter_baumannii | mutation_ampc_derepression | 3e-4 |
-| acinetobacter_baumannii | mutation_gyra_primary | 2 |
-| acinetobacter_baumannii | mutation_gyra_parc_secondary | 2 |
-| acinetobacter_baumannii | protection_qnr | 2 |
+| acinetobacter_baumannii | mutation_gyra_primary | 5 |
+| acinetobacter_baumannii | mutation_gyra_parc_secondary | 5 |
+| acinetobacter_baumannii | protection_qnr | 5 |
 | acinetobacter_baumannii | enzyme_16s_rrmt | 0.005 |
-| acinetobacter_baumannii | enzyme_cat | 0.003 |
+| acinetobacter_baumannii | enzyme_cat | 0.006 |
 | acinetobacter_baumannii | modification_mcr_1 | 0.03 |
 | acinetobacter_baumannii | mutation_polymyxin_regulatory | 0.02 |
-| acinetobacter_baumannii | global_efflux_pump | 0.1 |
-| acinetobacter_baumannii | mutation_folate_pathway | 10 |
+| acinetobacter_baumannii | global_efflux_pump | 0.2 |
+| acinetobacter_baumannii | mutation_folate_pathway | 30 |
 | acinetobacter_baumannii | enzyme_fos | 3e-4 |
 | acinetobacter_baumannii | mutation_rpo_b | 30 |
 | acinetobacter_baumannii | protection_tet_m | 7e-4 |
@@ -7843,30 +7875,30 @@ De novo emergence rate per day for each bacteria–mechanism pair. Only non-zero
 | proteus_spp. | enzyme_narrow_spectrum_gram_negative_penicillinase | 0.01 |
 | proteus_spp. | efflux_tet_abc | 0.02 |
 | proteus_spp. | mutation_siderophore_uptake | 3e-4 |
-| serratia_spp. | enzyme_esbl_ctx_m | 0.004 |
-| serratia_spp. | enzyme_esbl_tem | 0.004 |
-| serratia_spp. | enzyme_esbl_shv | 0.004 |
+| serratia_spp. | enzyme_esbl_ctx_m | 0.008 |
+| serratia_spp. | enzyme_esbl_tem | 0.008 |
+| serratia_spp. | enzyme_esbl_shv | 0.008 |
 | serratia_spp. | enzyme_kpc | 2e-5 |
 | serratia_spp. | enzyme_ndm_vim | 2e-5 |
 | serratia_spp. | enzyme_oxa_48 | 2e-5 |
-| serratia_spp. | mutation_ampc_derepression | 0.004 |
-| serratia_spp. | mutation_gyra_primary | 0.3 |
-| serratia_spp. | mutation_gyra_parc_secondary | 0.3 |
-| serratia_spp. | protection_qnr | 0.3 |
+| serratia_spp. | mutation_ampc_derepression | 0.008 |
+| serratia_spp. | mutation_gyra_primary | 0.6 |
+| serratia_spp. | mutation_gyra_parc_secondary | 0.5 |
+| serratia_spp. | protection_qnr | 0.6 |
 | serratia_spp. | enzyme_16s_rrmt | 0.06 |
 | serratia_spp. | enzyme_cat | 1 |
-| serratia_spp. | efflux_acrab_tolc | 0.3 |
-| serratia_spp. | modification_mcr_1 | 0.02 |
-| serratia_spp. | global_efflux_pump | 0.6 |
+| serratia_spp. | efflux_acrab_tolc | 0.6 |
+| serratia_spp. | modification_mcr_1 | 0.04 |
+| serratia_spp. | global_efflux_pump | 1 |
 | serratia_spp. | mutation_folate_pathway | 0.5 |
-| serratia_spp. | mutation_nitroreductase | 0.02 |
+| serratia_spp. | mutation_nitroreductase | 0.04 |
 | serratia_spp. | enzyme_fos | 30 |
-| serratia_spp. | mutation_rpo_b | 0.002 |
-| serratia_spp. | protection_tet_m | 0.1 |
+| serratia_spp. | mutation_rpo_b | 0.004 |
+| serratia_spp. | protection_tet_m | 0.2 |
 | serratia_spp. | enzyme_aac_aph | 0.06 |
-| serratia_spp. | efflux_tet_abc | 0.1 |
-| serratia_spp. | mutation_pbp_mosaic | 0.01 |
-| serratia_spp. | mutation_siderophore_uptake | 6e-4 |
+| serratia_spp. | efflux_tet_abc | 0.2 |
+| serratia_spp. | mutation_pbp_mosaic | 0.02 |
+| serratia_spp. | mutation_siderophore_uptake | 0.001 |
 | p_stuartii | enzyme_esbl_ctx_m | 0.02 |
 | p_stuartii | enzyme_esbl_tem | 0.02 |
 | p_stuartii | enzyme_esbl_shv | 0.02 |
@@ -7894,18 +7926,18 @@ De novo emergence rate per day for each bacteria–mechanism pair. Only non-zero
 | pseudomonas_aeruginosa | enzyme_esbl_ctx_m | 6e-4 |
 | pseudomonas_aeruginosa | enzyme_esbl_tem | 6e-4 |
 | pseudomonas_aeruginosa | enzyme_esbl_shv | 6e-4 |
-| pseudomonas_aeruginosa | enzyme_kpc | 6e-4 |
-| pseudomonas_aeruginosa | enzyme_ndm_vim | 6e-4 |
-| pseudomonas_aeruginosa | enzyme_oxa_48 | 6e-4 |
-| pseudomonas_aeruginosa | enzyme_ampc_cmy | 6e-4 |
-| pseudomonas_aeruginosa | enzyme_ampc_dha | 6e-4 |
-| pseudomonas_aeruginosa | mutation_ampc_derepression | 6e-4 |
-| pseudomonas_aeruginosa | mutation_gyra_primary | 0.2 |
-| pseudomonas_aeruginosa | mutation_gyra_parc_secondary | 0.2 |
-| pseudomonas_aeruginosa | protection_qnr | 0.2 |
+| pseudomonas_aeruginosa | enzyme_kpc | 0.001 |
+| pseudomonas_aeruginosa | enzyme_ndm_vim | 0.001 |
+| pseudomonas_aeruginosa | enzyme_oxa_48 | 0.001 |
+| pseudomonas_aeruginosa | enzyme_ampc_cmy | 0.001 |
+| pseudomonas_aeruginosa | enzyme_ampc_dha | 0.001 |
+| pseudomonas_aeruginosa | mutation_ampc_derepression | 0.001 |
+| pseudomonas_aeruginosa | mutation_gyra_primary | 0.3 |
+| pseudomonas_aeruginosa | mutation_gyra_parc_secondary | 0.3 |
+| pseudomonas_aeruginosa | protection_qnr | 0.3 |
 | pseudomonas_aeruginosa | enzyme_16s_rrmt | 3e-7 |
 | pseudomonas_aeruginosa | enzyme_cat | 3e-4 |
-| pseudomonas_aeruginosa | efflux_mexxy_oprm | 0.2 |
+| pseudomonas_aeruginosa | efflux_mexxy_oprm | 0.3 |
 | pseudomonas_aeruginosa | porin_loss_oprd | 0.001 |
 | pseudomonas_aeruginosa | modification_mcr_1 | 1e-4 |
 | pseudomonas_aeruginosa | mutation_polymyxin_regulatory | 1e-4 |
@@ -7972,7 +8004,7 @@ De novo emergence rate per day for each bacteria–mechanism pair. Only non-zero
 | staphylococcus_epidermidis | enzyme_cat | 2e-4 |
 | staphylococcus_epidermidis | global_efflux_pump | 0.001 |
 | staphylococcus_epidermidis | mutation_folate_pathway | 0.3 |
-| staphylococcus_epidermidis | mutation_mpr_f | 5e-7 |
+| staphylococcus_epidermidis | mutation_mpr_f | 1e-7 |
 | staphylococcus_epidermidis | mutation_rpo_b | 0.01 |
 | staphylococcus_epidermidis | protection_fus_b | 10 |
 | staphylococcus_epidermidis | protection_tet_m | 6e-6 |
@@ -7983,13 +8015,13 @@ De novo emergence rate per day for each bacteria–mechanism pair. Only non-zero
 | streptococcus_pneumoniae | mutation_gyra_primary | 5 |
 | streptococcus_pneumoniae | mutation_gyra_parc_secondary | 5 |
 | streptococcus_pneumoniae | target_site_erm_b | 30 |
-| streptococcus_pneumoniae | enzyme_cat | 10 |
-| streptococcus_pneumoniae | global_efflux_pump | 1 |
+| streptococcus_pneumoniae | enzyme_cat | 3 |
+| streptococcus_pneumoniae | global_efflux_pump | 0.5 |
 | streptococcus_pneumoniae | mutation_folate_pathway | 0.001 |
 | streptococcus_pneumoniae | mutation_rpo_b | 30 |
-| streptococcus_pneumoniae | protection_tet_m | 0.1 |
+| streptococcus_pneumoniae | protection_tet_m | 0.01 |
 | streptococcus_pneumoniae | mutation_23s_rrna | 30 |
-| streptococcus_pneumoniae | mutation_pbp_mosaic | 1e-7 |
+| streptococcus_pneumoniae | mutation_pbp_mosaic | 1e-8 |
 | salmonella_enterica_serovar_typhi | enzyme_esbl_ctx_m | 5e-6 |
 | salmonella_enterica_serovar_typhi | enzyme_esbl_tem | 5e-6 |
 | salmonella_enterica_serovar_typhi | enzyme_esbl_shv | 5e-6 |
@@ -8111,18 +8143,18 @@ De novo emergence rate per day for each bacteria–mechanism pair. Only non-zero
 | neisseria_gonorrhoeae | mutation_rpo_b | 30 |
 | neisseria_gonorrhoeae | protection_tet_m | 1e-6 |
 | neisseria_gonorrhoeae | enzyme_aac_aph | 0.003 |
-| neisseria_gonorrhoeae | enzyme_narrow_spectrum_gram_negative_penicillinase | 0.001 |
+| neisseria_gonorrhoeae | enzyme_narrow_spectrum_gram_negative_penicillinase | 2e-4 |
 | neisseria_gonorrhoeae | mutation_23s_rrna | 0.004 |
 | neisseria_gonorrhoeae | efflux_tet_abc | 3e-6 |
-| neisseria_gonorrhoeae | mutation_pbp_mosaic | 0.001 |
-| neisseria_gonorrhoeae | efflux_mtr_cde | 4e-4 |
+| neisseria_gonorrhoeae | mutation_pbp_mosaic | 0.0015 |
+| neisseria_gonorrhoeae | efflux_mtr_cde | 1.5e-4 |
 | streptococcus_pyogenes | mutation_gyra_primary | 1 |
 | streptococcus_pyogenes | mutation_gyra_parc_secondary | 1 |
 | streptococcus_pyogenes | target_site_erm_b | 3 |
 | streptococcus_pyogenes | target_site_cfr | 30 |
 | streptococcus_pyogenes | enzyme_cat | 0.05 |
 | streptococcus_pyogenes | global_efflux_pump | 2 |
-| streptococcus_pyogenes | mutation_folate_pathway | 30 |
+| streptococcus_pyogenes | mutation_folate_pathway | 0.1 |
 | streptococcus_pyogenes | mutation_mpr_f | 0.1 |
 | streptococcus_pyogenes | mutation_rpo_b | 0.3 |
 | streptococcus_pyogenes | protection_fus_b | 1 |
@@ -8265,8 +8297,8 @@ De novo emergence rate per day for each bacteria–mechanism pair. Only non-zero
 | bacteroides_fragilis | enzyme_kpc | 3e-5 |
 | bacteroides_fragilis | enzyme_ndm_vim | 3e-5 |
 | bacteroides_fragilis | enzyme_oxa_48 | 3e-5 |
-| bacteroides_fragilis | enzyme_ampc_cmy | 0.01 |
-| bacteroides_fragilis | enzyme_ampc_dha | 0.01 |
+| bacteroides_fragilis | enzyme_ampc_cmy | 0.1 |
+| bacteroides_fragilis | enzyme_ampc_dha | 0.1 |
 | bacteroides_fragilis | mutation_gyra_primary | 2 |
 | bacteroides_fragilis | mutation_gyra_parc_secondary | 5 |
 | bacteroides_fragilis | protection_qnr | 3 |
@@ -8281,7 +8313,7 @@ De novo emergence rate per day for each bacteria–mechanism pair. Only non-zero
 | bacteroides_fragilis | mutation_nitroreductase | 5e-4 |
 | bacteroides_fragilis | mutation_rpo_b | 3e-4 |
 | bacteroides_fragilis | protection_tet_m | 1e-4 |
-| bacteroides_fragilis | mutation_pbp_mosaic | 0.01 |
+| bacteroides_fragilis | mutation_pbp_mosaic | 0.1 |
 | campylobacter_jejuni | mutation_gyra_primary | 30 |
 | campylobacter_jejuni | mutation_gyra_parc_secondary | 30 |
 | campylobacter_jejuni | target_site_erm_b | 0.003 |
@@ -8296,28 +8328,28 @@ De novo emergence rate per day for each bacteria–mechanism pair. Only non-zero
 | enterobacter_cloacae | enzyme_esbl_ctx_m | 3e-5 |
 | enterobacter_cloacae | enzyme_esbl_tem | 3e-5 |
 | enterobacter_cloacae | enzyme_esbl_shv | 3e-5 |
-| enterobacter_cloacae | enzyme_kpc | 1e-9 |
-| enterobacter_cloacae | enzyme_ndm_vim | 1e-9 |
-| enterobacter_cloacae | enzyme_oxa_48 | 1e-9 |
+| enterobacter_cloacae | enzyme_kpc | 1e-10 |
+| enterobacter_cloacae | enzyme_ndm_vim | 1e-10 |
+| enterobacter_cloacae | enzyme_oxa_48 | 1e-10 |
 | enterobacter_cloacae | mutation_ampc_derepression | 3e-6 |
 | enterobacter_cloacae | mutation_gyra_primary | 0.02 |
-| enterobacter_cloacae | mutation_gyra_parc_secondary | 0.02 |
+| enterobacter_cloacae | mutation_gyra_parc_secondary | 0.01 |
 | enterobacter_cloacae | protection_qnr | 0.02 |
-| enterobacter_cloacae | enzyme_16s_rrmt | 0.001 |
-| enterobacter_cloacae | enzyme_cat | 0.1 |
-| enterobacter_cloacae | efflux_acrab_tolc | 0.005 |
+| enterobacter_cloacae | enzyme_16s_rrmt | 3e-4 |
+| enterobacter_cloacae | enzyme_cat | 0.05 |
+| enterobacter_cloacae | efflux_acrab_tolc | 0.003 |
 | enterobacter_cloacae | modification_mcr_1 | 0.4 |
-| enterobacter_cloacae | mutation_polymyxin_regulatory | 0.4 |
+| enterobacter_cloacae | mutation_polymyxin_regulatory | 0.2 |
 | enterobacter_cloacae | global_efflux_pump | 0.005 |
-| enterobacter_cloacae | mutation_folate_pathway | 1e-4 |
+| enterobacter_cloacae | mutation_folate_pathway | 5e-5 |
 | enterobacter_cloacae | mutation_nitroreductase | 0.5 |
 | enterobacter_cloacae | enzyme_fos | 30 |
 | enterobacter_cloacae | mutation_rpo_b | 3e-4 |
-| enterobacter_cloacae | protection_tet_m | 5e-4 |
-| enterobacter_cloacae | enzyme_aac_aph | 0.001 |
+| enterobacter_cloacae | protection_tet_m | 3e-4 |
+| enterobacter_cloacae | enzyme_aac_aph | 5e-4 |
 | enterobacter_cloacae | enzyme_narrow_spectrum_gram_negative_penicillinase | 3e-6 |
 | enterobacter_cloacae | enzyme_mph_a | 3e-7 |
-| enterobacter_cloacae | efflux_tet_abc | 0.003 |
+| enterobacter_cloacae | efflux_tet_abc | 0.002 |
 | enterobacter_cloacae | mutation_pbp_mosaic | 3e-5 |
 | enterobacter_cloacae | mutation_siderophore_uptake | 3e-5 |
 | yersinia_enterocolitica | enzyme_esbl_ctx_m | 0.05 |
@@ -8344,11 +8376,11 @@ De novo emergence rate per day for each bacteria–mechanism pair. Only non-zero
 | yersinia_enterocolitica | enzyme_aac_aph | 0.2 |
 | yersinia_enterocolitica | efflux_tet_abc | 0.1 |
 | yersinia_enterocolitica | mutation_siderophore_uptake | 3e-4 |
-| moraxella_catarrhalis | enzyme_esbl_ctx_m | 2e-6 |
-| moraxella_catarrhalis | enzyme_esbl_tem | 2e-6 |
-| moraxella_catarrhalis | enzyme_esbl_shv | 2e-6 |
-| moraxella_catarrhalis | enzyme_ampc_cmy | 1e-10 |
-| moraxella_catarrhalis | enzyme_ampc_dha | 1e-10 |
+| moraxella_catarrhalis | enzyme_esbl_ctx_m | 3e-6 |
+| moraxella_catarrhalis | enzyme_esbl_tem | 3e-6 |
+| moraxella_catarrhalis | enzyme_esbl_shv | 3e-6 |
+| moraxella_catarrhalis | enzyme_ampc_cmy | 1e-9 |
+| moraxella_catarrhalis | enzyme_ampc_dha | 1e-9 |
 | moraxella_catarrhalis | mutation_gyra_primary | 0.02 |
 | moraxella_catarrhalis | mutation_gyra_parc_secondary | 0.02 |
 | moraxella_catarrhalis | protection_qnr | 0.02 |
@@ -9373,6 +9405,8 @@ amr-v3-effective-config_<id>.json
 
 The main CSV becomes available in **Running** after transfer and verification. For [standalone analysis](../../README.md#reports-from-a-job-runner-raw-zip), keep the complete raw ZIP and its matching Git commit. The manifest identifies the producer. The matching field mapping distinguishes measured values from compatibility placeholders. The companion CSV provides regional resistance observations. For a direct V3 run, `--config` and `--settings` derive filenames from the run ID. Only the explicit-flag Full command requires `--output`.
 
+For standalone runs with committed inputs, keep `amr-config_<id>.toml` alongside the output. A run with an override records `amr-run-settings_<id>.json` instead. Use the manifest to identify the actual filenames, selected outputs, effective seed and worker count for a particular run.
+
 
 
 ### C.2 Row Structure
@@ -9412,7 +9446,9 @@ The only ratio family is S89, the 30 region-by-age proportions. Its denominator 
 
 The V3 main CSV layout is schema version 6 with exactly **64,704 columns** and header-line SHA-256 `556c93e52435fa5e31122998c3d03a983fe1d1edd87d8e8d7144bdb71b60c09d`, matching the reference header at `775ab76dd86b0d9331a922f98ee532a0e49605e6`. Expanding all semicolon vectors yields **66,016 numeric elements**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
 
-Every retained row has every column. There is no blank, `NA`, null, or sentinel cell. Non-finite floats fail the write. The diagnostic and regional collection flags are 1 for every production Full row; missing or misaligned required data fail the write instead of becoming zeros. The V1 `Full` comparison at `775ab76` defines 4,495 fixed-zero columns; v3 intentionally populates 210 of them (S03 and S35-S38) because that projection suppresses real counters. The native writer therefore emits 60,419 populated or derived columns and 4,285 fixed compatibility zeros. A compatibility zero, an observed numeric zero, and S89's defined empty-denominator zero have different meanings. Regional resistance uses a bounded streamed merge, post-rule active records classified by home region, and the same reporting grid as the global and care-setting resistance fields. The reporting projection does not alter native model resistance state.
+Every retained row has every column. There is no blank, `NA`, null, or sentinel cell. Non-finite floats fail the write. The diagnostic and regional collection flags are 1 for every production Full row; missing or misaligned required data fail the write instead of becoming zeros. The V1 `Full` comparison at `775ab76` defines 4,495 fixed-zero columns; V3 intentionally populates 210 of them (S03 and S35-S38) because that projection suppresses real counters. The native writer therefore emits 60,419 populated or derived columns and 4,285 fixed compatibility zeros. A compatibility zero, an observed numeric zero, and S89's defined empty-denominator zero have different meanings. Regional resistance uses a bounded streamed merge, post-rule active records classified by home region, and the same reporting grid as the global and care-setting resistance fields. The reporting projection does not alter native model resistance state.
+
+**Reading the compatibility columns.** An internal event can affect the trajectory even when its historical CSV column is fixed at zero. For example, the count of drugs currently used by a person enters the prescribing rules, but the B27 columns for one, two or three or more drugs are placeholders. Similarly, the follow-up store tracks the drug-use check described in Appendix D even though the S71–S80 block is unmeasured. Check the [field classifications](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences) before interpreting a zero.
 
 
 
@@ -9426,23 +9462,263 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 ---
 
+## Appendix D — Individual-level variable dictionary
+
+### D.1 Reading the dictionary
+
+To follow one person through a day, start with [the update rules](#d3-daily-update-rules). To look up a name from the earlier model, use [the V1 cross-reference](#d4-finding-a-v1-variable-in-v3). The tables below describe the ordinary V3 baseline. A worker owns a subset of people and stores their attributes in columns. Clinical records can be created, moved and removed independently. A position in an infection table is therefore a poor identifier for following someone over time.
+
+- **Indices.** `p` identifies a person within a worker, `b` an organism, `d` a drug and `m` a mechanism. The dictionary describes each repeated group once. A row for a person and organism can have several drug values.
+- **Storage.** `u8`, `u16`, `u32` and `u64` are unsigned integers of the indicated bit width. `i8` and `i32` are signed integers. `f64` is a floating-point value. A mask is an integer whose bits record membership. A profile identifier refers to a shared set of values.
+- **Time.** A step is one day. Day 0 is a valid date. An absent record, a missing date, a zero measurement and an output column reserved for compatibility have different meanings. A field is meaningful only while its record is valid. The tables name the usual missing markers where these distinguish states.
+- **Measurements.** A daily observation can outlive the person or episode from which it came. An output-only record cannot affect a later decision. See [Appendix C](#appendix-c-output-specification) for the aggregate file and [the field mapping](../../docs/v1_current_v3_full_field_mapping.tsv) for units and observation times.
+
+**Example.** If a person's only infection falls to a small positive level at or below `INFECTION_EPS`, they can have one owned infection record, zero clinically active infections and one sepsis flag at the end of that step. At the next hospital assessment the flag still matters. It clears before the next onset and mortality decisions if the episode is still fading. A later rebound uses the same record. It does not add a new acquisition.
+
+### D.2 State and observations
+
+#### Person, time and location
+
+The [worker's person columns](../../src/engine_v3/genotype_epoch.rs), [initial population](../../src/engine_v3/demography.rs), [life events](../../src/engine_v3/lifecycle.rs) and [care records](../../src/engine_v3/care.rs) jointly describe each person.
+
+| Quantity and V3 name | Representation | Initialisation and subsequent changes |
+|---|---|---|
+| Identity, `global_start` plus local index | `usize` global position, local links generally `u32` | Assigned by the population partition. The same local index on a different worker identifies a different person. No individual identifier is exported in the daily summary. |
+| Age, `age_days_at_anchor_by_person` and `age_anchor_day` | Signed `i32` days and optional `u64` epoch | Initial age is sampled jointly with region. The worker derives age from the anchor and elapsed days. Negative initial ages schedule future births. |
+| Age transitions, `AgeTransitionScheduler` | Next threshold and due day per person | Contexts are refreshed at the relevant boundaries. The clinical and reporting age bands differ (§2.2). |
+| Life state, `alive_by_person` | `u8` flag | Initially true for those already born. Birth activates a person and death removes them from the live population. A false flag alone does not distinguish an unborn person from someone who died. |
+| Death day and cause, `death_day_by_person`, `death_cause_by_person` | `u32` day and `u8` cause | Initially `u32::MAX` and 0. Only one cause is assigned. The model records the context before removing the person's live episodes. |
+| Sex at birth, `male_by_person` | `u8` flag | Sampled once with equal probabilities. A fixed input to background mortality. |
+| Reported allergy, `perceived_penicillin_allergy_by_person` | `u8` flag | Sampled once with probability 0.08. The drug selector applies the allergy exclusion. |
+| Residence, `region_living_by_person` | `u8` region code | Sampled at initialisation. Remains the home region when the person travels. |
+| Location, `TravelPopulation.current_region` and `return_due_day` | Region code and `u32` day | The home marker resolves to residence. A trip changes the effective region until return. Elapsed visit time follows from the schedule. |
+| Admission, `hospitalized_at_activation_by_person` and `CarePopulation.hospitalized_by_person` | Initial designation and current `u8` membership | The initial designation uses probability 0.00005. Later admission or discharge changes current membership. A new admission records its day. |
+| Length of stay, `admission_day_by_person`, `discharge_eligible_by_person`, `discharge_due_day_by_person` | Two `u32` dates and a flag | Eligibility determines whether a scheduled discharge can occur. A change can invalidate a pending date. Day 30 is a fallback for eligible patients (§2.4). |
+| Immune state, `immunodeficient_by_person` and `ImmunodeficiencyScheduler` | `u8` state and scheduled transition | Starts in the none, temporary or chronic category. The scheduler uses onset rates when unaffected and the corresponding recovery rate otherwise. See §2.3. |
+| Vaccination, `AcquisitionPopulation.vaccinated` | Bit for each person and organism | The birth-cohort rule sets protection once for eligible organisms. There is no subsequent waning. |
+| Acquisition context, `AcquisitionPopulation.context` | Effective region, age bucket and hospital flag | Refreshed when host circumstances change. Residence and current location have different roles in the rules. |
+
+#### Infection and clinical state
+
+An [infection index](../../src/engine_v3/person_infection.rs) links each person to records in the organism-specific `InfectionSlab`. In a production run these records are absent at initialisation. The same person can own records for several different organisms.
+
+| Quantity and V3 name | Representation | Initialisation and subsequent changes |
+|---|---|---|
+| Episode identity, `person`, `person_link` and `stream` | Local person and link (`u32`), random stream key (`u64`) | Assigned at acceptance. Moving a record updates the link. The record ends on physical resolution or death. |
+| Onset and activity timing, `resistance_activity_eligible_day` | `u32` day | Set to the day after acquisition for ordinary D16 activity. The start date can be recovered from this boundary. The follow-up store also retains a start date. |
+| Infection level, `level` | `f64` model units | Starts at the organism's initial level. A positive value owns the pair. A value strictly above 0.001 also qualifies as active. See §4.2. |
+| Clinical presentation, `syndrome` | `u8` category | The engine samples a syndrome on acceptance. A visible syndrome for prescribing also requires an active symptomatic infection. Zero is a technical or background value. |
+| Growth and clearance, `baseline_change`, `clearance_base_log_odds` | `f64` per-step change and log-odds | Set on acquisition and refreshed for changes in relevant host context. Duration, level and treatment enter later calculations. |
+| Time in episode, `clearance_duration_days` | `u16` days | Starts at zero and advances with the episode. Separate from time on treatment and time with sepsis. |
+| Episode flags, `clinical_flags` | Eight bits in one `u8` | Includes symptomatic, severe symptomatic, septic, serious resistance reported, AST ready, acquired in hospital, any resistance and carrier status. The acquisition setting stays fixed when care changes. |
+| Positive records, `active_infections_by_person` | `u8` count | Includes every occupied positive episode, including fading records. |
+| Above-threshold records, `active_above_eps_infections_by_person` | `u8` count | Includes all organisms strictly above the threshold. Used for discharge and the sole-active-infection check in §4.3. |
+| Reporting count, `active_clinical_infections_by_person` | `u8` count | Applies the general clinical reporting scope, which excludes *H. pylori*. It cannot substitute for either count above. |
+| Symptoms and severity, `symptomatic_infections_by_person` and `severe_symptomatic_infections_by_person` | `u8` counts | Track the corresponding memberships across infections. Symptoms can first appear at the level update. Fading removes active symptom membership. |
+| Sepsis, `sepsis_duration_days` and `sepsis_infections_by_person` | `u16` days per record and `u8` count per person | Onset starts the duration at zero. Persistent sepsis advances it. Recovery clears the flag and decrements the count. A new transition from no sepsis to any sepsis starts a person episode. |
+| Delayed flag clearing, `pending_lingering_sepsis_clears` | List of person–organism keys | A positive down-crossing can queue a sepsis flag for the next onset stage. The worker checks the record again before clearing it. |
+| Identification, `diagnostic_slot` and `identified_infections_by_person` | `u32` slot, `u8` count | No slot initially (`u32::MAX`). Identification allocates one. Loss of active status releases it. |
+| AST order and panel, `DiagnosticStore.initiated_day`, `result_profile`, `result_error_mask` | `u32` day, profile ID and `u64` drug mask | The slot starts without an order date or valid result. A request sets the date. Completion stores the profile at testing and reporting errors. A valid panel may have no positive result. |
+| Serious reported resistance, `serious_resistance_infections_by_person` | `u8` count | Maintained from the reported marker result. The marker observation at acquisition is a separate event (§5.4). |
+
+#### Treatment, toxicity and follow-up
+
+The [treatment store](../../src/engine_v3/treatment.rs) retains history by person and drug. Treatment response and restart tracking belong to individual infection records. A course is person-wide and can affect several infections.
+
+| Quantity and V3 name | Representation | Initialisation and subsequent changes |
+|---|---|---|
+| Course membership, `current_mask_by_person` | `u64` drug mask | No current drugs initially. Starting or stopping changes membership. Counting set bits gives the number of current drugs. |
+| Residual exposure, `active_mask_by_person` and `record_level` | Drug mask and `f64` level | Active records include current courses and residual levels. Current drugs are refilled during the daily update. A stopped drug can retain a decaying level. |
+| Start history, `record_current_start_day` and `record_last_start_day` | `u32` dates, missing marker `u32::MAX` | A start or refresh updates both dates. Stopping clears the current date while the last date survives. A recorded last start indicates past use. |
+| Course context, `record_context` | Optional `TreatmentUseContext` | Captured for reporting at a new start. A refresh retains the original course context even if more information has arrived. |
+| Discharge restriction, `discharge_blocking_drugs_by_person` | `u8` indicator | Tracks whether any current drug blocks discharge. A drug that can trigger admission need not block discharge. |
+| Response reference, `level_at_treatment_start` and `days_on_treatment` | `f64` level, `i32` days | The untracked markers are `NaN` and −1. A successful regimen action records each existing infection's own level and resets its clock. |
+| Response and assessment, `response_multiplier` and `treatment_failure_assessed` | `f64` multiplier and `u8` flag | The response multiplier scales treatment effect. The assessment flag limits each tracked interval to one failure assessment. |
+| Failure memory, `TreatmentFailureHistory.entry_bacteria` and `entry_day` | Sparse organism and day | A failure records its date by person and organism. History can survive clearance. The selector checks both the memory window and current activity of that organism. |
+| Restart observation, `drug_stopped_with_infection_day`, `level_at_drug_cessation`, `stopped_drug`, `restart_window_assessed` | `i32` day, `f64` level, drug code and flag | No pending stop initially. Missing day, level and drug use `i32::MIN`, `NaN` and `u8::MAX`. A qualifying cessation starts a single assessment opportunity (§6.2). |
+| Treatment effect, `antibiotic_effect` | `f64` per infection | Recomputed at the activity stage. The later level calculation uses the episode response and previous level. Reporting has its own observation thresholds. |
+| Toxicity, `record_toxicity_reservoir` and `record_toxicity_anchor_day` | `f64` cumulative hazard and `u32` day | Each contribution decays from its reference day. Current exposure adds to the reservoir. The person-level aggregate feeds the toxicity decision. |
+| Toxicity avoidance, `record_toxicity_stop_day` and `toxicity_avoid_mask_by_person` | Day and drug mask | A toxicity stop records the drug and starts the configured avoidance interval. Expiry removes the temporary penalty. |
+| Follow-up, `PostInfectionEvaluationStore` | Person–organism record, `u32` start day and `i8` result | A new start replaces the pair's pending follow-up. At the scheduled delay, the observer checks for a drug start or refresh since infection onset for a surviving person. The result is −1 pending, 0 no, 1 yes. See [post_infection.rs](../../src/engine_v3/post_infection.rs). |
+
+#### Carriage and profile state
+
+The [carriage store](../../src/engine_v3/microbiome_store.rs) and [infection and carriage profiles](../../src/engine_v3/genotype.rs) share identifiers across equal profiles. The state for one infection is separate from the library sampled across people.
+
+| Quantity and V3 name | Representation | Initialisation and subsequent changes |
+|---|---|---|
+| Carriage, `DenseMicrobiomeStore.contains` and `microbiome_present` | Occupancy and a person–organism bit | Initially absent. Acquisition sets the membership and clearance removes it. Inspect occupancy before reading a record. An empty mechanism set can still represent carriage. |
+| Availability for acquisition, `infection_present` and `microbiome_acquisition_blocked` | Two person–organism bit matrices | A positive infection blocks another infection of the same organism. Carriage acquisition is blocked by existing carriage or a positive infection. |
+| Carriage start, `acquired_day` | Logical `u32` day | Set at acquisition. Day zero is valid. For an occupied record the missing marker is `u32::MAX`. The compact layout can encode it as `u16::MAX`. A cleared pair has no logical date. |
+| Disruption, `AcquisitionPopulation.disruption` | `f64` by person | The production cohort begins without drug exposure. Daily drug inputs and decay update the reservoir. This state can persist after a course stops. |
+| Carriage event schedules, `microbiome_clearance_wheel` and `microbiome_resistance_wheel` | Due events by person and organism | Store future work. A changed context can invalidate an event. Ordinary updates pause during infection and resume after retirement without restarting the carriage date. |
+| Infection profile, `any_mask`, `majority_mask` and `profile` | Two `u64` sets and `GenotypeProfileId` | Created on acceptance. The majority set is a subset of the full set. The full set supplies drug-specific values. A change of majority alone can change the next circulating sample without changing current drug values. |
+| Carriage profile, `mask_profile` | Packed state with mask and profile accessors | Read through the carriage store. Removing carriage does not erase the corresponding infection. |
+| Drug-specific values, `ResistanceGenotypeTable` and `CanonicalMicrobiomeGenotypeTable` | Shared drug values addressed by organism and profile | V3 resolves the values from the relevant profile. The reported quantities use the precision rules in Appendix C. A change of profile does not rewrite an already completed AST panel. |
+| Opening profiles, `pre_rule_profile_observations` | Temporary records of region, bacterium, hospital flag and majority mask | Frozen at the opening of the day. Each worker contributes to the subsequent shared refresh. These are sampled observations, separate from an individual's persistent state. |
+| Circulating profiles, archive and historical peaks | Shared state by region and organism, also by care setting for the library and archive | The [profile exchange](../../src/engine_v3/profile_reservoir.rs) keeps the current sample separate from historical records. Community peaks are regional. None of these structures identifies a specific source person for a new infection. |
+
+#### Reporting state
+
+The [clinical episode observer](../../src/engine_v3/clinical_episode.rs) tracks events for retained rows. These records explain why a count attributed to an earlier day can depend on a later observation. They do not feed back into care or treatment.
+
+| Quantity and V3 name | Representation | Meaning at observation |
+|---|---|---|
+| Diagnostic episode, `DiagnosticEpisode` | Entry day, person, organism, flags and a `u8` set of recorded stages | The entry flag preserves the care setting. Identification, panel readiness, targeted start and effective targeted treatment are each recorded at most once. A later stage does not manufacture an earlier one. |
+| Sepsis episode, `SepsisEpisode` | Onset day, person, organism and flags | The onset context is counted at entry. The open record tracks whether the first effective observation has already been counted. It does not retain a complete individual time series. |
+| Treatment context at sepsis onset, `sepsis_onset_field` | Derived category | Uses current courses with priority for targeted, then empiric, then other or prophylactic use. No current course is a separate category. A later start cannot change the recorded onset context. |
+| Effective therapy, `output_effective_drug_mask` | Optional `u64` mask on the infection record | The retained-output path records drugs meeting the applied-activity threshold of 0.5. A course can be present without meeting it. The efficacy observer uses the relevant current drug set. |
+| First effective observation, `record_effective` | Delay category and recorded flag | Distinguishes effective at onset, later the same day, one day later, two to three days later and four or more days later. A terminal event without an effective observation is classified by recovery, death or censoring. |
+| Earlier-row updates, `DailyClinicalEpisodePatch` | Origin day, field and count | Attribute diagnostic events to entry and sepsis context or outcomes to onset. At the horizon the observer closes unresolved episodes according to the censoring rules. |
+| Reporting memberships, `CurrentStatePersonTracker` | Per-person counts and primary syndrome | [Current-state accounting](../../src/engine_v3/current_state.rs) updates totals when memberships change. Its output age bands are 0–5, 6–14, 15–49, 50–79 and 80+ years. |
+| Classification tags, `schema6_classification_tags` | Sparse effective-region and hospital tags | Preserve opening classifications for the fields that require them when a person's location or care changes. Regional resistance instead uses residence. |
+| Daily events and totals, `WorkerDailySummary` | Per-worker counters, combined by day | [Daily summaries](../../src/engine_v3/daily_summary.rs) record events and memberships at their defined boundaries. A sum of organism counts need not equal a count of people. |
+
+### D.3 Daily update rules
+
+The [worker loop](../../src/engine_v3/genotype_epoch.rs) coordinates these stages. Routine calculations can be scheduled or grouped. A daily probability describes the model's event law even when the engine avoids visiting each person separately every day. Rule names below are searchable in the linked source files.
+
+#### Host and care
+
+| Rule | Inputs and timing | Result and implementation |
+|---|---|---|
+| Entry, age and vaccination | Age at the anchor, day, residence, rollout and coverage (§2.1 and §3.1). | `progress_births` activates the scheduled cohort at the close of the day. `progress_birth_vaccinations` processes those due at the next opening. `refresh_person_host_context` updates clinical inputs when the context changes. |
+| Immune transition | Current state selects an onset or recovery rate. The age band determines the type of a new episode. | [Lifecycle](../../src/engine_v3/lifecycle.rs), `immunodeficiency_transition_rate` and `chronic_probability`. The unaffected state's onset rate is the sum of the two configured onset rates. |
+| Admission and discharge | Age, residence, symptoms, sepsis and reported marker result. Discharge also reads active infections and blocking treatments. | [Care](../../src/engine_v3/care.rs), `discharge_allowed` and `set_discharge_eligibility`. Later successful treatment actions can also cause admission. |
+| Travel | Current hospital and travel status, residence and regional travel multiplier. | `progress_travel` updates location and scheduled return. Residence stays fixed. |
+| Onset | Current active infections, organism, level, duration, age, syndrome, residence, immune state and care before today's treatment (§4.3). | `progress_sepsis_onset` checks pending clears first. It records organism onsets separately from the transition to any sepsis in a person. |
+
+#### Treatment and survival
+
+| Rule | Inputs and timing | Result and implementation |
+|---|---|---|
+| Ordinary cessation | Current start dates, positive infection records, baseline potency, current region and syndrome (§6.2). | `primary_cessation_infection` and `progress_treatment_cessation` select the applicable stopping probability per current course. Stopped courses may retain exposure. |
+| Drug levels | Previous level, current start date, initial dose and half-life. | [Treatment](../../src/engine_v3/treatment.rs), `decay_and_refill`. Current courses refill to the initial level. Residual levels decay until dropped. |
+| Response assessment | Tracked level, reference level, elapsed updates, organism and syndrome. | `progress_treatment_tracking` observes due records before a regimen change. `process_treatment_failure` can end treatment or attempt a forced switch. |
+| Restart | Cessation baseline, current level, elapsed days, previous drug and current courses. | `process_treatment_restart` can prefer an eligible stopped drug. A successful forced action suppresses routine selection for that person that day. |
+| Initiation and scoring | Current course count, available drugs, symptoms, identification, AST results, observed syndromes, immune state, care, allergy and recent history. | `initiation_probability` and `choose_drug` separate the start draw from candidate selection. Scores are temporary. `start_with_context` distinguishes a new course from a refresh. |
+| Toxicity and disruption | Drug levels, toxicity inputs and decay, treatment history, host vulnerability and drug-specific disruption terms. | `progress_toxicity` updates the two reservoirs separately. Toxicity can stop treatment before mortality. |
+| Death | Exposure to eligible acute causes, age and host context after treatment, background demographic risk (§10). | `progress_mortality` checks sepsis, toxicity, non-sepsis infection and background in order. The first accepted cause wins. [Mortality](../../src/engine_v3/mortality.rs) combines competing infection records at person level. |
+| Sepsis recovery | Each surviving septic record, level, duration, age, hospital status, immune state and residence. | `progress_sepsis_recovery` clears recovered records' sepsis flags. The infection can remain active. The exposure snapshot is rebuilt for the remaining rules. |
+
+#### Infection and observation
+
+| Rule | Inputs and timing | Result and implementation |
+|---|---|---|
+| Candidate generation | Eligibility, effective region, age, hospital status, vaccination, carriage and calendar terms (§3). | [Acquisition](../../src/engine_v3/acquisition.rs), `infection_probability` and `microbiome_probability`. A candidate is distinct from an accepted episode. |
+| Acceptance | Existing episode ownership, incoming profile, current drug courses and treatment activity. | `apply_acquisition_events_internal` checks prevention before sampling the syndrome and inserting a record. A prevented event contributes no acquisition. |
+| Carriage | Occupancy, carriage age, disruption, treatment and episode ownership (§4.4). | `progress_microbiomes` and `resume_carriage_after_infection_episode` handle ordinary updates. `clear_carriage_after_drug_assisted_resolution` is a separate resolution event. |
+| Activity and profile updates | Retained episode, current profile, drug exposure, syndrome and eligibility day (§4.2, §6 and §7). | `apply_activity` computes the episode effect. Active-observation thresholds determine which values contribute to the report. The exposure and effect denominators can differ on the acquisition day. |
+| Identification and AST | Active symptom flag, infection age, service availability, host context and any existing order. | [Testing](../../src/engine_v3/testing.rs), `identification_eligible`, `result_due` and `result_value`. A completed result becomes available after the day's prescribing decisions. |
+| Clearance, level and symptoms | Current level, duration, host-adjusted terms, immune-clearance outcome and treatment effect. | `progress_infections` applies the clinical updates in §4. A fall to a small positive level and physical retirement have different consequences. |
+| Outcome observation | Surviving records after progression, stored output activity and active treatment. Deaths use the observation immediately before removal. | `observe_clinical_effective_therapy` and `reconcile_recovered_clinical_episodes` account for surviving episodes. `observe_clinical_death_day` handles death-day observations. |
+| Later events and reporting | Updated compartment membership, scheduled follow-up, births and opening profile observations. | The worker processes §9, evaluates due follow-up, activates births and publishes its daily contributions. [Full output](../../src/engine_v3/full_output.rs) projects the combined observations to the schema described in Appendix C. |
+
+### D.4 Finding a V1 variable in V3
+
+The left column retains the names in [final V1 Appendix D](../MODEL_DESCRIPTION.md#appendix-d-individual-level-variable-dictionary), including temporary calculations. Use it to find a familiar variable, then consult [D.2](#d2-state-and-observations) for the V3 storage or [D.3](#d3-daily-update-rules) for the calculation. Several former fields now describe one observation or a quantity derived only when needed.
+
+| Earlier name or calculation | V3 equivalent or interpretation |
+|---|---|
+| `id` | Global person position within the run. Local links can move. |
+| `age` | Age in days derived from the anchor and the step. |
+| `sex_at_birth`, `perceived_penicillin_allergy` | Two fixed per-person flags for sex and perceived allergy. |
+| `region_living`, `region_cur_in`, `days_visiting` | Residence, travel destination and return schedule. |
+| `hospital_status`, `days_hospitalized` | Hospital membership and admission day. Elapsed stay is derived. |
+| `date_last_infected[b]`, `date_last_infected_keep[b]` | Episode timing is represented by the first eligible activity day and the separate follow-up start day. |
+| `infectious_syndrome[b]`, `level[b]` | The syndrome and level columns of the current infection record. |
+| `predicted_infection_risk[b]`, `clearance_hazard[b]`, `clearance_ready_day[b]` | Daily acquisition and clearance calculations use current context and the episode counter. There is no separate stored infection clearance-ready date. |
+| `sepsis[b]`, `sepsis_onset_day[b]` | Sepsis flag and elapsed duration. The output observer also records the onset day. |
+| `sepsis_episode_open[b]`, `sepsis_episode_context_at_onset[b]` | Membership of the open sepsis observer and an onset-context counter. |
+| `sepsis_episode_best_activity_at_onset[b]`, `sepsis_episode_effective_at_onset[b]` | Effective-drug mask and current courses give the onset classification. The observer does not retain a continuous best-activity history. |
+| `sepsis_episode_first_effective_day[b]`, `sepsis_episode_delay_bucket_recorded[b]` | The observer records a first-effective delay category once and marks it as recorded. |
+| `sepsis_episode_region_at_onset[b]`, `sepsis_episode_hospitalized_at_onset[b]`, `sepsis_episode_age_group_at_onset[b]` | The V3 sepsis observer does not store these three separate onset demographics. Do not reconstruct them from later hospital or death records. |
+| `diagnostic_cascade_open[b]`, `diagnostic_cascade_entry_time_step[b]`, `diagnostic_cascade_entry_hospitalized[b]` | Open diagnostic observer with entry day and entry care setting. |
+| `diagnostic_cascade_bacterial_identification_recorded[b]`, `diagnostic_cascade_resistance_testing_recorded[b]`, `diagnostic_cascade_targeted_treatment_recorded[b]`, `diagnostic_cascade_effective_targeted_treatment_recorded[b]` | Four recorded-stage bits on the diagnostic episode. |
+| `infection_prevented_by_drug[b]` | Prevention is a daily event. It does not create an infection record. |
+| `presence_microbiome[b]`, `microbiome_disruption_level`, `date_microbiome_acquired[b]` | Carriage occupancy, person-level disruption and the logical acquisition date. |
+| `microbiome_acquired_today[b]`, `microbiome_acquired_on_drug_today[b]`, `microbiome_cleared_today[b]`, `cleared_any_r_microbiome_categories[b][category]` | Carriage acquisition and clearance contribute daily observations. The V1 individual flags and category arrays are not a V3 event history. See the field mapping for fixed-zero categories. |
+| `vaccination_status[b]` | Vaccination membership by person and bacterium. |
+| `infection_has_caused_symptoms[b]` | A symptom flag on the owned infection, cleared on loss of clinical activity. |
+| `test_identified_infection[b]`, `test_for_resistance[b]`, `resistance_test_initiated_day[b]` | Diagnostic slot, result-ready state and order day. Distinguish a request from a ready panel. |
+| `cur_use_drug[d]`, `drug_use_context[d]`, `cur_level_drug[d]` | Current membership, optional course-start context and drug level. |
+| `date_drug_initiated[d]`, `date_drug_initiated_keep[d]`, `ever_taken_drug[d]` | Current and retained last start dates. History can remain after exposure has decayed to zero. |
+| `current_infection_related_death_risk`, `background_all_cause_mortality_rate` | Non-sepsis survival product and a separate background probability calculated when needed. |
+| `infection_hospital_acquired[b]` | Hospital acquisition flag on the infection. It is independent of later changes in hospital membership. |
+| `drug_toxicity_reservoir[d]`, `current_toxicity_hazard`, `mortality_risk_current_toxicity` | Drug-specific accumulated toxicity, the aggregate hazard and the daily vulnerability-adjusted probability. |
+| `resistances[b][d].microbiome_r` | Derived from the occupied carriage profile. |
+| `resistances[b][d].test_r` | A result profile and the error mask define the reported panel. |
+| `resistances[b][d].activity_r` | Per-drug activity is calculated during the update. The episode keeps its aggregate effect and, when requested, an output mask. |
+| `resistances[b][d].any_r` | Derived from the full infection profile. Reporting uses the declared observation precision. |
+| `mechanism_any[b]`, `mechanism_majority[b]`, `mechanism_microbiome[b]` | The full infection mask, its majority subset and the occupied carriage mask. |
+| `how_resistance_acquired[b][d]` | No complete per-person, per-drug source history is retained. Some events have direct aggregate observations. |
+| `infection_resolution_this_timestep[b][resolution]` | Resolution and death accounting use separate event paths. Consult the field mapping before using a legacy column. |
+| `day_7_since_last_infection_drug_used[b]` | Scheduled follow-up of starts since acquisition. The default delay is seven days. |
+| `date_of_death`, `cause_of_death` | Person-level day and single assigned cause of death. |
+| `immunodeficiency_type` | Three-state immune code and a scheduled next transition. |
+| `bacteria_level_at_drug_start[b]`, `days_on_current_treatment[b]`, `treatment_failure_assessed[b]`, `drug_activity_response_multiplier[b]` | Per-record treatment reference, clock, assessment flag and response multiplier. |
+| `drug_stopped_with_infection_day[b]`, `bacteria_level_at_drug_cessation[b]` | Cessation day and level on the tracked infection. |
+| `bacteria_on_selection_day`, `drug_score_on_selection_day[d]` | Temporary selection context and candidate scores. No persistent selection-day table is kept for each person. |
+| `stopped_drug_index[b]`, `restart_window_assessed[b]` | Stopped-drug identifier and restart assessment state. |
+| `date_last_drug_failure[b]` | Sparse failure history retained across episodes. |
+| `toxicity_stopped_drug_day[d]` | Per-drug toxicity stop date and timed avoidance mask. |
+| `current_number_of_drugs` | Count of set bits in the current course mask. |
+| `active_symptomatic_syndromes` | Distinct visible syndromes gathered for the decision. |
+| `under_medical_care` | Care predicate evaluated separately before treatment for onset and after treatment for mortality. |
+| `severe_symptomatic_infection`, `serious_resistance_test_positive` | Person-level counts of records meeting the severe symptom and reported marker conditions. |
+| `immunodeficiency_transition_probability`, `hospitalization_probability`, `travel_probability` | Host transition, admission and travel calculations in the life event and care programs. |
+| `sepsis_onset_probability[b]` | Onset calculation for one eligible infection (§4.3). |
+| `antibiotic_initiation_probability`, `drug_cessation_probability[d]`, `drug_selection_score[d]` | Initiation, ordinary stopping and conditional drug selection (§6). |
+| `toxicity_death_probability`, `background_death_probability`, `non_sepsis_infection_death_probability`, `sepsis_death_probability`, `sepsis_recovery_probability[b]` | Separate competing death probabilities (§10) and a recovery probability for each surviving septic infection (§4.3). |
+| `microbiome_acquisition_probability[b]`, `local_profile_sampling_probability[b]`, `microbiome_clearance_probability[b]` | Carriage acquisition and clearance probabilities and a conditional profile draw (§3.4 and §4.4). |
+| `infection_acquisition_probability[b]`, `incoming_infection_mechanism_mask[b]`, `existing_therapy_prevention_probability[b]` | The candidate draw, proposed profile and prevention decision occur before the infection is accepted. |
+| `de_novo_emergence_probability[b,m]`, `minority_promotion_probability[b,m]`, `mechanism_reversion_probability[b,m]`, `hgt_probability[recipient_b,m]` | Temporary profile transitions (§7–§9). Their outcomes update the relevant records. There is no persistent probability array per person. |
+| `new_bacteria_level[b]`, `symptom_onset_probability[b]` | Updated level and the symptom draw in the later infection update. |
+| `bacterial_identification_probability[b]`, `resistance_testing_probability[b]` | Separate probabilities of identification and requesting a susceptibility panel. Panel completion uses its own delay. |
+| `infection_resolution_type[b]` | A classification at resolution rather than a stored lifetime property. |
+| `effective_carriage_activity[b,d]` | A temporary input to ordinary carriage clearance, separate from the infection effect. |
+| `applied_activity_observation[b]` | Activity observations use their own thresholds and are reduced into daily counters. |
+| `restart_treatment_eligibility[b]`, `treatment_failure_indicator[b]` | One-off decisions for tracked intervals, with separate conditions for restart and failure. |
+
+---
+
 ## References
 
+This bibliography includes the sources cited in the text and background reading retained from the final V1 manual. The [reference manifest](../../data/v3/v3_summary_references_v2.json) identifies the numerical inputs used for the current comparisons. A literature citation alone does not establish the numerical value of a model parameter.
+
 - Ali M, Nelson AR, Lopez AL, Sack DA. Updated global burden of cholera in endemic countries. *PLoS Negl Trop Dis.* 2015;9(6):e0003832. doi:10.1371/journal.pntd.0003832
+
+- Alonso A, Martínez JL. Cloning and characterization of SmeDEF, a novel multidrug efflux pump from *Stenotrophomonas maltophilia*. *Antimicrob Agents Chemother.* 2000;44(11):3079–3086. doi:10.1128/AAC.44.11.3079-3086.2000
 
 - Andersson DI, Hughes D. Antibiotic resistance and its cost: is it possible to reverse resistance? *Nat Rev Microbiol.* 2010;8(4):260–271. doi:10.1038/nrmicro2319
 
 - Arcilla MS, van Hattem JM, Haverkate MR, et al. Import and spread of extended-spectrum β-lactamase-producing Enterobacteriaceae by international travellers (COMBAT study): a prospective, multicentre cohort study. *Lancet Infect Dis.* 2017;17(1):78–85. doi:10.1016/S1473-3099(16)30319-X
 
+- Arias CA, Panesso D, McGrath DM, et al. Genetic basis for in vivo daptomycin resistance in enterococci. *N Engl J Med.* 2011;365(10):892–900. doi:10.1056/NEJMoa1011138
+
+- Arthur M, Brisson-Noël A, Courvalin P. Origin and evolution of genes specifying resistance to macrolide, lincosamide and streptogramin antibiotics: data and hypotheses. *J Antimicrob Chemother.* 1987;20(6):783–802. doi:10.1093/jac/20.6.783
+
+- Baptista M, Rodrigues P, Depardieu F, Courvalin P, Arthur M. Single-cell analysis of glycopeptide resistance gene expression in teicoplanin-resistant mutants of VanB-type *Enterococcus faecalis*. *Mol Microbiol.* 1999;32(1):17–28. doi:10.1046/j.1365-2958.1999.01308.x
+
 - Barlam TF, Cosgrove SE, Abbo LM, et al. Implementing an antibiotic stewardship program: guidelines by the Infectious Diseases Society of America and the Society for Healthcare Epidemiology of America. *Clin Infect Dis.* 2016;62(10):e51–e77. doi:10.1093/cid/ciw118
+
+- Bartlett JG, Onderdonk AB, Cisneros RL, Kasper DL. Clindamycin-associated colitis due to a toxin-producing species of *Clostridium* in hamsters. *J Infect Dis.* 1977;136(5):701–705. doi:10.1093/infdis/136.5.701
 
 - Bassetti M, Vena A, Croxatto A, Righi E, Guery B. How to manage *Pseudomonas aeruginosa* infections. *Drugs Context.* 2018;7:212527. doi:10.7573/dic.212527
 
 - Bauer AW, Kirby WMM, Sherris JC, Turck M. Antibiotic susceptibility testing by a standardized single disk method. *Am J Clin Pathol.* 1966;45(4):493–496. doi:10.1093/ajcp/45.4_ts.493
 
+- Bauernfeind A, Grimm H, Schweighart S. A new plasmidic cefotaximase in a clinical isolate of *Escherichia coli*. *Infection.* 1990;18(5):294–298. doi:10.1007/BF01647010
+
 - Beaber JW, Hochhut B, Waldor MK. SOS response promotes horizontal dissemination of antibiotic resistance genes. *Nature.* 2004;427(6969):72–74. doi:10.1038/nature02241
 
+- Beceiro A, Moreno A, Fernández N, et al. Biological cost of different mechanisms of colistin resistance and their impact on virulence in *Acinetobacter baumannii*. *Antimicrob Agents Chemother.* 2014;58(1):518–526. doi:10.1128/AAC.01597-13
+
+- Billal DS, Feng J, Leprohon P, Légaré D, Ouellette M. Whole genome analysis of linezolid resistance in *Streptococcus pneumoniae* reveals resistance and compensatory mutations. *BMC Genomics.* 2011;12:512. doi:10.1186/1471-2164-12-512
+
 - Blaser MJ. Epidemiologic and clinical features of *Campylobacter jejuni* infections. *J Infect Dis.* 1997;176(Suppl 2):S103–S105.
+
+- Blumberg HM, Rimland D, Carroll DJ, Terry P, Wachsmuth IK. Rapid development of ciprofloxacin resistance in methicillin-susceptible and -resistant *Staphylococcus aureus*. *J Infect Dis.* 1991;163(6):1279–1285. doi:10.1093/infdis/163.6.1279
 
 - Bogaert D, De Groot R, Hermans PWM. *Streptococcus pneumoniae* colonisation: the key to pneumococcal disease. *Lancet Infect Dis.* 2004;4(3):144–154. doi:10.1016/S1473-3099(04)00938-7
 
@@ -9456,6 +9732,8 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 - Brunton LL, Hilal-Dandan R, Knollmann BC, eds. *Goodman & Gilman's: The Pharmacological Basis of Therapeutics.* 13th ed. New York: McGraw-Hill; 2018.
 
+- Bryan LE, Kwan S. Roles of ribosomal binding, membrane potential, and electron transport in bacterial uptake of streptomycin and gentamicin. *Antimicrob Agents Chemother.* 1983;23(6):835–845. doi:10.1128/AAC.23.6.835
+
 - Buelow E, Gonzalez TB, Versluis D, et al. Effects of selective digestive decontamination on the human gut microbiome and resistome as revealed by a large-scale longitudinal metagenomic study. *Microbiome.* 2017;5(1):154. doi:10.1186/s40168-017-0369-0
 
 - Carapetis JR, Steer AC, Mulholland EK, Weber M. The global burden of group A streptococcal diseases. *Lancet Infect Dis.* 2005;5(11):685–694. doi:10.1016/S1473-3099(05)70267-X
@@ -9464,15 +9742,41 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 - Centers for Disease Control and Prevention. *Antibiotic Resistance Threats in the United States, 2019.* Atlanta, GA: U.S. Department of Health and Human Services, CDC; 2019. https://www.cdc.gov/antimicrobial-resistance/data-research/threats/index.html
 
+- Centers for Disease Control and Prevention. *Clinical guidance for group A streptococcal pharyngitis.* Updated November 18, 2025.  https://www.cdc.gov/group-a-strep/hcp/clinical-guidance/strep-throat.html
+
 - Centers for Disease Control and Prevention. *COVID-19: U.S. Impact on Antimicrobial Resistance, Special Report 2022.* Atlanta, GA: U.S. Department of Health and Human Services, CDC; 2022. https://www.cdc.gov/antimicrobial-resistance/data-research/threats/covid-19.html
+
+- Centers for Disease Control and Prevention. *Salmonellosis, nontyphoidal.* In: *CDC Yellow Book 2024: Health Information for International Travel.* Atlanta, GA: U.S. Department of Health and Human Services, CDC; 2023. https://wwwnc.cdc.gov/travel/yellowbook/2024/infections%E2%80%90diseases/salmonellosis%E2%80%90nontyphoidal
+
+- Centers for Disease Control and Prevention. *Treatment of pertussis.* Updated December 2, 2025. Accessed August 25, 2026. https://www.cdc.gov/pertussis/hcp/clinical-care/index.html
+
+- Centers for Disease Control and Prevention. 1993 sexually transmitted diseases treatment guidelines. *MMWR Recomm Rep.* 1993;42(RR-14):1–102. https://www.cdc.gov/mmwr/preview/mmwrhtml/00023296.htm
+
+- Centers for Disease Control and Prevention. Update to CDC's sexually transmitted diseases treatment guidelines, 2006: fluoroquinolones no longer recommended for treatment of gonococcal infections. *MMWR Morb Mortal Wkly Rep.* 2007;56(14):332–336. https://www.cdc.gov/mmwr/preview/mmwrhtml/mm5614a3.htm
+
+- Cox G, Edwards TA, O'Neill AJ. Mutagenesis mapping of the protein-protein interaction underlying FusB-type fusidic acid resistance. *Antimicrob Agents Chemother.* 2013;57(10):4640–4644. doi:10.1128/AAC.00198-13
 
 - Crossman LC, Gould VC, Dow JM, et al. The complete genome, comparative and functional analysis of *Stenotrophomonas maltophilia* reveals an organism heavily shielded by drug resistance determinants. *Genome Biol.* 2008;9(4):R74. doi:10.1186/gb-2008-9-4-r74
 
+- Cutts FT, Zaman SMA, Enwere G, et al. Efficacy of nine-valent pneumococcal conjugate vaccine against pneumonia and invasive pneumococcal disease in The Gambia: randomised, double-blind, placebo-controlled trial. *Lancet.* 2005;365(9465):1139–1146. doi:10.1016/S0140-6736(05)71876-6
+
+- Dagan R, Givon-Lavi N, Zamir O, et al. Reduction of nasopharyngeal carriage of *Streptococcus pneumoniae* after administration of a 9-valent pneumococcal conjugate vaccine to toddlers attending day care centers. *J Infect Dis.* 2002;185(7):927–936. doi:10.1086/339525
+
+- Daugla DM, Gami JP, Gamougam K, et al. Effect of a serogroup A meningococcal conjugate vaccine (PsA-TT) on serogroup A meningococcal meningitis and carriage in Chad: a community study. *Lancet.* 2014;383(9911):40–47. doi:10.1016/S0140-6736(13)61612-8
+
 - Davey P, Marwick CA, Scott CL, et al. Interventions to improve antibiotic prescribing practices for hospital inpatients. *Cochrane Database Syst Rev.* 2017;(2):CD003543. doi:10.1002/14651858.CD003543.pub4
+
+- Dowson CG, Hutchison A, Brannigan JA, et al. Horizontal transfer of penicillin-binding protein genes in penicillin-resistant clinical isolates of *Streptococcus pneumoniae*. *Proc Natl Acad Sci USA.* 1989;86(22):8842–8846. doi:10.1073/pnas.86.22.8842
 
 - Drlica K, Zhao X. Mutant selection window hypothesis updated. *Clin Infect Dis.* 2007;44(5):681–688. doi:10.1086/511025
 
 - Dunne MW, Puttagunta S, Giordano P, Krievins D, Zelasky M, Baldassarre J. A randomized clinical trial of single-dose versus weekly dalbavancin for treatment of acute bacterial skin and skin structure infection. *Clin Infect Dis.* 2016;62(5):545–551. doi:10.1093/cid/ciw005
+
+- Egge SL, Rizvi SA, Simar SR, et al. Cefiderocol heteroresistance associated with mutations in TonB-dependent receptor genes in *Pseudomonas aeruginosa* of clinical origin. *Antimicrob Agents Chemother.* 2024;68(8):e00127-24. doi:10.1128/AAC.00127-24
+
+- Epp SF, Köhler T, Plésiat P, Michéa-Hamzehpour M, Frey J, Pechère JC. C-terminal region of *Pseudomonas aeruginosa* outer membrane porin OprD modulates susceptibility to meropenem. *Antimicrob Agents Chemother.* 2001;45(6):1780–1787. doi:10.1128/AAC.45.6.1780-1787.2001
+
+- Eskola J, Käyhty H, Takala AK, et al. A randomized, prospective field trial of a conjugate vaccine in the protection of infants and young children against invasive *Haemophilus influenzae* type b disease. *N Engl J Med.* 1990;323(20):1381–1387. doi:10.1056/NEJM199011153232004
 
 - European Centre for Disease Prevention and Control. *Antimicrobial consumption in the EU/EEA (ESAC-Net) - Annual Epidemiological Report 2023.* Stockholm: ECDC; 2024. https://www.ecdc.europa.eu/en/publications-data/antimicrobial-consumption-eueea-esac-net-annual-epidemiological-report-2023
 
@@ -9482,69 +9786,189 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 - Evans L, Rhodes A, Alhazzani W, et al. Surviving sepsis campaign: international guidelines for management of sepsis and septic shock 2021. *Intensive Care Med.* 2021;47(11):1181–1247. doi:10.1007/s00134-021-06506-y
 
+- Eveillard M, Kempf M, Belmonte O, Pailhoriès H, Joly-Guillou ML. Reservoirs of *Acinetobacter baumannii* outside the hospital and potential involvement in emerging human community-acquired infections. *Int J Infect Dis.* 2013;17(10):e802–e805. doi:10.1016/j.ijid.2013.03.021
+
+- Ferranti G, Marchesi I, Favale M, Borella P, Bargellini A. Aetiology, source and prevention of waterborne healthcare-associated infections: a review. *J Med Microbiol.* 2014;63(Pt 10):1247–1259. doi:10.1099/jmm.0.075713-0
+
 - Fishman JA. Infection in solid-organ transplant recipients. *N Engl J Med.* 2007;357(25):2601–2614. doi:10.1056/NEJMra064928
 
 - Fleming-Dutra KE, Hersh AL, Shapiro DJ, et al. Prevalence of inappropriate antibiotic prescriptions among US ambulatory care visits, 2010–2011. *JAMA.* 2016;315(17):1864–1873. doi:10.1001/jama.2016.4151
 
 - Forslund K, Sunagawa S, Kultima JR, et al. Country-specific antibiotic use practices impact the human gut resistome. *Genome Res.* 2013;23(7):1163–1169. doi:10.1101/gr.155465.113
 
+- Foucault ML, Depardieu F, Courvalin P, Grillot-Courvalin C. Inducible expression eliminates the fitness cost of vancomycin resistance in enterococci. *Proc Natl Acad Sci USA.* 2010;107(39):16964–16969. doi:10.1073/pnas.1006855107
+
+- Frasca D, Dahyot-Fizelier C, Adier C, et al. Metronidazole and hydroxymetronidazole central nervous system distribution: 1. Microdialysis assessment of brain extracellular fluid concentrations in patients with acute brain injury. *Antimicrob Agents Chemother.* 2014;58(2):1019–1023. doi:10.1128/AAC.01760-13
+
+- Freifeld AG, Bow EJ, Sepkowitz KA, et al. Clinical practice guideline for the use of antimicrobial agents in neutropenic patients with cancer: 2010 update by the Infectious Diseases Society of America. *Clin Infect Dis.* 2011;52(4):e56–e93. doi:10.1093/cid/cir073
+
+- Gagneux S, Long CD, Small PM, Van T, Schoolnik GK, Bohannan BJM. The competitive cost of antibiotic resistance in *Mycobacterium tuberculosis*. *Science.* 2006;312(5782):1944–1946. doi:10.1126/science.1124410
+
 - GBD 2019 Lower Respiratory Infections Collaborators. Age-sex differences in the global burden of lower respiratory infections and risk factors, 1990–2019: results from the Global Burden of Disease Study 2019. *Lancet Infect Dis.* 2022;22(11):1626–1647. doi:10.1016/S1473-3099(22)00510-2
 
 - GBD 2021 Antimicrobial Resistance Collaborators. Global burden of bacterial antimicrobial resistance 1990–2021: a systematic analysis with forecasts to 2050. *Lancet.* 2024;404(10459):1199–1226. doi:10.1016/S0140-6736(24)01867-1
+
+- GBD 2021 Global Sepsis Collaborators. Global, regional, and national sepsis incidence and mortality, 1990–2021: a systematic analysis. *Lancet Glob Health.* 2025;13(12):e2013–e2026. doi:10.1016/S2214-109X(25)00356-0
+
+- Georgopapadakou NH, Smith SA, Cimarusti CM, Sykes RB. Binding of monobactams to penicillin-binding proteins of *Escherichia coli* and *Staphylococcus aureus*: relation to antibacterial activity. *Antimicrob Agents Chemother.* 1983;23(1):98–104. doi:10.1128/AAC.23.1.98
+
+- Gerber JS, Hersh AL, Kronman MP, Newland JG, Ross RK, Metjian TA. Development and application of an antibiotic spectrum index for benchmarking antibiotic selection patterns across hospitals. *Infect Control Hosp Epidemiol.* 2017;38(8):993–997. doi:10.1017/ice.2017.94
+
+- Gerrits MM, de Zoete MR, Arents NLA, Kuipers EJ, Kusters JG. 16S rRNA mutation-mediated tetracycline resistance in *Helicobacter pylori*. *Antimicrob Agents Chemother.* 2002;46(9):2996–3000. doi:10.1128/AAC.46.9.2996-3000.2002
+
+- Gibreel A, Sköld O. Sulfonamide resistance in clinical isolates of *Campylobacter jejuni*: mutational changes in the chromosomal dihydropteroate synthase. *Antimicrob Agents Chemother.* 1999;43(9):2156–2160. doi:10.1128/AAC.43.9.2156
+
+- Giufrè M, Daprai L, Cardines R, et al. Carriage of *Haemophilus influenzae* in the oropharynx of young children and molecular epidemiology of the isolates after fifteen years of *H. influenzae* type b vaccination in Italy. *Vaccine.* 2015;33(46):6227–6234. doi:10.1016/j.vaccine.2015.09.082
+
+- Gonzales M, Pepin J, Frost EH, et al. Faecal pharmacokinetics of orally administered vancomycin in patients with suspected *Clostridium difficile* infection. *BMC Infect Dis.* 2010;10:363. doi:10.1186/1471-2334-10-363
+
+- Goodwin A, Kersulyte D, Sisson G, Veldhuyzen van Zanten SJ, Berg DE, Hoffman PS. Metronidazole resistance in *Helicobacter pylori* is due to null mutations in a gene (*rdxA*) that encodes an oxygen-insensitive NADPH nitroreductase. *Mol Microbiol.* 1998;28(2):383–393. doi:10.1046/j.1365-2958.1998.00806.x
+
+- Gordon O, Lee DE, Liu B, et al. Dynamic PET-facilitated modeling and high-dose rifampin regimens for *Staphylococcus aureus* orthopedic implant-associated infections. *Sci Transl Med.* 2021;13(622):eabl6851. doi:10.1126/scitranslmed.abl6851
 
 - Gorrie CL, Mirčeta M, Wick RR, et al. Gastrointestinal carriage is a major reservoir of *Klebsiella pneumoniae* infection in intensive care patients. *Clin Infect Dis.* 2017;65(2):208–215. doi:10.1093/cid/cix270
 
 - Guh AY, Mu Y, Winston LG, et al. Trends in U.S. burden of *Clostridioides difficile* infection and outcomes. *N Engl J Med.* 2020;382(14):1320–1330. doi:10.1056/NEJMoa1910215
 
+- Guo Q, Tomich AD, McElheny CL, et al. Glutathione-S-transferase FosA6 of *Klebsiella pneumoniae* origin conferring fosfomycin resistance in ESBL-producing *Escherichia coli*. *J Antimicrob Chemother.* 2016;71(9):2460–2465. doi:10.1093/jac/dkw177
+
 - Gupta K, Hooton TM, Naber KG, et al. International clinical practice guidelines for the treatment of acute uncomplicated cystitis and pyelonephritis in women: a 2010 update by the Infectious Diseases Society of America and the European Society for Microbiology and Infectious Diseases. *Clin Infect Dis.* 2011;52(5):e103–e120. doi:10.1093/cid/ciq257
 
+- Hagman KE, Pan W, Spratt BG, Balthazar JT, Judd RC, Shafer WM. Resistance of *Neisseria gonorrhoeae* to antimicrobial hydrophobic agents is modulated by the *mtrRCDE* efflux system. *Microbiology (Reading).* 1995;141(Pt 3):611–622. doi:10.1099/13500872-141-3-611
+
+- Hartman BJ, Tomasz A. Low-affinity penicillin-binding protein associated with beta-lactam resistance in *Staphylococcus aureus*. *J Bacteriol.* 1984;158(2):513–516. doi:10.1128/JB.158.2.513-516.1984
+
 - Havelaar AH, Kirk MD, Torgerson PR, et al. World Health Organization global estimates and regional comparisons of the burden of foodborne disease in 2010. *PLoS Med.* 2015;12(12):e1001923. doi:10.1371/journal.pmed.1001923
+
+- Hofreuter D, Odenbreit S, Püls J, Schwan D, Haas R. Genetic competence in *Helicobacter pylori*: mechanisms and biological implications. *Res Microbiol.* 2000;151(6):487–491. doi:10.1016/S0923-2508(00)00164-9
+
+- Honeybourne D, Tobin C, Jevons G, Andrews J, Wise R. Intrapulmonary penetration of linezolid. *J Antimicrob Chemother.* 2003;51(6):1431–1434. doi:10.1093/jac/dkg262
 
 - Hooi JKY, Lai WY, Ng WK, et al. Global prevalence of *Helicobacter pylori* infection: systematic review and meta-analysis. *Gastroenterology.* 2017;153(2):420–429. doi:10.1053/j.gastro.2017.04.022
 
 - Human Microbiome Project Consortium. Structure, function and diversity of the healthy human microbiome. *Nature.* 2012;486(7402):207–214. doi:10.1038/nature11234
 
+- Huttner A, Wijma RA, Stewardson AJ, et al. The pharmacokinetics of nitrofurantoin in healthy female volunteers: a randomized crossover study. *J Antimicrob Chemother.* 2019;74(6):1656–1661. doi:10.1093/jac/dkz095
+
 - Ikuta KS, Swetschinski LR, Robles Aguilar G, et al. Global mortality associated with 33 bacterial pathogens in 2019: a systematic analysis for the Global Burden of Disease Study 2019. *Lancet.* 2022;400(10369):2221–2248. doi:10.1016/S0140-6736(22)02185-7
+
+- Ilges D, Tande AJ, Stevens RW. A broad spectrum of possibilities: spectrum scores as a unifying metric of antibiotic utilization. *Clin Infect Dis.* 2023;77(2):167–173. doi:10.1093/cid/ciad189
 
 - International Organization for Standardization. *ISO 20776-2:2021 Clinical laboratory testing and in vitro diagnostic test systems - Susceptibility testing of infectious agents and evaluation of performance of antimicrobial susceptibility test devices - Part 2: Evaluation of performance of antimicrobial susceptibility test devices against reference broth micro-dilution.* Geneva: ISO; 2021.
 
+- Ito A, Sato T, Ota M, et al. In vitro antibacterial properties of cefiderocol, a novel siderophore cephalosporin, against Gram-negative bacteria. *Antimicrob Agents Chemother.* 2018;62(1):e01454-17. doi:10.1128/AAC.01454-17
+
 - Jacobs J, Hardy L, Semret M, et al. Diagnostic bacteriology in district hospitals in sub-Saharan Africa: at the forefront of the containment of antimicrobial resistance. *Front Med (Lausanne).* 2019;6:205. doi:10.3389/fmed.2019.00205
 
+- Karjagin J, Lefeuvre S, Oselin K, et al. Pharmacokinetics of meropenem determined by microdialysis in the peritoneal fluid of patients with severe peritonitis associated with septic shock. *Clin Pharmacol Ther.* 2008;83(3):452–459. doi:10.1038/sj.clpt.6100312
+
 - Klein EY, Van Boeckel TP, Martinez EM, et al. Global increase and geographic convergence in antibiotic consumption between 2000 and 2015. *Proc Natl Acad Sci USA.* 2018;115(15):E3463–E3470. doi:10.1073/pnas.1717295115
+
+- Knothe H, Shah P, Krcmery V, Antal M, Mitsuhashi S. Transferable resistance to cefotaxime, cefoxitin, cefamandole and cefuroxime in clinical isolates of *Klebsiella pneumoniae* and *Serratia marcescens*. *Infection.* 1983;11(6):315–317. doi:10.1007/BF01641355
 
 - Koning S, van der Sande R, Verhagen AP, et al. Interventions for impetigo. *Cochrane Database Syst Rev.* 2012;(1):CD003261. doi:10.1002/14651858.CD003261.pub3
 
 - Korenromp EL, Rowley J, Alonso M, et al. Global burden of maternal and congenital syphilis and associated adverse birth outcomes — Estimates for 2016 and progress since 2012. *PLoS One.* 2019;14(2):e0211720. doi:10.1371/journal.pone.0211720
 
+- Kullar R, Chin JN, Edwards DJ, Parker D, Coplin WM, Rybak MJ. Pharmacokinetics of single-dose daptomycin in patients with suspected or confirmed neurological infections. *Antimicrob Agents Chemother.* 2011;55(7):3505–3509. doi:10.1128/AAC.01741-10
+
+- Langevin AM, Dunlop MJ. Stress introduction rate alters the benefit of AcrAB-TolC efflux pumps. *J Bacteriol.* 2018;200(1):e00525-17. doi:10.1128/JB.00525-17
+
+- Lau CHF, Hughes D, Poole K. MexY-promoted aminoglycoside resistance in *Pseudomonas aeruginosa*: involvement of a putative proximal binding pocket in aminoglycoside recognition. *mBio.* 2014;5(2):e01068-14. doi:10.1128/mBio.01068-14
+
+- Lauretti L, Riccio ML, Mazzariol A, et al. Cloning and characterization of *bla*VIM, a new integron-borne metallo-beta-lactamase gene from a *Pseudomonas aeruginosa* clinical isolate. *Antimicrob Agents Chemother.* 1999;43(7):1584–1590. doi:10.1128/AAC.43.7.1584
+
 - Lee CF, Cowling BJ, Feng S, et al. Impact of antibiotic stewardship programmes in Asia: a systematic review and meta-analysis. *J Antimicrob Chemother.* 2018;73(4):844–851. doi:10.1093/jac/dkx492
+
+- León-Sampedro R, DelaFuente J, Díaz-Agero C, et al. Pervasive transmission of a carbapenem resistance plasmid in the gut microbiota of hospitalized patients. *Nat Microbiol.* 2021;6:606–616. doi:10.1038/s41564-021-00879-y
 
 - Levy MM, Dellinger RP, Townsend SR, et al. The Surviving Sepsis Campaign: results of an international guideline-based performance improvement program targeting severe sepsis. *Intensive Care Med.* 2010;36(2):222–231. doi:10.1007/s00134-009-1738-3
 
 - Li J, Nation RL, Turnidge JD, et al. Colistin: the re-emerging antibiotic for multidrug-resistant Gram-negative bacterial infections. *Lancet Infect Dis.* 2006;6(9):589–601. doi:10.1016/S1473-3099(06)70580-1
 
+- Lin J, Michel LO, Zhang Q. CmeABC functions as a multidrug efflux system in *Campylobacter jejuni*. *Antimicrob Agents Chemother.* 2002;46(7):2124–2131. doi:10.1128/AAC.46.7.2124-2131.2002
+
+- Lioy VS, Goussard S, Guerineau V, et al. Aminoglycoside resistance 16S rRNA methyltransferases block endogenous methylation, affect translation efficiency and fitness of the host. *RNA.* 2014;20(3):382–391. doi:10.1261/rna.042572.113
+
+- Livermore DM, Seetulsingh P. Susceptibility of *Escherichia coli* isolates with TEM-1 beta-lactamase to combinations of BRL42715, tazobactam or clavulanate with piperacillin or amoxycillin. *J Antimicrob Chemother.* 1991;27(6):761–767. doi:10.1093/jac/27.6.761
+
 - Llewelyn MJ, Fitzpatrick JM, Darwin E, et al. The antibiotic course has had its day. *BMJ.* 2017;358:j3418. doi:10.1136/bmj.j3418
+
+- Lloyd D, Pedersen JZ. Metronidazole radical anion generation in vivo in *Trichomonas vaginalis*: oxygen quenching is enhanced in a drug-resistant strain. *J Gen Microbiol.* 1985;131(1):87–92. doi:10.1099/00221287-131-1-87
+
+- Long KS, Poehlsgaard J, Kehrenberg C, Schwarz S, Vester B. The Cfr rRNA Methyltransferase Confers Resistance to Phenicols, Lincosamides, Oxazolidinones, Pleuromutilins, and Streptogramin A Antibiotics. *Antimicrob Agents Chemother.* 2006;50(7):2500–2505. doi:10.1128/AAC.00230-06
+
+- Lovering AM, Zhang J, Bannister GC, et al. Penetration of linezolid into bone, fat, muscle and haematoma of patients undergoing routine hip replacement. *J Antimicrob Chemother.* 2002;50(1):73–77. doi:10.1093/jac/dkf066
+
+- Luangtongkum T, Jeon B, Han J, Plummer P, Logue CM, Zhang Q. Antibiotic resistance in *Campylobacter*: emergence, transmission and persistence. *Future Microbiol.* 2009;4(2):189–200. doi:10.2217/17460913.4.2.189
+
+- Lukehart SA, Godornes C, Molini BJ, et al. Macrolide resistance in *Treponema pallidum* in the United States and Ireland. *N Engl J Med.* 2004;351(2):154–158. doi:10.1056/NEJMoa040216
+
+- Luque S, Grau S, Alvarez-Lerma F, et al. Plasma and cerebrospinal fluid concentrations of linezolid in neurosurgical critically ill patients with proven or suspected central nervous system infections. *Int J Antimicrob Agents.* 2014;44(5):409–415. doi:10.1016/j.ijantimicag.2014.07.001
 
 - Magill SS, O'Leary E, Janelle SJ, et al. Changes in prevalence of health care–associated infections in U.S. hospitals. *N Engl J Med.* 2018;379(18):1732–1744. doi:10.1056/NEJMoa1801550
 
+- Majowicz SE, Colston JM, Kirk MD, et al., on behalf of the Foodborne Disease Burden Epidemiology Reference Group for 2021-2025. WHO estimates of the global, regional, and national burden of 14 foodborne diarrhoeal enteric hazards, 2000-21: an updated data synthesis. *Lancet Glob Health.* 2026. doi:10.1016/j.langlo.2026.103997
+
+- Malfertheiner P, Megraud F, Rokkas T, et al. Management of *Helicobacter pylori* infection: the Maastricht VI/Florence consensus report. *Gut.* 2022;71(9):1724–1762. doi:10.1136/gutjnl-2022-327745
+
+- Männistö PT, Karhunen M, Mattila J, et al. Concentrations of metronidazole and tinidazole in female reproductive organs after a single intravenous infusion and after repetitive oral administration. *Infection.* 1984;12(3):197–201. doi:10.1007/BF01640899
+
+- Marcusson LL, Frimodt-Møller N, Hughes D. Interplay in the selection of fluoroquinolone resistance and bacterial fitness. *PLoS Pathog.* 2009;5(8):e1000541. doi:10.1371/journal.ppat.1000541
+
+- Martínez-Martínez L, Pascual A, Jacoby GA. Quinolone resistance from a transferable plasmid. *Lancet.* 1998;351(9105):797–799. doi:10.1016/S0140-6736(97)07322-4
+
 - Martinson ML, Lapham J. Prevalence of immunosuppression among US adults. *JAMA.* 2024;331(10):880–882. doi:10.1001/jama.2023.28019
+
+- McCarthy AJ, Loeffler A, Witney AA, Gould KA, Lloyd DH, Lindsay JA. Extensive horizontal gene transfer during *Staphylococcus aureus* co-colonization in vivo. *Genome Biol Evol.* 2014;6(10):2697–2708. doi:10.1093/gbe/evu214
+
+- McDonald LC, Gerding DN, Johnson S, et al. Clinical practice guidelines for *Clostridium difficile* infection in adults and children: 2017 update by the Infectious Diseases Society of America and Society for Healthcare Epidemiology of America. *Clin Infect Dis.* 2018;66(7):e1–e48. doi:10.1093/cid/cix1085
 
 - McInnes RS, McCallum GE, Lamberte LE, van Schaik W. Horizontal transfer of antibiotic resistance genes in the human gut microbiome. *Curr Opin Microbiol.* 2020;53:35–43. doi:10.1016/j.mib.2020.02.002
 
+- McMurry L, Petrucci RE Jr, Levy SB. Active efflux of tetracycline encoded by four genetically different tetracycline resistance determinants in *Escherichia coli*. *Proc Natl Acad Sci USA.* 1980;77(7):3974–3977. doi:10.1073/pnas.77.7.3974
+
 - Metlay JP, Waterer GW, Long AC, et al. Diagnosis and treatment of adults with community-acquired pneumonia: an official clinical practice guideline of the American Thoracic Society and Infectious Diseases Society of America. *Am J Respir Crit Care Med.* 2019;200(7):e45–e67. doi:10.1164/rccm.201908-1581ST
+
+- Morosini MI, Ayala JA, Baquero F, Martínez JL, Blázquez J. Biological cost of AmpC production for *Salmonella enterica* serotype Typhimurium. *Antimicrob Agents Chemother.* 2000;44(11):3137–3143. doi:10.1128/AAC.44.11.3137-3143.2000
+
+- Mouton JW, Ambrose PG, Canton R, Drusano GL, Harbarth S, MacGowan A, Theuretzbacher U, Turnidge J. Conserving antibiotics for the future: new ways to use old and new drugs from a pharmacokinetic and pharmacodynamic perspective. Drug Resist Updat. 2011 Apr;14(2):107-17. doi: 10.1016/j.drup.2011.02.005. Epub 2011 Mar 26. PMID: 21440486.
 
 - Murray CJL, Ikuta KS, Sharara F, et al. Global burden of bacterial antimicrobial resistance in 2019: a systematic analysis. *Lancet.* 2022;399(10325):629–655. doi:10.1016/S0140-6736(21)02724-0
 
+- Nicolas-Chanoine M-H, Mayer N, Guyot K, et al. Interplay between membrane permeability and enzymatic barrier leads to antibiotic-dependent resistance in *Klebsiella pneumoniae*. *Front Microbiol.* 2018;9:1422. doi:10.3389/fmicb.2018.01422
+
 - Nielsen EI, Friberg LE. Pharmacokinetic-pharmacodynamic modeling of antibacterial drugs. *Pharmacol Rev.* 2013;65(3):1053–1090. doi:10.1124/pr.111.005769
 
+- Noto MJ, Fox PM, Archer GL. Spontaneous deletion of the methicillin resistance determinant, *mecA*, partially compensates for the fitness cost associated with high-level vancomycin resistance in *Staphylococcus aureus*. *Antimicrob Agents Chemother.* 2008;52(4):1221–1229. doi:10.1128/AAC.01164-07
+
 - Partridge SR, Kwong SM, Firth N, Jensen SO. Mobile genetic elements associated with antimicrobial resistance. *Clin Microbiol Rev.* 2018;31(4):e00088-17. doi:10.1128/CMR.00088-17
+
+- Phillips I, Warren C. Activity of sulfamethoxazole and trimethoprim against *Bacteroides fragilis*. *Antimicrob Agents Chemother.* 1976;9(5):736–740. doi:10.1128/AAC.9.5.736
+
+- Pikis A, Donkersloot JA, Rodriguez WJ, Keith JM. A conservative amino acid mutation in the chromosome-encoded dihydrofolate reductase confers trimethoprim resistance in *Streptococcus pneumoniae*. *J Infect Dis.* 1998;178(3):700–706. doi:10.1086/515371
 
 - Pitt TL, Batchelor BI. Antimicrobial susceptibility testing. In: Greenwood D, Barer M, Slack R, Irving W, eds. *Medical Microbiology.* 19th ed. Edinburgh: Churchill Livingstone; 2019.
 
 - Plummer M, Franceschi S, Vignat J, Forman D, de Martel C. Global burden of gastric cancer attributable to *Helicobacter pylori*. *Int J Cancer.* 2015;136(2):487–490. doi:10.1002/ijc.28999
 
+- Poirel L, Héritier C, Tolün V, Nordmann P. Emergence of oxacillinase-mediated resistance to imipenem in *Klebsiella pneumoniae*. *Antimicrob Agents Chemother.* 2004;48(1):15–22. doi:10.1128/AAC.48.1.15-22.2004
+
+- Poirel L, Marqué S, Héritier C, Segonds C, Chabanon G, Nordmann P. OXA-58, a novel class D beta-lactamase involved in resistance to carbapenems in *Acinetobacter baumannii*. *Antimicrob Agents Chemother.* 2005;49(1):202–208. doi:10.1128/AAC.49.1.202-208.2005
+
 - Poolman JT, Wacker M. Extraintestinal pathogenic *Escherichia coli*, a common human pathogen: challenges for vaccine development and progress in the field. *J Infect Dis.* 2016;213(1):6–13. doi:10.1093/infdis/jiv429
 
+- Read RC, Baxter D, Chadwick DR, et al. Effect of a quadrivalent meningococcal ACWY glycoconjugate or a serogroup B meningococcal vaccine on meningococcal carriage: an observer-blind, phase 3 randomised clinical trial. *Lancet.* 2014;384(9960):2123–2131. doi:10.1016/S0140-6736(14)60842-4
+
+- Redondo-Salvo S, Fernández-López R, Ruiz R, et al. Pathways for horizontal gene transfer in bacteria revealed by a global map of their plasmids. *Nat Commun.* 2020;11(1):3602. doi:10.1038/s41467-020-17278-2
+
 - Rhodes A, Evans LE, Alhazzani W, et al. Surviving Sepsis Campaign: international guidelines for management of sepsis and septic shock: 2016. *Intensive Care Med.* 2017;43(3):304–377. doi:10.1007/s00134-017-4683-6
+
+- Rice LB. Emergence of vancomycin-resistant enterococci. *Emerg Infect Dis.* 2001;7(2):183–187. doi:10.3201/eid0702.700183
+
+- Roch M, Gagetti P, Davis J, et al. Daptomycin resistance in clinical MRSA strains is associated with a high biological fitness cost. *Front Microbiol.* 2017;8:2303. doi:10.3389/fmicb.2017.02303
+
+- Ronald AR, Turck M, Petersdorf RG. A critical evaluation of nalidixic acid in urinary-tract infections. *N Engl J Med.* 1966;275(20):1081–1089. doi:10.1056/NEJM196611172752001
 
 - Rowley J, Vander Hoorn S, Korenromp EL, et al. Chlamydia, gonorrhoea, trichomoniasis and syphilis: global prevalence and incidence estimates, 2016. *Bull World Health Organ.* 2019;97(8):548–562P. doi:10.2471/BLT.18.228486
 
@@ -9552,7 +9976,11 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 - Rybak MJ, Le J, Lodise TP, et al. Therapeutic monitoring of vancomycin for serious methicillin-resistant *Staphylococcus aureus* infections: A revised consensus guideline and review by the American Society of Health-System Pharmacists, the Infectious Diseases Society of America, and the Society of Infectious Diseases Pharmacists. *Am J Health-Syst Pharm.* 2020;77(11):835–864. doi:10.1093/ajhp/zxaa036
 
+- Salah M, Shtayeh I, Ghneim R, et al. Evaluation of *Shigella* species azithromycin CLSI epidemiological cutoff values and macrolide resistance genes. *J Clin Microbiol.* 2019;57(4):e01422-18. doi:10.1128/JCM.01422-18
+
 - San Millán A, MacLean RC. Fitness costs of plasmids: a limit to plasmid transmission. *Microbiol Spectr.* 2017;5(5):MTBP-0016-2017. doi:10.1128/microbiolspec.MTBP-0016-2017
+
+- Sandegren L, Lindqvist A, Kahlmeter G, Andersson DI. Nitrofurantoin resistance mechanism and fitness cost in *Escherichia coli*. *J Antimicrob Chemother.* 2008;62(3):495–503. doi:10.1093/jac/dkn222
 
 - Savoldi A, Carrara E, Graham DY, Conti M, Tacconelli E. Prevalence of antibiotic resistance in *Helicobacter pylori*: a systematic review and meta-analysis in World Health Organization regions. *Gastroenterology.* 2018;155(5):1372–1382.e17. doi:10.1053/j.gastro.2018.07.022
 
@@ -9560,17 +9988,47 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 - Seale AC, Blencowe H, Zaidi A, et al. Neonatal severe bacterial infection impairment estimates in South Asia, sub-Saharan Africa, and Latin America for 2010. *Pediatr Res.* 2013;74(S1):73–85. doi:10.1038/pr.2013.207
 
+- Sears P, Crook DW, Louie TJ, Miller MA, Weiss K. Fidaxomicin attains high fecal concentrations with minimal plasma concentrations following oral administration in patients with *Clostridium difficile* infection. *Clin Infect Dis.* 2012;55(Suppl 2):S116–S120. doi:10.1093/cid/cis337
+
+- Shoemaker NB, Vlamakis H, Hayes K, Salyers AA. Evidence for extensive resistance gene transfer among *Bacteroides* spp. and among *Bacteroides* and other genera in the human colon. *Appl Environ Microbiol.* 2001;67(2):561–568. doi:10.1128/AEM.67.2.561-568.2001
+
+- Silverman JA, Mortin LI, Vanpraagh ADG, Li T, Alder J. Inhibition of daptomycin by pulmonary surfactant: in vitro modeling and clinical impact. *J Infect Dis.* 2005;191(12):2149–2152. doi:10.1086/430352
+
 - Singer M, Deutschman CS, Seymour CW, et al. The Third International Consensus Definitions for Sepsis and Septic Shock (Sepsis-3). *JAMA.* 2016;315(8):801–810. doi:10.1001/jama.2016.0287
+
+- Skurnik D, Roux D, Cattoir V, et al. Enhanced in vivo fitness of carbapenem-resistant *oprD* mutants of *Pseudomonas aeruginosa* revealed through high-throughput sequencing. *Proc Natl Acad Sci USA.* 2013;110(51):20747–20752. doi:10.1073/pnas.1221552110
 
 - Slimings C, Riley TV. Antibiotics and healthcare facility-associated *Clostridioides difficile* infection: updated systematic review and meta-analysis. *J Antimicrob Chemother.* 2021;76(7):1676–1688. doi:10.1093/jac/dkab091
 
+- Smillie CS, Smith MB, Friedman J, Cordero OX, David LA, Alm EJ. Ecology drives a global network of gene exchange connecting the human microbiome. *Nature.* 2011;480(7376):241–244. doi:10.1038/nature10571
+
+- Snydman DR, McDermott LA, Jacobus NV. Activity of ceftolozane-tazobactam against a broad spectrum of recent clinical anaerobic isolates. *Antimicrob Agents Chemother.* 2014;58(2):1218-1223. doi:10.1128/AAC.02253-13
+
 - Solomkin JS, Mazuski JE, Bradley JS, et al. Diagnosis and management of complicated intra-abdominal infection in adults and children: guidelines by the Surgical Infection Society and the Infectious Diseases Society of America. *Clin Infect Dis.* 2010;50(2):133–164. doi:10.1086/649554
+
+- Sougakoff W, Goussard S, Gerbaud G, Courvalin P. Plasmid-mediated resistance to third-generation cephalosporins caused by point mutations in TEM-type penicillinase genes. *Rev Infect Dis.* 1988;10(4):879–884. doi:10.1093/clinids/10.4.879
+
+- Spratt BG. Hybrid penicillin-binding proteins in penicillin-resistant strains of *Neisseria gonorrhoeae*. *Nature.* 1988;332(6160):173–176. doi:10.1038/332173a0
 
 - Stanaway JD, Parisi A, Sarber K, et al. The global burden of non-typhoidal salmonella invasive disease: a systematic analysis for the Global Burden of Disease Study 2017. *Lancet Infect Dis.* 2019;19(12):1312–1324. doi:10.1016/S1473-3099(19)30418-9
 
+- Starikova I, Al-Haroni M, Werner G, et al. Fitness costs of various mobile genetic elements in *Enterococcus faecium* and *Enterococcus faecalis*. *J Antimicrob Chemother.* 2013;68(12):2755–2765. doi:10.1093/jac/dkt270
+
+- Stecher B, Denzler R, Maier L, et al. Gut inflammation can boost horizontal gene transfer between pathogenic and commensal Enterobacteriaceae. *Proc Natl Acad Sci USA.* 2012;109(4):1269–1274. doi:10.1073/pnas.1113246109
+
 - Stevens DL, Bisno AL, Chambers HF, et al. Practice guidelines for the diagnosis and management of skin and soft tissue infections: 2014 update by the Infectious Diseases Society of America. *Clin Infect Dis.* 2014;59(2):e10–e52. doi:10.1093/cid/ciu296
 
+- Tamma PD, Bonomo RA, Heil EL, et al. *Infectious Diseases Society of America 2026 guidance on the treatment of antimicrobial-resistant Gram-negative infections.* Published July 30, 2026. https://www.idsociety.org/practice-guideline/amr-guidance/
+
 - Taplitz RA, Kennedy EB, Bow EJ, et al. Antimicrobial prophylaxis for adult patients with cancer-related immunosuppression: ASCO and IDSA clinical practice guideline update. *J Clin Oncol.* 2018;36(30):3043–3054. doi:10.1200/JCO.18.00374
+
+- Taylor-Robinson D, Jensen JS. *Mycoplasma genitalium*: from chrysalis to multicolored butterfly. *Clin Microbiol Rev.* 2011;24(3):498–514. doi:10.1128/CMR.00006-11
+
+- Thacharodi A, Lamont IL. Aminoglycoside-modifying enzymes are sufficient to make *Pseudomonas aeruginosa* clinically resistant to key antibiotics. *Antibiotics (Basel).* 2022;11(7):884. doi:10.3390/antibiotics11070884
+
+- Then RL, Angehrn P. Low trimethoprim susceptibility of anaerobic bacteria due to insensitive dihydrofolate reductases. *Antimicrob Agents Chemother.* 1979;15(1):1–6. doi:10.1128/AAC.15.1.1
+
+- Thomas CM, Nielsen KM. Mechanisms of, and barriers to, horizontal gene transfer between bacteria. *Nat Rev Microbiol.* 2005;3(9):711–721. doi:10.1038/nrmicro1234
 
 - Tong SYC, Davis JS, Eichenberger E, Holland TL, Fowler VG Jr. *Staphylococcus aureus* infections: epidemiology, pathophysiology, clinical manifestations, and management. *Clin Microbiol Rev.* 2015;28(3):603–661. doi:10.1128/CMR.00134-14
 
@@ -9578,7 +10036,17 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 - Troeger C, Blacker BF, Khalil IA, et al. Estimates of the global, regional, and national morbidity, mortality, and aetiologies of diarrhoea in 195 countries: a systematic analysis for the Global Burden of Disease Study 2016. *Lancet Infect Dis.* 2018;18(11):1211–1228. doi:10.1016/S1473-3099(18)30362-1
 
+- Tsai YK, Fung CP, Lin JC, et al. *Klebsiella pneumoniae* outer membrane porins OmpK35 and OmpK36 play roles in both antimicrobial resistance and virulence. *Antimicrob Agents Chemother.* 2011;55(4):1485–1493. doi:10.1128/AAC.01275-10
+
 - Tunkel AR, Hartman BJ, Kaplan SL, et al. Practice guidelines for the management of bacterial meningitis. *Clin Infect Dis.* 2004;39(9):1267–1284. doi:10.1086/425368
+
+- U.S. Food and Drug Administration. *Ceftolozane-tazobactam clinical microbiology review, NDA 206829.* Completed September 26, 2014. https://www.accessdata.fda.gov/drugsatfda_docs/nda/2014/206829Orig1s000MicroR.pdf
+
+- U.S. Food and Drug Administration. *Fetroja (cefiderocol) prescribing information.* Revised June 2025. https://www.accessdata.fda.gov/drugsatfda_docs/label/2025/209445s009lbl.pdf
+
+- U.S. Food and Drug Administration. *Zerbaxa (ceftolozane and tazobactam) prescribing information.* Revised May 2026. https://www.accessdata.fda.gov/drugsatfda_docs/label/2026/206829s023lbl.pdf
+
+- Ubukata K, Shibasaki Y, Yamamoto K, et al. Association of amino acid substitutions in penicillin-binding protein 3 with beta-lactam resistance in beta-lactamase-negative ampicillin-resistant *Haemophilus influenzae*. *Antimicrob Agents Chemother.* 2001;45(6):1693–1699. doi:10.1128/AAC.45.6.1693-1699.2001
 
 - UN Tourism. *UN Tourism Data Dashboard: Global and Regional Tourism Performance.* 2025. Accessed March 24, 2026. https://www.untourism.int/tourism-data/global-and-regional-tourism-performance
 
@@ -9596,7 +10064,15 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 - Verani JR, McGee L, Schrag SJ; Division of Bacterial Diseases, National Center for Immunization and Respiratory Diseases, Centers for Disease Control and Prevention. Prevention of perinatal group B streptococcal disease - revised guidelines from CDC, 2010. *MMWR Recomm Rep.* 2010;59(RR-10):1–36.
 
+- Versalovic J, Shortridge D, Kibler K, et al. Mutations in 23S rRNA are associated with clarithromycin resistance in *Helicobacter pylori*. *Antimicrob Agents Chemother.* 1996;40(2):477–480. doi:10.1128/AAC.40.2.477
+
+- Vervoort J, Xavier BB, Stewardson A, et al. Metagenomic analysis of the impact of nitrofurantoin treatment on the human faecal microbiota. *J Antimicrob Chemother.* 2015;70(7):1989–1992. doi:10.1093/jac/dkv062
+
+- Vezzulli L, Pruzzo C, Huq A, Colwell RR. Environmental reservoirs of *Vibrio cholerae* and their role in cholera. *Environ Microbiol Rep.* 2010;2(1):27–33. doi:10.1111/j.1758-2229.2009.00128.x
+
 - Wain J, Kilmarx PH, eds. *Practical Laboratory Manual for National Tuberculosis Programmes.* Geneva: WHO; 2006.
+
+- Warfel JM, Zimmerman LI, Merkel TJ. Acellular pertussis vaccines protect against disease but fail to prevent infection and transmission in a nonhuman primate model. *Proc Natl Acad Sci USA.* 2014;111(2):787–792. doi:10.1073/pnas.1314688110
 
 - Watkins DA, Johnson CO, Colquhoun SM, et al. Global, regional, and national burden of rheumatic heart disease, 1990–2015. *N Engl J Med.* 2017;377(8):713–722. doi:10.1056/NEJMoa1603693
 
@@ -9606,6 +10082,10 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 - WHO Collaborating Centre for Drug Statistics Methodology. *DDD: definition and general considerations.* Accessed June 22, 2026. https://atcddd.fhi.no/ddd/definition_and_general_considera/
 
+- Wijma RA, Koch BCP, van Gelder T, Mouton JW. High interindividual variability in urinary fosfomycin concentrations in healthy female volunteers. *Clin Microbiol Infect.* 2018;24(5):528–532. doi:10.1016/j.cmi.2017.08.023
+
+- Wise R, Gee T, Andrews JM, Dvorchik B, Marshall G. Pharmacokinetics and inflammatory fluid penetration of intravenous daptomycin in volunteers. *Antimicrob Agents Chemother.* 2002;46(1):31–33. doi:10.1128/AAC.46.1.31-33.2002
+
 - Workowski KA, Bachmann LH, Chan PA, et al. Sexually transmitted infections treatment guidelines, 2021. *MMWR Recomm Rep.* 2021;70(4):1–187. doi:10.15585/mmwr.rr7004a1
 
 - World Bank. *Air transport, passengers carried (IS.AIR.PSGR).* World Development Indicators; source: International Civil Aviation Organization (ICAO). Accessed March 24, 2026. https://data.worldbank.org/indicator/IS.AIR.PSGR
@@ -9613,6 +10093,12 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 - World Bank. *Hospital beds (per 1,000 people) (SH.MED.BEDS.ZS).* World Development Indicators; source: World Health Organization. Accessed March 24, 2026. https://data.worldbank.org/indicator/SH.MED.BEDS.ZS
 
 - World Bank. *International tourism, number of departures (ST.INT.DPRT).* World Development Indicators; source: UN Tourism. Accessed March 24, 2026. https://data.worldbank.org/indicator/ST.INT.DPRT
+
+- World Health Organization Regional Office for Africa. *Cholera management guidelines.* 2023 ed. Brazzaville: WHO Regional Office for Africa; 2023. https://www.afro.who.int/countries/kenya/publication/cholera-management-guidelines-2023-edition
+
+- World Health Organization. *ATC/DDD Toolkit: DDD indicators.* Accessed August 18, 2026. https://www.who.int/tools/atc-ddd-toolkit/indicators
+
+- World Health Organization. *GLASS guidance for national reference laboratories.* Geneva: WHO; 2020. ISBN 978-92-4-001058-1. https://www.who.int/publications/i/item/9789240010581
 
 - World Health Organization. *Global antibiotic resistance surveillance report 2025.* Geneva: WHO; 2025. ISBN 9789240116337. https://www.who.int/publications/i/item/9789240116337
 
@@ -9622,14 +10108,36 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 - World Health Organization. *Global tuberculosis report 2025.* Geneva: WHO; 2025. https://www.who.int/teams/global-tuberculosis-programme/tb-reports/global-tuberculosis-report-2025
 
+- World Health Organization. *Guidelines for the control of shigellosis, including epidemics due to Shigella dysenteriae type 1.* Geneva: WHO; 2005. ISBN 92-4-159233-0. https://www.who.int/publications/i/item/9241592330
+
+- World Health Organization. *Latent tuberculosis infection: updated and consolidated guidelines for programmatic management.* Geneva: WHO; 2018. ISBN 978-92-4-155023-9. https://www.who.int/publications/i/item/9789241550239
+
 - World Health Organization. *Sexually transmitted infections (STIs).* Fact sheet. Updated September 10, 2025. Accessed June 22, 2026. https://www.who.int/news-room/fact-sheets/detail/sexually-transmitted-infections-(stis)
 
 - World Health Organization. *Universal health coverage (UHC).* Fact sheet, 2025. Accessed March 24, 2026. https://www.who.int/news-room/fact-sheets/detail/universal-health-coverage-(uhc)
 
+- World Health Organization. *WHO bacterial priority pathogens list, 2024: bacterial pathogens of public health importance to guide research, development and strategies to prevent and control antimicrobial resistance.* Geneva: WHO; 2024. ISBN 978-92-4-009346-1. https://www.who.int/publications/i/item/9789240093461
+
 - World Health Organization. *WHO consolidated guidelines on drug-resistant tuberculosis treatment.* Geneva: WHO; 2020. ISBN 978-92-4-155056-7. Available at: https://www.who.int/publications/i/item/9789241550567
+
+- World Health Organization. *WHO consolidated guidelines on tuberculosis: module 4: treatment and care.* Geneva: WHO; 2025. ISBN 978-92-4-010724-3. https://www.who.int/publications/i/item/9789240107243
+
+- World Health Organization. *WHO guidelines on meningitis diagnosis, treatment and care.* Geneva: WHO; 2025. ISBN 978-92-4-010804-2. https://www.who.int/publications/i/item/9789240108042
+
+- World Health Organization. Typhoid vaccines: WHO position paper – March 2018. *Wkly Epidemiol Rec.* 2018;93(13):153–172. https://iris.who.int/handle/10665/272273
 
 - Wunderink RG, Matsunaga Y, Ariyasu M, et al. Cefiderocol versus high-dose, extended-infusion meropenem for the treatment of Gram-negative nosocomial pneumonia (APEKS-NP): a randomised, double-blind, phase 3, non-inferiority trial. *Lancet Infect Dis.* 2021;21(2):213–225. doi:10.1016/S1473-3099(20)30731-3
 
 - Xu L, Sun X, Ma X. Systematic review and meta-analysis of mortality of patients infected with carbapenem-resistant *Klebsiella pneumoniae*. *Ann Clin Microbiol Antimicrob.* 2017;16(1):18. doi:10.1186/s12941-017-0191-3
 
+- Yadav K, Garoff L, Huseby DL, Hughes D. Phenotypic and genetic barriers to establishment of horizontally transferred genes encoding ribosomal protection proteins. *J Antimicrob Chemother.* 2021;76(6):1441–1447. doi:10.1093/jac/dkab056
+
+- Yang Q, Li M, Spiller OB, et al. Balancing *mcr-1* expression and bacterial survival is a delicate equilibrium between essential cellular defence mechanisms. *Nat Commun.* 2017;8:2054. doi:10.1038/s41467-017-02149-0
+
+- Yarlagadda V, Manjunath GB, Sarkar P, et al. Glycopeptide antibiotic to overcome the intrinsic resistance of Gram-negative bacteria. *ACS Infect Dis.* 2016;2(2):132–139. doi:10.1021/acsinfecdis.5b00114
+
 - Yeung KHT, Duclos P, Nelson EAS, Hutubessy RCW. An update of the global burden of pertussis in children younger than 5 years: a modelling study. *Lancet Infect Dis.* 2017;17(9):974–980. doi:10.1016/S1473-3099(17)30390-0
+
+- Yigit H, Queenan AM, Anderson GJ, et al. Novel carbapenem-hydrolyzing beta-lactamase, KPC-1, from a carbapenem-resistant strain of *Klebsiella pneumoniae*. *Antimicrob Agents Chemother.* 2001;45(4):1151–1161. doi:10.1128/AAC.45.4.1151-1161.2001
+
+- Yong D, Toleman MA, Giske CG, et al. Characterization of a new metallo-beta-lactamase gene, *bla*NDM-1, and a novel erythromycin esterase gene carried on a unique genetic structure in *Klebsiella pneumoniae* sequence type 14 from India. *Antimicrob Agents Chemother.* 2009;53(12):5046–5054. doi:10.1128/AAC.00774-09

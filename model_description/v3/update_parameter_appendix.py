@@ -39,7 +39,7 @@ def main() -> None:
     existing_text = MODEL_DESCRIPTION_PATH.read_text(encoding="utf-8")
     appendix_markdown = generate_appendix_markdown()
     updated_text = replace_appendix_block(existing_text, appendix_markdown)
-    MODEL_DESCRIPTION_PATH.write_text(updated_text, encoding="utf-8")
+    MODEL_DESCRIPTION_PATH.write_text(updated_text, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

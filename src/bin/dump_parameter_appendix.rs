@@ -143,11 +143,11 @@ fn print_heading() {
     println!("## Appendix B — Parameter Reference");
     println!();
     println!(
-        "This appendix is auto-generated from the live Rust configuration. \
-              Parameters are organized thematically into resolved tables \
-              derived from the internal data structures. All values shown are \
-              the effective defaults before any run-level sampling multipliers \
-              are applied."
+        "These tables show selected defaults resolved by Rust from \
+              [the committed configuration](../../inputs/amr-config.toml) when this appendix \
+              was generated. For an individual run use its saved inputs and effective \
+              configuration. The [refresh instructions](README.md#refresh-appendix-b) \
+              describe how to update these tables."
     );
     println!();
 }
@@ -946,7 +946,7 @@ fn print_bacteria_properties(store: &amr_project::config::ParameterStore) {
         "Drug cess prob",
         "Sx threshold",
         "Sx delay (d)",
-        "Sepsis log-odds",
+        "Sepsis onset log-odds",
         "Mech-less rev rate",
         "Community human-profile probability",
         "Hosp prune %",
@@ -981,10 +981,9 @@ fn print_drug_bacteria_matrix(store: &amr_project::config::ParameterStore) {
     println!("### B.4 Drug–Bacteria Potency Matrix");
     println!();
     println!(
-        "Baseline potency (MIC-derived effectiveness when no resistance is \
-              present) and initiation multiplier (stewardship weighting for drug \
-              selection) across the complete effective surface: {} bacteria × {} drugs = {} \
-              pairs. The table lists only non-default pairs; omitted pairs have \
+        "The matrix gives dimensionless baseline activity and the prescribing preference \
+              multiplier for {} bacteria × {} drugs = {} pairs. It lists only \
+              non-default pairs. Omitted pairs have \
               potency within 1e-12 of 0 and initiation multiplier within 1e-12 of 1.",
         BACTERIA_LIST.len(),
         DRUG_SHORT_NAMES.len(),
@@ -1044,7 +1043,7 @@ fn print_regional_parameters(store: &amr_project::config::ParameterStore) {
         "Travel mult",
         "Cessation mult",
         "Mortality log-odds",
-        "Sepsis log-odds",
+        "Sepsis recovery log-odds",
         "Sepsis mort mult",
         "Testing mult",
         "Abx init log-odds",
@@ -1479,8 +1478,8 @@ fn print_resistance_mechanisms(store: &amr_project::config::ParameterStore) {
     println!("#### Bacteria–Mechanism Emergence Rates");
     println!();
     println!(
-        "De novo emergence rate per day for each bacteria–mechanism pair. \
-              Only non-zero entries shown."
+        "These are the non-zero input coefficients for each bacterium and mechanism. \
+              The model converts them to daily event probabilities as described in §7.3."
     );
     println!();
     let mut rows = Vec::new();
@@ -1496,7 +1495,7 @@ fn print_resistance_mechanisms(store: &amr_project::config::ParameterStore) {
             }
         }
     }
-    md_table(&["Bacteria", "Mechanism", "Emergence rate/day"], &rows);
+    md_table(&["Bacteria", "Mechanism", "Emergence coefficient"], &rows);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 from html import escape
 from html.parser import HTMLParser
@@ -18,12 +19,22 @@ SOURCE = ROOT / "MODEL_DESCRIPTION.md"
 OUTPUT = SOURCE.with_suffix(".html")
 MATH = re.compile(r"\$\$(.+?)\$\$|\$([^$\n]+)\$", re.DOTALL)
 
+# Only the two checked-in diagrams can be embedded. Keep the HTML usable
+# offline without enabling arbitrary file or network loads.
+DIAGRAMS = {
+    f"../{name}": "data:image/svg+xml;base64," + base64.b64encode(
+        (ROOT.parent / name).read_bytes()
+    ).decode("ascii")
+    for name in ("resistance_profile_at_acquisition.svg", "resistance_profile_library_lifecycle.svg")
+}
+
 STYLE = """
 :root { color-scheme: light; font: 17px/1.6 system-ui,sans-serif; color: #243635; }
 body { margin: 0; background: #f5f7f5; }
 header { padding: 1rem max(4vw, calc(50vw - 34rem)); background: #133e38; color: white; }
 header a { color: white; }
 main { max-width: 68rem; margin: auto; padding: 1rem 4vw 4rem; background: white; }
+img { display: block; max-width: 100%; height: auto; margin: 1.4rem auto; }
 h1, h2, h3, h4 { color: #153f38; line-height: 1.23; margin-top: 1.6em; }
 h1 { margin-top: .5em; font-size: clamp(1.8rem, 5vw, 2.7rem); }
 h2 { border-bottom: 2px solid #a1bdb5; padding-bottom: .35rem; }
@@ -54,7 +65,9 @@ class Navigation(HTMLParser):
         values = dict(attrs)
         if tag in {"script", "iframe", "object", "embed", "link", "base"}:
             raise ValueError(f"Unexpected element {tag}")
-        if "src" in values or any(k.startswith("on") for k in values):
+        if any(k.startswith("on") for k in values) or "srcset" in values:
+            raise ValueError(f"Unexpected executable or embedded resource in {tag}")
+        if "src" in values and (tag != "img" or values["src"] not in DIAGRAMS.values()):
             raise ValueError(f"Unexpected executable or embedded resource in {tag}")
         if ident := values.get("id"):
             if ident in self.ids:
@@ -82,6 +95,8 @@ def render(source: str) -> str:
         return f"{marker}{len(equations)}END"
 
     body = Markdown(extensions=["tables", "fenced_code", "toc"]).convert(MATH.sub(math, source))
+    for path, embedded in DIAGRAMS.items():
+        body = body.replace(f'src="{path}"', f'src="{embedded}"')
     for index, content in enumerate(equations, start=1):
         token = f"{marker}{index}END"
         if body.count(token) != 1:
@@ -95,7 +110,7 @@ def render(source: str) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="source-sha256" content="{digest}">
 <title>{title}</title>
 <style>{STYLE}</style>
