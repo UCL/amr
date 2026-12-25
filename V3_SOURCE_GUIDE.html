@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inside the V3 simulation | AMR source guide</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#173245;--muted:#50677a;--teal:#006865;--light:#e4f4f0;--line:#d7e3e6;--paper:#fff;--back:#f3f7f8;--mono:ui-monospace,Consolas,'Liberation Mono',monospace}
+html{scroll-padding-top:88px}
+body{margin:0;background:var(--back);font-family:"Segoe UI",Arial,sans-serif;font-size:16px;color:var(--ink);line-height:1.48}
+main,header>div{max-width:1210px;padding-inline:clamp(15px,4vw,52px);margin:auto}
+header{background:#123044;color:white;border-bottom:4px solid #3cae9b}
+header>div{padding-block:24px 27px}
+.eyebrow{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#9fe3d6;font-weight:650}
+.eyebrow span{letter-spacing:.025em;text-transform:none;color:#dbe7ea;font-weight:400}
+h1,h2,h3,p{margin:0}
+h1{letter-spacing:-.035em;font-size:clamp(27px,3.1vw,40px);line-height:1.14;margin:12px 0 10px;font-weight:650}
+header p{max-width:90ch;font-size:16px;color:#ecf5f6}
+a{color:var(--teal);text-underline-offset:3px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+header a{color:white;white-space:nowrap}
+code,.file{font-family:var(--mono);font-size:.91em}
+header code{color:#a6f3e3}
+nav{margin:21px 0 0}
+h2{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650}
+h3{font-size:16px;line-height:1.3}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);list-style:none;padding:0;gap:12px;margin:10px 0 12px}
+.steps li{border:1px solid var(--line);border-radius:8px;background:white;padding:15px 17px;min-width:0}
+.step{display:flex;align-items:center;gap:9px;margin-bottom:8px}
+.num{display:inline-grid;place-items:center;min-width:24px;height:24px;border-radius:50%;background:var(--light);color:var(--teal);font-weight:700;font-size:14px}
+.steps a{font-family:var(--mono);font-size:15px;font-weight:bold;overflow-wrap:anywhere}
+.steps p{margin-top:6px;color:var(--muted);font-size:14px}
+details{border:1px solid var(--line);border-radius:7px;background:white;margin:10px 0;padding:0 16px}
+summary{font-weight:650;padding:11px 0;color:var(--teal);cursor:pointer}
+details div{margin:0 0 12px}
+details p,details li{font-size:15px}
+details ol{margin:7px 0;padding-left:24px}
+details li+li{margin-top:5px}
+.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 5px;padding:12px 0;background:var(--back);position:sticky;top:0;z-index:2;border-bottom:1px solid var(--line)}
+input,select,button{font:inherit;font-size:15px;color:var(--ink);border:1px solid #acc2ca;border-radius:6px;padding:9px 12px;background:white;height:42px}
+input{flex:1;min-width:180px}
+select{max-width:100%}
+button{font-weight:600;cursor:pointer;color:var(--teal)}
+button:hover{background:var(--light)}
+:focus-visible{outline:3px solid #df9336;outline-offset:3px}
+output{font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:101px;text-align:center}
+.directory{margin:18px 0 24px}
+.directory h2{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.directory h2 span{font-family:var(--mono);font-size:14px;font-weight:400;color:var(--muted);letter-spacing:normal}
+.directory>p{color:var(--muted);font-size:14.5px;margin:5px 0 10px}
+table{border-collapse:separate;border-spacing:0;width:100%;table-layout:fixed;font-size:15px;background:white;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th,td{padding:10px 15px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{width:34%;font-weight:600}
+tr+tr>*{border-top:1px solid #e2e9ed}
+tbody tr:hover{background:#f1f9f7}
+.file{font-weight:bold;font-size:14px;text-decoration:none}
+.file:hover{text-decoration:underline}
+.parent{display:block;font-size:12px;color:var(--muted);font-weight:400}
+[hidden]{display:none!important}
+#empty{margin:24px 0 42px;color:var(--muted)}
+footer{margin:25px 0;padding:16px 0;border-top:1px solid var(--line);display:flex;gap:15px;flex-wrap:wrap;justify-content:space-between;font-size:14px;color:var(--muted)}
+.footlinks{display:flex;gap:18px;flex-wrap:wrap}
+@media(max-width:850px){
+ .steps{grid-template-columns:1fr;gap:7px}
+ .steps li{padding:10px 14px}
+ .step{display:inline-flex;width:170px;margin:0 10px 0 0}
+ .steps p{margin-top:5px}
+ .toolbar{position:static}
+ html{scroll-padding-top:12px}
+ select{max-width:50%}
+ th{width:40%}
+}
+@media(max-width:650px){
+ .step{display:flex;margin-bottom:6px;width:100%}
+ input{flex:1 1 100%}
+ select{flex:1 1 100%;max-width:100%;width:100%}
+ .toolbar{gap:6px}
+ output{margin-right:auto;text-align:left}
+ table,tbody,tr,th,td{display:block;width:100%}
+ th{padding:11px 12px 3px}
+ td{padding:2px 12px 11px}
+ tr+tr td{border-top:0}
+ .directory h2{font-size:20px}
+ .directory h2 span{display:block;width:100%}
+}
+@page{size:A4;margin:13mm 12mm}
+@media print{
+ body{background:white;font-size:10pt}
+ main,header>div{padding:0}
+ header{background:white;border:0;padding-bottom:5px}
+ header,header p,header a,.eyebrow,.eyebrow span,header code{color:var(--ink)}
+ header p{font-size:10pt}
+ h1{font-size:21pt;margin:5px 0}
+ nav{margin-top:8px}
+ .toolbar,.toplink{display:none}
+ .steps{grid-template-columns:repeat(3,1fr);margin:5px 0}
+ .steps li{padding:5px 7px}
+ .steps p,.steps a,.directory>p,details p,details li,footer{font-size:9pt}
+ .step{display:flex;width:auto;margin:0}
+ .num{height:15px;min-width:14px;font-size:9pt}
+ .directory{margin:12px 0}
+ h2{font-size:13pt}
+ h3,summary{font-size:10pt}
+ h2,.directory>p{break-after:avoid}
+ .directory>p{margin:2px 0 4px}
+ .directory h2 span{font-size:9pt}
+ table{display:table;border-collapse:collapse;font-size:9.5pt}
+ tbody{display:table-row-group}
+ tr{display:table-row;break-inside:avoid}
+ th,td{padding:4px 6px;display:table-cell;width:auto}
+ th{width:37%}
+ .file{font-size:8.5pt}
+ .parent{font-size:7.5pt}
+ details,.steps{break-inside:avoid}
+ details{border:0;padding:0}
+ summary{padding:0}
+ a{text-decoration:none}
+}
+</style>
+</head>
+<body id="top">
+<header>
+  <div>
+    <div class="eyebrow">AMR &nbsp; / &nbsp; Source guide <span>V3 &nbsp; · &nbsp; 71 files &nbsp; · &nbsp; Revision daed9c2</span></div>
+    <h1>Inside the V3 simulation</h1>
+    <p>The simulation logic is in <code>src/</code>. The model reads its settings from
+    <a href="inputs/amr-config.toml" target="_blank" rel="noopener">inputs/amr-config.toml</a>. After the run, Python scripts turn the output into reports and figures.</p>
+  </div>
+</header>
+<main>
+  <nav aria-label="Suggested reading order">
+    <h2>Where to start</h2>
+    <ol class="steps">
+      <li><div class="step"><span class="num">1</span><h3>Start the program</h3></div>
+        <a href="src/bin/v3_full_horizon.rs" target="_blank" rel="noopener">v3_full_horizon.rs</a>
+        <p>Start here for the V3 command. The file <code>src/main.rs</code> only responds to the old command.</p></li>
+      <li><div class="step"><span class="num">2</span><h3>Set up a run</h3></div>
+        <a href="src/engine_v3/full_horizon.rs" target="_blank" rel="noopener">full_horizon.rs</a>
+        <p>Find <code>execute_full_horizon</code> to see how the program runs the model and saves the results.</p></li>
+      <li><div class="step"><span class="num">3</span><h3>Follow one day</h3></div>
+        <a href="src/engine_v3/genotype_epoch.rs" target="_blank" rel="noopener">genotype_epoch.rs</a>
+        <p>Go to line 7947 in VS Code. The loop starting with <code>for pass in 0..config.passes</code> runs once per simulated day.</p></li>
+    </ol>
+  </nav>
+  <details>
+    <summary>Where do I find incidence, sepsis, antibiotic choice and Figure 15?</summary>
+    <div>
+      <p>Use <strong>Ctrl+P</strong> in VS Code to open a file by name, then <strong>Ctrl+G</strong> to go to the line. These line numbers refer to revision <code>daed9c2</code>.</p>
+      <ol>
+        <li><strong>Infection incidence.</strong> <a href="src/engine_v3/acquisition.rs" target="_blank" rel="noopener">acquisition.rs</a> calculates infection risk in <code>infection_probability</code> (line 675). <a href="src/engine_v3/genotype_epoch.rs" target="_blank" rel="noopener">genotype_epoch.rs</a> applies new acquisitions in <code>apply_acquisition_events_internal</code> (line 10429).</li>
+        <li><strong>Sepsis and deaths.</strong> <a href="src/engine_v3/clinical.rs" target="_blank" rel="noopener">clinical.rs</a> calculates sepsis onset and recovery (lines 282 and 342). <a href="src/engine_v3/mortality.rs" target="_blank" rel="noopener">mortality.rs</a> calculates the risk of death with sepsis (line 325).</li>
+        <li><strong>Antibiotic choice.</strong> <a href="src/engine_v3/treatment.rs" target="_blank" rel="noopener">treatment.rs</a> separates whether to start treatment (<code>initiation_probability</code>, line 1963) from which drug to use (<code>choose_drug</code>, line 2060).</li>
+        <li><strong>Figure 15.</strong> <a href="src/engine_v3/resistant_case_fatality.rs" target="_blank" rel="noopener">resistant_case_fatality.rs</a> records the initial resistance group and checks survival 30 days later. <a href="src/engine_v3/full_output.rs" target="_blank" rel="noopener">full_output.rs</a> writes the counts. <a href="amr_simulation_output_analysis/make_paper_tables.py" target="_blank" rel="noopener">make_paper_tables.py</a> draws the comparison with WHO mortality bands.</li>
+      </ol>
+    </div>
+  </details>
+  <details>
+    <summary>What else does a run use outside <code>src/</code>?</summary>
+    <div>
+      <p><a href="Cargo.toml" target="_blank" rel="noopener">Cargo.toml</a> selects the default program and lists its dependencies. <a href="Cargo.lock" target="_blank" rel="noopener">Cargo.lock</a> records their exact versions. <a href="build.rs" target="_blank" rel="noopener">build.rs</a> checks the source revision when requested and compiles the optional C routines when enabled.</p>
+      <p>The build includes <a href="inputs/amr-config.toml" target="_blank" rel="noopener">inputs/amr-config.toml</a> and <a href="inputs/full-output-header.csv" target="_blank" rel="noopener">inputs/full-output-header.csv</a>. The first supplies model settings and the second fixes the names and order of the main CSV columns. A run can also receive specific settings at launch.</p>
+      <p>Job Runner allocates resources and launches the program. The Python code in <a href="amr_simulation_output_analysis/" target="_blank" rel="noopener">amr_simulation_output_analysis/</a> analyses completed runs. See the <a href="docs/V3_REPORTS.md" target="_blank" rel="noopener">V3 reporting guide</a> for the outputs.</p>
+    </div>
+  </details>
+  <div class="toolbar" role="search" aria-label="Filter the file guide" hidden>
+    <input id="query" type="search" aria-label="Search file names and descriptions" placeholder="Find a file or topic, e.g. sepsis" autocomplete="off">
+    <select aria-label="Show a section" id="category">
+      <option value="">All sections</option>
+      <option value="run">Starting a run (5)</option>
+      <option value="inputs">Settings and definitions (7)</option>
+      <option value="people">People, infections and care (10)</option>
+      <option value="carriage">Carriage and resistance (7)</option>
+      <option value="outputs">Counting events and writing results (8)</option>
+      <option value="computing">Speed and reproducibility (6)</option>
+      <option value="other">Other programs and optional features (7)</option>
+      <option value="tests">Checks on the simulation (21)</option>
+    </select>
+    <output id="total" aria-live="polite">71 of 71 files</output>
+    <button type="button" id="clear">Reset</button>
+    <button type="button" id="print">Print / PDF</button>
+  </div>
+  <p id="empty" hidden>No files match. Try another search or reset the filters.</p>
+  <section id="run" class="directory" aria-labelledby="h-run">
+    <h2 id="h-run">Starting a run <span>src/</span></h2>
+    <p>A worker is a part of the program that looks after a share of the simulated population. The workers exchange their results as the run proceeds.</p>
+    <table aria-labelledby="h-run"><tbody>
+      <tr data-hints="start cli command defaults"><th scope="row"><a class="file" href="src/bin/v3_full_horizon.rs" target="_blank" rel="noopener"><span class="parent">bin/</span>v3_full_horizon.rs</a></th><td>Starts V3. It reads the run instructions, checks the settings and either shows a preview or starts the simulation.</td></tr>
+      <tr data-hints="run_id file csv seed output"><th scope="row"><a class="file" href="src/engine_v3/full_horizon.rs" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>full_horizon.rs</a></th><td>Sets up the workers, runs the requested number of days and organises the results, progress messages and run manifest.</td></tr>
+      <tr data-hints="loop infection acquisition sepsis onset deaths mortality treatment antibiotics resistance figure 15 30-day follow-up vaccination"><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch.rs" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>genotype_epoch.rs</a></th><td>Runs each simulated day. It applies the rules in order, updates each person’s records and combines results across workers.</td></tr>
+      <tr data-hints="library"><th scope="row"><a class="file" href="src/lib.rs" target="_blank" rel="noopener">lib.rs</a></th><td>Makes the configuration, shared definitions, rules and V3 engine available to the Rust programs.</td></tr>
+      <tr data-hints="parallel threads"><th scope="row"><a class="file" href="src/engine_v3/mod.rs" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>mod.rs</a></th><td>Lists the parts of the engine and alerts other workers if a worker fails.</td></tr>
+    </tbody></table>
+  </section>
+  <section id="inputs" class="directory" aria-labelledby="h-inputs">
+    <h2 id="h-inputs">Settings and definitions <span>src/</span></h2>
+    <p>The model uses the same ordering of bacteria and drugs throughout. These files connect names and settings to the numbers used in calculations.</p>
+    <table aria-labelledby="h-inputs"><tbody>
+      <tr data-hints="toml parameters population seed workers"><th scope="row"><a class="file" href="src/config/committed.rs" target="_blank" rel="noopener"><span class="parent">config/</span>committed.rs</a></th><td>Reads the copy of <code>amr-config.toml</code> built into the program. It checks the run settings and the format of the parameter tables.</td></tr>
+      <tr data-hints="amr-config.toml config defaults parameters"><th scope="row"><a class="file" href="src/config.rs" target="_blank" rel="noopener">config.rs</a></th><td>Organises the model’s parameter values and provides the functions other files use to look them up.</td></tr>
+      <tr data-hints="parameters errors validation"><th scope="row"><a class="file" href="src/config_validation.rs" target="_blank" rel="noopener">config_validation.rs</a></th><td>Checks the numeric settings and reports missing, invalid or inconsistent values.</td></tr>
+      <tr data-hints="module"><th scope="row"><a class="file" href="src/simulation/mod.rs" target="_blank" rel="noopener"><span class="parent">simulation/</span>mod.rs</a></th><td>Makes the shared definitions in <code>population.rs</code> available to the rest of the program.</td></tr>
+      <tr data-hints="organisms drugs species catalogues catalogue indices"><th scope="row"><a class="file" href="src/simulation/population.rs" target="_blank" rel="noopener"><span class="parent">simulation/</span>population.rs</a></th><td>Defines the names and ordering of bacteria, antibiotics, resistance mechanisms, age groups and regions. That order matters when reading the CSV.</td></tr>
+      <tr data-hints="applicability potency parameters"><th scope="row"><a class="file" href="src/rules/mod.rs" target="_blank" rel="noopener"><span class="parent">rules/</span>mod.rs</a></th><td>Prepares lookups for questions such as which drugs and resistance mechanisms apply to each bacterium.</td></tr>
+      <tr data-hints="potency antibiotics parameters susceptibility"><th scope="row"><a class="file" href="src/engine_v3/science.rs" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>science.rs</a></th><td>Turns settings into tables the daily rules can read quickly, including bacterial growth, drug activity and infection clearance.</td></tr>
+    </tbody></table>
+  </section>
+  <section id="people" class="directory" aria-labelledby="h-people">
+    <h2 id="h-people">People, infections and care <span>src/engine_v3/</span></h2>
+    <p>For a clinical question, start with the relevant file here. Then look in <code>genotype_epoch.rs</code> to see when its rule is applied.</p>
+    <table aria-labelledby="h-people"><tbody>
+      <tr data-hints="initialization initialisation allergy"><th scope="row"><a class="file" href="src/engine_v3/demography.rs" target="_blank" rel="noopener">demography.rs</a></th><td>Creates the starting population, assigns characteristics such as age, sex and home region, and schedules future births.</td></tr>
+      <tr data-hints="ageing immunodeficiency"><th scope="row"><a class="file" href="src/engine_v3/lifecycle.rs" target="_blank" rel="noopener">lifecycle.rs</a></th><td>Updates age groups, changes in immune status and travel between regions during a person’s life.</td></tr>
+      <tr data-hints="incidence infection_probability microbiome carriage"><th scope="row"><a class="file" href="src/engine_v3/acquisition.rs" target="_blank" rel="noopener">acquisition.rs</a></th><td>Calculates who acquires a new infection or starts carrying a bacterium. It uses the person’s circumstances and the bacterium’s characteristics.</td></tr>
+      <tr data-hints="site UTI"><th scope="row"><a class="file" href="src/engine_v3/syndrome.rs" target="_blank" rel="noopener">syndrome.rs</a></th><td>Assigns a type of illness to a new infection, such as a urinary or respiratory infection. It also lists plausible bacteria for each syndrome.</td></tr>
+      <tr data-hints="patient records index speed"><th scope="row"><a class="file" href="src/engine_v3/person_infection.rs" target="_blank" rel="noopener">person_infection.rs</a></th><td>Keeps a list of each person’s ongoing infections so the model can find them without checking every bacterium.</td></tr>
+      <tr data-hints="illness sepsis_onset_probability sepsis_recovery_probability"><th scope="row"><a class="file" href="src/engine_v3/clinical.rs" target="_blank" rel="noopener">clinical.rs</a></th><td>Calculates the chances of developing symptoms, progressing to sepsis and recovering from sepsis.</td></tr>
+      <tr data-hints="admission discharge inpatient hospitalisation hospitalization"><th scope="row"><a class="file" href="src/engine_v3/care.rs" target="_blank" rel="noopener">care.rs</a></th><td>Decides who enters hospital and tracks when each patient can leave, including whether their current treatment requires a hospital stay.</td></tr>
+      <tr data-hints="AST diagnostics laboratory tests clinical"><th scope="row"><a class="file" href="src/engine_v3/testing.rs" target="_blank" rel="noopener">testing.rs</a></th><td>Models bacterial identification and antibiotic susceptibility testing, including delays, reporting errors and when results can guide treatment.</td></tr>
+      <tr data-hints="choice prescription prescribing failure prophylaxis course initiation_probability choose_drug"><th scope="row"><a class="file" href="src/engine_v3/treatment.rs" target="_blank" rel="noopener">treatment.rs</a></th><td>Governs when antibiotics start, which drug is chosen and when treatment stops, switches or restarts. It also tracks drug levels and toxicity.</td></tr>
+      <tr data-hints="deaths fatality sepsis_probability"><th scope="row"><a class="file" href="src/engine_v3/mortality.rs" target="_blank" rel="noopener">mortality.rs</a></th><td>Calculates risks of death from background causes, sepsis, other infection and drug toxicity. The daily loop uses these risks to decide who dies.</td></tr>
+    </tbody></table>
+  </section>
+  <section id="carriage" class="directory" aria-labelledby="h-carriage">
+    <h2 id="h-carriage">Carriage and resistance <span>src/engine_v3/</span></h2>
+    <p>Carriage means a person harbours a bacterium, possibly without an active infection. V3 keeps separate records for carriage and infection.</p>
+    <table aria-labelledby="h-carriage"><tbody>
+      <tr data-hints="colonisation colonization microbiome"><th scope="row"><a class="file" href="src/engine_v3/microbiome_store.rs" target="_blank" rel="noopener">microbiome_store.rs</a></th><td>Records which bacteria each person carries, when carriage began and what resistance is present.</td></tr>
+      <tr data-hints="colonisation colonization clearance microbiome"><th scope="row"><a class="file" href="src/engine_v3/microbiome_lifecycle.rs" target="_blank" rel="noopener">microbiome_lifecycle.rs</a></th><td>Calculates the chance that carriage ends and schedules when carriage records need to be checked again.</td></tr>
+      <tr data-hints="antibiotics mechanisms susceptibility storage"><th scope="row"><a class="file" href="src/engine_v3/genotype.rs" target="_blank" rel="noopener">genotype.rs</a></th><td>Gives identical resistance profiles a shared identifier and translates each profile into resistance values for individual drugs.</td></tr>
+      <tr data-hints="profile library acquisition prevalence"><th scope="row"><a class="file" href="src/engine_v3/profile_reservoir.rs" target="_blank" rel="noopener">profile_reservoir.rs</a></th><td>Keeps samples of resistance profiles by bacterium, region and hospital setting. New infections and carriage can draw from these samples.</td></tr>
+      <tr data-hints="emergence reversion selection mechanisms HGT"><th scope="row"><a class="file" href="src/engine_v3/resistance.rs" target="_blank" rel="noopener">resistance.rs</a></th><td>Updates resistance during infection and carriage, including when resistance appears, persists, is lost or is exchanged.</td></tr>
+      <tr data-hints="resistance microbiome"><th scope="row"><a class="file" href="src/engine_v3/hgt_donor_index.rs" target="_blank" rel="noopener">hgt_donor_index.rs</a></th><td>Keeps track of where the model already records potential donors for horizontal gene transfer (HGT) within a person.</td></tr>
+      <tr data-hints="horizontal gene transfer resistance HGT"><th scope="row"><a class="file" href="src/engine_v3/hgt_sampler.rs" target="_blank" rel="noopener">hgt_sampler.rs</a></th><td>Speeds up simulated gene transfer by calculating how many unsuccessful opportunities can be skipped between checks.</td></tr>
+    </tbody></table>
+  </section>
+  <section id="outputs" class="directory" aria-labelledby="h-outputs">
+    <h2 id="h-outputs">Counting events and writing results <span>src/engine_v3/</span></h2>
+    <p>These files follow episodes, count events and write the measurements used by the analysis programs.</p>
+    <table aria-labelledby="h-outputs"><tbody>
+      <tr data-hints="delay testing Figure 10"><th scope="row"><a class="file" href="src/engine_v3/clinical_episode.rs" target="_blank" rel="noopener">clinical_episode.rs</a></th><td>Follows diagnostic and sepsis episodes for reporting, including how long it takes to receive effective treatment.</td></tr>
+      <tr data-hints="post infection follow-up drug use"><th scope="row"><a class="file" href="src/engine_v3/post_infection.rs" target="_blank" rel="noopener">post_infection.rs</a></th><td>Schedules a check after a new infection to see whether the person has received an antibiotic since it began.</td></tr>
+      <tr data-hints="WHO case fatality mortality follow-up CFR30 susceptible"><th scope="row"><a class="file" href="src/engine_v3/resistant_case_fatality.rs" target="_blank" rel="noopener">resistant_case_fatality.rs</a></th><td>Classifies new episodes by resistance at acquisition and counts deaths from any cause within 30 days. These counts feed Figure 15.</td></tr>
+      <tr data-hints="population counts treatment resistance"><th scope="row"><a class="file" href="src/engine_v3/current_state.rs" target="_blank" rel="noopener">current_state.rs</a></th><td>Updates running totals when someone’s condition changes, such as starting an antibiotic or clearing an infection.</td></tr>
+      <tr data-hints="CSV output cases deaths sepsis Figure 15 aggregates"><th scope="row"><a class="file" href="src/engine_v3/daily_summary.rs" target="_blank" rel="noopener">daily_summary.rs</a></th><td>Combines each worker’s counts and measurements into daily totals for the population, bacteria, treatments and outcomes.</td></tr>
+      <tr data-hints="schema 7 header cfr30 file"><th scope="row"><a class="file" href="src/engine_v3/full_output.rs" target="_blank" rel="noopener">full_output.rs</a></th><td>Checks the daily results and writes the main <code>simulation_summary</code> CSV in the specified column order, including regional resistance and Figure 15 counts.</td></tr>
+      <tr data-hints="regional_resistance companion file"><th scope="row"><a class="file" href="src/engine_v3/regional_resistance_output.rs" target="_blank" rel="noopener">regional_resistance_output.rs</a></th><td>Writes daily resistance totals by home region. The same values go into the main CSV and, when requested, a separate regional CSV.</td></tr>
+      <tr data-hints="mortality sepsis scoped_deaths companion file"><th scope="row"><a class="file" href="src/engine_v3/scoped_death_output.rs" target="_blank" rel="noopener">scoped_death_output.rs</a></th><td>Writes an optional CSV that breaks down the infection deaths included in the headline measure by region, age group and cause.</td></tr>
+    </tbody></table>
+  </section>
+  <section id="computing" class="directory" aria-labelledby="h-computing">
+    <h2 id="h-computing">Speed and reproducibility <span>src/engine_v3/</span></h2>
+    <p>These files help the model run efficiently and make it possible to check which inputs a run used.</p>
+    <table aria-labelledby="h-computing"><tbody>
+      <tr data-hints="random number generator"><th scope="row"><a class="file" href="src/engine_v3/rng.rs" target="_blank" rel="noopener">rng.rs</a></th><td>Produces repeatable random draws using a seed and details such as the person, simulated day and type of event.</td></tr>
+      <tr data-hints="CPU threads parallel"><th scope="row"><a class="file" href="src/engine_v3/affinity.rs" target="_blank" rel="noopener">affinity.rs</a></th><td>Helps assign workers to processor cores on Linux and checks which core is doing the work.</td></tr>
+      <tr data-hints="speed arrays"><th scope="row"><a class="file" href="src/engine_v3/state.rs" target="_blank" rel="noopener">state.rs</a></th><td>Lays out columns of numbers in memory so the processor can read many values efficiently.</td></tr>
+      <tr data-hints="performance storage"><th scope="row"><a class="file" href="src/engine_v3/owner_arena.rs" target="_blank" rel="noopener">owner_arena.rs</a></th><td>Reserves blocks of memory for each worker, including space for its treatment records.</td></tr>
+      <tr data-hints="hash checksum parameters"><th scope="row"><a class="file" href="src/engine_v3/compiled_identity.rs" target="_blank" rel="noopener">compiled_identity.rs</a></th><td>Calculates a fingerprint of the scientific values used by the engine so two runs can be checked for matching inputs.</td></tr>
+      <tr data-hints="V1 comparison initial state reproducibility"><th scope="row"><a class="file" href="src/engine_v3/comparison_identity.rs" target="_blank" rel="noopener">comparison_identity.rs</a></th><td>Supports comparisons between model versions by checking that they started with the same population and specified run conditions.</td></tr>
+    </tbody></table>
+  </section>
+  <section id="other" class="directory" aria-labelledby="h-other">
+    <h2 id="h-other">Other programs and optional features <span>src/</span></h2>
+    <p>The first two files are separate programs. The diagnostic and four C files are optional. The C routines can speed up a run on compatible processors when enabled at build time.</p>
+    <table aria-labelledby="h-other"><tbody>
+      <tr data-hints="retired compatibility entry point"><th scope="row"><a class="file" href="src/main.rs" target="_blank" rel="noopener">main.rs</a></th><td>Handles the old executable name. It explains how to run V3 or replay V1, then exits.</td></tr>
+      <tr data-hints="documentation helper"><th scope="row"><a class="file" href="src/bin/dump_parameter_appendix.rs" target="_blank" rel="noopener"><span class="parent">bin/</span>dump_parameter_appendix.rs</a></th><td>Prints the configured parameter tables for Appendix B of the model description.</td></tr>
+      <tr data-hints="B17 testing"><th scope="row"><a class="file" href="src/engine_v3/b17_mode_observer.rs" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>b17_mode_observer.rs</a></th><td>An optional diagnostic that compares selected resistance counts across reporting modes, including the penicillin marker for pneumococcal infection.</td></tr>
+      <tr data-hints="microbiome native C AVX-512"><th scope="row"><a class="file" href="src/engine_v3/acquisition_avx512.c" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>acquisition_avx512.c</a></th><td>Speeds up parts of the calculation for new bacterial carriage by processing several candidates together.</td></tr>
+      <tr data-hints="carriage native C AVX-512"><th scope="row"><a class="file" href="src/engine_v3/carrier_reconciliation_avx512.c" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>carrier_reconciliation_avx512.c</a></th><td>Quickly checks which people with an infection also carry the same bacterium and updates the corresponding counts.</td></tr>
+      <tr data-hints="native C AVX-512"><th scope="row"><a class="file" href="src/engine_v3/genotype_profile_summary_avx512.c" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>genotype_profile_summary_avx512.c</a></th><td>Converts groups of identical profiles into resistance totals for infections and carriage in batches.</td></tr>
+      <tr data-hints="native C AVX-512"><th scope="row"><a class="file" href="src/engine_v3/genotype_reduce_avx512.c" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>genotype_reduce_avx512.c</a></th><td>Adds resistance totals from several workers together using specialised processor instructions.</td></tr>
+    </tbody></table>
+  </section>
+  <section id="tests" class="directory" aria-labelledby="h-tests">
+    <h2 id="h-tests">Checks on the simulation <span>src/engine_v3/</span></h2>
+    <p>These 21 files run during testing. Many of the other Rust files also include their own tests.</p>
+    <table aria-labelledby="h-tests"><tbody>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/eq01_residual_tests.rs" target="_blank" rel="noopener">eq01_residual_tests.rs</a></th><td>Checks parameter use, the order of certain random draws and whether turning on detailed output leaves the model’s behaviour unchanged.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/mod.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>mod.rs</a></th><td>Connects the daily simulation tests and provides shared functions for setting up small test populations.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/activity.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>activity.rs</a></th><td>Checks how antibiotic activity is calculated and reported, and how workers divide up the population.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/admissions_and_outputs.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>admissions_and_outputs.rs</a></th><td>Checks treatment-related admissions and which day, place and treatment appear in the reported counts.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/carriage_and_prevention.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>carriage_and_prevention.rs</a></th><td>Checks when carriage updates pause or resume and whether existing antibiotic treatment prevents a new infection.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/clinical_care.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>clinical_care.rs</a></th><td>Checks how testing, medical care and treatment are recorded around sepsis, recovery and death.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/compiled_parameters.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>compiled_parameters.rs</a></th><td>Checks that the model loads the intended parameter values and can identify the exact set it used.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/context_and_deaths.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>context_and_deaths.rs</a></th><td>Checks how infection and death counts are classified by age, region, syndrome, carriage and care setting.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/current_stocks.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>current_stocks.rs</a></th><td>Checks the running totals against independent counts of people, infections and treatments.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/day_zero.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>day_zero.rs</a></th><td>Checks that events on the very first day are recognised, including infections, clearance and later follow-up.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/episodes.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>episodes.rs</a></th><td>Checks what happens when an infection falls below the active threshold but has not completely cleared.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/hgt.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>hgt.rs</a></th><td>Checks the timing and counting of simulated gene transfer, including how duplicate events are avoided.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/initialization.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>initialization.rs</a></th><td>Checks the starting population, scheduled births, vaccination and the completeness of the first days of output.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/parameter_effects.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>parameter_effects.rs</a></th><td>Checks that the rules for drug-assisted carriage clearance and combination treatment for resistant tuberculosis take effect in the intended order.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/persistence.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>persistence.rs</a></th><td>Checks when the model updates its record of past regional resistance peaks and how it handles replacement infections in test runs.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/routes.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>routes.rs</a></th><td>Checks regional reporting, how a new sepsis episode is counted and whether alternative calculation methods agree.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/state_repair.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>state_repair.rs</a></th><td>Checks that the engine corrects inconsistent resistance records and discards outdated scheduled events.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/summary_exchange.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>summary_exchange.rs</a></th><td>Checks that workers combine their results for the correct day, including treatment activity and shared resistance profiles.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/syndromes_and_care.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>syndromes_and_care.rs</a></th><td>Checks which symptoms and syndromes inform prescribing, including eligibility for urinary infection treatments.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/time_boundaries.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>time_boundaries.rs</a></th><td>Checks first-day and last-day events so follow-up dates stay valid and events are counted once.</td></tr>
+      <tr data-hints=""><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch/tests/treatment_courses.rs" target="_blank" rel="noopener"><span class="parent">genotype_epoch/tests/</span>treatment_courses.rs</a></th><td>Checks how drug courses start, change and restart, including the effect of earlier treatment failures.</td></tr>
+    </tbody></table>
+  </section>
+  <footer>
+    <div>File links open the local copy. Keep this guide in the repository root.</div>
+    <div class="footlinks"><a href="REPOSITORY_GUIDE.html" target="_blank" rel="noopener">Whole repository guide</a> <a href="#top" class="toplink">Back to top ↑</a></div>
+  </footer>
+</main>
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const query = byId('query');
+  const category = byId('category');
+  const toolbar = document.querySelector('.toolbar');
+  const sections = Array.from(document.querySelectorAll('.directory'), section => ({
+    section,
+    files: Array.from(section.querySelectorAll('tr'), row => ({
+      row,
+      terms: [row.querySelector('a').getAttribute('href'), row.innerText,
+              row.dataset.hints, section.querySelector('h2').firstChild.textContent].join(' ').toLowerCase()
+    }))
+  }));
+  const count = sections.reduce((sum, entry) => sum + entry.files.length, 0);
+
+  function filterFiles() {
+    const words = query.value.trim().replaceAll('\\', '/').toLowerCase().split(/\s+/);
+    let shown = 0;
+    for (const {section, files} of sections) {
+      const include = !category.value || category.value === section.id;
+      let matches = 0;
+      for (const {row, terms} of files) {
+        row.hidden = !(include && words.every(word => terms.includes(word)));
+        if (!row.hidden) matches++;
+      }
+      section.hidden = !matches;
+      shown += matches;
+    }
+    byId('empty').hidden = shown !== 0;
+    byId('total').textContent = shown + ' of ' + count + ' files';
+    if (toolbar.getBoundingClientRect().top <= 0) {
+      toolbar.scrollIntoView({block: 'start'});
+    }
+  }
+  query.addEventListener('input', filterFiles);
+  category.addEventListener('change', filterFiles);
+  byId('clear').addEventListener('click', () => {
+    query.value = '';
+    category.value = '';
+    filterFiles();
+    query.focus();
+  });
+  byId('print').addEventListener('click', () => window.print());
+  toolbar.hidden = false;
+  filterFiles();
+})();
+</script>
+</body>
+</html>

@@ -48,6 +48,15 @@ table { border-collapse: collapse; font-size: .93rem; margin: 1rem 0; }
 th, td { border: 1px solid #cedbd7; text-align: left; padding: .4rem .55rem; vertical-align: top; }
 th { background: #143e38; color: white; }
 tr:nth-child(even) { background: #f4f7f6; }
+h5 { font-size: 1rem; color: #153f38; margin: 1.5rem 0 .5rem; overflow-wrap: anywhere; }
+h5 + table { display: table; table-layout: fixed; width: 100%; margin-top: .5rem; }
+h5 + table th:first-child { width: 40%; }
+h5 + table th:nth-child(2) { width: 18%; }
+@media (max-width: 650px) {
+    h5 + table { font-size: .8rem; }
+    h5 + table :is(th, td) { padding: .32rem; }
+    h5 + table th:nth-child(2) { width: 22%; }
+}
 blockquote { margin-inline: 0; border-left: .3rem solid #bf8e36; padding-left: 1rem; }
 @media print { table { display: table; font-size: 8pt; } main { padding: 0; } tr { break-inside: avoid; } }
 """
@@ -59,6 +68,7 @@ class Navigation(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.ids: set[str] = set()
+        self.names: set[str] = set()
         self.targets: set[str] = set()
 
     def handle_starttag(self, tag, attrs):
@@ -73,6 +83,8 @@ class Navigation(HTMLParser):
             if ident in self.ids:
                 raise ValueError(f"Duplicate target {ident}")
             self.ids.add(ident)
+        if tag == "a" and (name := values.get("name")):
+            self.names.add(name)
         if href := values.get("href"):
             if href.startswith("#"):
                 self.targets.add(href[1:])
@@ -124,7 +136,7 @@ def render(source: str) -> str:
     links = Navigation()
     links.feed(page)
     links.close()
-    if missing := links.targets - links.ids:
+    if missing := links.targets - links.ids - links.names:
         raise ValueError(f"Broken manual links {sorted(missing)}")
     return page
 

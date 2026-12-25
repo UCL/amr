@@ -37,7 +37,14 @@ git diff -- model_description/v3/MODEL_DESCRIPTION.md
 ```
 
 The updater runs `cargo run --locked --quiet --bin dump_parameter_appendix`
-and replaces the Markdown from the Appendix B heading up to Appendix C.
-Review the changes against [the model inputs](../../inputs/amr-config.toml)
-before regenerating the page. The appendix shows selected defaults.
-For a particular run, consult the saved inputs and effective configuration.
+for B.1–B.11. It then builds [B.12](MODEL_DESCRIPTION.md#b12-complete-amr-configuration-inventory)
+from [the model inputs](../../inputs/amr-config.toml), keeping the section names,
+literal keys and exact values, including digit separators. The contents entry
+is maintained by the updater. Refresh the HTML and run the checks above afterwards.
+
+To change an explanation, edit [the inventory descriptions](parameter_descriptions.py)
+and refresh the appendix. Check new settings against the Rust rule that reads them.
+The updater stops on an unrecognised family or a change to the settings during the
+refresh. The tests compare every section, key and value with the TOML and check that
+the Appendix C heading still renders. For a particular run, consult its saved
+inputs and effective configuration.
