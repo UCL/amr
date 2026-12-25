@@ -32,6 +32,33 @@ class FileLinks(HTMLParser):
 
 
 class ManualTests(unittest.TestCase):
+    def test_drug_classes_agree_across_appendices(self):
+        manual = SOURCE.read_text(encoding="utf-8")
+        drugs = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))["introduction_days"]
+
+        def rows(heading):
+            section = manual.split("### " + heading + " ", 1)[1].split("\n### ", 1)[0]
+            lines = [line for line in section.splitlines() if line.startswith("|")]
+            return [line.strip("|").strip().split(" | ") for line in lines[2:]]
+
+        catalogue = rows("A.2")
+        properties = rows("B.2")
+        self.assertCountEqual([row[0] for row in catalogue], list(drugs))
+        self.assertCountEqual([row[0] for row in properties], list(drugs))
+        group_members = {}
+        for code, _, _, members in rows("A.3"):
+            if code == "`other`":
+                continue
+            for drug in re.findall(r"`([a-z0-9_]+)`", members):
+                self.assertNotIn(drug, group_members)
+                group_members[drug] = code.strip("`")
+        self.assertEqual(group_members, {row[0]: row[1] for row in properties})
+        # A.2 uses readable names and A.3/B.2 use short codes.
+        self.assertEqual(len({(group_members[d], name) for d, name in catalogue}),
+                         len(set(group_members.values())))
+        self.assertEqual(len({name for _, name in catalogue}), len(set(group_members.values())))
+        self.assertEqual(dict(catalogue)["nalidixic_acid"], "Quinolones")
+
     def test_appendix_b_covers_every_config_key(self):
         config = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         manual = SOURCE.read_text(encoding="utf-8")

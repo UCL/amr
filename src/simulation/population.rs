@@ -836,12 +836,12 @@ pub const DRUG_SHORT_NAMES: &[&str] = &[
 /// Each drug in DRUG_SHORT_NAMES maps to exactly one class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DrugClass {
-    Penicillins,     // PEN: penicillin_g, ampicillin, amoxicillin, piperacillin, ticarcillin
+    Penicillins, // PEN: penicillin_g, ampicillin, amoxicillin, piperacillin, ticarcillin, flucloxacillin
     BliCombinations, // BLI: amox-clav, tic-clav
     BliAntiPseudomonal, // pip-tazo
-    BliSulbactam,    // amp-sulb
+    BliSulbactam, // amp-sulb
     Cephalosporins1_2, // C1-2G: cephalexin, cefazolin, cefuroxime
-    Cephalosporins3, // C3G: ceftriaxone, ceftazidime
+    Cephalosporins3, // C3G: ceftriaxone, ceftazidime, cefixime
     Cephalosporins3Bli, // ceftolozane-tazobactam
     Cephalosporins4, // C4G: cefepime
     AntiMrsaCephalosporins, // C5G: ceftaroline
@@ -852,7 +852,7 @@ pub enum DrugClass {
     CarbapenemsGroup1,     // ertapenem (lacks non-fermenter activity)
     CarbapenemsGroup2,     // meropenem, imipenem_c
     Monobactams,           // MONO: aztreonam
-    Fluoroquinolones,      // FQ: ciprofloxacin, levofloxacin, moxifloxacin, ofloxacin
+    Fluoroquinolones,      // Internal fq group includes the historical quinolone nalidixic acid.
     AminoglycosidesGroup1, // gentamicin, tobramycin
     AminoglycosidesGroup2, // amikacin (resists common AMEs)
     Macrolides,            // erythromycin, azithromycin, clarithromycin
@@ -1001,7 +1001,7 @@ pub fn drug_class_for_drug(drug_idx: usize) -> DrugClass {
         "meropenem" | "imipenem_c" => DrugClass::CarbapenemsGroup2,
         // Monobactams
         "aztreonam" => DrugClass::Monobactams,
-        // Fluoroquinolones
+        // Quinolones (the existing enum and key are retained for model inputs).
         "ciprofloxacin" | "levofloxacin" | "moxifloxacin" | "ofloxacin" | "nalidixic_acid" => {
             DrugClass::Fluoroquinolones
         }

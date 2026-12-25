@@ -5388,80 +5388,10 @@ pub fn get_drug_introduction_time_step(drug_name: &str) -> Option<usize> {
     parameter_store().drug_introduction_day(drug_name)
 }
 
-/// Class label used by the parameter appendix for drug groupings.
+/// The same internal class code used by the simulation and Appendix A.3.
 pub fn get_drug_class(drug: &str) -> Option<&'static str> {
-    match drug {
-        // Penicillins (including BL/BLI)
-        "penicillin_g"
-        | "ampicillin"
-        | "amoxicillin"
-        | "piperacillin"
-        | "ticarcillin"
-        | "flucloxacillin"
-        | "amoxicillin_clavulanate"
-        | "piperacillin_tazobactam"
-        | "ampicillin_sulbactam"
-        | "ticarcillin_clavulanate" => Some("penicillins"),
-
-        // Cephalosporins 1st/2nd gen
-        "cephalexin" | "cefazolin" | "cefuroxime" => Some("cephalosporins_1_2"),
-
-        // Cephalosporins 3rd/4th gen (including BL/BLI combos, siderophore cephems)
-        "ceftriaxone"
-        | "ceftazidime"
-        | "cefixime"
-        | "cefepime"
-        | "ceftaroline"
-        | "cefiderocol"
-        | "ceftazidime_avibactam"
-        | "ceftolozane_tazobactam" => Some("cephalosporins_3_4"),
-
-        // Carbapenems (including BL/BLI)
-        "meropenem" | "imipenem_c" | "ertapenem" | "meropenem_vaborbactam" => Some("carbapenems"),
-
-        // Monobactams - no separate floor, treat like cephalosporins 3/4 for coverage
-        "aztreonam" => Some("cephalosporins_3_4"),
-        "aztreonam_avibactam" => Some("cephalosporins_3_4"),
-
-        // Macrolides
-        "erythromycin" | "azithromycin" | "clarithromycin" => Some("macrolides"),
-
-        // Lincosamides - treat like macrolides (MLSb resistance)
-        "clindamycin" => Some("macrolides"),
-
-        // Aminoglycosides
-        "gentamicin" | "tobramycin" | "amikacin" => Some("aminoglycosides"),
-
-        // Fluoroquinolones
-        "ciprofloxacin" | "levofloxacin" | "moxifloxacin" | "ofloxacin" | "nalidixic_acid" => {
-            Some("fluoroquinolones")
-        }
-
-        // Tetracyclines
-        "tetracycline" | "doxycycline" | "minocycline" | "tigecycline" => Some("tetracyclines"),
-
-        // Glycopeptides (vancomycin only - evades VanB)
-        "vancomycin" => Some("glycopeptides"),
-
-        // Lipoglycopeptides (evade VanB; separate floor class)
-        "teicoplanin" | "dalbavancin" => Some("lipoglycopeptides"),
-
-        // Oxazolidinones
-        "linezolid" | "tedizolid" => Some("oxazolidinones"),
-
-        // Folate antagonists
-        "trim_sulf" => Some("folate_antagonists"),
-
-        // Polymyxins
-        "colistin" => Some("polymyxins"),
-
-        // Sulfanilamide - original sulfonamide, treat as folate antagonist
-        "sulfanilamide" => Some("folate_antagonists"),
-
-        // Nitroimidazoles
-        "metronidazole" => Some("nitroimidazoles"),
-
-        // Others without specific floors
-        _ => None,
-    }
+    DRUG_SHORT_NAMES
+        .iter()
+        .position(|&name| name == drug)
+        .map(|index| crate::simulation::population::drug_class_for_drug(index).as_str())
 }

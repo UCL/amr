@@ -1127,7 +1127,11 @@ The tetracycline side is handled similarly: `tet_m` is retained only as a small 
 
 **Additional live prescribing heuristics.** Targeted therapy uses organism-specific first/second-line allow-lists for common pathogens such as *P. aeruginosa*, *S. aureus*, *S. maltophilia*, pneumococcus, *E. coli*, *K. pneumoniae*, Enterococcus spp., *A. baumannii*, AmpC-risk Enterobacterales, gonorrhoea, Shigella, MDR-TB, and others. Drugs outside those lists are heavily penalised once an organism is identified. High-potency drugs receive graded boosts, organism-drug initiation multipliers add disease-specific preferences, and regional resistance surveillance penalises choices with high local failure signals unless a susceptibility result supports them.
 
-Reserve agents are gated separately. In targeted therapy, reserve drugs are strongly discouraged unless there is recent treatment failure or a severe hospitalised Gram-negative context. In empiric therapy, reserve use is stricter: recent failure or severe hospitalised Gram-negative disease must be present, and population resistance pressure can still block escalation. After this gate, the global reserve penalty is applied (`reserve_drug_score_penalty = 0.35`).
+**Penicillin allergy.** A recorded penicillin allergy excludes the six penicillins in Appendix A.3, including flucloxacillin, and the four penicillin combinations in `bli`, `bli_anti_pseudomonal` and `bli_sulbactam`. The separate exception to the regional resistance penalty applies only to the other nine drugs.
+
+**Reserve agents.** In targeted therapy, the model strongly discourages reserve drugs unless there is recent treatment failure or a severe hospitalised Gram-negative context. Empirical use requires one of those conditions and can also depend on regional resistance. After this check, the global reserve penalty applies (`reserve_drug_score_penalty = 0.35`).
+
+The [prescribing rule](../../src/engine_v3/treatment.rs) and the [analysis](../../amr_simulation_output_analysis/calibration_summary.py) use the same 17 model reserve drugs. These are meropenem, meropenem–vaborbactam, imipenem–cilastatin, ertapenem, colistin, linezolid, tedizolid, dalbavancin, teicoplanin, quinupristin–dalfopristin, daptomycin, ceftolozane–tazobactam, cefiderocol, ceftazidime–avibactam, aztreonam–avibactam, fidaxomicin and tigecycline. This model grouping spans several drug classes and is separate from WHO AWaRe.
 
 Drug choice also remembers recent drug toxicities. If toxicity stops a drug (toxicity as modelled is non-specific), that drug receives an approximately 1000-fold avoidance penalty for the configured avoidance window. When targeted therapy starts, ineffective existing drugs are stopped if they have been found to have no activity against any identified active infection. In non-severe empiric starts, a new empiric drug generally replaces existing empiric therapy rather than stacking indefinitely; people with sepsis can still retain combination therapy.
 
@@ -1212,7 +1216,7 @@ Penetration values range from 0.0 (no drug reaches the site) to 1.0 (full system
 
 | Key | Meaning | Examples |
 |-----|---------|----------|
-| `fq` | Fluoroquinolones | ciprofloxacin, levofloxacin, moxifloxacin, ofloxacin |
+| `fq` | Quinolones | ciprofloxacin, levofloxacin, moxifloxacin, ofloxacin, nalidixic acid |
 | `sulf` | Sulfonamides | sulfanilamide, trim_sulf |
 | `nitrofurans` | Nitrofurans | nitrofurantoin, furazolidone |
 | `phosphonic_acids` | Phosphonic acids | fosfomycin |
@@ -2206,7 +2210,7 @@ The compartment column is an anatomical classification. The [population catalogu
 
 ### A.2 Antibiotics (62 drugs)
 
-The class labels in this table mirror the model's current internal `DrugClass` mapping rather than broader textbook umbrella categories.
+These labels follow the internal `DrugClass` groups listed in Appendix A.3. The model groups the historical quinolone nalidixic acid with four fluoroquinolones under the existing code `fq`.
 
 | Drug | Class |
 |------|-------|
@@ -2238,10 +2242,11 @@ The class labels in this table mirror the model's current internal `DrugClass` m
 | gentamicin | Aminoglycosides Group 1 |
 | tobramycin | Aminoglycosides Group 1 |
 | amikacin | Aminoglycosides Group 2 |
-| ciprofloxacin | Fluoroquinolones |
-| levofloxacin | Fluoroquinolones |
-| moxifloxacin | Fluoroquinolones |
-| ofloxacin | Fluoroquinolones |
+| ciprofloxacin | Quinolones |
+| levofloxacin | Quinolones |
+| moxifloxacin | Quinolones |
+| ofloxacin | Quinolones |
+| nalidixic_acid | Quinolones |
 | tetracycline | Tetracyclines |
 | doxycycline | Tetracyclines |
 | minocycline | Tetracyclines |
@@ -2294,7 +2299,7 @@ The class labels in this table mirror the model's current internal `DrugClass` m
 | `carb_group1` | `CarbapenemsGroup1` | Carbapenems lacking non-fermenter coverage | `ertapenem` |
 | `carb_group2` | `CarbapenemsGroup2` | Broad carbapenems with non-fermenter coverage | `meropenem`, `imipenem_c` |
 | `mono` | `Monobactams` | Monobactams | `aztreonam` |
-| `fq` | `Fluoroquinolones` | Fluoroquinolones | `ciprofloxacin`, `levofloxacin`, `moxifloxacin`, `ofloxacin` |
+| `fq` | `Fluoroquinolones` | Quinolones | `ciprofloxacin`, `levofloxacin`, `moxifloxacin`, `ofloxacin`, `nalidixic_acid` |
 | `ag_group1` | `AminoglycosidesGroup1` | Aminoglycosides group 1 | `gentamicin`, `tobramycin` |
 | `ag_group2` | `AminoglycosidesGroup2` | Aminoglycosides group 2 | `amikacin` |
 | `mls` | `Macrolides` | Macrolides | `erythromycin`, `azithromycin`, `clarithromycin` |
@@ -2632,74 +2637,74 @@ See: [§6.1 Treatment initiation](#61-treatment-initiation-deciding-to-start-ant
 
 ### B.2 Drug Properties
 
-Pharmacokinetic and clinical properties for each of the 62 modelled antimicrobial agents. The introduction time step is measured in days from 1 January 1930.
+Pharmacokinetic and clinical properties for each of the 62 modelled antimicrobial agents. The introduction time step is measured in days from 1 January 1930. The class codes come from the simulation's drug catalogue and are defined in [Appendix A.3](#a3-drug-classes-39-internal-classes-mirroring-the-live-drugclass-enum).
 
 See: [§6.3 Drug pharmacokinetics](#63-drug-pharmacokinetics), [§6.5 Drug potency matrix](#65-drug-potency-matrix), [§6.6 Drug availability](#66-drug-availability-by-region-and-era), [§6.7 Drug toxicity](#67-drug-toxicity), [§6.8 Antibiotic infection prevention](#68-antibiotic-infection-prevention).
 
-| Drug | Class | Intro (days) | Init level | t½ (days) | 2× dose mult | Spectrum | Tox hazard | Tox t½ (days) | Microbiome disrupt |
+| Drug | Class code | Intro (days) | Init level | t½ (days) | 2× dose mult | Spectrum | Tox hazard | Tox t½ (days) | Microbiome disrupt |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sulfanilamide | folate_antagonists | 2555 | 10 | 0.45 | 2 | 3 | 0 | 1.5 | 0.3 |
-| penicillin_g | penicillins | 3555 | 10 | 0.04 | 2 | 2 | 5e-10 | 1.5 | 0.3 |
-| ampicillin | penicillins | 11315 | 10 | 0.04 | 2 | 3 | 5e-10 | 1.5 | 0.3 |
-| amoxicillin | penicillins | 13780 | 10 | 0.04 | 2 | 3 | 4e-10 | 1.5 | 0.3 |
-| piperacillin | penicillins | 16065 | 10 | 0.04 | 2 | 3 | 5e-10 | 1.5 | 0.3 |
-| ticarcillin | penicillins | 14600 | 10 | 0.046 | 2 | 3 | 0 | 1.5 | 0.3 |
-| cephalexin | cephalosporins_1_2 | 14605 | 10 | 0.04 | 2 | 3 | 4e-10 | 1.5 | 0.3 |
-| cefazolin | cephalosporins_1_2 | 15700 | 10 | 0.08 | 2 | 3 | 4e-10 | 1.5 | 0.3 |
-| cefuroxime | cephalosporins_1_2 | 17525 | 10 | 0.05 | 2 | 3 | 4e-10 | 1.5 | 0.3 |
-| ceftriaxone | cephalosporins_3_4 | 19715 | 10 | 0.33 | 2 | 4 | 5e-10 | 1.5 | 0.3 |
-| ceftazidime | cephalosporins_3_4 | 20080 | 10 | 0.08 | 2 | 3 | 4e-10 | 1.5 | 0.3 |
-| cefepime | cephalosporins_3_4 | 24195 | 10 | 0.08 | 2 | 4 | 1e-9 | 1.5 | 0.3 |
-| ceftaroline | cephalosporins_3_4 | 29305 | 10 | 0.11 | 2 | 3 | 5e-10 | 1.5 | 0.3 |
-| ceftolozane_tazobactam | cephalosporins_3_4 | 30295 | 10 | 0.125 | 2 | 3 | 0 | 1.5 | 0.3 |
-| cefiderocol | cephalosporins_3_4 | 33510 | 10 | 0.1 | 2 | 3 | 0 | 1.5 | 0.3 |
-| meropenem | carbapenems | 24195 | 10 | 0.04 | 2 | 5 | 6e-10 | 1.5 | 0.3 |
-| imipenem_c | carbapenems | 20080 | 10 | 0.04 | 2 | 3 | 1e-9 | 1.5 | 0.3 |
-| ertapenem | carbapenems | 25920 | 10 | 0.17 | 2 | 3 | 6e-10 | 1.5 | 0.3 |
-| aztreonam | cephalosporins_3_4 | 20445 | 10 | 0.08 | 2 | 3 | 0 | 1.5 | 0.3 |
-| erythromycin | macrolides | 8025 | 10 | 0.08 | 2 | 3 | 2e-9 | 1.5 | 0.3 |
-| azithromycin | macrolides | 22260 | 10 | 2.8 | 2 | 4 | 1.5e-9 | 1.5 | 0.3 |
-| clarithromycin | macrolides | 21895 | 10 | 0.25 | 2 | 3 | 1.5e-9 | 1.5 | 0.3 |
-| clindamycin | macrolides | 13870 | 10 | 0.125 | 2 | 3 | 1e-9 | 1.5 | 0.3 |
-| gentamicin | aminoglycosides | 12045 | 10 | 0.08 | 2 | 3 | 1.5e-8 | 1.5 | 0.3 |
-| tobramycin | aminoglycosides | 16325 | 10 | 0.08 | 2 | 3 | 1.3e-8 | 1.5 | 0.3 |
-| amikacin | aminoglycosides | 16690 | 10 | 0.08 | 2 | 3 | 1.7e-8 | 1.5 | 0.3 |
-| ciprofloxacin | fluoroquinolones | 20805 | 10 | 0.17 | 2 | 4.5 | 3e-9 | 1.5 | 0.3 |
-| levofloxacin | fluoroquinolones | 24195 | 10 | 0.33 | 2 | 3 | 3e-9 | 1.5 | 0.3 |
-| moxifloxacin | fluoroquinolones | 25290 | 10 | 0.5 | 2 | 3 | 5e-9 | 1.5 | 0.3 |
-| ofloxacin | fluoroquinolones | 21895 | 10 | 0.25 | 2 | 3 | 3e-9 | 1.5 | 0.3 |
-| tetracycline | tetracyclines | 6575 | 10 | 0.33 | 2 | 3 | 1e-9 | 1.5 | 0.3 |
-| doxycycline | tetracyclines | 13505 | 10 | 0.75 | 2 | 3 | 1e-9 | 1.5 | 0.3 |
-| minocycline | tetracyclines | 14965 | 10 | 0.67 | 2 | 3 | 1.5e-9 | 1.5 | 0.3 |
-| tigecycline | tetracyclines | 28040 | 10 | 1.75 | 2 | 3 | 0 | 1.5 | 0.3 |
-| vancomycin | glycopeptides | 10215 | 10 | 0.25 | 2 | 2.5 | 6e-9 | 1.5 | 0.3 |
+| sulfanilamide | sulf | 2555 | 10 | 0.45 | 2 | 3 | 0 | 1.5 | 0.3 |
+| penicillin_g | pen | 3555 | 10 | 0.04 | 2 | 2 | 5e-10 | 1.5 | 0.3 |
+| ampicillin | pen | 11315 | 10 | 0.04 | 2 | 3 | 5e-10 | 1.5 | 0.3 |
+| amoxicillin | pen | 13780 | 10 | 0.04 | 2 | 3 | 4e-10 | 1.5 | 0.3 |
+| piperacillin | pen | 16065 | 10 | 0.04 | 2 | 3 | 5e-10 | 1.5 | 0.3 |
+| ticarcillin | pen | 14600 | 10 | 0.046 | 2 | 3 | 0 | 1.5 | 0.3 |
+| cephalexin | c1_2g | 14605 | 10 | 0.04 | 2 | 3 | 4e-10 | 1.5 | 0.3 |
+| cefazolin | c1_2g | 15700 | 10 | 0.08 | 2 | 3 | 4e-10 | 1.5 | 0.3 |
+| cefuroxime | c1_2g | 17525 | 10 | 0.05 | 2 | 3 | 4e-10 | 1.5 | 0.3 |
+| ceftriaxone | c3g | 19715 | 10 | 0.33 | 2 | 4 | 5e-10 | 1.5 | 0.3 |
+| ceftazidime | c3g | 20080 | 10 | 0.08 | 2 | 3 | 4e-10 | 1.5 | 0.3 |
+| cefepime | c4g | 24195 | 10 | 0.08 | 2 | 4 | 1e-9 | 1.5 | 0.3 |
+| ceftaroline | anti_mrsa_ceph | 29305 | 10 | 0.11 | 2 | 3 | 5e-10 | 1.5 | 0.3 |
+| ceftolozane_tazobactam | c3g_bli | 30295 | 10 | 0.125 | 2 | 3 | 0 | 1.5 | 0.3 |
+| cefiderocol | siderophore_ceph | 33510 | 10 | 0.1 | 2 | 3 | 0 | 1.5 | 0.3 |
+| meropenem | carb_group2 | 24195 | 10 | 0.04 | 2 | 5 | 6e-10 | 1.5 | 0.3 |
+| imipenem_c | carb_group2 | 20080 | 10 | 0.04 | 2 | 3 | 1e-9 | 1.5 | 0.3 |
+| ertapenem | carb_group1 | 25920 | 10 | 0.17 | 2 | 3 | 6e-10 | 1.5 | 0.3 |
+| aztreonam | mono | 20445 | 10 | 0.08 | 2 | 3 | 0 | 1.5 | 0.3 |
+| erythromycin | mls | 8025 | 10 | 0.08 | 2 | 3 | 2e-9 | 1.5 | 0.3 |
+| azithromycin | mls | 22260 | 10 | 2.8 | 2 | 4 | 1.5e-9 | 1.5 | 0.3 |
+| clarithromycin | mls | 21895 | 10 | 0.25 | 2 | 3 | 1.5e-9 | 1.5 | 0.3 |
+| clindamycin | lincosamides | 13870 | 10 | 0.125 | 2 | 3 | 1e-9 | 1.5 | 0.3 |
+| gentamicin | ag_group1 | 12045 | 10 | 0.08 | 2 | 3 | 1.5e-8 | 1.5 | 0.3 |
+| tobramycin | ag_group1 | 16325 | 10 | 0.08 | 2 | 3 | 1.3e-8 | 1.5 | 0.3 |
+| amikacin | ag_group2 | 16690 | 10 | 0.08 | 2 | 3 | 1.7e-8 | 1.5 | 0.3 |
+| ciprofloxacin | fq | 20805 | 10 | 0.17 | 2 | 4.5 | 3e-9 | 1.5 | 0.3 |
+| levofloxacin | fq | 24195 | 10 | 0.33 | 2 | 3 | 3e-9 | 1.5 | 0.3 |
+| moxifloxacin | fq | 25290 | 10 | 0.5 | 2 | 3 | 5e-9 | 1.5 | 0.3 |
+| ofloxacin | fq | 21895 | 10 | 0.25 | 2 | 3 | 3e-9 | 1.5 | 0.3 |
+| tetracycline | tet | 6575 | 10 | 0.33 | 2 | 3 | 1e-9 | 1.5 | 0.3 |
+| doxycycline | tet | 13505 | 10 | 0.75 | 2 | 3 | 1e-9 | 1.5 | 0.3 |
+| minocycline | tet | 14965 | 10 | 0.67 | 2 | 3 | 1.5e-9 | 1.5 | 0.3 |
+| tigecycline | glycylcyclines | 28040 | 10 | 1.75 | 2 | 3 | 0 | 1.5 | 0.3 |
+| vancomycin | glyc | 10215 | 10 | 0.25 | 2 | 2.5 | 6e-9 | 1.5 | 0.3 |
 | teicoplanin | lipoglycopeptides | 21170 | 10 | 3.5 | 2 | 3 | 0 | 1.5 | 0.3 |
 | dalbavancin | lipoglycopeptides | 30660 | 10 | 10 | 2 | 3 | 0 | 1.5 | 0.3 |
-| linezolid | oxazolidinones | 25550 | 10 | 0.21 | 2 | 2 | 8e-9 | 1.5 | 0.3 |
-| tedizolid | oxazolidinones | 30660 | 10 | 0.5 | 2 | 3 | 4e-9 | 1.5 | 0.3 |
-| daptomycin | unknown | 27375 | 10 | 0.33 | 2 | 3 | 0 | 1.5 | 0.3 |
-| quinu_dalfo | unknown | 25290 | 10 | 0.5 | 2 | 3 | 0 | 1.5 | 0.3 |
-| trim_sulf | folate_antagonists | 13870 | 10 | 0.5 | 2 | 3.5 | 2e-9 | 1.5 | 0.3 |
-| chloramphenicol | unknown | 6935 | 10 | 0.125 | 2 | 3 | 1e-8 | 1.5 | 0.3 |
-| nitrofurantoin | unknown | 8395 | 10 | 0.017 | 2 | 1 | 3e-9 | 1.5 | 0.3 |
-| fosfomycin | unknown | 10590 | 10 | 0.15 | 2 | 3 | 0 | 1.5 | 0.3 |
-| retapamulin | unknown | 28405 | 10 | 0.25 | 2 | 3 | 0 | 1.5 | 0.3 |
-| fusidic_a | unknown | 11680 | 10 | 0.375 | 2 | 3 | 0 | 1.5 | 0.3 |
+| linezolid | oxa | 25550 | 10 | 0.21 | 2 | 2 | 8e-9 | 1.5 | 0.3 |
+| tedizolid | oxa | 30660 | 10 | 0.5 | 2 | 3 | 4e-9 | 1.5 | 0.3 |
+| daptomycin | lipopeptides | 27375 | 10 | 0.33 | 2 | 3 | 0 | 1.5 | 0.3 |
+| quinu_dalfo | streptogramins | 25290 | 10 | 0.5 | 2 | 3 | 0 | 1.5 | 0.3 |
+| trim_sulf | sulf | 13870 | 10 | 0.5 | 2 | 3.5 | 2e-9 | 1.5 | 0.3 |
+| chloramphenicol | chl | 6935 | 10 | 0.125 | 2 | 3 | 1e-8 | 1.5 | 0.3 |
+| nitrofurantoin | nitrofurans | 8395 | 10 | 0.017 | 2 | 1 | 3e-9 | 1.5 | 0.3 |
+| fosfomycin | phosphonic_acids | 10590 | 10 | 0.15 | 2 | 3 | 0 | 1.5 | 0.3 |
+| retapamulin | pleuromutilins | 28405 | 10 | 0.25 | 2 | 3 | 0 | 1.5 | 0.3 |
+| fusidic_a | steroid_antibacterials | 11680 | 10 | 0.375 | 2 | 3 | 0 | 1.5 | 0.3 |
 | metronidazole | nitroimidazoles | 10965 | 10 | 0.33 | 2 | 3 | 2e-9 | 1.5 | 0.3 |
-| fidaxomicin | unknown | 29565 | 10 | 0.5 | 2 | 3 | 0 | 1.5 | 0.3 |
-| furazolidone | unknown | 9125 | 10 | 0.25 | 2 | 3 | 0 | 1.5 | 0.3 |
-| rifampicin | unknown | 13140 | 10 | 0.25 | 2 | 3 | 4e-9 | 1.5 | 0.3 |
-| amoxicillin_clavulanate | penicillins | 16425 | 10 | 0.04 | 2 | 3 | 6e-10 | 1.5 | 0.3 |
-| piperacillin_tazobactam | penicillins | 19715 | 10 | 0.04 | 2 | 3 | 6e-10 | 1.5 | 0.3 |
-| ampicillin_sulbactam | penicillins | 18250 | 10 | 0.04 | 2 | 3 | 0 | 1.5 | 0.3 |
-| ticarcillin_clavulanate | penicillins | 18250 | 10 | 0.046 | 2 | 3 | 0 | 1.5 | 0.3 |
-| ceftazidime_avibactam | cephalosporins_3_4 | 27740 | 10 | 0.08 | 2 | 3 | 0 | 1.5 | 0.3 |
-| meropenem_vaborbactam | carbapenems | 32045 | 10 | 0.04 | 2 | 3 | 0 | 1.5 | 0.3 |
-| colistin | polymyxins | 8020 | 10 | 0.08 | 2 | 4 | 2.5e-8 | 1.5 | 0.3 |
-| flucloxacillin | penicillins | 14600 | 10 | 0.04 | 2 | 1.6 | 1e-8 | 1.5 | 0.3 |
-| aztreonam_avibactam | cephalosporins_3_4 | 34675 | 10 | 0.08 | 2 | 3 | 0 | 1.5 | 0.3 |
-| cefixime | cephalosporins_3_4 | 21535 | 10 | 0.125 | 2 | 2.8 | 5e-10 | 1.5 | 0.3 |
-| nalidixic_acid | fluoroquinolones | 12045 | 10 | 0.08 | 2 | 2 | 4e-9 | 1.5 | 0.3 |
+| fidaxomicin | macrocycles | 29565 | 10 | 0.5 | 2 | 3 | 0 | 1.5 | 0.3 |
+| furazolidone | nitrofurans | 9125 | 10 | 0.25 | 2 | 3 | 0 | 1.5 | 0.3 |
+| rifampicin | rifamycins | 13140 | 10 | 0.25 | 2 | 3 | 4e-9 | 1.5 | 0.3 |
+| amoxicillin_clavulanate | bli | 16425 | 10 | 0.04 | 2 | 3 | 6e-10 | 1.5 | 0.3 |
+| piperacillin_tazobactam | bli_anti_pseudomonal | 19715 | 10 | 0.04 | 2 | 3 | 6e-10 | 1.5 | 0.3 |
+| ampicillin_sulbactam | bli_sulbactam | 18250 | 10 | 0.04 | 2 | 3 | 0 | 1.5 | 0.3 |
+| ticarcillin_clavulanate | bli | 18250 | 10 | 0.046 | 2 | 3 | 0 | 1.5 | 0.3 |
+| ceftazidime_avibactam | cft_avi | 27740 | 10 | 0.08 | 2 | 3 | 0 | 1.5 | 0.3 |
+| meropenem_vaborbactam | mer_vab | 32045 | 10 | 0.04 | 2 | 3 | 0 | 1.5 | 0.3 |
+| colistin | poly | 8020 | 10 | 0.08 | 2 | 4 | 2.5e-8 | 1.5 | 0.3 |
+| flucloxacillin | pen | 14600 | 10 | 0.04 | 2 | 1.6 | 1e-8 | 1.5 | 0.3 |
+| aztreonam_avibactam | azt_avi | 34675 | 10 | 0.08 | 2 | 3 | 0 | 1.5 | 0.3 |
+| cefixime | c3g | 21535 | 10 | 0.125 | 2 | 2.8 | 5e-10 | 1.5 | 0.3 |
+| nalidixic_acid | fq | 12045 | 10 | 0.08 | 2 | 2 | 4e-9 | 1.5 | 0.3 |
 
 ### B.3 Bacteria Properties
 

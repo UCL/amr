@@ -863,7 +863,8 @@ fn print_drug_properties(store: &amr_project::config::ParameterStore) {
     println!(
         "Pharmacokinetic and clinical properties for each of the {} modelled \
               antimicrobial agents. The introduction time step is measured in days \
-              from 1 January 1930.",
+         from 1 January 1930. The class codes come from the simulation's drug catalogue \
+         and are defined in [Appendix A.3](#a3-drug-classes-39-internal-classes-mirroring-the-live-drugclass-enum).",
         DRUG_SHORT_NAMES.len()
     );
     println!();
@@ -879,7 +880,7 @@ fn print_drug_properties(store: &amr_project::config::ParameterStore) {
 
     let headers = &[
         "Drug",
-        "Class",
+        "Class code",
         "Intro (days)",
         "Init level",
         "t½ (days)",
@@ -891,7 +892,7 @@ fn print_drug_properties(store: &amr_project::config::ParameterStore) {
     ];
     let mut rows = Vec::new();
     for (d_idx, &drug) in DRUG_SHORT_NAMES.iter().enumerate() {
-        let drug_class = get_drug_class(drug).unwrap_or("unknown");
+        let drug_class = get_drug_class(drug).expect("catalogue drug must have a class");
         let intro = get_drug_introduction_time_step(drug)
             .map(|v| v.to_string())
             .unwrap_or_else(|| "n/a".to_string());

@@ -150,6 +150,8 @@ DRUG_CLASS_TABLE_COLUMNS = [
 ]
 
 DEFAULT_DRUG_CLASS_LABEL = "Other / unspecified"
+QUINOLONE_TARGET_KEY = "Quinolones/Fluoroquinolones (J01M)"
+QUINOLONE_LABEL = "Quinolones (J01M)"
 
 DRUG_SLUG_NORMALIZATION_OVERRIDES = {
     "doxyclycline": "doxycycline",
@@ -240,7 +242,7 @@ CROSS_RESISTANCE_CLASS_OVERRIDES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
         ("clindamycin",),
     ),
     (
-        "Fluoroquinolones (J01M)",
+        QUINOLONE_LABEL,
         ("ciprofloxacin", "levofloxacin", "moxifloxacin", "ofloxacin", "nalidixic_acid"),
     ),
     ("Aminoglycosides (J01G)", ("gentamicin", "tobramycin", "amikacin")),
@@ -261,6 +263,21 @@ CROSS_RESISTANCE_CLASS_OVERRIDES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("Nitroimidazoles", ("metronidazole",)),
     ("Fidaxomicin", ("fidaxomicin",)),
 )
+
+def _consumption_classes(reference_classes: list[dict]) -> list[dict]:
+    """Keep V1 target keys and values intact while counting all V3 drugs."""
+    classes = []
+    for entry in reference_classes:
+        drugs = list(entry["drugs"])
+        if entry["name"] == QUINOLONE_TARGET_KEY:
+            # The frozen consumption roster predates the 62nd drug. This is
+            # an exposure measurement only, with no new resistance benchmark.
+            if "nalidixic_acid" not in drugs:
+                drugs.append("nalidixic_acid")
+            entry = {**entry, "label": QUINOLONE_LABEL}
+        classes.append({**entry, "drugs": drugs})
+    return classes
+
 
 @dataclass
 class CalibrationTargets:
@@ -285,6 +302,7 @@ class CalibrationTargets:
         resistance = payload["resistance_targets"]
         burden = payload["bacteria_burden_targets"]
         drug_class_config = dict(payload["drug_class_targets"])
+        drug_class_config["classes"] = _consumption_classes(drug_class_config["classes"])
         drug_class_config["path"] = references.path(drug_class_config["path"])
         history = dict(drug_class_config["history"])
         history["share_path"] = references.path(history["share_path"])
@@ -1138,7 +1156,7 @@ def _gather_calibration_context(
         "calibration_window_new_infections_df": calibration_window_new_infections_df,
         "calibration_window_new_infections_total": calibration_window_new_infections_total,
         "scalar_new_infections_total": scalar_new_infections_total,
-        "reserve_drug_stats": _calculate_reserve_drug_stats(year_df),
+        "reserve_drug_stats": _calculate_reserve_drug_stats(year_df, targets.drug_class_targets),
         "simulation_csv_path": simulation_csv_path,
     }
 
@@ -1547,7 +1565,7 @@ _HOSP_COMM_R_RATIO_TARGETS: Dict[str, float] = {
 }
 
 # ── Clinically-meaningful "serious resistance" marker drug(s) per bacterium ──
-# Instead of averaging across all 61 drugs, the serious-R H:C metric uses only
+# Instead of averaging across all drugs, the serious-R H:C metric uses only
 # the drug(s) whose resistance is clinically alarming for that organism.
 # Drug slugs must match simulation output column names exactly.
 _SERIOUS_R_DRUGS: Dict[str, List[str]] = {
@@ -1637,54 +1655,46 @@ def _compute_population_scale(year_df: pd.DataFrame, world_population: Optional[
     return float(world_population / avg_population)
 
 
-# Reserve drugs matching the Rust config carbapenem_reserve_drugs list
-RESERVE_DRUG_SLUGS = [
+# The V3 prescribing reserve flag overlaps the consumption classes. Keep this
+# order aligned with DRUG_RESERVE in src/engine_v3/treatment.rs.
+RESERVE_DRUG_SLUGS = (
     "meropenem", "meropenem_vaborbactam", "imipenem_c", "ertapenem",
-    "colistin", "linezolid", "tedizolid", "quinu_dalfo", "dalbavancin"
-]
+    "colistin", "linezolid", "tedizolid", "dalbavancin", "teicoplanin",
+    "quinu_dalfo", "daptomycin", "ceftolozane_tazobactam", "cefiderocol",
+    "ceftazidime_avibactam", "aztreonam_avibactam", "fidaxomicin", "tigecycline",
+)
 
 
-def _calculate_reserve_drug_stats(year_df: pd.DataFrame) -> Dict[str, Optional[float]]:
-    """Calculate reserve/carbapenem drug usage as percentage of all antibiotic usage.
-    
-    Returns dict with:
-        - reserve_drug_share_percent: % of total drug usage from reserve drugs
-        - reserve_drug_users_mean: mean daily count of people on reserve drugs
-        - total_drug_users_mean: mean daily count of people on any drug
-    """
-    result: Dict[str, Optional[float]] = {
+def _calculate_reserve_drug_stats(
+    year_df: pd.DataFrame, drug_cfg: Optional[Dict[str, object]],
+) -> Dict[str, Optional[float]]:
+    """Count one drug-day per current course, including concurrent courses."""
+    result = {
         "reserve_drug_share_percent": None,
-        "reserve_drug_users_mean": None,
-        "total_drug_users_mean": None,
+        "reserve_drug_days": None,
+        "total_drug_days": None,
     }
-    
-    if year_df.empty:
+    if year_df.empty or not drug_cfg:
         return result
-    
-    # Get total drug usage
-    total_on_drug_series = year_df.get("currently_taking_drug_count")
-    if total_on_drug_series is None or total_on_drug_series.empty:
+
+    # Select only global drug counts. The CSV also contains regional counts
+    # with the same suffix and a separate total for distinct people.
+    drugs = {drug for group in drug_cfg["classes"] for drug in group["drugs"]}
+    columns = [f"{drug}_currently_on_drug" for drug in drugs]
+    if not drugs.issuperset(RESERVE_DRUG_SLUGS) or not set(columns).issubset(year_df.columns):
         return result
-    
-    total_mean = float(total_on_drug_series.mean(skipna=True))
-    if pd.isna(total_mean) or total_mean <= 0:
+
+    counts = year_df[columns].apply(pd.to_numeric, errors="coerce")
+    if counts.isna().any().any() or not np.isfinite(counts).all().all() or (counts < 0).any().any():
         return result
-    
-    result["total_drug_users_mean"] = total_mean
-    
-    # Sum reserve drug usage
-    reserve_total = 0.0
-    for drug_slug in RESERVE_DRUG_SLUGS:
-        col_name = f"{drug_slug}_currently_on_drug"
-        if col_name in year_df.columns:
-            drug_mean = year_df[col_name].mean(skipna=True)
-            if not pd.isna(drug_mean):
-                reserve_total += float(drug_mean)
-    
-    result["reserve_drug_users_mean"] = reserve_total
-    result["reserve_drug_share_percent"] = (reserve_total / total_mean) * 100.0
-    
-    return result
+    totals = counts.sum()
+    total = float(totals.sum())
+    reserve = sum(float(totals[f"{drug}_currently_on_drug"]) for drug in RESERVE_DRUG_SLUGS)
+    return {
+        "reserve_drug_share_percent": 100.0 * reserve / total if total > 0 else None,
+        "reserve_drug_days": reserve,
+        "total_drug_days": total,
+    }
 
 
 def _build_headline_table(
@@ -2393,7 +2403,7 @@ def _calculate_resistance_incidence_locus_table(year_df: pd.DataFrame) -> pd.Dat
 def _calculate_serious_resistance_locus_table(year_df: pd.DataFrame) -> pd.DataFrame:
     """Per-bacterium H:C resistance gap using only the clinically 'serious' drug(s).
 
-    Instead of averaging across all 61 drugs, this uses a single curated marker per
+    Instead of averaging across all drugs, this uses a single curated marker per
     organism (e.g. meropenem for Gram-negatives, flucloxacillin for staphylococci,
     vancomycin for enterococci).  Prefers hospital/community split resistant-stock columns
     when present so percentages remain bounded by 0-100 within the summary window.
@@ -4384,7 +4394,6 @@ def generate_calibration_summary(
     headline_df = context.get("headline_df")
     testing_summary_df = context.get("testing_summary_df")
     microbiome_df = context.get("microbiome_df")
-    drug_class_df = context.get("drug_class_df")
     drug_class_history_df = context.get("drug_class_history_df")
     resistance_df = context.get("resistance_df")
     bacteria_burden_df = context.get("bacteria_burden_df")
@@ -4397,8 +4406,6 @@ def generate_calibration_summary(
         testing_summary_df = pd.DataFrame()
     if not isinstance(microbiome_df, pd.DataFrame):
         microbiome_df = pd.DataFrame()
-    if not isinstance(drug_class_df, pd.DataFrame):
-        drug_class_df = pd.DataFrame()
     if not isinstance(drug_class_history_df, pd.DataFrame):
         drug_class_history_df = pd.DataFrame()
     if not isinstance(resistance_df, pd.DataFrame):
@@ -4454,7 +4461,6 @@ def generate_calibration_summary(
 
     overall_resistance = context.get("overall_resistance", (None, None, 0))
     resistance_fit_metrics, resistance_component_df = _calculate_resistance_fit_metrics(resistance_df)
-    reserve_drug_stats = context.get("reserve_drug_stats", {})
     bacteria_gap_df, drug_gap_df = _build_mean_abs_gap_tables(resistance_df)
     resistance_locus_df = context.get("resistance_incidence_locus_df")
     calibration_window_title = str(
@@ -4681,43 +4687,6 @@ def generate_calibration_summary(
                 "(no testing metrics available)\n\n"
             )
 
-        reserve_share = reserve_drug_stats.get("reserve_drug_share_percent")
-        reserve_users = reserve_drug_stats.get("reserve_drug_users_mean")
-        total_users = reserve_drug_stats.get("total_drug_users_mean")
-        combined_drug_df = drug_class_df.copy()
-        if combined_drug_df.empty:
-            combined_drug_df = pd.DataFrame(columns=DRUG_CLASS_TABLE_COLUMNS)
-
-        existing_reserve_row = False
-        if not combined_drug_df.empty and "Class" in combined_drug_df.columns:
-            class_series = combined_drug_df["Class"].astype(str).str.lower()
-            existing_reserve_row = class_series.str.contains("reserve", na=False).any()
-
-        if reserve_share is not None and not existing_reserve_row:
-            reserve_row = {
-                "Class": "Reserve drugs (carbapenems & last-resort)",
-                "Share (%)": reserve_share,
-                "Target min (%)": None,
-                "Target max (%)": 10.0,
-                "Delta vs mid (%)": reserve_share - 10.0 if reserve_share is not None else None,
-                "Estimated users (millions)": (
-                    reserve_users * scale_factor / 1e6
-                    if reserve_users is not None and not pd.isna(reserve_users)
-                    else None
-                ),
-                "Target users min (millions)": None,
-                "Target users max (millions)": None,
-                "Delta vs mid users": None,
-                "Included drugs": ", ".join(RESERVE_DRUG_SLUGS),
-            }
-
-            reserve_row_df = pd.DataFrame([reserve_row], columns=DRUG_CLASS_TABLE_COLUMNS)
-
-            # Avoid FutureWarning about concatenating empty frames by dropping blanks first
-            frames = [df for df in (combined_drug_df, reserve_row_df) if not df.empty]
-            if frames:
-                combined_drug_df = pd.concat(frames, ignore_index=True)
-
         if not bacteria_burden_df.empty:
             # Flag bacteria where infection rate is >2× or <0.5× the target
             def _flag_bacteria_name(row: pd.Series) -> str:
@@ -4938,24 +4907,7 @@ def generate_calibration_summary(
 
         _write_calibration_score_summary(handle, calibration_score)
 
-        # Drug Class Usage Benchmarks table removed - replaced by more comprehensive Drug Class Share History
-        # if not combined_drug_df.empty:
-        #     handle.write("Drug Class Usage Benchmarks (daily users in millions)\n")
-        #     handle.write(
-        #         combined_drug_df.to_string(
-        #             index=False,
-        #             float_format=lambda x: f"{x:,.2f}",
-        #             na_rep="---",
-        #         )
-        #     )
-        #     if reserve_share is not None and reserve_users is not None and total_users is not None:
-        #         handle.write(
-        #             "\nReserve row derived from mean daily reserve users "
-        #             f"{reserve_users:,.0f} of total antibiotic users {total_users:,.0f}."
-        #         )
-        #     handle.write("\n\n")
-        # else:
-        #     handle.write("Drug Class Usage Benchmarks\n(no drug class targets configured or matching data)\n\n")
+        # The reserve group overlaps these classes and is kept out of the share table.
 
         if not drug_class_history_df.empty:
             drug_history_display = drug_class_history_df.copy()
@@ -5283,11 +5235,11 @@ def generate_calibration_summary(
             "    bacterium-specific mortality table and mortality score.\n"
         )
         handle.write(
-            "\n(8) Drug class share targets derived from multiple surveillance sources. ECDC\n"
-            "    Simulation shares use total active antibiotic drug-days across the configured\n"
-            "    drug classes as the denominator, so simulation class shares are compositional\n"
-            "    and sum to 100% apart from rounding.\n"
-            "    ESAC-Net (European Surveillance of Antimicrobial Consumption, annual reports,\n"
+            "\n(8) Drug class share targets are derived from multiple surveillance sources.\n"
+            "    Shares use all 62 antibiotics. Nalidixic acid contributes to the quinolone\n"
+            "    group (J01M) and the total drug-days. Each concurrent drug counts separately.\n"
+            "    The model's 17-drug reserve group is separate from the WHO AWaRe categories.\n"
+            "    ECDC ESAC-Net (European Surveillance of Antimicrobial Consumption, annual reports,\n"
             "    esac-net.europa.eu) provides class-level DDD/1000/day breakdowns for 30 EU/EEA\n"
             "    countries. Klein et al. (2018, PNAS 115:E3463-E3470) provided global class-level\n"
             "    consumption from IQVIA pharmaceutical sales data across 76 countries. WHO AWaRe\n"

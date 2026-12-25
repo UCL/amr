@@ -1795,7 +1795,7 @@ _F2_CLASS_ORDER: list[str] = [
     "Monobactams",
     "Carbapenems (J01DH)",
     "Novel BL/BLI",
-    "Fluoroquinolones (J01M)",
+    "Quinolones (J01M)",
     "Aminoglycosides (J01G)",
     "Tetracyclines (J01A)",
     "Macrolides (J01F)",
@@ -1830,7 +1830,7 @@ _F2_CLASS_SHORT: dict[str, str] = {
     "Monobactams":                       "Monobactams",
     "Carbapenems (J01DH)":               "Carbapenems",
     "Novel BL/BLI":                      "Novel BL/BLI",
-    "Fluoroquinolones (J01M)":           "FQs",
+    "Quinolones (J01M)":                 "Quinolones",
     "Aminoglycosides (J01G)":            "Aminoglycosides",
     "Tetracyclines (J01A)":              "Tetracyclines",
     "Macrolides (J01F)":                 "Macrolides",
@@ -4899,7 +4899,7 @@ def _exposure_fallback_drug_class_map() -> dict[str, str]:
         "Macrolides (J01F)": ["erythromycin", "azithromycin", "clarithromycin"],
         "Lincosamides (J01FF)": ["clindamycin"],
         "Aminoglycosides (J01G)": ["gentamicin", "tobramycin", "amikacin"],
-        "Fluoroquinolones (J01M)": [
+        "Quinolones (J01M)": [
             "ciprofloxacin", "levofloxacin", "moxifloxacin", "ofloxacin",
             "nalidixic_acid",
         ],

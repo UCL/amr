@@ -61,7 +61,15 @@ fn static_model_dimensions_are_unique_and_consistent() {
             drug_class_for_drug(drug_idx).index(),
             "DRUG_CLASS_LOOKUP[{drug_idx}] should match drug_class_for_drug"
         );
+        let name = DRUG_SHORT_NAMES[drug_idx];
+        assert_ne!(drug_class_for_drug(drug_idx), DrugClass::Other, "{name}");
+        assert_eq!(
+            amr_project::config::get_drug_class(name),
+            Some(DrugClass::all()[*class_idx].as_str()),
+            "Appendix B.2 must use the model class for {name}"
+        );
     }
+    assert_eq!(amr_project::config::get_drug_class("not_a_drug"), None);
 
     let mechanism_names: Vec<&str> = ResistanceMechanism::all()
         .iter()

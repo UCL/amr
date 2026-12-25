@@ -200,6 +200,14 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   use medians with the 5th to 95th percentiles. Both describe variation between
   runs. They do not cover uncertainty in parameters, reference values or model
   structure. A report on one run shows no such range.
+- **Figure 3** counts current drug-days across all 62 modelled antibiotics.
+  A person on two drugs for one day contributes two drug-days. Nalidixic acid
+  counts towards both quinolones (J01M) and the denominator. V3 applies this
+  grouping when it reads the frozen V1 targets, preserving the numerical
+  targets and their original keys. The resistance comparisons retain their
+  61-drug benchmark list. The internal reserve share uses the same drug-day
+  units and the 17 drugs flagged by the model. That group overlaps several
+  classes and does not add another bar to Figure 3.
 - **Figures 2A and 2B** group each day of active infection by whether the person
   was in hospital at the start of that day. This is not where they acquired the
   infection. Both figures use the same reference values as Figures 2i to 2iii.

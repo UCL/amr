@@ -13,7 +13,7 @@ FIRST_DAY = (2022 - 1930) * 365
 WINDOW = range(FIRST_DAY, FIRST_DAY + 4 * 365)
 ECOLI = "Escherichia coli"
 PENICILLINS = "Penicillins (J01C)"
-QUINOLONES = "Fluoroquinolones (J01M)"
+QUINOLONES = "Quinolones (J01M)"
 MAKERS = {
     "hospital": paper.make_figure_2a_hospital_resistance_fit,
     "community": paper.make_figure_2b_community_resistance_fit,

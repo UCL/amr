@@ -6,7 +6,8 @@ use crate::engine_v3::rng::splitmix64;
 use crate::engine_v3::science::V3ScientificProgram;
 use crate::rules::ParameterKeyCache;
 use crate::simulation::population::{
-    Region, BACTERIA_COUNT, BACTERIA_LIST, DRUG_SHORT_NAMES, INFECTION_EPS,
+    drug_class_for_drug, DrugClass, Region, BACTERIA_COUNT, BACTERIA_LIST, DRUG_SHORT_NAMES,
+    INFECTION_EPS,
 };
 use std::cmp::Reverse;
 #[cfg(feature = "prophylaxis-pool-telemetry")]
@@ -1049,7 +1050,7 @@ pub(crate) struct TreatmentProgram {
     #[cfg(test)]
     drug_syndrome_restriction: Vec<u8>,
     all_drug_mask: u64,
-    penicillin_drug_mask: u64,
+    penicillin_allergy_mask: u64,
     reserve_drug_mask: u64,
     prophylaxis_drug_mask: u64,
     drug_age_restriction_masks: [u64; 3],
@@ -1328,7 +1329,7 @@ impl TreatmentProgram {
         );
         identity.u32_slice("drug.flags[drug]", &self.drug_flags);
         identity.u64("drug.mask_all", self.all_drug_mask);
-        identity.u64("drug.mask_penicillin", self.penicillin_drug_mask);
+        identity.u64("drug.mask_penicillin", self.penicillin_allergy_mask);
         identity.u64("drug.mask_reserve", self.reserve_drug_mask);
         identity.u64("drug.mask_prophylaxis", self.prophylaxis_drug_mask);
         identity.u64_slice(
@@ -1623,15 +1624,23 @@ impl TreatmentProgram {
         } else {
             (1u64 << DRUG_SHORT_NAMES.len()) - 1
         };
-        let mut penicillin_drug_mask = 0u64;
+        let mut penicillin_allergy_mask = 0u64;
         let mut reserve_drug_mask = 0u64;
         let mut prophylaxis_drug_mask = 0u64;
         let mut drug_age_restriction_masks = [0u64; 3];
         let mut drug_syndrome_restriction_masks = [0u64; 5];
         for drug in 0..DRUG_SHORT_NAMES.len() {
             let bit = drug_bit(drug);
-            if drug_flags[drug] & DRUG_PENICILLIN != 0 {
-                penicillin_drug_mask |= bit;
+            // Allergy excludes all penicillins, including flucloxacillin, and
+            // the four penicillin combinations. Regional scoring is separate.
+            if matches!(
+                drug_class_for_drug(drug),
+                DrugClass::Penicillins
+                    | DrugClass::BliCombinations
+                    | DrugClass::BliAntiPseudomonal
+                    | DrugClass::BliSulbactam
+            ) {
+                penicillin_allergy_mask |= bit;
             }
             if drug_flags[drug] & DRUG_RESERVE != 0 {
                 reserve_drug_mask |= bit;
@@ -1720,7 +1729,7 @@ impl TreatmentProgram {
             #[cfg(test)]
             drug_syndrome_restriction,
             all_drug_mask,
-            penicillin_drug_mask,
+            penicillin_allergy_mask,
             reserve_drug_mask,
             prophylaxis_drug_mask,
             drug_age_restriction_masks,
@@ -2278,7 +2287,7 @@ impl TreatmentProgram {
             if context.detected_resistance_drug_mask & bit != 0 {
                 exclusion_mask |= PROPHYLAXIS_EXCLUSION_DETECTED_RESISTANCE;
             }
-            if context.perceived_penicillin_allergy && self.penicillin_drug_mask & bit != 0 {
+            if context.perceived_penicillin_allergy && self.penicillin_allergy_mask & bit != 0 {
                 exclusion_mask |= PROPHYLAXIS_EXCLUSION_ALLERGY;
             }
             if context.age_days < 6_570
@@ -2344,7 +2353,7 @@ impl TreatmentProgram {
 
         mask &= !context.detected_resistance_drug_mask;
         if context.perceived_penicillin_allergy {
-            mask &= !self.penicillin_drug_mask;
+            mask &= !self.penicillin_allergy_mask;
         }
         if context.age_days < 2_920 {
             mask &= !self.drug_age_restriction_masks[AGE_RESTRICTION_TETRACYCLINE_UNDER_8 as usize];
@@ -2752,7 +2761,7 @@ impl TreatmentProgram {
             return 1.0;
         }
         if targeted
-            && drug_flags & DRUG_PENICILLIN != 0
+            && drug_flags & DRUG_REGIONAL_PENICILLIN != 0
             && any_identified_have_flag(
                 context.identified_bacteria_mask,
                 &self.bacteria_flags,
@@ -4599,7 +4608,8 @@ fn geometric_failures(draw: u64, probability: f64) -> usize {
         .min(usize::MAX as f64) as usize
 }
 
-const DRUG_PENICILLIN: u32 = 1 << 0;
+// Historical nine-drug exception to the regional prescribing penalty.
+const DRUG_REGIONAL_PENICILLIN: u32 = 1 << 0;
 const DRUG_REQUIRES_HOSPITAL: u32 = 1 << 1;
 const DRUG_OPAT: u32 = 1 << 2;
 const DRUG_RESERVE: u32 = 1 << 3;
@@ -4638,7 +4648,7 @@ fn compile_drug_flags(drug: &str) -> u32 {
             | "ampicillin_sulbactam"
             | "piperacillin_tazobactam"
             | "ticarcillin_clavulanate"
-    )) * DRUG_PENICILLIN;
+    )) * DRUG_REGIONAL_PENICILLIN;
     flags |= u32::from(matches!(
         drug,
         "piperacillin_tazobactam"
@@ -5806,6 +5816,47 @@ mod tests {
     }
 
     #[test]
+    fn allergy_excludes_all_ten_penicillins_without_changing_regional_scoring() {
+        let program = TreatmentProgram::from_default_store();
+        let context = selection_context();
+        let allergy = TreatmentSelectionContext {
+            perceived_penicillin_allergy: true,
+            ..context
+        };
+        let usual = program.selection_candidate_mask(context, program.all_drug_mask);
+        let restricted = program.selection_candidate_mask(allergy, program.all_drug_mask);
+        let excluded = [
+            "penicillin_g",
+            "ampicillin",
+            "amoxicillin",
+            "piperacillin",
+            "ticarcillin",
+            "flucloxacillin",
+            "amoxicillin_clavulanate",
+            "ampicillin_sulbactam",
+            "piperacillin_tazobactam",
+            "ticarcillin_clavulanate",
+        ];
+        for (drug, name) in DRUG_SHORT_NAMES.iter().enumerate() {
+            let bit = drug_bit(drug);
+            assert_eq!(
+                program.penicillin_allergy_mask & bit != 0,
+                excluded.contains(name),
+                "{name}"
+            );
+            assert_eq!(
+                program.drug_flags[drug] & DRUG_REGIONAL_PENICILLIN != 0,
+                excluded.contains(name) && *name != "flucloxacillin",
+                "{name}"
+            );
+            if *name == "flucloxacillin" {
+                assert_ne!(usual & bit, 0);
+            }
+        }
+        assert_eq!(restricted, usual & !program.penicillin_allergy_mask);
+    }
+
+    #[test]
     fn adopted_prophylaxis_pool_preserves_guards_scores_and_trigger_semantics() {
         let mut program = TreatmentProgram::from_default_store();
         let science = V3ScientificProgram::from_default_store();
@@ -6824,7 +6875,7 @@ mod tests {
     ) -> bool {
         if !program.drug_available(drug, timestep, availability_region)
             || (context.perceived_penicillin_allergy
-                && program.drug_flags[drug] & DRUG_PENICILLIN != 0)
+                && program.penicillin_allergy_mask & drug_bit(drug) != 0)
             || context.detected_resistance_drug_mask & drug_bit(drug) != 0
         {
             return false;

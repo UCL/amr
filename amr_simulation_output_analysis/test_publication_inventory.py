@@ -72,7 +72,7 @@ ENTERIC_GENERA = {
 
 # All counts below are synthetic. The repeat keeps the base run's numeric ID.
 RUNS = ("123456", "123456_repeat_1")
-DRUG, DRUG_CLASS, BENCHMARK = "ciprofloxacin", "Fluoroquinolones (J01M)", 40.0
+DRUG, DRUG_CLASS, BENCHMARK = "ciprofloxacin", "Quinolones (J01M)", 40.0
 # Daily (infected, resistant) people in hospital and in the community, for each run.
 DAILY = {
     "Escherichia coli": [((2, 0), (4, 1)), ((6, 3), (0, 0))],
