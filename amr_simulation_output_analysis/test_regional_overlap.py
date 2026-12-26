@@ -95,6 +95,31 @@ class RegionalOverlapTests(unittest.TestCase):
                 self.assertEqual(probe.call_count, 2)
                 self.assertEqual(launch.call_count, int(remaining == capacity))
 
+    @unittest.skipUnless(hasattr(os, "memfd_create"), "Requires Linux anonymous files")
+    def test_late_validator_rechecks_cpu_after_planning_and_memory_after_staging(self):
+        capacity = 32 * 1024**3
+        for quotas, memory, expected in (
+            ([8, 1], capacity, False),       # Only the parent still fits.
+            ([8, 8, 3], capacity, False),    # Three validators plus the parent need four.
+            ([8, 8, 4], None, False),
+            ([8, 8, 4], capacity, True),
+        ):
+            with (
+                self.subTest(quotas=quotas, memory=memory),
+                self.active() as invocation,
+                patch.object(overlap, "_plan", return_value=self.plan()),
+                patch.object(overlap.wide_csv, "available_cpus", side_effect=quotas),
+                patch.object(overlap.wide_csv, "available_memory", side_effect=[capacity, memory]),
+                patch.object(overlap.subprocess, "Popen") as launch,
+            ):
+                overlap.start_regional_report(self.frame, self.config)
+                self.assertEqual(launch.called, expected)
+                # A drop to one CPU must decline planning itself. The later
+                # pre-launch probe must not mask a faulty one-worker floor.
+                self.assertEqual(invocation.plan is None, quotas[1] == 1)
+                self.assertEqual(invocation.child is not None, expected)
+                self.assertEqual(bool(overlap.wide_csv.serial_reload.get()), expected)
+
     def test_no_work_without_both_workflows_verified_inputs_and_spare_cpu(self):
         with patch.object(overlap, "_plan") as prepare:
             with overlap.regional_overlap():
@@ -119,6 +144,7 @@ class RegionalOverlapTests(unittest.TestCase):
             patch.object(plot_provenance, "_full_schema", return_value=(header, frozenset())),
             patch.object(overlap, "_layout_plan", return_value=self.plan()) as build,
             patch.object(overlap.wide_csv, "available_memory", return_value=capacity),
+            patch.object(overlap.wide_csv, "available_cpus", return_value=8),
             patch.object(overlap.subprocess, "Popen", return_value=child) as create,
         ):
             reserve = overlap.wide_csv.full_read_budget.get()
@@ -235,7 +261,7 @@ class RegionalOverlapTests(unittest.TestCase):
                 patch.object(plot_provenance, "_full_schema", return_value=(header, frozenset())),
                 patch.object(wide, "_MIN_BYTES", 0),
                 patch.object(wide, "available_cpus", return_value=8),
-                patch.object(wide, "available_memory", side_effect=[capacity] * 4 + [0]),
+                patch.object(wide, "available_memory", side_effect=[capacity] * 5 + [0]),
                 patch.object(wide, "_index", return_value=(header, [0], batches)),
                 patch.object(overlap, "_layout_plan", return_value=self.plan()),
                 patch.object(overlap.subprocess, "Popen", return_value=child) as launch,
@@ -258,6 +284,63 @@ class RegionalOverlapTests(unittest.TestCase):
                 self.assertIsNone(invocation.child)
                 self.assertIsNone(invocation.reload_token)
                 self.assertFalse(wide.serial_reload.get())
+
+    @unittest.skipUnless(hasattr(os, "memfd_create"), "Requires Linux anonymous files")
+    def test_cpu_or_memory_loss_reaps_readers_and_regional_before_serial_retry(self):
+        from . import data_loader, plot_provenance
+
+        wide = overlap.wide_csv
+        header = tuple(self.frame.columns)
+        batches = [wide._Batch(0, 8192, rows, 0, 0) for rows in (2, 1)]
+        self.path.write_bytes(b"time_step\n0\n1\n2\n")
+        original_read = pd.read_csv
+        # Either reduced allowance still fits two CSV readers on their own.
+        # The concurrent regional scan needs three CPUs and over two GiB.
+        for launched, quota, gib, status, error in (
+            (1, 4, 32, None, None), (2, 4, 32, None, None), (2, 8, 3, None, None),
+            (2, 4, 32, -signal.SIGTERM, SystemExit),
+            (2, 4, 32, overlap._CHANGED, SourceChangedError),
+        ):
+            children = [Mock() for _ in range(launched)]
+            for index, child in enumerate(children):
+                child.poll.return_value = child.returncode = status if index == 0 else None
+                child.wait.return_value = child.returncode or -signal.SIGKILL
+
+            def serial(*args, **kwargs):
+                self.assertIsNone(invocation.child)
+                self.assertFalse(wide.serial_reload.get())
+                for child in children:
+                    child.wait.assert_called_once_with()
+                return original_read(*args, **kwargs)
+
+            with (
+                self.subTest(launched=launched, quota=quota, gib=gib, status=status),
+                self.active() as invocation,
+                patch.object(plot_provenance, "_full_schema", return_value=(header, frozenset())),
+                patch.object(wide, "_MIN_BYTES", 0),
+                patch.object(wide, "_index", return_value=(header, [0], batches)),
+                patch.object(overlap, "_layout_plan", return_value=self.plan()),
+                patch.object(wide.subprocess, "Popen", side_effect=children) as launch,
+                patch.object(wide, "available_cpus",
+                             side_effect=lambda: 8 if launch.call_count < launched else quota),
+                patch.object(wide, "available_memory",
+                             side_effect=lambda: (32 if launch.call_count < launched else gib) * 1024**3),
+                patch.object(pd, "read_csv", side_effect=serial) as fallback,
+            ):
+                if error is None:
+                    result = data_loader._read_simulation_subset(self.path, ["time_step"])
+                    self.assertEqual(result["time_step"].tolist(), [0, 1, 2])
+                    fallback.assert_called_once()
+                else:
+                    with self.assertRaises(error):
+                        data_loader._read_simulation_subset(self.path, ["time_step"])
+                    fallback.assert_not_called()
+                self.assertEqual(launch.call_count, launched)
+                self.assertFalse(wide.serial_reload.get())
+                children[0].stdout.close.assert_called_once_with()
+                for child in children:
+                    self.assertEqual(child.kill.called, child.returncode is None)
+                    child.wait.assert_called_once_with()
 
     def test_validation_budget_accounts_for_all_participants_and_memory(self):
         reserve = 1024**3

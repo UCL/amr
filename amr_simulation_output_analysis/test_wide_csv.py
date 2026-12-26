@@ -429,6 +429,19 @@ class CopyLifecycleTests(unittest.TestCase):
         self.assertIsNone(self.held())
         self.assertFalse([thread for thread in threading.enumerate() if thread.name.startswith("csv-copy")])
 
+    def test_budget_loss_drains_copy_pool_and_finishes_inline(self):
+        threads = {}
+        readings = Mock(side_effect=[True, False])
+
+        def copy(i):
+            threads[i] = threading.current_thread()
+
+        wide_csv._run([partial(copy, i) for i in range(3)], 2, readings)
+        self.assertIsNot(threads[0], threading.current_thread())
+        self.assertFalse(threads[0].is_alive())
+        self.assertIs(threads[1], threading.current_thread())
+        self.assertIs(threads[2], threading.current_thread())
+
     def test_completed_copies_leave_no_thread_or_reference(self):
         self.assertIsNone(self.attempt(2, lambda held, i: self.ran.append(i)))
         self.assertEqual(sorted(self.ran), [0, 1, 2, 3])
@@ -820,6 +833,18 @@ class WideCSVTests(unittest.TestCase):
                     self.assert_exact(data_loader._read_simulation_subset(self.path, self.columns), expected)
             child.kill.assert_called_once()
             child.wait.assert_called_once()
+
+    def test_cpu_loss_after_index_or_during_staging_prevents_launch(self):
+        for samples in ([8, 1], [8, 8, 1]):
+            with (
+                self.subTest(samples=samples),
+                patch.object(wide_csv, "available_cpus", side_effect=samples),
+                patch.object(wide_csv, "_parallel", wraps=wide_csv._parallel) as parallel,
+                patch.object(wide_csv.subprocess, "Popen") as launch,
+            ):
+                self.assertIsNone(wide_csv.read_projection(self.path, self.columns))
+                self.assertEqual(parallel.called, samples[1] > 1)
+                launch.assert_not_called()
 
     def test_unavailable_memory_skips_the_scan(self):
         with patch.object(wide_csv, "available_memory", return_value=None), patch.object(

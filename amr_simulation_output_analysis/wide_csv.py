@@ -10,6 +10,7 @@ file order. Unsupported layouts use the caller's CSV reader.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import ExitStack
 from contextvars import ContextVar
 from functools import partial
@@ -44,8 +45,17 @@ import pandas as pd
 
 # Keep the Full reader's inference boundaries, including the last short batch.
 BATCH_ROWS = 2048
-# A secondary projection must not compete with an in-flight regional scan.
-serial_reload = ContextVar("serial_csv_reload", default=False)
+
+
+class ReadReservation(NamedTuple):
+    """Gross CPU and memory allowances withheld from the Full reader."""
+    cpus: int
+    memory: int
+    discard: Callable[[], None]
+
+
+# Secondary projections stay serial while the original scan owns resources.
+serial_reload = ContextVar("serial_csv_reload", default=None)
 # A coordinated CLI may use the physical row index to schedule independent
 # reporting. The callback must reserve its CPUs and memory before we launch.
 full_read_budget = ContextVar("full_read_budget", default=None)
@@ -456,7 +466,7 @@ def _copy_batch(result, local, start, rows, target, slots, arrays):
             arrays[code][_span(slots[found[mine]]), start:start + rows] = chunk
 
 
-def _run(tasks, threads):
+def _run(tasks, threads, admitted=None):
     """Run independent copies. Each writes its own rows and can safely be repeated, but never concurrently."""
     if threads < 2 or len(tasks) < 2:
         for task in tasks:
@@ -469,12 +479,13 @@ def _run(tasks, threads):
     try:
         for i, task in enumerate(tasks):
             try:
+                if admitted is not None and not admitted(threads):
+                    raise RuntimeError("CSV copy budget changed")
                 futures.append(pool.submit(task))
             except RuntimeError:
-                # No thread could start, yet submit() had already queued this
-                # copy, where an older thread may run it. Accept no more work
-                # and wait for the pool to finish what it holds and exit. No
-                # thread then remains to write the rows of a copy made here.
+                # Budget loss stops new submissions. A failed thread launch
+                # may already have queued this copy for an older thread.
+                # Drain the pool before the parent writes any of these rows.
                 pool.shutdown(wait=True)
                 for future in futures:
                     future.result()
@@ -498,7 +509,7 @@ def _run(tasks, threads):
             future = None
 
 
-def _assemble(results, batches, positions, mode, downcast, threads):
+def _assemble(results, batches, positions, mode, downcast, threads, admitted=None):
     """Equal to concatenating every batch frame, with each value copied once.
 
     As in pandas, a column read as int64 in one batch and float64 in another
@@ -542,7 +553,7 @@ def _assemble(results, batches, positions, mode, downcast, threads):
     for result, found, batch in zip(results, local, batches, strict=True):
         tasks.append(partial(_copy_batch, result, found, start, batch.rows, target, slots, arrays))
         start += batch.rows
-    _run(tasks, threads)
+    _run(tasks, threads, admitted)
 
     parts = [
         pd.DataFrame(values.T, columns=[positions[i] for i in np.flatnonzero(target == code)], copy=False)
@@ -566,7 +577,20 @@ def _worker():
             _write_batch(output, _parse(source_fd, batch, width, positions, mode), batch)
 
 
-def _parallel(source, batches, width, positions, mode, workers, downcast=None):
+def _parallel(source, batches, width, positions, mode, workers, downcast=None, verified_full=False):
+    reservation = serial_reload.get()
+
+    def admitted(count):
+        # Deduct the original reservation from each fresh gross sample.
+        # Check the whole planned pool before a process or thread can start.
+        cpus, memory = available_cpus(), available_memory() or 0
+        if reservation is not None:
+            cpus -= reservation.cpus
+            memory -= reservation.memory
+        return _worker_count(
+            cpus, memory, batches, width, len(positions), mode, verified_full=verified_full,
+        ) >= count
+
     env = worker_lifetime.worker_environment()
     with ExitStack() as stack:
         pending = set()
@@ -579,6 +603,8 @@ def _parallel(source, batches, width, positions, mode, workers, downcast=None):
                 json.dump([os.getpid(), source.fileno(), jobs, width,
                            positions, mode, pd.__version__], plan)
                 plan.seek(0)
+                if not admitted(workers):
+                    raise ValueError("CSV reader budget changed")
                 child = subprocess.Popen(
                     [sys.executable, "-I", "-B", __file__], stdin=plan, stdout=subprocess.DEVNULL,
                     pass_fds=(source.fileno(), *(fd for fd, _ in jobs)),
@@ -606,7 +632,7 @@ def _parallel(source, batches, width, positions, mode, workers, downcast=None):
             output.close()
             results.append(_load_batch(mapped, batch, positions))
         threads = min(workers, len(batches), _MAX_COPY_THREADS)
-        return _assemble(results, batches, positions, mode, downcast, threads)
+        return _assemble(results, batches, positions, mode, downcast, threads, admitted)
 
 
 def read_projection(
@@ -634,7 +660,6 @@ def read_projection(
     cpus = available_cpus()
     if cpus < 2 or (available_memory() or 0) < 512 * _MIB:
         return None
-    cancelled = False
     try:
         with path.open("rb") as source:
             info = os.fstat(source.fileno())
@@ -650,32 +675,35 @@ def read_projection(
                         and {k: v for k, v in verified.fingerprint.items() if k != "sha256"} == before):
                     lengths = verified.row_lengths
             names, positions, batches = _index(source, usecols, mode, size=info.st_size, lengths=lengths)
+            cpus = min(cpus, available_cpus())
             memory = available_memory()
             reserve = full_read_budget.get()
             initial_cpus = cpus
             if mode == "batched" and reserve is not None:
                 cpus, memory = reserve(path, names, batches, len(positions), cpus, memory)
+            verified_full = lengths is not None and cpus < initial_cpus
             workers = _worker_count(
-                cpus, memory, batches, len(names), len(positions), mode,
-                verified_full=lengths is not None and cpus < initial_cpus,
+                cpus, memory, batches, len(names), len(positions), mode, verified_full=verified_full,
             )
             if workers < 2:
                 return None
             downcast = None
             if float32_except is not None:
                 downcast = [names[i] not in float32_except for i in positions]
-            frame = _parallel(source, batches, len(names), positions, mode, workers, downcast)
+            frame = _parallel(source, batches, len(names), positions, mode, workers, downcast, verified_full)
             frame.columns = [names[i] for i in positions]
             _LOG.info("Read %d CSV batches with %d workers (%s)", len(batches), workers, mode)
             return frame
-    except (KeyboardInterrupt, SystemExit):
-        cancelled = True
-        raise
     except (OSError, ValueError, MemoryError, EOFError, subprocess.SubprocessError) as error:
+        # _parallel has reaped its own children. Do not enter the original
+        # parser alongside a speculative validator after a failed admission.
+        reservation = serial_reload.get()
+        if reservation is not None:
+            reservation.discard()
         _LOG.info("Retrying CSV with original parser: %s", error)
         return None
     finally:
-        if not cancelled:
+        if not isinstance(sys.exc_info()[1], (KeyboardInterrupt, SystemExit)):
             assert_source_unchanged(path, before)
 
 

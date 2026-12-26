@@ -162,17 +162,31 @@ def _layout_plan(layout, config, source):
     return plan
 
 
-def _launch(invocation, plan):
+def _reader_charge(reserved_bytes):
+    # The CSV reader spends three quarters of its input. Round the gross
+    # charge up so even the last reserved byte stays with the validator.
+    return (4 * reserved_bytes + 2) // 3
+
+
+def _launch(invocation, plan, *, readers=1):
     invocation.plan = plan
     env = worker_lifetime.worker_environment()
     with os.fdopen(os.memfd_create("regional-plan"), "w+") as stream:
         json.dump([os.getpid(), pd.__version__, plan], stream, allow_nan=False)
         stream.seek(0)
+        # The process can still lose quota after admission. Check once more
+        # after staging and leave room for the concurrent parent or readers.
+        reservation = wide_csv.ReadReservation(
+            plan["workers"], _reader_charge(plan["reserved_bytes"]), invocation.discard_early,
+        )
+        if (wide_csv.available_cpus() < reservation.cpus + readers
+                or (wide_csv.available_memory() or 0) < reservation.memory):
+            raise ValueError("Regional budget changed before launch")
         invocation.child = subprocess.Popen(
             [sys.executable, "-I", "-B", __file__], stdin=stream,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
         )
-        invocation.reload_token = wide_csv.serial_reload.set(True)
+        invocation.reload_token = wide_csv.serial_reload.set(reservation)
 
 
 def _validation_budget(plan, cpus, memory, reserve):
@@ -180,7 +194,7 @@ def _validation_budget(plan, cpus, memory, reserve):
     # even if regional validation is still active when plotting begins.
     # A one-CPU regional read uses the original serial implementation.
     headroom = (memory or 0) * 3 // 4 - reserve
-    if headroom < 0:
+    if cpus < 2 or headroom < 0:
         return None
     per_cpu = 384 * 1024**2
     workers = min(worker_lifetime.MAX_REGIONAL_CPUS, cpus - 1 - worker_lifetime.MAX_DETAIL_WORKERS,
@@ -212,6 +226,8 @@ def _reserve_during_load(path, header, batches, selected, cpus, memory):
     # Every sample is gross headroom. Apply the regional allowance once,
     # after the final sample, even if the previous check saw more memory.
     available = max(0, min(memory, wide_csv.available_memory() or 0) - charge)
+    if charge:
+        remaining = min(remaining, wide_csv.available_cpus() - (cpus - remaining))
     if charge and wide_csv._worker_count(remaining, available, batches, len(header), selected, "batched") < 2:
         invocation.discard_early()
         # Once admission fails the original parser owns this read.
@@ -249,13 +265,11 @@ def _start_during_load(invocation, path, header, batches, selected, cpus, memory
         reserve = _validation_budget(plan, cpus, memory, reserve)
         if reserve is None:
             return cpus, memory, 0
-        # The CSV planner spends at most 3/4 of its argument. Subtract the
-        # regional allowance from that spendable portion, rounding up.
-        charge = (4 * reserve + 2) // 3
+        charge = _reader_charge(reserve)
         remaining = cpus - plan["workers"]
         if wide_csv._worker_count(remaining, memory - charge, batches, len(header), selected, "batched") < 2:
             return cpus, memory, 0
-        _launch(invocation, plan)
+        _launch(invocation, plan, readers=2)
         _LOG.info("Started regional validation alongside the Full CSV read (%d CPUs)", plan["workers"])
         # Keep the regional allowance even if other jobs acquired memory
         # while we launched. The child may still need its entire budget.
