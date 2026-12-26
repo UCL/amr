@@ -333,12 +333,13 @@ class ActiveFigureTests(SharingCase):
                 self.assertIn(reason, self.outcome(read, path)[0])
                 self.assertNotIn(path, self.files_read(read, path))
 
-    def test_four_copied_files_work_without_the_helper(self):
-        """Another program can copy these files alone and call the figures directly."""
+    def test_copied_modules_and_catalog_work_without_the_helper(self):
+        """The renderer and its catalog also work without the optional CSV helper."""
         folder = self.root / "isolated"
         folder.mkdir()
         for name in ("make_paper_tables", "calibration_target_ranges", "run_identity", "parse_calibration"):
             shutil.copy(Path(paper.__file__).with_name(f"{name}.py"), folder)
+        shutil.copy(paper._CATALOG_PATH, folder)
         code = (
             "import pathlib, sys, make_paper_tables as paper\n"
             "path = pathlib.Path(sys.argv[1])\n"

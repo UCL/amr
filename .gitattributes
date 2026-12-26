@@ -42,6 +42,7 @@
 /inputs/full-output-header.csv text eol=lf
 /amr_simulation_output_analysis/**/*.py text eol=lf
 /amr_simulation_output_analysis/*.py text eol=lf
+/amr_simulation_output_analysis/paper_reports.json text eol=lf
 /scripts/*.py text eol=lf
 /tests/fixtures/** -text
 /Cargo.lock text eol=lf

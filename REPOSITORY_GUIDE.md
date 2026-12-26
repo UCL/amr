@@ -91,7 +91,7 @@ Follow the entry point into the runtime, then read the scientific modules for th
 
 ## Analysis and reporting
 
-These Python modules turn simulation output into reports and figures.
+These files turn simulation output into reports and figures.
 
 | File | Purpose |
 |---|---|
@@ -108,6 +108,7 @@ These Python modules turn simulation output into reports and figures.
 | [amr_simulation_output_analysis/make_paper_tables.py](amr_simulation_output_analysis/make_paper_tables.py) | Builds publication tables, figures and their provenance artifacts. |
 | [amr_simulation_output_analysis/multi_run_activity_r_plot.py](amr_simulation_output_analysis/multi_run_activity_r_plot.py) | Compares antibiotic activity/resistance across multiple runs. |
 | [amr_simulation_output_analysis/node_analysis_protocol.py](amr_simulation_output_analysis/node_analysis_protocol.py) | Defines analysis integration contracts for runner/node execution. |
+| [amr_simulation_output_analysis/paper_reports.json](amr_simulation_output_analysis/paper_reports.json) | Lists the paper reports in order, with their names, files and reference set. Read by make_paper_tables.py and Job Runner. |
 | [amr_simulation_output_analysis/parse_calibration.py](amr_simulation_output_analysis/parse_calibration.py) | Reads calibration snapshots and combines runs for the paper reports. |
 | [amr_simulation_output_analysis/plot_provenance.py](amr_simulation_output_analysis/plot_provenance.py) | Records source identities and provenance for plot artifacts. |
 | [amr_simulation_output_analysis/polars_loader.py](amr_simulation_output_analysis/polars_loader.py) | Loads and preprocesses wide simulation output with Polars. |
@@ -208,6 +209,7 @@ Consult these when changing behavior or checking a reporting contract.
 | [amr_simulation_output_analysis/test_node_analysis_protocol.py](amr_simulation_output_analysis/test_node_analysis_protocol.py) | Regression tests for node analysis protocol. |
 | [amr_simulation_output_analysis/test_observed_overlays.py](amr_simulation_output_analysis/test_observed_overlays.py) | Regression tests for observed overlays. |
 | [amr_simulation_output_analysis/test_paper_main_figures.py](amr_simulation_output_analysis/test_paper_main_figures.py) | Checks data selection, style and labels in the main paper figures. |
+| [amr_simulation_output_analysis/test_paper_reports.py](amr_simulation_output_analysis/test_paper_reports.py) | Checks the paper report list against its code and reference set, the reasons for withdrawn reports and pages drawn for a single run. |
 | [amr_simulation_output_analysis/test_paper_supplement.py](amr_simulation_output_analysis/test_paper_supplement.py) | Checks the inputs and charts of the supplementary paper figures. |
 | [amr_simulation_output_analysis/test_parse_calibration.py](amr_simulation_output_analysis/test_parse_calibration.py) | Regression tests for parse calibration. |
 | [amr_simulation_output_analysis/test_plot_contracts.py](amr_simulation_output_analysis/test_plot_contracts.py) | Regression tests for plot contracts. |

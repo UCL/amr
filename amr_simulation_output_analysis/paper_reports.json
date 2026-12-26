@@ -1,0 +1,328 @@
+{
+  "schema": "amr.paper-reports/v1",
+  "reference": {
+    "id": "amr.v3.summary.v2",
+    "manifest_sha256": "3979c83d7fc8cf2da033fd2144c70b813b88831fc8727b037d19d001d5447373"
+  },
+  "reports": [
+    {
+      "id": "make_t1",
+      "key": "Table 1",
+      "label": "Table 1",
+      "title": "Table 1. Model summary",
+      "section": "Tables",
+      "stem": "Tables/T1__model_summary",
+      "kind": "table",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_supplementary_table_s2_resistance_benchmarks",
+      "key": "Table S2",
+      "label": "Supplementary Table S2",
+      "title": "Supplementary Table S2. Detailed bacterium-drug resistance benchmarks, 2022–2025",
+      "section": "Supplementary Tables",
+      "stem": "Tables/Supplementary_Table_S2__detailed_bacterium_drug_resistance_benchmarks",
+      "kind": "table",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_1_calibration_headline_metrics",
+      "key": "1",
+      "label": "Figure 1",
+      "title": "Figure 1. Headline health and antibiotic-use estimates",
+      "section": "Figures",
+      "stem": "Figures/Figure_1__calibration_headline_metrics",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_2i",
+      "key": "2i",
+      "label": "Figure 2i",
+      "title": "Figure 2i. Resistance calibration: Gram-positive bacteria",
+      "section": "Figures",
+      "stem": "Figures/Figure_2i__calibration_resistance_gram_positive",
+      "kind": "comparison",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_2ii",
+      "key": "2ii",
+      "label": "Figure 2ii",
+      "title": "Figure 2ii. Resistance calibration: Enterobacterales and other enteric Gram-negative bacteria",
+      "section": "Figures",
+      "stem": "Figures/Figure_2ii__calibration_resistance_enteric_gram_negative",
+      "kind": "comparison",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_2iii",
+      "key": "2iii",
+      "label": "Figure 2iii",
+      "title": "Figure 2iii. Resistance calibration: other Gram-negative, anaerobic and atypical bacteria",
+      "section": "Figures",
+      "stem": "Figures/Figure_2iii__calibration_resistance_other_bacteria",
+      "kind": "comparison",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_2a_hospital_resistance_fit",
+      "key": "2A",
+      "label": "Figure 2A",
+      "title": "Figure 2A. Diagnostic companion: resistance among active-infection person-days while hospitalised",
+      "section": "Figures",
+      "stem": "Figures/Figure_2A__hospital_resistance_fit_by_bacteria_drug_class",
+      "kind": "comparison",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_2b_community_resistance_fit",
+      "key": "2B",
+      "label": "Figure 2B",
+      "title": "Figure 2B. Diagnostic companion: resistance among active-infection person-days while in the community",
+      "section": "Figures",
+      "stem": "Figures/Figure_2B__community_resistance_fit_by_bacteria_drug_class",
+      "kind": "comparison",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_3_calibration_drug_class_share",
+      "key": "3",
+      "label": "Figure 3",
+      "title": "Figure 3. Antibiotic use by drug class",
+      "section": "Figures",
+      "stem": "Figures/Figure_3__calibration_drug_class_share",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_4_calibration_infection_deaths",
+      "key": "4",
+      "label": "Figure 4",
+      "title": "Figure 4. Infection deaths by bacterium",
+      "section": "Figures",
+      "stem": "Figures/Figure_4__calibration_infection_deaths_by_bacteria",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_5_calibration_carriage_prevalence",
+      "key": "5",
+      "label": "Figure 5",
+      "title": "Figure 5. Carriage prevalence by bacterium",
+      "section": "Figures",
+      "stem": "Figures/Figure_5__calibration_carriage_prevalence_by_bacteria",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_6b_resistance_trend_by_bacterium",
+      "key": "6",
+      "label": "Figure 6",
+      "title": "Figure 6. Resistance trends by bacterium",
+      "section": "Figures",
+      "stem": "Figures/Figure_6__resistance_trends_by_bacterium",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_figure_20_serious_r_by_hospital_community",
+      "key": "7",
+      "label": "Figure 7",
+      "title": "Figure 7. Serious-R by hospital and community, 2022–2025",
+      "section": "Figures",
+      "stem": "Figures/Figure_7__serious_r_by_hospital_community",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_7_infection_death_rate_by_region",
+      "key": "8",
+      "label": "Figure 8",
+      "title": "Figure 8. Infection death rate by region, 2022–2025",
+      "section": "Figures",
+      "stem": "Figures/Figure_8__infection_death_rate_by_region",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_figure_8_antibiotic_use_by_context",
+      "key": "9",
+      "label": "Figure 9",
+      "title": "Figure 9. Antibiotic use by treatment context, 2022–2025",
+      "section": "Figures",
+      "stem": "Figures/Figure_9__antibiotic_use_by_treatment_context",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_figure_11_sepsis_context_effective_therapy",
+      "key": "10",
+      "label": "Figure 10",
+      "title": "Figure 10. Underlying sepsis onset context and time to effective therapy, 2022–2025",
+      "section": "Figures",
+      "stem": "Figures/Figure_10__sepsis_context_effective_therapy",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_figure_15_mean_activity_by_bacteria",
+      "key": "11",
+      "label": "Figure 11",
+      "title": "Figure 11. Resistance-adjusted antibiotic activity retained by bacterium, 2022–2025",
+      "section": "Figures",
+      "stem": "Figures/Figure_11__activity_retained_by_bacterium",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_figure_12_resistance_mechanisms_by_bacterium",
+      "key": "12",
+      "label": "Figure 12",
+      "title": "Figure 12. Modelled resistance mechanisms by bacterium, 2022–2025",
+      "section": "Figures",
+      "stem": "Figures/Figure_12__modelled_resistance_mechanisms_by_bacterium",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_figure_13_active_infection_incidence",
+      "key": "13",
+      "label": "Figure 13",
+      "title": "Figure 13. Modelled annual infection incidence by bacterium, 2022–2025",
+      "section": "Figures",
+      "stem": "Figures/Figure_13__active_infection_incidence_by_bacterium",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_14_infection_deaths_by_region_age",
+      "key": "14",
+      "label": "Figure 14",
+      "title": "Figure 14. Annual infection deaths by region and age group, 2022–2025",
+      "section": "Figures",
+      "stem": "Figures/Figure_14__infection_deaths_by_region_and_age",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_figure_15_case_fatality",
+      "key": "15",
+      "label": "Figure 15",
+      "title": "Figure 15. 30-day case fatality by bacterial resistance phenotype, 2022–2025",
+      "section": "Figures",
+      "stem": "Figures/Figure_15__30_day_case_fatality_by_resistance",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_supplementary_figure_s1_potential_activity_retained",
+      "key": "S1",
+      "label": "Supplementary Figure S1",
+      "title": "Supplementary Figure S1. Potential antibiotic activity retained across available drugs",
+      "section": "Supplementary Figures",
+      "stem": "Figures/Supplementary_Figure_S1__potential_activity_retained",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_supplementary_figure_s2_microbiome_resistance_reservoir",
+      "key": "S2",
+      "label": "Supplementary Figure S2",
+      "title": "Supplementary Figure S2. Microbiome resistance reservoir, 2022–2025",
+      "section": "Supplementary Figures",
+      "stem": "Figures/Supplementary_Figure_S2__microbiome_resistance_reservoir",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
+      "id": "make_supplementary_figure_s3_carrier_vs_non_carrier_incidence",
+      "key": "S3",
+      "label": "Supplementary Figure S3",
+      "title": "Supplementary Figure S3. Carrier versus non-carrier infection incidence, 2022–2025",
+      "section": "Supplementary Figures",
+      "stem": "Figures/Supplementary_Figure_S3__carrier_vs_non_carrier_infection_incidence",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade",
+      "key": "S5",
+      "label": "Supplementary Figure S5",
+      "title": "Supplementary Figure S5. Diagnostic testing and targeted-treatment cascade, 2022–2025",
+      "section": "Supplementary Figures",
+      "stem": "Figures/Supplementary_Figure_S5__diagnostic_testing_targeted_treatment_cascade",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_supplementary_figure_s6_new_active_infection_denominators",
+      "key": "S6",
+      "label": "Supplementary Figure S6",
+      "title": "Supplementary Figure S6. New active infection denominators by bacterium, 2022–2025",
+      "section": "Supplementary Figures",
+      "stem": "Figures/Supplementary_Figure_S6__new_active_infection_denominators_by_bacterium",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_supplementary_figure_s8_infection_outcome_pathway",
+      "key": "S8",
+      "label": "Supplementary Figure S8",
+      "title": "Supplementary Figure S8. Infection outcome pathway by bacterium, 2022–2025",
+      "section": "Supplementary Figures",
+      "stem": "Figures/Supplementary_Figure_S8__infection_outcome_pathway_by_bacterium",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_figure_6_resistance_trend",
+      "key": "6A_old",
+      "label": "Diagnostic 6A",
+      "title": "Old Figure 6A diagnostic. Overall resistance trends",
+      "section": "Supplementary / Diagnostic Figures",
+      "stem": "Figures/Figure_6A_old__resistance_trends",
+      "kind": "figure",
+      "required": true,
+      "group": "projected"
+    },
+    {
+      "id": "make_figure_6c_serious_r_trend_by_bacterium",
+      "key": "6C_old",
+      "label": "Diagnostic 6C",
+      "title": "Old Figure 6C diagnostic. Serious-R trends by bacterium",
+      "section": "Supplementary / Diagnostic Figures",
+      "stem": "Figures/Figure_6C_old__serious_r_trends_by_bacterium",
+      "kind": "figure",
+      "required": false,
+      "group": "projected"
+    }
+  ]
+}

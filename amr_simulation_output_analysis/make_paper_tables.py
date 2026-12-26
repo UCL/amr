@@ -40,44 +40,10 @@ with errors leaves an earlier report there unchanged.
 
 Output
 ------
-paper_tables_v3/
-    index.html
-    Tables/
-        T1__model_summary.html
-        Supplementary_Table_S2__detailed_bacterium_drug_resistance_benchmarks.html
-    Figures/
-        Figure_1__calibration_headline_metrics.html/.png/.svg
-        Figure_2i__calibration_resistance_gram_positive.html/.png/.svg
-        Figure_2ii__calibration_resistance_enteric_gram_negative.html/.png/.svg
-        Figure_2iii__calibration_resistance_other_bacteria.html/.png/.svg
-        Figure_2A__hospital_resistance_fit_by_bacteria_drug_class.html/.png/.svg
-        Figure_2B__community_resistance_fit_by_bacteria_drug_class.html/.png/.svg
-        Figure_3__calibration_drug_class_share.html/.png/.svg
-        Figure_4__calibration_infection_deaths_by_bacteria.html/.png/.svg
-        Figure_5__calibration_carriage_prevalence_by_bacteria.html/.png/.svg
-        Figure_6__resistance_trends_by_bacterium.html/.png/.svg
-        Figure_7__serious_r_by_hospital_community.html/.png/.svg
-        Figure_8__infection_death_rate_by_region.html/.png/.svg
-        Figure_9__antibiotic_use_by_treatment_context.html/.png/.svg
-        Figure_10__sepsis_context_effective_therapy.html/.png/.svg
-        Figure_11__activity_retained_by_bacterium.html/.png/.svg
-        Figure_12__modelled_resistance_mechanisms_by_bacterium.html/.png/.svg
-        Figure_13__active_infection_incidence_by_bacterium.html/.png/.svg
-        Figure_14__infection_deaths_by_region_and_age.html/.png/.svg
-        Figure_15__30_day_case_fatality_by_resistance.html/.png/.svg
-        Supplementary_Figure_S1__potential_activity_retained.html/.png/.svg
-        Supplementary_Figure_S2__microbiome_resistance_reservoir.html/.png/.svg
-        Supplementary_Figure_S3__carrier_vs_non_carrier_infection_incidence.html/.png/.svg
-        Supplementary_Figure_S5__diagnostic_testing_targeted_treatment_cascade.html/.png/.svg
-        Supplementary_Figure_S6__new_active_infection_denominators_by_bacterium.html/.png/.svg
-        Supplementary_Figure_S8__infection_outcome_pathway_by_bacterium.html/.png/.svg
-        Figure_6A_old__resistance_trends.html/.png/.svg
-        Figure_6C_old__serious_r_trends_by_bacterium.html/.png/.svg
-    supplementary/
-        Calibration_target_plausible_ranges.html    (verified snapshots or --target-ranges)
-
-Figures 2i-2iii, 2A and 2B also save their values as <figure name>_comparisons.csv.
-Only an item with a chart has .png and .svg files.
+Open index.html in the output directory. It lists the tables, figures and
+supporting files for this run. The order and filenames are defined alongside
+this module in paper_reports.json. A figure with a chart includes PNG and SVG
+copies. The resistance comparison pages also save the plotted values as CSV.
 """
 
 from __future__ import annotations
@@ -91,6 +57,9 @@ from functools import lru_cache
 import glob
 import hashlib
 from html import escape
+import inspect
+import io
+import json
 import math
 from operator import itemgetter
 import os
@@ -131,7 +100,7 @@ except ImportError:  # Allows direct script execution from this folder.
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
-OUT_DIR = REPO_ROOT / "paper_tables_v3"
+OUT_DIR = REPO_ROOT / "paper_reports"
 SIMULATION_OUTPUTS_DIR = REPO_ROOT / "amr_simulation_output_analysis_outputs"
 
 # Figure 2 toggle. Options:
@@ -143,154 +112,135 @@ TABLES_DIRNAME = "Tables"
 FIGURES_DIRNAME = "Figures"
 RANGE_PAGE = Path("supplementary/Calibration_target_plausible_ranges.html")
 
-# Everything in a report, in reading order. Each entry gives the page without its
-# suffix and the index label. The index, the renderers in _render_report and the
-# cleanup of an earlier report all follow this list.
-_REPORT_SECTIONS: dict[str, dict[str, tuple[str, str]]] = {
-    "Tables": {
-        "Table 1": ("Tables/T1__model_summary", "Table 1. Model summary"),
-    },
-    "Supplementary Tables": {
-        "Table S2": (
-            "Tables/Supplementary_Table_S2__detailed_bacterium_drug_resistance_benchmarks",
-            "Supplementary Table S2. Detailed bacterium-drug resistance benchmarks, 2022–2025",
-        ),
-    },
-    "Figures": {
-        "1": (
-            "Figures/Figure_1__calibration_headline_metrics",
-            "Figure 1. Headline health and antibiotic-use estimates",
-        ),
-        "2i": (
-            "Figures/Figure_2i__calibration_resistance_gram_positive",
-            "Figure 2i. Resistance calibration: Gram-positive bacteria",
-        ),
-        "2ii": (
-            "Figures/Figure_2ii__calibration_resistance_enteric_gram_negative",
-            "Figure 2ii. Resistance calibration: Enterobacterales and other enteric "
-            "Gram-negative bacteria",
-        ),
-        "2iii": (
-            "Figures/Figure_2iii__calibration_resistance_other_bacteria",
-            "Figure 2iii. Resistance calibration: other Gram-negative, anaerobic and "
-            "atypical bacteria",
-        ),
-        "2A": (
-            "Figures/Figure_2A__hospital_resistance_fit_by_bacteria_drug_class",
-            "Figure 2A. Diagnostic companion: resistance among active-infection person-days "
-            "while hospitalised",
-        ),
-        "2B": (
-            "Figures/Figure_2B__community_resistance_fit_by_bacteria_drug_class",
-            "Figure 2B. Diagnostic companion: resistance among active-infection person-days "
-            "while in the community",
-        ),
-        "3": (
-            "Figures/Figure_3__calibration_drug_class_share",
-            "Figure 3. Antibiotic use by drug class",
-        ),
-        "4": (
-            "Figures/Figure_4__calibration_infection_deaths_by_bacteria",
-            "Figure 4. Infection deaths by bacterium",
-        ),
-        "5": (
-            "Figures/Figure_5__calibration_carriage_prevalence_by_bacteria",
-            "Figure 5. Carriage prevalence by bacterium",
-        ),
-        "6": (
-            "Figures/Figure_6__resistance_trends_by_bacterium",
-            "Figure 6. Resistance trends by bacterium",
-        ),
-        "7": (
-            "Figures/Figure_7__serious_r_by_hospital_community",
-            "Figure 7. Serious-R by hospital and community, 2022–2025",
-        ),
-        "8": (
-            "Figures/Figure_8__infection_death_rate_by_region",
-            "Figure 8. Infection death rate by region, 2022–2025",
-        ),
-        "9": (
-            "Figures/Figure_9__antibiotic_use_by_treatment_context",
-            "Figure 9. Antibiotic use by treatment context, 2022–2025",
-        ),
-        "10": (
-            "Figures/Figure_10__sepsis_context_effective_therapy",
-            "Figure 10. Underlying sepsis onset context and time to effective therapy, 2022–2025",
-        ),
-        "11": (
-            "Figures/Figure_11__activity_retained_by_bacterium",
-            "Figure 11. Resistance-adjusted antibiotic activity retained by bacterium, 2022–2025",
-        ),
-        "12": (
-            "Figures/Figure_12__modelled_resistance_mechanisms_by_bacterium",
-            "Figure 12. Modelled resistance mechanisms by bacterium, 2022–2025",
-        ),
-        "13": (
-            "Figures/Figure_13__active_infection_incidence_by_bacterium",
-            "Figure 13. Modelled annual infection incidence by bacterium, 2022–2025",
-        ),
-        "14": (
-            "Figures/Figure_14__infection_deaths_by_region_and_age",
-            "Figure 14. Annual infection deaths by region and age group, 2022–2025",
-        ),
-        "15": (
-            "Figures/Figure_15__30_day_case_fatality_by_resistance",
-            "Figure 15. 30-day case fatality by bacterial resistance phenotype, 2022–2025",
-        ),
-    },
-    "Supplementary Figures": {
-        "S1": (
-            "Figures/Supplementary_Figure_S1__potential_activity_retained",
-            "Supplementary Figure S1. Potential antibiotic activity retained across available drugs",
-        ),
-        "S2": (
-            "Figures/Supplementary_Figure_S2__microbiome_resistance_reservoir",
-            "Supplementary Figure S2. Microbiome resistance reservoir, 2022–2025",
-        ),
-        "S3": (
-            "Figures/Supplementary_Figure_S3__carrier_vs_non_carrier_infection_incidence",
-            "Supplementary Figure S3. Carrier versus non-carrier infection incidence, 2022–2025",
-        ),
-        "S5": (
-            "Figures/Supplementary_Figure_S5__diagnostic_testing_targeted_treatment_cascade",
-            "Supplementary Figure S5. Diagnostic testing and targeted-treatment cascade, 2022–2025",
-        ),
-        "S6": (
-            "Figures/Supplementary_Figure_S6__new_active_infection_denominators_by_bacterium",
-            "Supplementary Figure S6. New active infection denominators by bacterium, 2022–2025",
-        ),
-        "S8": (
-            "Figures/Supplementary_Figure_S8__infection_outcome_pathway_by_bacterium",
-            "Supplementary Figure S8. Infection outcome pathway by bacterium, 2022–2025",
-        ),
-    },
-    "Supplementary / Diagnostic Figures": {
-        "6A_old": (
-            "Figures/Figure_6A_old__resistance_trends",
-            "Old Figure 6A diagnostic. Overall resistance trends",
-        ),
-        "6C_old": (
-            "Figures/Figure_6C_old__serious_r_trends_by_bacterium",
-            "Old Figure 6C diagnostic. Serious-R trends by bacterium",
-        ),
-    },
-}
+# One declaration supplies both the standalone report and the worker. The
+# adapter verifies the checked-out bytes and reference data independently.
+_EXPOSURE_STEM = "Diagnostic__antibiotic_exposure_by_bacterium"
+_CATALOG_PATH = SCRIPT_DIR / "paper_reports.json"
+_CATALOG_LIMIT = 64 * 1024
+_TABLE_SECTIONS = {"Tables", "Supplementary Tables"}
+_FIGURE_SECTIONS = {"Figures", "Supplementary Figures", "Supplementary / Diagnostic Figures"}
 
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate paper report field: {key}")
+        result[key] = value
+    return result
+
+
+def _report_id(value: object) -> bool:
+    return (isinstance(value, str) and value != "make_index"
+            and re.fullmatch(r"make_[a-z0-9_]{1,90}", value) is not None)
+
+
+def _report_text(value: object, limit: int) -> bool:
+    return (isinstance(value, str) and 0 < len(value) <= limit and value.strip() == value
+            and value.isprintable() and "<" not in value and ">" not in value)
+
+
+def _read_paper_catalog() -> dict:
+    """Validate page names before they can affect standalone output or cleanup."""
+    if _CATALOG_PATH.is_symlink() or not _CATALOG_PATH.is_file():
+        raise ValueError("Paper reports require a regular paper_reports.json file.")
+    with _CATALOG_PATH.open("rb") as stream:
+        raw = stream.read(_CATALOG_LIMIT + 1)
+    if len(raw) > _CATALOG_LIMIT or b"\r" in raw:
+        raise ValueError("The paper report inventory must fit in 64 KiB and use LF line endings.")
+    try:
+        catalog = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+    except RecursionError as error:
+        raise ValueError("The paper report inventory is nested too deeply.") from error
+    fields = {"schema", "reference", "reports"}
+    if (not isinstance(catalog, dict) or set(catalog) not in (fields, fields | {"withdrawals"})
+            or catalog["schema"] != "amr.paper-reports/v1"):
+        raise ValueError("Unsupported paper report inventory.")
+    reference = catalog["reference"]
+    if (not isinstance(reference, dict) or reference.keys() != {"id", "manifest_sha256"}
+            or not _report_text(reference["id"], 128)
+            or not isinstance(reference["manifest_sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", reference["manifest_sha256"])):
+        raise ValueError("Invalid paper report reference.")
+    rows = catalog["reports"]
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("The paper report inventory has no pages.")
+    seen_sections, ids, keys, filenames = set(), set(), {"exposure"}, {"index", _EXPOSURE_STEM.casefold()}
+    prior = None
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() != {
+            "id", "key", "label", "title", "section", "stem", "kind", "required", "group",
+        }:
+            raise ValueError("Invalid paper report fields.")
+        key, section, stem = row["key"], row["section"], row["stem"]
+        if (not _report_id(row["id"]) or not isinstance(key, str)
+                or not re.fullmatch(r"(?:Table )?[A-Za-z0-9_]{1,32}", key)
+                or not _report_text(row["label"], 80) or not _report_text(row["title"], 240)
+                or not isinstance(section, str) or section not in _TABLE_SECTIONS | _FIGURE_SECTIONS
+                or not isinstance(stem, str) or type(row["required"]) is not bool
+                or row["group"] not in ("indexed", "projected")):
+            raise ValueError("Invalid paper report declaration.")
+        table = section in _TABLE_SECTIONS
+        directory = TABLES_DIRNAME if table else FIGURES_DIRNAME
+        kinds = ("table",) if table else ("figure", "comparison")
+        if row["kind"] not in kinds or not re.fullmatch(directory + r"/[A-Za-z0-9_]{1,120}", stem):
+            raise ValueError(f"Invalid file type or name for {key}.")
+        name = stem.split("/")[1].casefold()
+        if row["id"] in ids or key.casefold() in keys or name in filenames:
+            raise ValueError(f"Duplicate or reserved paper report identity for {key}.")
+        if prior != section and section in seen_sections:
+            raise ValueError(f"Keep all pages of {section} together.")
+        seen_sections.add(section)
+        prior = section
+        ids.add(row["id"])
+        keys.add(key.casefold())
+        filenames.add(name)
+
+    if "withdrawals" in catalog:
+        withdrawals = catalog["withdrawals"]
+        required = {row["id"] for row in rows if row["required"]}
+        if (not isinstance(withdrawals, dict) or not withdrawals
+                or any(not _report_id(name) or name in required or not _report_text(reason, 240)
+                       for name, reason in withdrawals.items())):
+            raise ValueError("Each retired or demoted report needs a plain-language reason.")
+    compact = json.dumps(catalog, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    if len(compact) > _CATALOG_LIMIT:
+        raise ValueError("The paper report inventory must fit in 64 KiB.")
+    return catalog
+
+
+_PAPER_CATALOG = _read_paper_catalog()
+_REPORTS = {row["id"]: row for row in _PAPER_CATALOG["reports"]}
+_REPORT_KEYS = {row["key"]: row["id"] for row in _REPORTS.values()}
+_REPORT_SECTIONS: dict[str, dict[str, tuple[str, str]]] = {}
+for _page in _REPORTS.values():
+    _REPORT_SECTIONS.setdefault(_page["section"], {})[_page["key"]] = (_page["stem"], _page["title"])
+
+
+def _report_stem(name: str) -> str:
+    return _REPORTS[name]["stem"].split("/")[1]
+
+
+_TABLE_SUFFIXES = (".html",)
 _FIGURE_SUFFIXES = (".html", ".png", ".svg")
-_COMPARISON_PAGES = {_REPORT_SECTIONS["Figures"][key][0] for key in ("2i", "2ii", "2iii", "2A", "2B")}
+_COMPARISON_SUFFIXES = (*_FIGURE_SUFFIXES, "_comparisons.csv")
+_COMPARISON_PAGES = {row["stem"] for row in _REPORTS.values() if row["kind"] == "comparison"}
 
-# Names from earlier reports for figures that were since renumbered or removed.
-_RETIRED_FIGURE_2 = "Figures/Figure_2__calibration_resistance_fit_by_bacteria_drug_class"
-_RETIRED_PAGES = (
-    _RETIRED_FIGURE_2,
-    "Figures/Figure_6A__resistance_trends",
-    "Figures/Figure_6B__resistance_trends_by_bacterium",
-    "Figures/Figure_6C__serious_r_trends_by_bacterium",
-    "Figures/Figure_12__distribution_drug_use_by_bacteria",
-    "Figures/Figure_13__resistance_pathway_counterfactuals",
-    "Figures/Supplementary_Figure_S7__active_infection_incidence_by_bacterium",
-    "Figures/Supplementary_Figure_SX__modelled_resistance_mechanisms_by_bacterium",
-)
+# When renaming or withdrawing a generated page, record its old stem and
+# exact former suffixes here. A withdrawal ID cannot tell us either. Only
+# retire reserved output names, never infer them from files in the destination.
+_RETIRED_PAGES = {
+    "Figures/Figure_2__calibration_resistance_fit_by_bacteria_drug_class": (
+        *_FIGURE_SUFFIXES, "__class_comparison.csv",
+    ),
+    "Figures/Figure_6A__resistance_trends": _FIGURE_SUFFIXES,
+    "Figures/Figure_6B__resistance_trends_by_bacterium": _FIGURE_SUFFIXES,
+    "Figures/Figure_6C__serious_r_trends_by_bacterium": _FIGURE_SUFFIXES,
+    "Figures/Figure_12__distribution_drug_use_by_bacteria": _FIGURE_SUFFIXES,
+    "Figures/Figure_13__resistance_pathway_counterfactuals": _FIGURE_SUFFIXES,
+    "Figures/Supplementary_Figure_S7__active_infection_incidence_by_bacterium": _FIGURE_SUFFIXES,
+    "Figures/Supplementary_Figure_SX__modelled_resistance_mechanisms_by_bacterium": _FIGURE_SUFFIXES,
+}
 
 # ---------------------------------------------------------------------------
 # Shared HTML / CSS
@@ -458,23 +408,26 @@ def _paper_sections(include_exposure: bool) -> dict[str, dict[str, tuple[str, st
 def _output_suffixes(page: str) -> tuple[str, ...]:
     """Use the same page-specific filenames for rendering and cleanup."""
     if page.startswith(f"{TABLES_DIRNAME}/"):
-        return (".html",)
+        return _TABLE_SUFFIXES
     if page in _COMPARISON_PAGES:
-        return (*_FIGURE_SUFFIXES, "_comparisons.csv")
-    if page == _RETIRED_FIGURE_2:
-        return (*_FIGURE_SUFFIXES, "__class_comparison.csv")
+        return _COMPARISON_SUFFIXES
     return _FIGURE_SUFFIXES
 
 
 def _earlier_outputs(out_dir: Path) -> list[Path]:
     """Find generated files by exact name, including the names no longer used."""
-    pages = [page for items in _paper_sections(True).values() for page, _label in items.values()]
-    return [
+    active = {
+        page: _output_suffixes(page)
+        for items in _paper_sections(True).values()
+        for page, _label in items.values()
+    }
+    # A name reused by a new page belongs to the current layout.
+    return sorted({
         Path(page + suffix)
-        for page in (*pages, *_RETIRED_PAGES)
-        for suffix in _output_suffixes(page)
+        for page, suffixes in (_RETIRED_PAGES | active).items()
+        for suffix in suffixes
         if (out_dir / (page + suffix)).is_file()
-    ]
+    })
 
 
 def _publish_report(staged: Path, out_dir: Path, *, explicit: bool) -> None:
@@ -707,7 +660,7 @@ def make_t1(out_dir: Path) -> None:
     body += _html_table(pd.DataFrame(_T1_ROWS, columns=["Section", "Feature", "Detail"]))
     body += "\n</div>\n"
     body += "</body></html>"
-    _save(out_dir / TABLES_DIRNAME / "T1__model_summary.html", body)
+    _save(out_dir / TABLES_DIRNAME / f"{_report_stem('make_t1')}.html", body)
 
 
 # ---------------------------------------------------------------------------
@@ -911,14 +864,14 @@ def _simulation_csv_columns(csv_path: Path) -> set[str] | None:
 def _filter_simulation_csvs_with_columns(
     csv_paths: list[Path],
     required_columns: list[str],
-    label: str,
+    label: str | None,
 ) -> list[Path]:
     filtered: list[Path] = []
     for csv_path in csv_paths:
         columns = _simulation_csv_columns(csv_path)
         if columns is not None and all(column in columns for column in required_columns):
             filtered.append(csv_path)
-    if csv_paths:
+    if csv_paths and label is not None:
         print(
             f"  {label}: {len(filtered)} of {len(csv_paths)} matching simulation CSV(s) "
             "contain the required aggregate columns."
@@ -963,9 +916,9 @@ def _read_csv_text(csv_path: Path, columns: list[str]) -> pd.DataFrame:
     )
 
 
-_F6_PAPER_STEM = "Figure_6__resistance_trends_by_bacterium"
-_F6A_OLD_STEM = "Figure_6A_old__resistance_trends"
-_F6C_OLD_STEM = "Figure_6C_old__serious_r_trends_by_bacterium"
+_F6_PAPER_STEM = _report_stem("make_figure_6b_resistance_trend_by_bacterium")
+_F6A_OLD_STEM = _report_stem("make_figure_6_resistance_trend")
+_F6C_OLD_STEM = _report_stem("make_figure_6c_serious_r_trend_by_bacterium")
 _F6_PEOPLE_COLUMN = "infection_acquisition_people_count"
 _F6_ANY_RESISTANCE_COLUMN = "infection_acquisition_people_with_any_r_count"
 _F6_SERIOUS_RESISTANCE_COLUMN = "infection_acquisition_people_with_serious_r_count"
@@ -1756,7 +1709,7 @@ _F2_ORGANISM_ORDER: list[str] = [
 # grouping keeps the panels legible. It does not define model strata.
 _F2_PAPER_PARTS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "2i": (
-        "Figure_2i__calibration_resistance_gram_positive",
+        _report_stem("make_figure_2i"),
         "Gram-positive bacteria",
         (
             "Staphylococcus aureus",
@@ -1771,7 +1724,7 @@ _F2_PAPER_PARTS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         ),
     ),
     "2ii": (
-        "Figure_2ii__calibration_resistance_enteric_gram_negative",
+        _report_stem("make_figure_2ii"),
         "Enterobacterales and other enteric Gram-negative bacteria",
         (
             "Escherichia coli",
@@ -1794,7 +1747,7 @@ _F2_PAPER_PARTS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         ),
     ),
     "2iii": (
-        "Figure_2iii__calibration_resistance_other_bacteria",
+        _report_stem("make_figure_2iii"),
         "other Gram-negative, anaerobic and atypical bacteria",
         (
             "Acinetobacter baumannii",
@@ -2454,7 +2407,7 @@ def make_figure_2_calibration_resistance_fit(
 _F2_SETTING_FIGURES: dict[str, dict[str, str]] = {
     "hospital": {
         "label": "Figure 2A",
-        "stem": "Figure_2A__hospital_resistance_fit_by_bacteria_drug_class",
+        "stem": _report_stem("make_figure_2a_hospital_resistance_fit"),
         "title": (
             "Figure 2A. All-setting calibration benchmarks compared with resistance among "
             "active-infection person-days while hospitalised, by bacterium and drug class"
@@ -2466,7 +2419,7 @@ _F2_SETTING_FIGURES: dict[str, dict[str, str]] = {
     },
     "community": {
         "label": "Figure 2B",
-        "stem": "Figure_2B__community_resistance_fit_by_bacteria_drug_class",
+        "stem": _report_stem("make_figure_2b_community_resistance_fit"),
         "title": (
             "Figure 2B. All-setting calibration benchmarks compared with resistance among "
             "active-infection person-days while in the community, by bacterium and drug class"
@@ -3130,19 +3083,29 @@ def _paper_paired_bars(
     return fig
 
 
+def _has_simulation_column(frame: pd.DataFrame, column: str | None) -> bool:
+    """The worker requires a simulation column. Standalone can also show targets alone."""
+    return (not frame.empty and column is not None
+            and not any(term in column.lower() for term in ("target", "observed estimate")))
+
+
 # ---------------------------------------------------------------------------
 # Figure 1 — Headline metrics
 # ---------------------------------------------------------------------------
 
-def make_figure_1_calibration_headline_metrics(agg: dict, out_dir: Path) -> None:
+def make_figure_1_calibration_headline_metrics(
+    agg: dict, out_dir: Path, *, require_simulation: bool = False,
+) -> str | None:
     """
     Figure 1: 4-panel grouped bar chart for headline calibration metrics
     """
     title = "Figure 1. Headline health and antibiotic-use estimates"
-    stem = "Figure_1__calibration_headline_metrics"
+    stem = _report_stem("make_figure_1_calibration_headline_metrics")
     hm = _paper_table(agg, "headline_metrics")
     n  = agg.get("n_runs", 1)
     sim_col    = next((c for c in hm.columns if "simulation" in c.lower()), None)
+    if require_simulation and not _has_simulation_column(hm, sim_col):
+        return "No usable headline metrics simulation rows in this report."
     tgt_col    = next((c for c in hm.columns
                        if "target" in c.lower() or "observed estimate" in c.lower()
                        or "observed data" in c.lower()), None)
@@ -3246,17 +3209,21 @@ def make_figure_1_calibration_headline_metrics(agg: dict, out_dir: Path) -> None
 # Figure 3 — Drug class share
 # ---------------------------------------------------------------------------
 
-def make_figure_3_calibration_drug_class_share(agg: dict, out_dir: Path) -> None:
+def make_figure_3_calibration_drug_class_share(
+    agg: dict, out_dir: Path, *, require_simulation: bool = False,
+) -> str | None:
     """
     Figure 3: paired horizontal bars of drug-class share.
     """
-    stem = "Figure_3__calibration_drug_class_share"
+    stem = _report_stem("make_figure_3_calibration_drug_class_share")
     dc = _clean_df(_paper_table(agg, "drug_class_share"))
     n  = agg.get("n_runs", 1)
     sim_col   = next((c for c in dc.columns
                       if "share" in c.lower() and "%" in c
                       and "observed estimate" not in c.lower()
                       and "target" not in c.lower()), None)
+    if require_simulation and not _has_simulation_column(dc, sim_col):
+        return "No usable drug class share simulation rows in this report."
     tgt_col   = next((c for c in dc.columns
                       if ("target" in c.lower() or "observed estimate" in c.lower()) and "%" in c), None)
     year = re.search(r"\b20\d{2}\b", sim_col or "")
@@ -3313,19 +3280,23 @@ def make_figure_3_calibration_drug_class_share(agg: dict, out_dir: Path) -> None
 # Figure 4 — Infection deaths per organism
 # ---------------------------------------------------------------------------
 
-def make_figure_4_calibration_infection_deaths(agg: dict, out_dir: Path) -> None:
+def make_figure_4_calibration_infection_deaths(
+    agg: dict, out_dir: Path, *, require_simulation: bool = False,
+) -> str | None:
     """
     Figure 4: horizontal bar chart of infection deaths per bacterium,
     simulation vs. target/observed estimate.
     """
     title = "Figure 4. Infection deaths by bacterium"
-    stem = "Figure_4__calibration_infection_deaths_by_bacteria"
+    stem = _report_stem("make_figure_4_calibration_infection_deaths")
     bm = _paper_table(agg, "bacteria_mortality")
     n  = agg.get("n_runs", 1)
     tgt_col  = next((c for c in bm.columns
                      if "target" in c.lower() and "death" in c.lower()), None)
     sim_col  = next((c for c in bm.columns
                      if "simulation" in c.lower() and "death" in c.lower()), None)
+    if require_simulation and not _has_simulation_column(bm, sim_col):
+        return "No usable bacteria mortality simulation rows in this report."
     if not bm.empty:
         bact_col = bm.columns[0]
         bm = bm[
@@ -3373,19 +3344,23 @@ def make_figure_4_calibration_infection_deaths(agg: dict, out_dir: Path) -> None
 # Figure 5 — Carriage prevalence per organism
 # ---------------------------------------------------------------------------
 
-def make_figure_5_calibration_carriage_prevalence(agg: dict, out_dir: Path) -> None:
+def make_figure_5_calibration_carriage_prevalence(
+    agg: dict, out_dir: Path, *, require_simulation: bool = False,
+) -> str | None:
     """
     Figure 5: horizontal bar chart of asymptomatic carriage prevalence by bacterium,
     simulation vs. target/observed estimate where available.
     """
     title = "Figure 5. Carriage prevalence by bacterium"
-    stem = "Figure_5__calibration_carriage_prevalence_by_bacteria"
+    stem = _report_stem("make_figure_5_calibration_carriage_prevalence")
     bi = _clean_df(_paper_table(agg, "bacteria_infections"))
     n = agg.get("n_runs", 1)
     sim_col = next(
         (c for c in bi.columns if "carriage" in c.lower() and "simulation" in c.lower() and "%" in c),
         None,
     )
+    if require_simulation and not _has_simulation_column(bi, sim_col):
+        return "No usable bacteria infections simulation rows in this report."
     tgt_col = next(
         (
             c for c in bi.columns
@@ -3549,7 +3524,7 @@ def make_figure_7_infection_death_rate_by_region(csv_paths: list[Path], out_dir:
     notes = [escape(problem) for problem in problems]
 
     title = "Figure 8. Infection death rate by region, 2022-2025"
-    stem = "Figure_8__infection_death_rate_by_region"
+    stem = _report_stem("make_figure_7_infection_death_rate_by_region")
 
     if not rows:
         fig, ax = plt.subplots(figsize=(9, 4.8))
@@ -3671,7 +3646,7 @@ _F8_CONTEXT_COLOURS: dict[str, str] = {
 }
 
 _F8_TITLE = "Figure 9. Antibiotic use by treatment context, 2022–2025"
-_F8_STEM = "Figure_9__antibiotic_use_by_treatment_context"
+_F8_STEM = _report_stem("make_figure_8_antibiotic_use_by_context")
 
 
 def _figure_8_placeholder(out_dir: Path, agg: dict | None, message: str) -> None:
@@ -3934,7 +3909,7 @@ def make_figure_8_antibiotic_use_by_context(
 
 
 _F11_TITLE = "Figure 10. Underlying sepsis onset context and time to effective therapy, 2022\u20132025"
-_F11_STEM = "Figure_10__sepsis_context_effective_therapy"
+_F11_STEM = _report_stem("make_figure_11_sepsis_context_effective_therapy")
 _F11_REQUIRED_MESSAGE = (
     "Figure 10 requires simulation_summary columns for sepsis-onset context counts and "
     "effective-therapy delay buckets. Re-run the Rust simulation after adding these aggregate "
@@ -4362,7 +4337,7 @@ def make_figure_11_sepsis_context_effective_therapy(
 
 
 _F15_TITLE = "Figure 11. Resistance-adjusted antibiotic activity retained by bacterium, 2022–2025"
-_F15_STEM = "Figure_11__activity_retained_by_bacterium"
+_F15_STEM = _report_stem("make_figure_15_mean_activity_by_bacteria")
 _F15_REQUIRED_MESSAGE = (
     "Figure 11 requires per-bacterium simulation_summary CSV columns ending in "
     "_applied_activity_sum and _max_possible_applied_activity_sum."
@@ -4867,7 +4842,6 @@ def make_figure_15_mean_activity_by_bacteria(
 
 
 _EXPOSURE_TITLE = "Diagnostic. Antibiotic exposure distribution by bacterium, 2022\u20132025"
-_EXPOSURE_STEM = "Diagnostic__antibiotic_exposure_by_bacterium"
 _EXPOSURE_REQUIRED_MESSAGE = (
     "Exposure diagnostic requires simulation_summary CSV output for "
     "currently_on_drug_by_bacteria_drug. Re-run the Rust simulation with full "
@@ -5466,7 +5440,7 @@ def make_exposure_diagnostic(
 # ---------------------------------------------------------------------------
 
 _S8_TITLE = "Supplementary Figure S8. Infection outcome pathway by bacterium, 2022\u20132025"
-_S8_STEM = "Supplementary_Figure_S8__infection_outcome_pathway_by_bacterium"
+_S8_STEM = _report_stem("make_supplementary_figure_s8_infection_outcome_pathway")
 _ST1_REQUIRED_VECTOR_COLUMNS = [
     "infection_acquisition_events_by_bacteria",
     "active_infection_days_by_bacteria",
@@ -6091,7 +6065,7 @@ def make_supplementary_figure_s8_infection_outcome_pathway(
 # ---------------------------------------------------------------------------
 
 _ST2_TITLE = "Supplementary Table S2. Detailed bacterium-drug resistance benchmarks, 2022\u20132025"
-_ST2_STEM = "Supplementary_Table_S2__detailed_bacterium_drug_resistance_benchmarks"
+_ST2_STEM = _report_stem("make_supplementary_table_s2_resistance_benchmarks")
 _ST2_REQUIRED_COLUMNS = [
     "Bacteria",
     "Drug",
@@ -6678,7 +6652,7 @@ def make_supplementary_table_s2_resistance_benchmarks(
 
 
 _SF1_TITLE = "Supplementary Figure S1. Potential antibiotic activity retained across available drugs"
-_SF1_STEM = "Supplementary_Figure_S1__potential_activity_retained"
+_SF1_STEM = _report_stem("make_supplementary_figure_s1_potential_activity_retained")
 _SF1_NUMERATOR_COLUMN = "potential_activity_existing_drugs_sum_by_bacteria"
 _SF1_DENOMINATOR_COLUMN = "max_possible_potential_activity_existing_drugs_sum_by_bacteria"
 _SF1_REQUIRED_MESSAGE = (
@@ -6828,8 +6802,13 @@ def make_supplementary_figure_s1_potential_activity_retained(
     csv_paths: list[Path],
     out_dir: Path,
     agg: dict | None = None,
-) -> None:
+    *,
+    allow_placeholder: bool = True,
+) -> str | None:
+    """Read the daily values once. The worker needs a reason in place of a placeholder."""
     if not csv_paths:
+        if not allow_placeholder:
+            return "The required retained-activity fields are absent from Full."
         _sf1_placeholder(out_dir, agg, _SF1_REQUIRED_MESSAGE)
         print("  Supplementary Figure S1: placeholder (no simulation summary CSVs found).")
         return
@@ -6842,6 +6821,9 @@ def make_supplementary_figure_s1_potential_activity_retained(
         if problem:
             problems.append(problem)
 
+    if not allow_placeholder and not any(row["denominator"] > 0 for row in rows):
+        reason = "No usable retained-activity rows in this run."
+        return f"{reason} {problems[0]}" if problems else reason
     if not rows:
         message = _SF1_REQUIRED_MESSAGE
         if problems:
@@ -7055,7 +7037,7 @@ def _render_sf1_rows(
 
 
 _SF2_TITLE = "Supplementary Figure S2. Microbiome resistance reservoir, 2022\u20132025"
-_SF2_STEM = "Supplementary_Figure_S2__microbiome_resistance_reservoir"
+_SF2_STEM = _report_stem("make_supplementary_figure_s2_microbiome_resistance_reservoir")
 _SF2_REQUIRED_MESSAGE = (
     "Supplementary Figure S2 requires microbiome-resistance fields from "
     "calibration_summary_*.txt, including Microbiome Resistance Prevalence (%) "
@@ -7502,7 +7484,7 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
 
 
 _SF3_TITLE = "Supplementary Figure S3. Carrier versus non-carrier infection incidence, 2022\u20132025"
-_SF3_STEM = "Supplementary_Figure_S3__carrier_vs_non_carrier_infection_incidence"
+_SF3_STEM = _report_stem("make_supplementary_figure_s3_carrier_vs_non_carrier_incidence")
 _SF3_REQUIRED_MESSAGE = (
     "Supplementary Figure S3 requires simulation_summary columns for carrier/non-carrier "
     "at-risk person-days and new infections by bacterium."
@@ -7939,7 +7921,7 @@ def make_supplementary_figure_s3_carrier_vs_non_carrier_incidence(
 
 
 _SF4_TITLE = "Figure 12. Modelled resistance mechanisms by bacterium, 2022\u20132025"
-_SF4_STEM = "Figure_12__modelled_resistance_mechanisms_by_bacterium"
+_SF4_STEM = _report_stem("make_figure_12_resistance_mechanisms_by_bacterium")
 _SF4_REQUIRED_MESSAGE = (
     "Figure 12 requires daily simulation_summary observations for all of 2022\u20132025: active "
     "infection-days by bacterium and the active infections carrying each resistance mechanism, "
@@ -8449,8 +8431,9 @@ def make_figure_12_resistance_mechanisms_by_bacterium(
     fig_height = max(9.0, 2.0 + 0.24 * len(summary))
     fig_width = max(18.0, 0.42 * len(mechanism_slugs))
     fig, ax = plt.subplots(figsize=(fig_width, fig_height), constrained_layout=True)
-    cmap = mcolors.LinearSegmentedColormap.from_list("amr_burgundy", _SF4_HEATMAP_COLOURS)
-    cmap.set_bad(_SF4_UNDEFINED_COLOUR)
+    cmap = mcolors.LinearSegmentedColormap.from_list(
+        "amr_burgundy", _SF4_HEATMAP_COLOURS,
+    ).with_extremes(bad=_SF4_UNDEFINED_COLOUR)
     image = ax.imshow(heatmap, aspect="auto", cmap=cmap, vmin=0.0, vmax=vmax)
     ax.set_xticks(np.arange(len(mechanism_labels)))
     ax.set_xticklabels(
@@ -8559,7 +8542,7 @@ def make_figure_12_resistance_mechanisms_by_bacterium(
 
 
 _SF5_TITLE = "Supplementary Figure S5. Diagnostic testing and targeted-treatment cascade, 2022\u20132025"
-_SF5_STEM = "Supplementary_Figure_S5__diagnostic_testing_targeted_treatment_cascade"
+_SF5_STEM = _report_stem("make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade")
 _SF5_COLLECTION_ENABLED_COLUMN = "diagnostic_cascade_collection_enabled"
 _SF5_SCHEMA_COLUMN = "simulation_summary_schema_version"
 _SF5_REQUIRED_MESSAGE = "S5 requires a schema-7 simulation summary with diagnostic-cascade collection enabled."
@@ -8987,7 +8970,7 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
 # ---------------------------------------------------------------------------
 
 _SF6_TITLE = "Supplementary Figure S6. New active infection denominators by bacterium, 2022\u20132025"
-_SF6_STEM = "Supplementary_Figure_S6__new_active_infection_denominators_by_bacterium"
+_SF6_STEM = _report_stem("make_supplementary_figure_s6_new_active_infection_denominators")
 _SF6_TOTAL_COLUMN = "infection_acquisition_events_by_bacteria"
 _SF6_REQUIRED_MESSAGE = (
     "Supplementary Figure S6 requires total, hospital, and community new active "
@@ -9664,7 +9647,7 @@ def make_supplementary_figure_s6_new_active_infection_denominators(
 # ---------------------------------------------------------------------------
 
 _SF7_TITLE = "Figure 13. Modelled annual infection incidence by bacterium, 2022\u20132025"
-_SF7_STEM = "Figure_13__active_infection_incidence_by_bacterium"
+_SF7_STEM = _report_stem("make_figure_13_active_infection_incidence")
 _SF7_REQUIRED_MESSAGE = (
     "Figure 13 requires a 2022\u20132025 calibration summary whose Bacteria Burden Benchmarks "
     "infection table includes Bacteria and Infection simulation (%)."
@@ -9905,7 +9888,7 @@ _F20_TITLE = (
     "Figure 7. Serious resistance among active-infection person-days while hospitalised "
     "and in the community, 2022\u20132025"
 )
-_F20_STEM = "Figure_7__serious_r_by_hospital_community"
+_F20_STEM = _report_stem("make_figure_20_serious_r_by_hospital_community")
 _F20_REQUIRED_MESSAGE = (
     "Figure 7 requires the Serious Resistance Locus table in calibration_summary_*.txt, "
     "including hospital and community serious-R percentages."
@@ -10374,7 +10357,7 @@ def make_figure_20_serious_r_by_hospital_community(
     s6_link = (
         "<p class='note'>Total new infections gives context. It is not the denominator of these "
         "percentages. The counts are also shown in "
-        "<a href='Supplementary_Figure_S6__new_active_infection_denominators_by_bacterium.html'>"
+        f"<a href='{_SF6_STEM}.html'>"
         "Supplementary Figure S6</a>.</p>\n"
     )
     has_points = np.isfinite(summary[["hospital_median", "community_median"]].to_numpy(float)).any()
@@ -10441,7 +10424,7 @@ def make_figure_20_serious_r_by_hospital_community(
 # ---------------------------------------------------------------------------
 
 _F14_TITLE = "Figure 14. Annual infection deaths by region and age group, 2022–2025"
-_F14_STEM = "Figure_14__infection_deaths_by_region_and_age"
+_F14_STEM = _report_stem("make_figure_14_infection_deaths_by_region_age")
 _F14_PANELS = (
     (
         "Region",
@@ -10683,7 +10666,7 @@ def make_figure_14_infection_deaths_by_region_age(
 
 # Figure 15. WHO BPPL 2024, Annex 2, Table A2.1. Rows retain the published
 # bands, including the open upper band. The marker is a model proxy only.
-_CFR_STEM = "Figure_15__30_day_case_fatality_by_resistance"
+_CFR_STEM = _report_stem("make_figure_15_case_fatality")
 _CFR_TITLE = "Figure 15. 30-day case fatality by bacterial resistance phenotype, 2022–2025"
 _CFR_SOURCE = "https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43"
 _CFR_BANDS = ((0, 5, "<5%"), (5, 10, "5–10%"), (11, 20, "11–20%"), (21, 30, "21–30%"), (30, 100, ">30%"))
@@ -10931,6 +10914,7 @@ def _index_existing_link_items(out_dir: Path, items: list[tuple[str, str]]) -> s
     """List every item with its status. Link only the pages that exist."""
     body = ""
     for fname, label in items:
+        label = escape(label, quote=False)
         page = out_dir / fname
         entry = f"<a href='{fname}'><strong>{label}</strong></a>"
         status = reason = None
@@ -11200,6 +11184,7 @@ def _share_csv_columns(out: Path):
 
 def main(input_args: list[str]) -> None:
     args = _parse_arguments(input_args)
+    validate_paper_reports()
     out = args.out_dir if args.out_dir is not None else OUT_DIR
     explicit = args.out_dir is not None
     _check_destination(out, explicit=explicit)
@@ -11248,6 +11233,269 @@ def main(input_args: list[str]) -> None:
     print(f"\nDone. Open {out / 'index.html'} to browse paper outputs.")
 
 
+class _PaperCall:
+    """One bound renderer. Delay CSV filtering until this page actually runs."""
+
+    def __init__(self, action: Callable, *args, kind="figure", columns=None, **kwargs):
+        self.action = action
+        self.args = args
+        self.kwargs = kwargs
+        self.kind = kind
+        self.columns = columns
+
+    def draw(self, *, standalone_label: str | None = None) -> str | None:
+        """Apply the same input filter in both modes and pass back any unavailable reason."""
+        args = self.args
+        if self.columns is not None:
+            selected = _filter_simulation_csvs_with_columns(args[0], self.columns, standalone_label)
+            args = (selected, *args[1:])
+        result = self.action(*args, **self.kwargs)
+        # Some older renderers return diagnostic dictionaries for direct callers.
+        return result if isinstance(result, str) else None
+
+
+def _paper_calls(
+    paths: list[Path], runs: list[dict], agg: dict, out: Path,
+    csv_runs_with_scale: list[tuple[Path, float | None]],
+    *, worker: bool = False,
+) -> dict[str, _PaperCall]:
+    """Bind stable report IDs to explicit Python calls for both entry points."""
+    csv_paths = [csv for csv, _scale in csv_runs_with_scale]
+    resistance = {"kind": "comparison", "runs": runs, "summary_mode": FIGURE2_SUMMARY_MODE}
+    calibration = {"require_simulation": True} if worker else {}
+    return {
+        "make_t1": _PaperCall(make_t1, out, kind="table"),
+        "make_supplementary_table_s2_resistance_benchmarks": _PaperCall(
+            make_supplementary_table_s2_resistance_benchmarks, runs, out, agg=agg, kind="table",
+        ),
+        "make_figure_1_calibration_headline_metrics": _PaperCall(
+            make_figure_1_calibration_headline_metrics, agg, out, **calibration,
+        ),
+        "make_figure_2i": _PaperCall(make_figure_2_paper_parts, agg, out, part="2i", **resistance),
+        "make_figure_2ii": _PaperCall(make_figure_2_paper_parts, agg, out, part="2ii", **resistance),
+        "make_figure_2iii": _PaperCall(make_figure_2_paper_parts, agg, out, part="2iii", **resistance),
+        "make_figure_2a_hospital_resistance_fit": _PaperCall(
+            make_figure_2a_hospital_resistance_fit, agg, out, csv_paths, **resistance,
+        ),
+        "make_figure_2b_community_resistance_fit": _PaperCall(
+            make_figure_2b_community_resistance_fit, agg, out, csv_paths, **resistance,
+        ),
+        "make_figure_3_calibration_drug_class_share": _PaperCall(
+            make_figure_3_calibration_drug_class_share, agg, out, **calibration,
+        ),
+        "make_figure_4_calibration_infection_deaths": _PaperCall(
+            make_figure_4_calibration_infection_deaths, agg, out, **calibration,
+        ),
+        "make_figure_5_calibration_carriage_prevalence": _PaperCall(
+            make_figure_5_calibration_carriage_prevalence, agg, out, **calibration,
+        ),
+        "make_figure_6b_resistance_trend_by_bacterium": _PaperCall(
+            make_figure_6b_resistance_trend_by_bacterium, csv_paths, out,
+        ),
+        "make_figure_20_serious_r_by_hospital_community": _PaperCall(
+            make_figure_20_serious_r_by_hospital_community, paths, out, agg=agg,
+        ),
+        "make_figure_7_infection_death_rate_by_region": _PaperCall(
+            make_figure_7_infection_death_rate_by_region, csv_paths, out, agg=agg,
+        ),
+        "make_figure_8_antibiotic_use_by_context": _PaperCall(
+            make_figure_8_antibiotic_use_by_context, csv_runs_with_scale, out, agg=agg,
+        ),
+        "make_figure_11_sepsis_context_effective_therapy": _PaperCall(
+            make_figure_11_sepsis_context_effective_therapy, csv_paths, out, agg=agg,
+        ),
+        "make_figure_15_mean_activity_by_bacteria": _PaperCall(
+            make_figure_15_mean_activity_by_bacteria, csv_paths, out, agg=agg,
+        ),
+        "make_figure_12_resistance_mechanisms_by_bacterium": _PaperCall(
+            make_figure_12_resistance_mechanisms_by_bacterium, csv_paths, out, agg=agg,
+        ),
+        "make_figure_13_active_infection_incidence": _PaperCall(
+            make_figure_13_active_infection_incidence, agg, out, runs=runs,
+        ),
+        "make_figure_14_infection_deaths_by_region_age": _PaperCall(
+            make_figure_14_infection_deaths_by_region_age, runs, out, agg=agg,
+        ),
+        "make_figure_15_case_fatality": _PaperCall(make_figure_15_case_fatality, csv_paths, out, agg=agg),
+        "make_supplementary_figure_s1_potential_activity_retained": _PaperCall(
+            make_supplementary_figure_s1_potential_activity_retained, csv_paths, out, agg=agg,
+            columns=[_SF1_NUMERATOR_COLUMN, _SF1_DENOMINATOR_COLUMN], allow_placeholder=not worker,
+        ),
+        "make_supplementary_figure_s2_microbiome_resistance_reservoir": _PaperCall(
+            make_supplementary_figure_s2_microbiome_resistance_reservoir, runs, out, agg=agg,
+        ),
+        "make_supplementary_figure_s3_carrier_vs_non_carrier_incidence": _PaperCall(
+            make_supplementary_figure_s3_carrier_vs_non_carrier_incidence, csv_paths, out, agg=agg,
+            columns=_SF3_REQUIRED_COLUMNS,
+        ),
+        "make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade": _PaperCall(
+            make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade, csv_paths, out, agg=agg,
+        ),
+        "make_supplementary_figure_s6_new_active_infection_denominators": _PaperCall(
+            make_supplementary_figure_s6_new_active_infection_denominators, csv_paths, paths, out, agg=agg,
+            columns=[_SF6_TOTAL_COLUMN],
+        ),
+        "make_supplementary_figure_s8_infection_outcome_pathway": _PaperCall(
+            make_supplementary_figure_s8_infection_outcome_pathway, csv_paths, out, agg=agg,
+            columns=_ST1_REQUIRED_VECTOR_COLUMNS,
+        ),
+        "make_figure_6_resistance_trend": _PaperCall(make_figure_6_resistance_trend, csv_paths, out),
+        "make_figure_6c_serious_r_trend_by_bacterium": _PaperCall(
+            make_figure_6c_serious_r_trend_by_bacterium, csv_paths, out,
+        ),
+    }
+
+
+def validate_paper_reports() -> dict:
+    """Check the installed call signatures and inventory without drawing or reading run data."""
+    current = _read_paper_catalog()
+    if current != _PAPER_CATALOG:
+        raise ValueError("The paper report inventory changed after import.")
+    calls = _paper_calls([], [], {}, OUT_DIR, [], worker=True)
+    if calls.keys() != _REPORTS.keys():
+        raise ValueError("Paper renderer and inventory IDs differ.")
+    for name, call in calls.items():
+        if call.kind != _REPORTS[name]["kind"]:
+            raise ValueError(f"Paper output kind differs for {name}.")
+        try:
+            inspect.signature(call.action).bind(*call.args, **call.kwargs)
+        except (ValueError, TypeError) as error:
+            raise ValueError(f"Incompatible paper renderer for {name}.") from error
+    return current
+
+
+# The ordinary worker publishes one verified run. The standalone command
+# also accepts multiple snapshots and keeps explanatory pages for missing data.
+_NO_F2_PAIR = "No numeric simulation and benchmark pair for the same eligible bacterium and drug."
+
+
+def _paper_number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _paper_comparisons(text: str) -> list[dict]:
+    lines = list(csv.reader(io.StringIO(text, newline=""), strict=True))
+    header = lines[0] if lines else []
+    if (not {"Bacteria", "Class", "sim", "target"} <= set(header) or len(set(header)) != len(header)
+            or any(len(line) != len(header) for line in lines)):
+        raise ValueError("Unexpected Figure 2 comparison columns")
+    return [dict(zip(header, line)) for line in lines[1:]]
+
+
+def _pair_values(row: dict) -> tuple:
+    return row["Bacteria"], row["Class"], _paper_number(row["sim"]), _paper_number(row["target"])
+
+
+def _single_resistance_page(
+    call: _PaperCall, row: dict, parsed: list[dict], output: Path, reference: tuple[str, str],
+) -> tuple[str | None, list[str]]:
+    """Retain the same-run comparisons and numeric pair requirements of each panel."""
+    meta = parsed[0]["meta"]
+    named = (meta.get("summary_reference_set"), meta.get("reference_manifest_sha256"))
+    if meta.get("target_year") != "2025" or named != reference:
+        return "Figure 2 requires a 2025 snapshot with the verified resistance reference.", []
+    same_run = None
+    if call.action is make_figure_2_paper_parts:
+        table = parsed[0].get("resistance_benchmarks")
+        required = {"Bacteria", "Class", "Drug", "Inf sim (%)", "Inf target (%)", "Inf days", "Flags"}
+        if table is None or table.empty or not required.issubset(table.columns):
+            return "The snapshot lacks the resistance benchmark rows or fields needed for Figure 2.", []
+        summary = _f2_class_comparisons(parsed, _f2_default_summary_mode())
+        if summary.empty:
+            return _NO_F2_PAIR, []
+        same_run = {_pair_values(item) for item in _paper_comparisons(summary.to_csv(index=False))}
+    call.draw()
+    base = output / row["stem"]
+    if not any(base.with_suffix(suffix).is_file() for suffix in (".png", ".svg")):
+        return None, []
+    path = base.with_name(base.name + "_comparisons.csv")
+    if not path.is_file() or path.resolve() != path.absolute():
+        raise ValueError("A Figure 2 chart has no regular comparison CSV")
+    rows = _paper_comparisons(path.read_text(encoding="utf-8-sig"))
+    if same_run is not None:
+        values = (_pair_values(item) for item in rows)
+        if any(value not in same_run for value in values if value[2:] != (None, None)):
+            raise ValueError("Figure 2 comparison CSV differs from the same-run calculation")
+    paired = sum(None not in _pair_values(item) and _paper_number(item.get("n_runs", 1)) == 1 for item in rows)
+    if not paired:
+        return _NO_F2_PAIR, []
+    return None, [f"Matched classes ({paired})", f"Classes without a numeric pair ({len(rows) - paired})"]
+
+
+def _single_page_eligibility(
+    name: str, parsed: list[dict], agg: dict, report: Path,
+) -> tuple[str | None, list[str]]:
+    if name == "make_supplementary_table_s2_resistance_benchmarks":
+        rows, _problems, missing = _st2_rows_from_runs(parsed)
+        if missing or _st2_summarise_rows(rows).empty:
+            return "No usable resistance benchmark report rows.", []
+    elif name == "make_supplementary_figure_s2_microbiome_resistance_reservoir":
+        panel, _problems = _sf2_panel_a_rows_from_runs(parsed)
+        classes, _problems = _sf2_class_rows_from_runs(parsed)
+        if _sf2_summarise_panel_a(panel).empty or _sf2_summarise_classes(classes).empty:
+            return "The available report rows cannot populate all three panels without a placeholder.", []
+        return None, ["microbiome by bacterium", "microbiome by drug class", "microbiome compared with active infection"]
+    elif name == "make_figure_13_active_infection_incidence":
+        frame = agg.get("bacteria_infections")
+        if frame is None or frame.empty:
+            return "The infection comparison section is absent.", []
+    elif name == "make_figure_20_serious_r_by_hospital_community":
+        frame, _values = _figure_20_parse_calibration_summary(report)
+        if frame.empty:
+            return "No hospital or community comparison rows in this report.", []
+        summary, _notes = _figure_20_summarise_rows(frame)
+        if summary.empty:
+            return "No usable hospital or community comparison data in this report.", []
+        panels = [context for context in ("hospital", "community") if summary[f"{context}_median"].notna().any()]
+        return (None, panels) if panels else ("Neither context has a usable comparison.", [])
+    elif name == "make_figure_14_infection_deaths_by_region_age":
+        # The adapter checks native, CSV and companion identities before this call.
+        if "scoped_death_schema" not in parsed[0].get("meta", {}):
+            return "This report has no verified regional and age death partitions.", []
+        counts, _problems = _figure_14_run_counts(parsed)
+        panels = [panel for panel, _section, _labels in _F14_PANELS]
+        if counts.empty or set(counts["panel"]) != set(panels):
+            return "The report lacks both complete scoped-death partitions required by the renderer.", []
+        return None, panels
+    return None, []
+
+
+def render_paper_report(
+    name: str, aggregate: dict, parsed: list[dict], full: Path, report: Path, output: Path,
+    reference: tuple[str, str],
+) -> tuple[str | None, list[str]]:
+    """Draw one declared page in worker scratch. Return an unavailable reason and panel labels."""
+    expected = _PAPER_CATALOG["reference"]
+    if reference != (expected["id"], expected["manifest_sha256"]):
+        raise ValueError("The verified reference differs from the selected paper reports.")
+    if name not in _REPORTS or len(parsed) != 1:
+        raise ValueError("Choose one declared paper report and one verified run.")
+    scale = None
+    if name == "make_figure_8_antibiotic_use_by_context":
+        declared = parsed[0].get("meta", {}).get("scale_factor")
+        if isinstance(declared, str) and re.fullmatch(r"[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?", declared):
+            declared = declared.replace(",", "")
+        scale = _paper_number(declared)
+        if scale is None or scale <= 0:
+            return "The report does not state a usable population scale for this chart.", []
+
+    call = _paper_calls([report], parsed, aggregate, output, [(full, scale)], worker=True)[name]
+    if call.action in (make_figure_2_paper_parts, make_figure_2a_hospital_resistance_fit,
+                       make_figure_2b_community_resistance_fit):
+        return _single_resistance_page(call, _REPORTS[name], parsed, output, reference)
+
+    reason, panels = _single_page_eligibility(name, parsed, aggregate, report)
+    if not reason:
+        reason = call.draw()
+    return reason, panels
+
+
 def _render_report(
     paths: list[Path], runs: list[dict], agg: dict, out: Path,
     csv_runs_with_scale: list[tuple[Path, float | None]],
@@ -11264,53 +11512,9 @@ def _render_report(
         "Figures that need daily observations are limited to those runs."
     )
 
-    def with_columns(columns: list[str], label: str) -> list[Path]:
-        return _filter_simulation_csvs_with_columns(csv_paths, columns, label)
-
-    resistance = {"runs": runs, "summary_mode": FIGURE2_SUMMARY_MODE}
-    renderers: dict[str, Callable[[], object]] = {
-        "Table 1": lambda: make_t1(out),
-        "Table S2": lambda: make_supplementary_table_s2_resistance_benchmarks(runs, out, agg=agg),
-        "1": lambda: make_figure_1_calibration_headline_metrics(agg, out),
-        "2i": lambda: make_figure_2_paper_parts(agg, out, part="2i", **resistance),
-        "2ii": lambda: make_figure_2_paper_parts(agg, out, part="2ii", **resistance),
-        "2iii": lambda: make_figure_2_paper_parts(agg, out, part="2iii", **resistance),
-        "2A": lambda: make_figure_2a_hospital_resistance_fit(agg, out, csv_paths, **resistance),
-        "2B": lambda: make_figure_2b_community_resistance_fit(agg, out, csv_paths, **resistance),
-        "3": lambda: make_figure_3_calibration_drug_class_share(agg, out),
-        "4": lambda: make_figure_4_calibration_infection_deaths(agg, out),
-        "5": lambda: make_figure_5_calibration_carriage_prevalence(agg, out),
-        "6": lambda: make_figure_6b_resistance_trend_by_bacterium(csv_paths, out),
-        "7": lambda: make_figure_20_serious_r_by_hospital_community(paths, out, agg=agg),
-        "8": lambda: make_figure_7_infection_death_rate_by_region(csv_paths, out, agg=agg),
-        "9": lambda: make_figure_8_antibiotic_use_by_context(csv_runs_with_scale, out, agg=agg),
-        "10": lambda: make_figure_11_sepsis_context_effective_therapy(csv_paths, out, agg=agg),
-        "11": lambda: make_figure_15_mean_activity_by_bacteria(csv_paths, out, agg=agg),
-        "12": lambda: make_figure_12_resistance_mechanisms_by_bacterium(csv_paths, out, agg=agg),
-        "13": lambda: make_figure_13_active_infection_incidence(agg, out, runs=runs),
-        "14": lambda: make_figure_14_infection_deaths_by_region_age(runs, out, agg=agg),
-        "15": lambda: make_figure_15_case_fatality(csv_paths, out, agg=agg),
-        "S1": lambda: make_supplementary_figure_s1_potential_activity_retained(
-            with_columns([_SF1_NUMERATOR_COLUMN, _SF1_DENOMINATOR_COLUMN], "Supplementary Figure S1"),
-            out, agg=agg,
-        ),
-        "S2": lambda: make_supplementary_figure_s2_microbiome_resistance_reservoir(runs, out, agg=agg),
-        "S3": lambda: make_supplementary_figure_s3_carrier_vs_non_carrier_incidence(
-            with_columns(_SF3_REQUIRED_COLUMNS, "Supplementary Figure S3"), out, agg=agg,
-        ),
-        "S5": lambda: make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
-            csv_paths, out, agg=agg,
-        ),
-        "S6": lambda: make_supplementary_figure_s6_new_active_infection_denominators(
-            with_columns([_SF6_TOTAL_COLUMN], "Supplementary Figure S6"), paths, out, agg=agg,
-        ),
-        "S8": lambda: make_supplementary_figure_s8_infection_outcome_pathway(
-            with_columns(_ST1_REQUIRED_VECTOR_COLUMNS, "Supplementary Figure S8"), out, agg=agg,
-        ),
-        "exposure": lambda: make_exposure_diagnostic(csv_paths, out, agg=agg),
-        "6A_old": lambda: make_figure_6_resistance_trend(csv_paths, out),
-        "6C_old": lambda: make_figure_6c_serious_r_trend_by_bacterium(csv_paths, out),
-    }
+    renderers = _paper_calls(paths, runs, agg, out, csv_runs_with_scale)
+    if include_exposure:
+        renderers["exposure"] = _PaperCall(make_exposure_diagnostic, csv_paths, out, agg=agg)
 
     def saved_files() -> set[Path]:
         return {path for path in out.rglob("*") if path.is_file()}
@@ -11323,7 +11527,11 @@ def _render_report(
             earlier = saved_files()
             allowed = {out / f"{page}{suffix}" for suffix in _output_suffixes(page)}
             try:
-                renderers[key]()
+                if key == "exposure":
+                    renderers["exposure"].draw()
+                else:
+                    name = _REPORT_KEYS[key]
+                    renderers[name].draw(standalone_label=_REPORTS[name]["label"])
                 unexpected = saved_files() - earlier - allowed
                 if unexpected:
                     names = ", ".join(sorted(path.name for path in unexpected))

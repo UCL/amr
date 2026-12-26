@@ -49,7 +49,7 @@ class PaperCommandTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.snapshot = self.root / "calibration_summary_123456.txt"
         self.snapshot.write_text("Calibration Snapshot\nTarget year: 2025\n", encoding="utf-8")
-        self.assertEqual(paper.OUT_DIR, paper.REPO_ROOT / "paper_tables_v3")
+        self.assertEqual(paper.OUT_DIR, paper.REPO_ROOT / "paper_reports")
         self.out = self.root / paper.OUT_DIR.name
         override = patch.object(paper, "OUT_DIR", self.out)
         override.start()

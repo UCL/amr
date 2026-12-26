@@ -112,6 +112,7 @@ Thumbs.db
 !/data/v3/*.csv
 !/data/v3/*.json
 /paper_tables_v3/
+/paper_reports/
 /.venv-docs/
 /model_description/MODEL_DESCRIPTION.rebuilt.html
 /model_description/v3/MODEL_DESCRIPTION.html

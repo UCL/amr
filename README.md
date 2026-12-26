@@ -206,7 +206,8 @@ to one another.
 If an item fails, the index marks it as an error, the other items are still saved
 and the command exits with status 1.
 
-Without `--out-dir`, the command updates `paper_tables_v3/`. It replaces or removes
+Without `--out-dir`, the command now updates `paper_reports/`. Earlier output
+folders stay where they are. In the new folder the command replaces or removes
 the files of an earlier report and keeps unrelated ones. If an item fails and an
 earlier report is there, that report stays as it was and nothing new is saved.
 The command does not change the archived reports in the checkout's `paper_tables/`.

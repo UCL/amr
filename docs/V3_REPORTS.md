@@ -4,7 +4,8 @@ This guide explains the plots, the calibration snapshot and the paper pages.
 For the model itself, read the
 [model description](../model_description/v3/MODEL_DESCRIPTION.md). The
 [field definitions](v3_full_output_reporting_reference.md) describe the
-columns of the main CSV.
+columns of the main CSV. If you maintain the paper reports, see
+[For report authors](#for-report-authors).
 
 ## What the comparisons mean
 
@@ -73,17 +74,24 @@ antibiotic activity, while paper Figure 6 shows resistance trends by bacterium.
 Grouped Figure 12 shows the global rise of resistance, while paper Figure 12 shows
 resistance mechanisms.
 
-Paper reports depend on where you run them.
+Job Runner and the paper command share one list of paper reports but deliver it
+differently.
 
 - **Job Runner.** Choose **Pull latest & review** and leave **Default** analysis
   selected. Job Runner publishes every paper report that the run is eligible for.
+  The model, inputs, analysis and report list all come from the one Git revision
+  you reviewed. The review gives the reason for any newly withdrawn report. It
+  also says if paper reports are unavailable for that revision. The raw output
+  and other eligible analysis remain available.
   In the analysis ZIP, open `paper_tables/index.html` when available.
   The same folder contains the individual figures, tables and comparisons.
   Earlier runs keep the report content produced by their recorded revisions.
   The raw ZIP contains the run files and excludes the paper pages.
 - **Command line.** The [paper command](../README.md#paper-tables-and-figures)
   attempts the full set. Its index works offline. It marks items with missing
-  data as unavailable or partial, and failed items as errors.
+  data as unavailable or partial, and failed items as errors. Only the command
+  adds the [target ranges](#target-ranges) and, on request, the
+  [antibiotic exposure page](#add-a-page-of-antibiotic-exposure).
 
 ## Activity plots that read scientific inputs
 
@@ -409,3 +417,77 @@ as integers. Missing and non-finite observations remain invalid.
 Cache entries are specific to the source and column selection. Keep the main
 CSV, its run manifest and any companion files together. A new output directory
 keeps a replay separate from earlier results.
+
+## For report authors
+
+The paper command and Job Runner read the same
+[report list](../amr_simulation_output_analysis/paper_reports.json). It sets the
+order, names and files of the paper reports and the reference set they use. Each
+run takes the list from its reviewed Git revision. The list cannot be uploaded or
+chosen separately.
+
+### Change the report list
+
+**No runner change needed.** Commit the list together with the matching code in
+[make_paper_tables.py](../amr_simulation_output_analysis/make_paper_tables.py).
+Leave `schema` as it is.
+
+- **Add a report.** Copy a similar entry, choose a new `id` and add a call with
+  that ID to `_paper_calls`. Set `group` to `projected` if the page reads selected
+  daily columns. Use `indexed` if it needs complete rows or only the snapshot.
+- **Change the order or wording.** Keep the entries of a section together. `label`
+  and `title` appear in the results and the index. The heading on the page is set
+  in the code, so change it there too.
+- **Change a file name.** Edit `stem` and add the old name to `_RETIRED_PAGES`.
+  Record all the old file extensions, including `_comparisons.csv` for a
+  comparison. That lets the command remove the old files when it updates
+  `paper_reports/` without touching unrelated files.
+- **Retire a report or stop requiring it.** Remove the entry and the code that uses
+  its ID, or set `required` to `false`. Give the reason under that ID in
+  `withdrawals`. If the page is gone, retire its file name as above. Keep earlier
+  reasons, because a Job Runner installation can skip revisions. Delete one only
+  if the report becomes required again.
+
+Keep the `id` of an existing report even if its printed number changes. For
+example, the ID of Figure 8 contains `figure_7`.
+
+**Runner change needed first.** Job Runner must support these before you use them.
+
+- A new [reference set](#reference-sets-and-reporting-windows). Job Runner approves
+  the manifest itself. A matching ID in the list is not enough.
+- A new section, `kind`, field or output file type, or more files than Job Runner
+  accepts.
+- Different arguments or results for `validate_paper_reports` or
+  `render_paper_report`.
+- Page code that reads another input file, or imports another project module or
+  Python package.
+
+Before you push, update the [page table](#paper-tables-and-figures) and the expected
+pages in `test_publication_inventory.py` and `test_standalone_commands.py`. Do not
+edit `_PRE_CATALOG_REQUIRED` in `test_paper_reports.py`. It catches a required
+report that disappears without a reason. Job Runner draws pages only after the
+simulation, so draw each changed page with the paper command first. Then run the
+tests from the checkout root. Pull requests to `main` run the same tests.
+
+```bash
+"$py" -m unittest discover -s amr_simulation_output_analysis -t . -p 'test_*.py'
+```
+
+### What Job Runner checks
+
+- **At review.** The list is valid and its reference set is approved. Every report
+  required by the last accepted revision is still required or has a reason. Job
+  Runner reads the list as data and runs no AMR code. If a check fails, paper
+  reports are unavailable for that revision. An older list is never used instead.
+- **Before the simulation.** The code, list and reference files match the reviewed
+  revision. Every listed report has a matching call in the code.
+- **When publishing.** Each page comes from the verified CSV and snapshot of that
+  run. It has all its files or says why it is unavailable.
+
+### What a report can claim
+
+These checks show which code, data and references produced a page. They do not show
+that its method or conclusions are sound. Being listed or marked `required` is not
+evidence either. New titles, labels and reasons should say what was simulated or
+compared. They must not suggest that the model is calibrated or validated. Mark
+missing data as unavailable or partial, never as zero.
