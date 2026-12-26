@@ -186,7 +186,20 @@ def _validation_budget(plan, cpus, memory, reserve):
     workers = min(worker_lifetime.MAX_REGIONAL_CPUS, cpus - 1 - worker_lifetime.MAX_DETAIL_WORKERS,
                   headroom // per_cpu)
     plan["workers"] = max(1, workers)
-    return reserve + (workers * per_cpu if workers >= 2 else 0)
+    plan["reserved_bytes"] = reserve + (workers * per_cpu if workers >= 2 else 0)
+    return plan["reserved_bytes"]
+
+
+def active_reservation():
+    """Return the admitted CPU count and bytes while the validator is live.
+
+    Polling leaves its reply, exit status and input checks to the normal
+    summary and cleanup paths. Never estimate the plan from a later quota.
+    """
+    invocation = _current.get()
+    if invocation is None or invocation.child is None or invocation.child.poll() is not None:
+        return 0, 0
+    return invocation.plan["workers"], invocation.plan["reserved_bytes"]
 
 
 def _reserve_during_load(path, header, batches, selected, cpus, memory):

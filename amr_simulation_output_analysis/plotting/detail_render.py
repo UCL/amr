@@ -36,10 +36,12 @@ if __name__ == "__main__":
     matplotlib.use("Agg")
 
 from amr_simulation_output_analysis import wide_csv, worker_lifetime
+from amr_simulation_output_analysis.config import PlotConfig
 
 
 _LOG = logging.getLogger(__name__)
 _pending = ContextVar("pending_detail_images", default=None)
+_GIB = 1024**3
 _MAX_IMAGES = 128
 _MAX_PNG = 16 * 1024**2
 _JOIN_TIMEOUT = 120
@@ -131,27 +133,41 @@ def publish(chart, path):
     return True
 
 
-def _reserve(rows):
-    # Include all anonymous outputs, input lines, the parent and the
-    # optional regional report. Each active detail worker needs another GiB.
-    return 24 * 1024**3 + _MAX_IMAGES * (_MAX_PNG + rows * 7 * 8)
+def _reserve(rows, regional_bytes):
+    from ..data_loader import retained_batch_bytes
+
+    # The observed whole drawing stage peaked just above 12 GiB at 35,040
+    # days. Round up to 16 GiB for the parent. Scale beyond that for a
+    # selection, consolidation and reorder plus 4 GiB of drawing scratch.
+    parent = max(16 * _GIB, 4 * _GIB + 3 * retained_batch_bytes())
+    # Keep the original combined floor. Charge the active regional plan
+    # only once, in spendable bytes, before adding anonymous PNGs and lines.
+    return max(24 * _GIB, parent + regional_bytes) + _MAX_IMAGES * (_MAX_PNG + rows * 7 * 8)
+
+
+def drawing_budget(rows):
+    """Remaining slots and bytes for the two drawing pools together."""
+    from ..regional_overlap import active_reservation
+
+    regional_cpus, regional_bytes = active_reservation()
+    cpus = wide_csv.available_cpus()
+    if cpus < 4:
+        return 0, 0
+    spendable = (wide_csv.available_memory() or 0) * 3 // 4
+    return cpus - 1 - regional_cpus, spendable - _reserve(rows, regional_bytes)
 
 
 def _worker_count(rows):
-    # Four workers hide the two series families behind grouped drawing.
-    # Reserve CPUs for both the parent and the optional regional validation.
     if not hasattr(os, "memfd_create") or not 2048 <= rows <= 65536:
         return 0
-    cpus = wide_csv.available_cpus()
-    if cpus < 4:
-        return 0
-    headroom = (wide_csv.available_memory() or 0) * 3 // 4 - _reserve(rows)
-    workers = min(worker_lifetime.MAX_DETAIL_WORKERS, cpus - 2, headroom // 1024**3)
+    cpus, headroom = drawing_budget(rows)
+    workers = min(worker_lifetime.MAX_DETAIL_WORKERS, cpus, headroom // _GIB)
     return workers if workers >= 2 else 0
 
 
 class _Batch:
-    def __init__(self):
+    def __init__(self, rows=0):
+        self.rows = rows
         self.resources = ExitStack()
         self.children = set()
         self.outputs = {}
@@ -172,6 +188,8 @@ class _Batch:
             self.style = _style_identity()
         jobs = [[] for _ in range(workers)]
         for i, chart in enumerate(charts):
+            if chart.settings.get("dpi") != PlotConfig.dpi:
+                raise ValueError("Detail workers require the default DPI")
             if i >= _MAX_IMAGES:
                 raise ValueError("Too many detail figures")
             key = chart.key()
@@ -192,6 +210,10 @@ class _Batch:
                     for line in chart.lines:
                         np.save(plan, np.asarray(line), allow_pickle=False)
                 plan.seek(0)
+                # Chart preparation and each preceding launch can take time.
+                # Check the whole cohort after writing this child’s plan.
+                if _worker_count(self.rows) < workers:
+                    raise RuntimeError("Detail drawing budget changed")
                 child = subprocess.Popen(
                     [sys.executable, "-I", "-B", __file__], stdin=plan, env=env,
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -222,6 +244,13 @@ class _Batch:
                 # even if a handler omits a chart or changes its inputs.
                 for key, item in islice(self.outputs.items(), self.slots):
                     if not isinstance(item, Future):
+                        # A thread starts lazily on submission. If its pool
+                        # no longer fits, drain outstanding checks and read
+                        # the remaining PNGs synchronously at publication.
+                        if _worker_count(self.rows) < self.slots:
+                            self.decoders.shutdown()
+                            self.decoders = None
+                            break
                         self.outputs[key] = self.decoders.submit(_read_image, item)
             output = self.outputs.pop(chart.key(), None)
             if output is None:
@@ -236,7 +265,7 @@ class _Batch:
 @contextmanager
 def overlap(charts, rows):
     """Abandon speculative work on failure or early exit. Never retry cancellation."""
-    batch = _Batch()
+    batch = _Batch(rows)
     try:
         workers = _worker_count(rows)
         if workers:

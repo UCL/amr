@@ -13,6 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from . import data_loader, regional_overlap
 from .config import PlotConfig
 from .plotting import detail_plots as detail
 from .plotting import detail_render as render
@@ -32,7 +33,7 @@ def example():
 
 
 def config(path):
-    return PlotConfig(output_dir=path, dpi=35, smoothing_window_days=1,
+    return PlotConfig(output_dir=path, smoothing_window_days=1,
                       death_rate_by_region=False, microbiome_resistance_microbiome_vs_infection=True)
 
 
@@ -62,6 +63,80 @@ class ChartTests(unittest.TestCase):
             ):
                 start.assert_not_called()
                 self.assertIsNone(render._pending.get())
+
+    def test_detail_budget_accounts_for_a_validator_admitted_before_quota_drop(self):
+        gib = 1024**3
+        with (
+            patch.object(os, "memfd_create", create=True),
+            patch.object(render.wide_csv, "available_cpus") as cpus,
+            patch.object(render.wide_csv, "available_memory", return_value=128 * gib),
+            patch.object(regional_overlap, "active_reservation") as regional,
+        ):
+            for quota, validator, expected in ((8, 6, 0), (9, 6, 2), (10, 6, 3), (11, 6, 4),
+                                               (8, 3, 4), (8, 0, 4)):
+                with self.subTest(quota=quota, validator=validator):
+                    regional.return_value = validator, 30 * gib if validator else 0
+                    cpus.return_value = quota
+                    self.assertEqual(render._worker_count(35040), expected)
+
+    def test_memory_charges_large_validator_once_and_scales_with_retained_frame(self):
+        gib = 1024**3
+        rows = 35040
+        images = 128 * (16 * 1024**2 + rows * 7 * 8)
+        with (
+            patch.object(os, "memfd_create", create=True),
+            patch.object(render.wide_csv, "available_cpus", return_value=16),
+            patch.object(render.wide_csv, "available_memory") as memory,
+            patch.object(regional_overlap, "active_reservation", return_value=(6, 30 * gib)),
+            patch.object(data_loader, "retained_batch_bytes") as raw,
+        ):
+            for raw_gib, parent_gib in ((3, 16), (6, 22)):
+                raw.return_value = raw_gib * gib
+                base = (30 + parent_gib) * gib + images
+                for slots, adjustment, expected in ((4, 0, 4), (4, -1, 3), (2, 0, 2), (2, -1, 0)):
+                    with self.subTest(raw=raw_gib, slots=slots, adjustment=adjustment):
+                        memory.return_value = (4 * (base + slots * gib) + 2) // 3 + adjustment
+                        self.assertEqual(render._worker_count(rows), expected)
+
+    @unittest.skipUnless(hasattr(os, "memfd_create"), "Linux anonymous files required")
+    def test_recheck_every_detail_launch_after_staging_and_reap_on_loss(self):
+        gib = 1024**3
+        charts = [self.charts[0]._replace(name=str(i)) for i in range(4)]
+        for started, quota, memory, cancelled in (
+            (0, 8, 128, False), (1, 10, 128, False), (3, 16, 64, False), (1, 8, 128, True),
+        ):
+            children = [Mock() for _ in range(started)]
+            for child in children:
+                child.poll.return_value = -signal.SIGTERM if cancelled else None
+                child.wait.return_value = -signal.SIGTERM if cancelled else -signal.SIGKILL
+            with (
+                self.subTest(started=started, quota=quota, memory=memory, cancelled=cancelled),
+                patch.object(regional_overlap, "active_reservation", return_value=(6, 30 * gib)),
+                patch.object(render.wide_csv, "available_cpus", side_effect=[16] * (1 + started) + [quota]),
+                patch.object(render.wide_csv, "available_memory",
+                             side_effect=[128 * gib] * (1 + started) + [memory * gib]),
+                patch.object(render.subprocess, "Popen", side_effect=children) as launch,
+            ):
+                if cancelled:
+                    with self.assertRaises(SystemExit), render.overlap(charts, 35040):
+                        self.fail("Cancellation was lost")
+                else:
+                    with render.overlap(charts, 35040):
+                        self.assertIsNone(render._pending.get())
+                self.assertEqual(launch.call_count, started)
+            for child in children:
+                child.wait.assert_called_once_with()
+                self.assertEqual(child.kill.called, not cancelled)
+
+    def test_nondefault_dpi_declines_before_subprocess(self):
+        chart = self.charts[0]._replace(settings={**self.charts[0].settings, "dpi": 600})
+        with (
+            patch.object(render, "_worker_count", return_value=4),
+            patch.object(render.subprocess, "Popen") as launch,
+            render.overlap([chart], 35040),
+        ):
+            self.assertIsNone(render._pending.get())
+            launch.assert_not_called()
 
     def test_chart_key_includes_every_line_label_and_output_option(self):
         chart, other = self.charts
@@ -128,6 +203,7 @@ class ChartTests(unittest.TestCase):
             render._pending.reset(token)
 
     def staged_pair(self):
+        self.enterContext(patch.object(render, "_worker_count", return_value=2))
         batch = render._Batch()
         batch.style = render._style_identity()
         for chart in self.charts:
@@ -165,6 +241,21 @@ class ChartTests(unittest.TestCase):
                     self.assertFalse(batch.outputs)
             self.assertEqual(len(threads), 2)
             self.assertFalse(any(thread.is_alive() for thread in threads))
+
+    def test_detail_decoder_budget_loss_drains_then_checks_remaining_pngs_inline(self):
+        batch = self.staged_pair()
+        threads = {}
+        with (
+            closing(batch),
+            patch.object(render, "_worker_count", side_effect=[2, 0]),
+            patch.object(render, "check_png", lambda png: threads.update({png: threading.current_thread()})),
+        ):
+            self.assertEqual(batch.take(self.charts[0]), b"incidence")
+            self.assertEqual(batch.take(self.charts[1]), b"microbiome")
+            self.assertIsNone(batch.decoders)
+        self.assertIsNot(threads[b"incidence"], threading.current_thread())
+        self.assertFalse(threads[b"incidence"].is_alive())
+        self.assertIs(threads[b"microbiome"], threading.current_thread())
 
     def test_partial_decoder_startup_joins_before_fallback(self):
         batch = self.staged_pair()

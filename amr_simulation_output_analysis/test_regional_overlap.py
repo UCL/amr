@@ -271,6 +271,27 @@ class RegionalOverlapTests(unittest.TestCase):
                 self.assertLessEqual(workers + min(4, cpus - 2) + 1, cpus)
                 self.assertLessEqual(total, gib * 1024**3 * 3 // 4)
 
+    def test_active_reservation_tracks_admitted_plan_and_preserves_late_errors(self):
+        gib = 1024**3
+        self.assertEqual(overlap.active_reservation(), (0, 0))
+        with self.active() as invocation:
+            invocation.plan = self.plan()
+            reserved = overlap._validation_budget(invocation.plan, 16, 96 * gib, 30 * gib)
+            self.assertEqual(overlap.active_reservation(), (0, 0))
+            child = invocation.child = Mock()
+            child.poll.return_value = None
+            self.assertEqual(overlap.active_reservation(), (6, reserved))
+            self.assertEqual(reserved, 30 * gib + 6 * 384 * 1024**2)
+            child.poll.return_value = child.wait.return_value = child.returncode = overlap._CHANGED
+            self.assertEqual(overlap.active_reservation(), (0, 0))
+            child.communicate.assert_not_called()
+            child.stdout.close.assert_not_called()
+            child.communicate.return_value = (b"", None)
+            with self.assertRaises(SourceChangedError):
+                self.take()
+            child.wait.assert_called_once_with()
+            child.stdout.close.assert_called_once_with()
+
     def test_early_child_cancellation_does_not_become_serial_fallback(self):
         child = Mock()
         child.poll.return_value = child.wait.return_value = -signal.SIGTERM

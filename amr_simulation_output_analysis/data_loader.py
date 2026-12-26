@@ -259,6 +259,7 @@ class _BatchFrames:
     def __init__(self, runner_cache=None):
         self.runner_cache = runner_cache
         self.raw = None
+        self.raw_bytes = 0
         self.context = None
         self.persist = False
         self.selections = {}
@@ -286,13 +287,15 @@ class _BatchFrames:
                 or not _default_plot_request(context["options"])
                 or not 2048 <= len(frame) <= 65536 or wide_csv.available_cpus() < 4):
             return False
-        needed = 32 * 1024**3 + 5 * _frame_bytes(frame)
+        raw_bytes = _frame_bytes(frame)
+        needed = 32 * 1024**3 + 5 * raw_bytes
         if needed > (wide_csv.available_memory() or 0) * 3 // 4:
             return False
         if frame.columns.tolist() != context["options"]["selected_columns"]:
             return False
         self.context = context
         self.raw = frame
+        self.raw_bytes = raw_bytes
         self.persist = self._persist_cache(cache_path)
         logger.info("Retained verified raw data for plotting and calibration")
         return True
@@ -313,6 +316,12 @@ def batch_frames(*, runner_cache=None):
         yield
     finally:
         _batch_frames.reset(token)
+
+
+def retained_batch_bytes():
+    """Keep the raw size for drawing admission even after projection."""
+    batch = _batch_frames.get()
+    return 0 if batch is None else batch.raw_bytes
 
 
 def retained_batch_frame(frame):

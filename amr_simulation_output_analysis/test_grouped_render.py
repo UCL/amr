@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
+from . import regional_overlap, wide_csv
 from .config import PlotConfig
 from .plotting import grouped_plots as grouped, grouped_render as render
 
@@ -29,17 +30,25 @@ class GroupedRenderTests(unittest.TestCase):
         self.size = (16, 10)
         self.run = "718047"
 
+    def pending_details(self, workers=4):
+        batch = render.detail_render._Batch(len(self.frame))
+        batch.children.update(range(workers))
+        token = render.detail_render._pending.set(batch)
+        self.addCleanup(render.detail_render._pending.reset, token)
+        self.addCleanup(batch.close)
+        return batch
+
     def test_requires_default_request_and_budget_after_other_workers(self):
         def eligible(config):
             return render._eligible(self.frame, config, self.run, self.size)
 
         self.assertFalse(eligible(self.config))
-        token = render.detail_render._pending.set(object())
-        self.addCleanup(render.detail_render._pending.reset, token)
+        self.pending_details()
         with (
             patch.object(os, "memfd_create", create=True),
-            patch.object(render.wide_csv, "available_cpus", return_value=16) as cpu,
-            patch.object(render.wide_csv, "available_memory", return_value=90 * 1024**3) as memory,
+            patch.object(regional_overlap, "active_reservation", return_value=(6, 8 * 1024**3)),
+            patch.object(wide_csv, "available_cpus", return_value=16) as cpu,
+            patch.object(wide_csv, "available_memory", return_value=90 * 1024**3) as memory,
         ):
             self.assertTrue(eligible(self.config))
             self.assertTrue(render._eligible(self.frame, self.config, "718047_repeat_3", self.size))
@@ -49,15 +58,80 @@ class GroupedRenderTests(unittest.TestCase):
                               dict(create_grouped_figure_5=False), dict(show_plots=True)):
                 with self.subTest(overrides=overrides):
                     self.assertFalse(eligible(replace(self.config, **overrides)))
-            for allowance in (None, 48 * 1024**3):
-                memory.return_value = allowance
-                self.assertFalse(eligible(self.config))
-            memory.return_value = 110 * 1024**3
             cpu.return_value = 15
             self.assertFalse(eligible(self.config))
             cpu.return_value = 20
+            for allowance in (48 * 1024**3, None):
+                memory.return_value = allowance
+                self.assertFalse(eligible(self.config))
+            memory.return_value = 110 * 1024**3
+            self.pending_details()
+            self.assertTrue(eligible(self.config))
             self.frame = self.frame.iloc[:-1]
             self.assertFalse(eligible(self.config))
+
+    def test_grouped_admission_charges_arrow_staging_and_both_live_cohorts(self):
+        gib = 1024**3
+        rows = 35040
+        with (
+            patch.object(regional_overlap, "active_reservation", return_value=(6, 30 * gib)),
+            patch.object(wide_csv, "available_cpus") as cpu,
+            patch.object(wide_csv, "available_memory") as memory,
+        ):
+            for detail in (2, 4, 10):
+                self.pending_details(detail)
+                # Parent, validator, detail slots, Arrow staging, five
+                # 3-GiB grouped slots, plus all retained chart artifacts.
+                total = (16 + 30 + detail + 3 + 5 * 3) * gib + 128 * (16 * 1024**2 + rows * 7 * 8)
+                for cpu_delta, byte_delta in ((0, 0), (-1, 0), (0, -1)):
+                    with self.subTest(detail=detail, cpu=cpu_delta, memory=byte_delta):
+                        cpu.return_value = 1 + 6 + detail + 5 + cpu_delta
+                        memory.return_value = (4 * total + 2) // 3 + byte_delta
+                        self.assertEqual(render._admitted(rows), cpu_delta == byte_delta == 0)
+
+    @unittest.skipUnless(hasattr(os, "memfd_create"), "Linux anonymous files required")
+    def test_resource_loss_after_arrow_or_partial_launch_reaps_before_serial_retry(self):
+        gib = 1024**3
+        for started, quota, memory in ((0, 15, 128), (1, 16, 90), (3, 8, 128)):
+            batch = self.pending_details()
+            close = Mock()
+            batch.resources.callback(close)
+            children = [Mock() for _ in range(started)]
+            for child in children:
+                child.poll.return_value = None
+                child.wait.return_value = -signal.SIGKILL
+            with (
+                self.subTest(started=started, quota=quota, memory=memory),
+                patch.object(regional_overlap, "active_reservation", return_value=(6, 30 * gib)),
+                patch.object(wide_csv, "available_cpus", side_effect=[16] * (1 + started) + [quota]),
+                patch.object(wide_csv, "available_memory",
+                             side_effect=[128 * gib] * (1 + started) + [memory * gib]),
+                patch.object(render, "_share") as stage,
+                patch.object(render.subprocess, "Popen", side_effect=children) as launch,
+                patch.object(grouped, "_draw") as draw,
+            ):
+                self.assertFalse(self.prepare())
+                stage.assert_called_once()
+                self.assertEqual(launch.call_count, started)
+                draw.assert_not_called()
+                self.assertEqual(close.called, quota == 8)
+            for child in children:
+                child.kill.assert_called_once_with()
+                child.wait.assert_called_once_with()
+
+    def test_grouped_decoder_does_not_start_another_thread_after_quota_loss(self):
+        self.pending_details()
+        records = [(2, b"first", "", ""), (3, b"second", "", "")]
+        with (
+            patch.object(regional_overlap, "active_reservation", return_value=(6, 8 * 1024**3)),
+            patch.object(wide_csv, "available_cpus", side_effect=[16, 15]),
+            patch.object(wide_csv, "available_memory", return_value=128 * 1024**3),
+            patch.object(render, "_records", return_value=iter(records)),
+            patch.object(render.detail_render, "check_png") as check,
+            self.assertRaisesRegex(RuntimeError, "Grouped PNG budget changed"),
+        ):
+            render._images({}, 35040)
+        self.assertNotIn(b"second", [call.args[0] for call in check.call_args_list])
 
     def test_new_fields_cannot_silently_disappear_from_a_worker(self):
         values = pd.DataFrame({"x": [1]})
@@ -185,6 +259,7 @@ class GroupedRenderTests(unittest.TestCase):
             with (
                 patch.object(render, "_eligible", return_value=True),
                 patch.object(render, "_start", return_value=(set(), jobs)),
+                patch.object(render, "_admitted", return_value=True),
                 patch.object(render.detail_render, "_style_identity", side_effect=styles),
                 patch.object(grouped, "_draw", side_effect=self.record_draw),
             ):
@@ -332,6 +407,7 @@ class GroupedRenderTests(unittest.TestCase):
             with (
                 redirect_stdout(actual),
                 patch.object(render, "_eligible", return_value=True),
+                patch.object(render, "_admitted", return_value=True),
                 patch.object(render, "_publish", wraps=render._publish) as publish,
             ):
                 self.assertTrue(self.prepare())

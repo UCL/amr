@@ -30,7 +30,7 @@ import pandas as pd
 if __name__ == "__main__":
     matplotlib.use("Agg")
 
-from amr_simulation_output_analysis import wide_csv, worker_lifetime
+from amr_simulation_output_analysis import worker_lifetime
 from amr_simulation_output_analysis.column_selector import get_required_columns
 from amr_simulation_output_analysis.config import PlotConfig, STANDALONE_DETAIL_PLOTS
 from amr_simulation_output_analysis.plotting import detail_render, grouped_plots
@@ -57,15 +57,26 @@ def _eligible(frame, config, run_id, size):
     if config != defaults:
         return False
 
-    busy = 1 + worker_lifetime.MAX_REGIONAL_CPUS + worker_lifetime.MAX_DETAIL_WORKERS
-    if wide_csv.available_cpus() < busy + len(_PAIRS):
+    return _admitted(len(frame))
+
+
+def _admitted(rows):
+    """Check both cohorts against a fresh sample after deducting the validator."""
+    batch = detail_render._pending.get()
+    if batch is None or not batch.children:
+        return False
+    detail = len(batch.children)
+    cpus, memory = detail_render.drawing_budget(rows)
+    if cpus < detail or memory < detail * _GIB:
+        # Even the earlier cohort no longer fits. Give the main process
+        # the normal serial path after reaping its speculative children.
+        batch.close()
         return False
     # At most 2,048 numeric columns, 65,536 rows and 8 bytes per cell.
     # Count the shared file once and allow for its construction, all staged
     # PNGs and checks, plus three GiB of private scratch per interpreter.
-    reserve = detail_render._reserve(len(frame)) + worker_lifetime.MAX_DETAIL_WORKERS * _GIB
-    reserve += (3 + 3 * len(_PAIRS)) * _GIB
-    return (wide_csv.available_memory() or 0) * 3 // 4 >= reserve
+    reserve = (detail + 3 + 3 * len(_PAIRS)) * _GIB
+    return cpus >= detail + len(_PAIRS) and memory >= reserve
 
 
 class _ProjectedFrame:
@@ -125,6 +136,9 @@ def _start(stack, frame, run_id, size, style):
                        frame.columns.tolist(), str(run_id), size, pair]
             plan.write(json.dumps(request).encode() + b"\n")
             plan.seek(0)
+            # Include Arrow staging, this plan and any launches so far.
+            if not _admitted(len(frame)):
+                raise RuntimeError("Grouped drawing budget changed")
             child = subprocess.Popen(
                 [sys.executable, "-I", "-B", __file__], env=env,
                 stdin=plan, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -156,7 +170,15 @@ def _records(jobs):
             raise ValueError("Unexpected grouped output")
 
 
-def _images(jobs):
+def _images(jobs, rows):
+    def admitted_records():
+        for record in _records(jobs):
+            # PNG checks reuse the exited renderers’ slots. Their thread
+            # pool can start another thread on any submission.
+            if not _admitted(rows):
+                raise RuntimeError("Grouped PNG budget changed")
+            yield record
+
     def checked(record):
         detail_render.check_png(record[1])
         return record
@@ -165,7 +187,7 @@ def _images(jobs):
     # payloads in parallel and accept the entire set before the first save.
     with ExitStack() as stack:
         pool = detail_render.png_pool(stack, len(_PAIRS))
-        return list(pool.map(checked, _records(jobs)))
+        return list(pool.map(checked, admitted_records()))
 
 
 def _only(config, number):
@@ -197,7 +219,7 @@ def render_independent_figures(frame, config, run_id, size):
             try:
                 worker_lifetime.wait_for_workers(children, "grouped", timeout=120)
                 if style == detail_render._style_identity():
-                    images = _images(jobs)
+                    images = _images(jobs, len(frame))
             except Exception:
                 _LOG.debug("Retrying grouped figures 2–11 in the parent", exc_info=True)
             stack.close()  # Reap before drawing again or consulting the raw cache.

@@ -98,7 +98,8 @@ def create_all_plots(config=None):
         )
 
     preview = nullcontext()
-    if single_pass and config.figure_format == "png" and not config.show_plots:
+    if (single_pass and config.figure_format == "png" and not config.show_plots
+            and config.dpi == PlotConfig.dpi):
         from .plotting import detail_render
         from .plotting.detail_plots import preview_detail_charts
 
