@@ -50,14 +50,14 @@ def _read(directory: Path, name: str, digest: str, size: int | None = None) -> b
     recovery = "Restore the complete data directory from the same model revision."
     try:
         if path.is_symlink() or not path.is_file():
-            raise ReportInputError(f"Missing or invalid V3 reference {label}. {recovery}")
+            raise ReportInputError(f"Missing or invalid reference file {label}. {recovery}")
         with path.open("rb") as source:
             # Bound reads even when the installed file was accidentally replaced.
             content = source.read((size if size is not None else 65536) + 1)
     except OSError as error:
-        raise ReportInputError(f"Cannot read V3 reference {label}. {recovery}") from error
+        raise ReportInputError(f"Cannot read reference file {label}. {recovery}") from error
     if (size is not None and len(content) != size) or hashlib.sha256(content).hexdigest() != digest:
-        raise ReportInputError(f"V3 reference {label} failed SHA-256 verification. {recovery}")
+        raise ReportInputError(f"Reference file {label} failed SHA-256 verification. {recovery}")
     return content
 
 
@@ -70,7 +70,7 @@ def reject_unversioned_matrix(root: Path = REPO_ROOT) -> None:
     matrix = root / DATA_DIR / "potency_audit_matrix.csv"
     if matrix.exists() or matrix.is_symlink():
         raise ReportInputError(
-            f"{DATA_DIR.as_posix()}/{matrix.name} is outside the V3 summary reference set. "
+            f"{DATA_DIR.as_posix()}/{matrix.name} is outside the summary reference set. "
             "Restore the complete data directory from the same model revision."
         )
 
@@ -79,7 +79,7 @@ def load_report_inputs(root: Path = REPO_ROOT) -> ReportInputs:
     """Verify the manifest and every input before any report work begins."""
     directory = root.resolve() / DATA_DIR
     if directory.resolve() != directory:
-        raise ReportInputError("The V3 reference data directory must be part of the model checkout.")
+        raise ReportInputError("The reference data directory must be part of the model checkout.")
     reject_unversioned_matrix(root)
     manifest = json.loads(_read(directory, MANIFEST, MANIFEST_SHA256))
     files = {

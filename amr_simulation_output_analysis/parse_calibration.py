@@ -431,6 +431,7 @@ def parse_file(path: Union[str, Path]) -> dict:
     for line in sec.get("_header", []):
         s = line.strip()
         for raw_key, label in [
+            ("Summary reference set:",     "summary_reference_set"),
             ("V3 summary reference set:",  "summary_reference_set"),
             ("Reference manifest SHA-256:", "reference_manifest_sha256"),
             ("Target year:",                "target_year"),
@@ -452,7 +453,8 @@ def parse_file(path: Union[str, Path]) -> dict:
                     label in {"target_year", "summary_reference_set", "reference_manifest_sha256"}
                     or label.startswith("scoped_death_")
                 ):
-                    raise ValueError(f"Duplicate {raw_key} header in {path}")
+                    name = "summary reference set" if label == "summary_reference_set" else raw_key
+                    raise ValueError(f"Duplicate {name} header in {path}")
                 meta[label] = s.split(":", 1)[1].strip()
 
     # --- generic table sections ----------------------------------------------

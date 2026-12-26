@@ -4,7 +4,7 @@ r"""Verify and extract one Job Runner raw-output ZIP for the standalone analysis
     PYTHON scripts/prepare_job_runner_outputs.py RAW_ZIP NEW_OUTPUT_DIRECTORY \
         --source-commit TRUSTED_FULL_SHA
 
-RAW_ZIP holds one V3 run as flat files, with a single run_manifest_<id>.json
+RAW_ZIP holds one AMR run as flat files, with a single run_manifest_<id>.json
 and every file that manifest declares. The manifest must record
 TRUSTED_FULL_SHA as its source commit. Each declared file must carry its
 registered name and match the declared size and SHA-256 while it is streamed

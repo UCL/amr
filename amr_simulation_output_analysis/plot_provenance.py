@@ -57,7 +57,7 @@ def single_policy_plot_rows(frame: pd.DataFrame) -> pd.DataFrame:
     """Put one history in chronological order before any rolling window."""
     if "policy_option" in frame and frame["policy_option"].nunique(dropna=False) > 1:
         raise ValueError(
-            "Detail plots require one policy per input. Use the original V1 revision "
+            "Detail plots require one policy per input. Use the original Git revision "
             "and environment for historical policy comparisons."
         )
     clock = next((key for key in ("time_step", "time_in_years") if key in frame), None)
@@ -96,7 +96,7 @@ def _full_schema() -> tuple[tuple[str, ...], frozenset[str]]:
         raise NativeInputError("Unexpected schema-7 CSV header")
     names = tuple(header.decode("utf-8").rstrip("\n").split(","))
     table = _MAPPING.read_bytes()
-    if hashlib.sha256(table).hexdigest() != "7546c6c2450f4471e4cab679ecdd4cd0f764d117ba73ea7e61b3f6c7f3a2df2c":
+    if hashlib.sha256(table).hexdigest() != "01e2da80e7f479de535ef4d67bcb4cef275bad780b443f543ead4d5deb63a37f":
         raise NativeInputError("Unexpected schema-7 field definitions")
     seen = set()
     unavailable = set()
@@ -136,13 +136,14 @@ def _standalone_source(path: Path, files: dict[Path, dict | None]) -> protocol.V
     files[sibling] = manifest_source
     full = outputs.get("full") if isinstance(outputs, dict) else None
     fingerprint = source_fingerprint(path)
+    digests = protocol.NativeDigests(path, outputs)
     if (
         "schema_version" in manifest or "producer" in manifest
         or not protocol.matches_native_artifact(identity, match[1])
         or not isinstance(full, dict) or full.get("name") != path.name
         or type(full.get("columns")) is not int or full["columns"] != _SCHEMA_COLUMNS
         or type(full.get("bytes")) is not int or full["bytes"] != fingerprint["st_size"]
-        or full.get("sha256") != protocol._digest(path)
+        or full.get("sha256") != digests.digest(path, fingerprint)
     ):
         raise NativeInputError(f"Native manifest {sibling.name} does not match {path.name}")
     assert_source_unchanged(path, fingerprint)
@@ -150,6 +151,8 @@ def _standalone_source(path: Path, files: dict[Path, dict | None]) -> protocol.V
     for kind in ("regional_resistance", "scoped_deaths"):
         companion = path.with_name(f"{kind}_{match[1]}.csv")
         if not companion.exists():
+            if digests.regional is not None and companion == digests.regional[0]:
+                raise SourceChangedError(f"Source disappeared while verifying: {companion}")
             # Early downloads and runs without optional outputs may lack companions.
             files[companion] = None
             continue
@@ -158,7 +161,7 @@ def _standalone_source(path: Path, files: dict[Path, dict | None]) -> protocol.V
         if (
             not isinstance(descriptor, dict) or descriptor.get("name") != companion.name
             or type(descriptor.get("bytes")) is not int or descriptor["bytes"] != info["st_size"]
-            or descriptor.get("sha256") != protocol._digest(companion)
+            or descriptor.get("sha256") != digests.digest(companion, info)
         ):
             raise NativeInputError(f"Native manifest {sibling.name} does not match {companion.name}")
         assert_source_unchanged(companion, info)
@@ -167,6 +170,7 @@ def _standalone_source(path: Path, files: dict[Path, dict | None]) -> protocol.V
     resolved = inputs.get("resolved_identity_sha256") if isinstance(inputs, dict) else None
     return protocol.VerifiedPlotSource(
         {**fingerprint, "sha256": full["sha256"]}, identity["run_id"], resolved,
+        files[path.with_name(f"regional_resistance_{match[1]}.csv")], digests.row_lengths,
     )
 
 
@@ -197,12 +201,17 @@ def standalone_plot_source(path: Path, *, legacy_v1: bool = False):
         return
 
     if legacy_v1:
-        raise NativeInputError("This CSV has a verified V3 manifest. Remove --legacy-v1.")
+        raise NativeInputError("This CSV has a verified run manifest. Remove --legacy-v1.")
 
     # Reuse the verified main digest during plotting, just as the runner does.
     token = protocol.verified_plot_source.set(source)
     try:
         yield source.run_id
+    except (KeyboardInterrupt, SystemExit):
+        # No snapshot follows cancellation. Skip the remaining file checks
+        # so a missing input cannot turn an interrupt into an ordinary error.
+        files.clear()
+        raise
     finally:
         protocol.verified_plot_source.reset(token)
         for file, expected in files.items():
@@ -211,7 +220,7 @@ def standalone_plot_source(path: Path, *, legacy_v1: bool = False):
                     raise NativeInputError(f"Unexpected companion appeared during plotting: {file.name}")
                 continue
             # A same-size overwrite can share the original filesystem timestamp.
-            # Companions are first consumed by the summary, after plotting.
+            # Recheck even when the regional report started during plotting.
             digest = expected.get("sha256")
             metadata = {key: value for key, value in expected.items() if key != "sha256"}
             assert_source_unchanged(file, metadata)
@@ -231,7 +240,7 @@ def unavailable_plot_fields(
     """Limit an ambiguous preview without granting it a verified identity."""
     if native is not None:
         if legacy_v1:
-            raise NativeInputError("This CSV has a verified V3 manifest. Remove --legacy-v1.")
+            raise NativeInputError("This CSV has a verified run manifest. Remove --legacy-v1.")
         return native.unavailable
     if legacy_v1:
         return frozenset()
@@ -240,9 +249,9 @@ def unavailable_plot_fields(
     if not unavailable:
         return frozenset()
     logger.warning(
-        "Unverified preview. V1 and V3 share field names. Hiding fields V3 does "
-        "not measure. Keep the original CSV and run manifest together for V3. "
-        "For a known V1 file use --legacy-v1."
+        "Unverified preview. Some field names were reused. Hiding fields the current model does "
+        "not measure. Keep the original CSV and its run manifest together. "
+        "Use --legacy-v1 only for a CSV from the earlier engine."
     )
     return unavailable
 
@@ -256,7 +265,7 @@ def native_plot_columns(path: Path, fingerprint: dict, columns: list[str]) -> Na
             return None
     native = _verified_columns(path, fingerprint, columns, verified)
     logger.warning(
-        "Native v3 leaves %s compatibility fields unmeasured. Plots exclude those fields, "
+        "AMR leaves %s compatibility fields unmeasured. Plots exclude those fields, "
         "including polypharmacy, carriage duration, infection resolution and drug scores. "
         "Affected panels or charts may be unavailable.",
         f"{len(native.unavailable):,}",

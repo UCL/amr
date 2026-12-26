@@ -105,11 +105,6 @@ def create_grouped_plots(df, config=None, run_identifier: Optional[str] = None):
 
 
 def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
-    # Get plot settings from config
-    SMOOTHING_WINDOW_DAYS = getattr(config, 'smoothing_window_days', 1095)
-    PLOT_DPI = config.dpi
-    PLOT_BBOX = 'tight'
-    
     # Dynamically determine figure size
     try:
         import tkinter as tk
@@ -128,6 +123,103 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
     
     # Create output directory if it doesn't exist
     config.output_dir.mkdir(parents=True, exist_ok=True)
+
+    size = (FIG_W, FIG_H)
+    handled = False
+    if not policy_rows:
+        from .grouped_render import render_independent_figures
+
+        handled = render_independent_figures(df, config, run_identifier, size)
+    if not handled:
+        _draw(df, config, run_identifier, size, plt.savefig, policy_rows)
+    print("[OK] Grouped plots (1-12) creation completed")
+
+
+def _trailing_counts(values, primary, expanded):
+    """Both trailing sums share one exact prefix, including the partial first year."""
+    prefix = values.cumsum()
+    annual = prefix.copy()
+    annual[primary:] -= prefix[:-primary]
+    if expanded == primary:
+        return annual, annual
+    longer = prefix.copy()
+    longer[expanded:] -= prefix[:-expanded]
+    return annual, longer
+
+
+def _native_pair_percentages(df, entries, windows=None):
+    """Figure 12 daily volume and pair mean, or only the trailing benchmark mean.
+
+    Stream native counts in plot order, holding only the current denominator.
+    Return None to use the general pandas calculations for other inputs.
+    """
+    rows = len(df)
+    if (not entries or not 1 <= rows <= 65536 or not df.columns.is_unique
+            or not df.index.identical(pd.RangeIndex(rows))):
+        return None
+
+    # Every daily total (including repeated denominators), time prefix and
+    # intermediate sum must be exact in both int64 and the pandas float64 path.
+    limit = 2**53 // max(rows, len(entries))
+
+    def counts(name):
+        column = df[name]
+        if (not isinstance(column.dtype, pd.ArrowDtype) or column.dtype.kind != "i"
+                or column.array.__arrow_array__().null_count):
+            return None
+        values = np.asarray(column)
+        if values.dtype != np.dtype("int64") or values.min() < 0 or values.max() > limit:
+            return None
+        return values
+
+    if windows is None:
+        resistant = np.zeros(rows, dtype=np.int64)
+        infected = np.zeros(rows, dtype=np.int64)
+    else:
+        primary, expanded, threshold = windows
+    total = np.zeros(rows, dtype=float)
+    samples = np.zeros(rows, dtype=float)
+    previous = None
+    for entry in entries:
+        numerator = counts(entry["numerator_col"])
+        if numerator is None:
+            return None
+        name = entry["denominator_col"]
+        if name != previous:
+            denominator = counts(name)
+            if denominator is None:
+                return None
+            previous = name
+            if windows is not None:
+                denominator, longer = _trailing_counts(denominator, primary, expanded)
+                # Complete nonnegative counts imply a missing percentage only
+                # for zero observations. A larger window must then be nonempty.
+                expand = (denominator < threshold) & (longer > denominator)
+                np.copyto(denominator, longer, where=expand)
+
+        if windows is None:
+            resistant += numerator
+            infected += denominator
+        else:
+            numerator, longer = _trailing_counts(numerator, primary, expanded)
+            np.copyto(numerator, longer, where=expand)
+
+        # Round each percentage before adding it, in exactly the original
+        # pair order. Never reduce a matrix along a reordered floating axis.
+        percentage = safe_divide(numerator, denominator) * 100.0
+        valid = denominator > 0
+        np.add(total, percentage, out=total, where=valid)
+        samples += valid
+
+    volume = safe_divide(resistant, infected) * 100.0 if windows is None else None
+    return volume, safe_divide(total, samples)
+
+
+def _draw(df, config, run_identifier, size, savefig, policy_rows=(), *, before_last=None):
+    FIG_W, FIG_H = size
+    SMOOTHING_WINDOW_DAYS = getattr(config, 'smoothing_window_days', 1095)
+    PLOT_DPI = config.dpi
+    PLOT_BBOX = 'tight'
 
     POLICY_LINESTYLES = {
         0: '-',  # Baseline policy shown as solid
@@ -440,7 +532,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
         plt.tight_layout(rect=[0, 0, 1, 0.92])
         plt.subplots_adjust(hspace=0.75, wspace=0.4)  # Increase vertical space significantly
         figure_path = _grouped_figure_path(1, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')  # Close all figures to free memory
         del fig1, axes1
         gc.collect()  # Force garbage collection to reclaim memory
@@ -583,7 +675,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
             
         plt.tight_layout(rect=[0, 0, 1, 0.96])
         figure_path = _grouped_figure_path(2, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')
         del fig2, axes2
         gc.collect()
@@ -741,7 +833,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
         # Increased hspace to 0.9 to prevent Y-axis overlap and shift bottom plots down
         plt.subplots_adjust(hspace=0.9, wspace=0.35)
         figure_path = _grouped_figure_path(3, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')
         del fig3, axes3
         gc.collect()
@@ -835,7 +927,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
         plt.tight_layout(rect=[0, 0, 1, 0.96])
         plt.subplots_adjust(wspace=0.4)
         figure_path = _grouped_figure_path(4, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')
         del fig4, axes4
         gc.collect()
@@ -1060,7 +1152,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
 
         plt.tight_layout(rect=[0, 0, 1, 0.96])
         figure_path = _grouped_figure_path(5, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')
         del fig5, axes5
         gc.collect()
@@ -1126,7 +1218,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
 
         plt.tight_layout(rect=[0, 0, 1, 0.96])
         figure_path = _grouped_figure_path(6, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close(fig6)
         print(f"[OK] Grouped figure 6 saved as '{figure_path.name}'")
 
@@ -1290,7 +1382,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
         
         plt.tight_layout(rect=[0, 0, 1, 0.96])
         figure_path = _grouped_figure_path(7, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')
         del fig7, axes7
         gc.collect()
@@ -1541,7 +1633,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
         
         plt.tight_layout(rect=[0, 0, 1, 0.96])
         figure_path = _grouped_figure_path(8, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')
         del fig8, axes8
         gc.collect()
@@ -1697,7 +1789,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
         
         plt.tight_layout(rect=[0, 0, 1, 0.96])
         figure_path = _grouped_figure_path(9, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')
         del fig9, axes9
         gc.collect()
@@ -1795,7 +1887,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
         
         plt.tight_layout(rect=[0, 0, 0.85, 0.96])  # Leave space for legend
         figure_path = _grouped_figure_path(10, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')
         del fig10, axes10
         gc.collect()
@@ -1919,7 +2011,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
 
         plt.tight_layout(rect=[0, 0, 1, 0.96])
         figure_path = _grouped_figure_path(11, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')
         del fig11, ax_plot11, ax_table11
         gc.collect()
@@ -1933,11 +2025,17 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
         marker = '_infected_with_any_r_positive_'
         anyr_cols = [c for c in df.columns if marker in c]
 
-        fig12, (ax12_vol, ax12_unw, ax12_cal) = plt.subplots(1, 3, figsize=(FIG_W + 8, FIG_H // 2 + 2))
-        fig12.suptitle(
-            'Figure 12: Rise of Global Infection Drug Resistance Over Time',
-            fontsize=14, fontweight='bold',
-        )
+        def begin_figure():
+            # Only the in-memory reductions can run early. Finish 2–11 before
+            # opening this canvas or consulting the original calibration cache.
+            if before_last is not None:
+                before_last()
+            figure, axes = plt.subplots(1, 3, figsize=(FIG_W + 8, FIG_H // 2 + 2))
+            figure.suptitle(
+                'Figure 12: Rise of Global Infection Drug Resistance Over Time',
+                fontsize=14, fontweight='bold',
+            )
+            return figure, axes
 
         if anyr_cols and 'time_in_years' in df.columns:
             # Match each any_r_positive column with its infected denominator column.
@@ -1960,32 +2058,38 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
                     })
 
             if pair_entries:
-                numerator_cols = [entry['numerator_col'] for entry in pair_entries]
-                denominator_cols = [entry['denominator_col'] for entry in pair_entries]
+                native = before_last is not None and not policy_rows
+                daily = _native_pair_percentages(df, pair_entries) if native else None
+                if daily is not None:
+                    vol_weighted_pct, unweighted_pct = daily
+                else:
+                    numerator_cols = [entry['numerator_col'] for entry in pair_entries]
+                    denominator_cols = [entry['denominator_col'] for entry in pair_entries]
 
-                # --- Volume-weighted metric ---
-                # Σ(resistant person-days) / Σ(infected person-days) across all pairs.
-                # Bacteria/drugs with many infections dominate — epidemiologically natural.
-                total_resistant = sum_rows(numerator_cols)
-                total_infected  = sum_rows(denominator_cols)
-                vol_weighted_pct = safe_divide(total_resistant, total_infected) * 100.0
+                    # --- Volume-weighted metric ---
+                    # Σ(resistant person-days) / Σ(infected person-days) across all pairs.
+                    # Bacteria/drugs with many infections dominate — epidemiologically natural.
+                    total_resistant = sum_rows(numerator_cols)
+                    total_infected  = sum_rows(denominator_cols)
+                    vol_weighted_pct = safe_divide(total_resistant, total_infected) * 100.0
 
-                # --- Unweighted (pair-mean) metric over all modelled pairs ---
-                # For each bacteria–drug pair compute resistance % independently, then
-                # average across pairs. Every pair counts equally regardless of infection
-                # volume — highlights pairs where resistance is high even if infections are rare.
-                pair_pct_sum = pd.Series(0.0, index=df.index, dtype=float)
-                pair_pct_count = pd.Series(0.0, index=df.index, dtype=float)
-                for entry in pair_entries:
-                    pair_pct = pd.Series(
-                        safe_divide(df[entry['numerator_col']], df[entry['denominator_col']]) * 100.0,
-                        index=df.index,
-                    )
-                    valid_mask = pair_pct.notna()
-                    pair_pct_sum = pair_pct_sum.add(pair_pct.where(valid_mask, 0.0), fill_value=0.0)
-                    pair_pct_count = pair_pct_count.add(valid_mask.astype(float), fill_value=0.0)
-                unweighted_pct = pair_pct_sum.div(pair_pct_count.where(pair_pct_count > 0.0))
+                    # --- Unweighted (pair-mean) metric over all modelled pairs ---
+                    # For each bacteria–drug pair compute resistance % independently, then
+                    # average across pairs. Every pair counts equally regardless of infection
+                    # volume — highlights pairs where resistance is high even if infections are rare.
+                    pair_pct_sum = pd.Series(0.0, index=df.index, dtype=float)
+                    pair_pct_count = pd.Series(0.0, index=df.index, dtype=float)
+                    for entry in pair_entries:
+                        pair_pct = pd.Series(
+                            safe_divide(df[entry['numerator_col']], df[entry['denominator_col']]) * 100.0,
+                            index=df.index,
+                        )
+                        valid_mask = pair_pct.notna()
+                        pair_pct_sum = pair_pct_sum.add(pair_pct.where(valid_mask, 0.0), fill_value=0.0)
+                        pair_pct_count = pair_pct_count.add(valid_mask.astype(float), fill_value=0.0)
+                    unweighted_pct = pair_pct_sum.div(pair_pct_count.where(pair_pct_count > 0.0))
 
+                fig12, (ax12_vol, ax12_unw, ax12_cal) = begin_figure()
                 # Use the snapshot's eligible pairs. The chart still has its own
                 # trailing window, unlike the fixed years in the snapshot.
                 calibration_pair_entries = []
@@ -2018,53 +2122,62 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
                         + 1
                     )
                     low_sample_threshold = 50.0
-                    calibration_sum = pd.Series(0.0, index=df.index, dtype=float)
-                    calibration_count = pd.Series(0.0, index=df.index, dtype=float)
+                    rolling = None
+                    if daily is not None:
+                        rolling = _native_pair_percentages(
+                            df, calibration_pair_entries,
+                            windows=(primary_window_days, expanded_window_days, low_sample_threshold),
+                        )
+                    if rolling is not None:
+                        _, benchmark_pair_mean_pct = rolling
+                    else:
+                        calibration_sum = pd.Series(0.0, index=df.index, dtype=float)
+                        calibration_count = pd.Series(0.0, index=df.index, dtype=float)
 
-                    def trailing_sum(series, window):
-                        if not policy_rows:
-                            return series.rolling(window=window, min_periods=1).sum()
-                        return pd.concat([
-                            series.loc[rows].rolling(window=window, min_periods=1).sum()
-                            for rows in policy_rows
-                        ]).reindex(series.index)
+                        def trailing_sum(series, window):
+                            if not policy_rows:
+                                return series.rolling(window=window, min_periods=1).sum()
+                            return pd.concat([
+                                series.loc[rows].rolling(window=window, min_periods=1).sum()
+                                for rows in policy_rows
+                            ]).reindex(series.index)
 
-                    # Every drug for one bacterium uses the same infected counts.
-                    # Keep both windows local to this figure and preserve pair order.
-                    rolling_denominators = {}
-                    for entry in calibration_pair_entries:
-                        numerator_series = pd.to_numeric(df[entry['numerator_col']], errors='coerce')
-                        denominator_col = entry['denominator_col']
-                        if denominator_col not in rolling_denominators:
-                            denominator_series = pd.to_numeric(df[denominator_col], errors='coerce')
-                            primary_den = trailing_sum(denominator_series, primary_window_days)
-                            expanded_den = None
-                            if expanded_window_days > primary_window_days:
-                                expanded_den = trailing_sum(denominator_series, expanded_window_days)
-                            rolling_denominators[denominator_col] = (primary_den, expanded_den)
-                        primary_den, expanded_den = rolling_denominators[denominator_col]
+                        # Every drug for one bacterium uses the same infected counts.
+                        # Keep both windows local to this figure and preserve pair order.
+                        rolling_denominators = {}
+                        for entry in calibration_pair_entries:
+                            numerator_series = pd.to_numeric(df[entry['numerator_col']], errors='coerce')
+                            denominator_col = entry['denominator_col']
+                            if denominator_col not in rolling_denominators:
+                                denominator_series = pd.to_numeric(df[denominator_col], errors='coerce')
+                                primary_den = trailing_sum(denominator_series, primary_window_days)
+                                expanded_den = None
+                                if expanded_window_days > primary_window_days:
+                                    expanded_den = trailing_sum(denominator_series, expanded_window_days)
+                                rolling_denominators[denominator_col] = (primary_den, expanded_den)
+                            primary_den, expanded_den = rolling_denominators[denominator_col]
 
-                        primary_num = trailing_sum(numerator_series, primary_window_days)
-                        selected_pct = primary_num.div(primary_den.where(primary_den > 0.0)) * 100.0
-                        selected_den = primary_den
+                            primary_num = trailing_sum(numerator_series, primary_window_days)
+                            selected_pct = primary_num.div(primary_den.where(primary_den > 0.0)) * 100.0
+                            selected_den = primary_den
 
-                        if expanded_den is not None:
-                            expanded_num = trailing_sum(numerator_series, expanded_window_days)
-                            expanded_pct = expanded_num.div(expanded_den.where(expanded_den > 0.0)) * 100.0
+                            if expanded_den is not None:
+                                expanded_num = trailing_sum(numerator_series, expanded_window_days)
+                                expanded_pct = expanded_num.div(expanded_den.where(expanded_den > 0.0)) * 100.0
 
-                            needs_expanded = selected_pct.isna() | (selected_den < low_sample_threshold)
-                            use_expanded = needs_expanded & expanded_pct.notna() & (
-                                expanded_den > selected_den.fillna(0.0)
-                            )
-                            selected_pct = selected_pct.where(~use_expanded, expanded_pct)
+                                needs_expanded = selected_pct.isna() | (selected_den < low_sample_threshold)
+                                use_expanded = needs_expanded & expanded_pct.notna() & (
+                                    expanded_den > selected_den.fillna(0.0)
+                                )
+                                selected_pct = selected_pct.where(~use_expanded, expanded_pct)
 
-                        valid_mask = selected_pct.notna()
-                        calibration_sum = calibration_sum.add(selected_pct.where(valid_mask, 0.0), fill_value=0.0)
-                        calibration_count = calibration_count.add(valid_mask.astype(float), fill_value=0.0)
+                            valid_mask = selected_pct.notna()
+                            calibration_sum = calibration_sum.add(selected_pct.where(valid_mask, 0.0), fill_value=0.0)
+                            calibration_count = calibration_count.add(valid_mask.astype(float), fill_value=0.0)
 
-                    benchmark_pair_mean_pct = calibration_sum.div(
-                        calibration_count.where(calibration_count > 0.0)
-                    )
+                        benchmark_pair_mean_pct = calibration_sum.div(
+                            calibration_count.where(calibration_count > 0.0)
+                        )
 
                 cal_year_fmt = plt.FuncFormatter(
                     lambda v, _: str(int(round(v + config.start_year)))
@@ -2163,6 +2276,7 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
                     )
                     ax12_cal.set_axis_off()
             else:
+                fig12, (ax12_vol, ax12_unw, ax12_cal) = begin_figure()
                 for ax in (ax12_vol, ax12_unw, ax12_cal):
                     ax.text(0.5, 0.5,
                         'No matching infected columns found\n'
@@ -2171,16 +2285,15 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
                         ha='center', va='center')
                     ax.set_axis_off()
         else:
+            fig12, (ax12_vol, ax12_unw, ax12_cal) = begin_figure()
             for ax in (ax12_vol, ax12_unw, ax12_cal):
                 ax.text(0.5, 0.5, 'Resistance or time data not available', ha='center', va='center')
                 ax.set_axis_off()
 
         plt.tight_layout(rect=[0, 0, 1, 0.92])
         figure_path = _grouped_figure_path(12, config, run_identifier)
-        plt.savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
+        savefig(figure_path, dpi=PLOT_DPI, bbox_inches=PLOT_BBOX)
         plt.close('all')
         del fig12, ax12_vol, ax12_unw, ax12_cal
         gc.collect()
         print(f"[OK] Grouped figure 12 saved as '{figure_path.name}'")
-
-    print("[OK] Grouped plots (1-12) creation completed")

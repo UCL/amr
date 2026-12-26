@@ -8,7 +8,7 @@ therefore uses the same observation policy for every public loader.
 from pathlib import Path
 
 if __name__ == "__main__":
-    print("No file-based observations are registered for V3.")
+    print("No file-based observations are registered for AMR.")
     raise SystemExit(0)
 
 from .data_loader import load_empirical_calibration_data

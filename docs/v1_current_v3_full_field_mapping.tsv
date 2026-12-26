@@ -1,6 +1,6 @@
 first_index	width	step	blocks	block_stride	first_column	first_accessor	type	observation_phase	classification_tag	unit	status_class	record_id
 0	1	1	1	0	time_step	src/engine_v3/daily_summary.rs::DailySummaryRow::epoch()	uint	completed retained model step	row identity	zero-based model step	derived	B01
-1	1	1	1	0	simulation_summary_schema_version	src/engine_v3/full_output.rs::CURRENT_V1_FULL_SCHEMA_VERSION (=6)	uint	artifact-wide constant on every retained row	format identity	schema version integer	derived	B02
+1	1	1	1	0	simulation_summary_schema_version	src/engine_v3/full_output.rs::CURRENT_V1_FULL_SCHEMA_VERSION (=7)	uint	artifact-wide constant on every retained row	format identity	schema version integer	derived	B02
 2	1	1	1	0	policy_option	src/engine_v3/full_output.rs::V3FullOutputIdentity::policy_option()	uint	artifact-wide identity on every retained row	baseline policy 0	policy integer	derived	B03
 3	1	1	1	0	run_id	src/engine_v3/full_output.rs::V3FullOutputIdentity::run_id()	uint	artifact-wide identity on every retained row	one declared run identifier for the artifact	run identifier 1..1000000	derived	B04
 4	1	1	1	0	time_in_years	src/engine_v3/daily_summary.rs::DailySummaryRow::epoch() as f64 / 365.0; fixed 3 decimal places	float	row epoch converted without shifting	elapsed time, not calendar year	elapsed model years	derived	B05

@@ -459,6 +459,25 @@ class CacheProvenanceTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_PYARROW and polars_loader.POLARS_AVAILABLE, "Requires Polars and PyArrow")
 class WideFrameTests(unittest.TestCase):
+    def test_late_text_after_numeric_inference_is_never_silently_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "mixed.csv"
+            path.write_bytes(b"value\n" + b"1\n" * 50_001 + b"late text\n")
+            cache = path.with_suffix(".parquet")
+            with mock.patch.object(data_loader, "_disk_cache_config", return_value=_config(cache)):
+                # Simulate a previously cached partial conversion of this exact file.
+                previous = polars_loader.pl.DataFrame({"value": [1] * 50_001 + [None]})
+                with (
+                    mock.patch.object(cache_provenance, "CACHE_FORMAT_VERSION", 1),
+                    mock.patch.object(data_loader, "load_csv_with_polars", return_value=previous),
+                ):
+                    old = data_loader.load_simulation_data(str(path), use_column_subset=False)
+                self.assertTrue(pd.isna(old["value"].iloc[-1]))
+                self.assertTrue(cache.is_file())
+                result = data_loader.load_simulation_data(str(path), use_column_subset=False)
+            self.assertEqual(len(result), 50_002)
+            self.assertEqual(result["value"].iloc[-1], "late text")
+
     def test_wide_derivation_keeps_row_order_and_optional_groups_without_altering_source(self):
         raw = pd.DataFrame({
             "time_step": [365, 366], "time_in_years": [-1., -1.],

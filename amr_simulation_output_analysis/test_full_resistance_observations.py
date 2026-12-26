@@ -89,6 +89,30 @@ class FullResistanceObservationTests(unittest.TestCase):
         self.assertEqual(report._compute_average_resistant_stats(rounded, SUM, POSITIVE),
                          (100.0, float(2**24 + 3), False))
 
+    def test_single_window_matches_independent_checks_with_different_daily_masks(self):
+        for dtype in ("int8", "uint64", "Int64"):
+            data = frame([0, 5, 10], [0, 0, 3], np.array([0, 0, 0.75], dtype=np.float32))
+            data = data.astype({INFECTED: dtype, POSITIVE: dtype})
+            with self.subTest(dtype=dtype):
+                same = table(data)
+                pd.testing.assert_series_equal(same, table(data, data.copy()), check_exact=True)
+                self.assertEqual(same[report.RESISTANCE_SIM_COL], 20.0)
+                self.assertEqual(same["Average resistant simulation"], 25.0)
+                self.assertEqual((same["Infected person-days"], same["Resistant person-days"]), (15, 3))
+
+    def test_duplicate_nullable_negative_and_large_integers_fail_at_the_first_bad_field(self):
+        data = frame()
+        invalid = [
+            (pd.concat([data, data[[POSITIVE]]], axis=1), POSITIVE),
+            (frame([1], pd.array([pd.NA], dtype="Int64"), [0]), POSITIVE),
+            (frame(np.array([-1], dtype=np.int8), [-1], [-1]), INFECTED),
+            (frame([2**63 + 1], [2**63 + 2], [0]), POSITIVE),
+            (frame([2**63 + 1], [2**63], [2**63 + 1]), SUM),
+        ]
+        for observations, first in invalid:
+            with self.subTest(first=first), self.assertRaisesRegex(ValueError, first):
+                table(observations)
+
     def test_expanded_window_cannot_rescue_an_invalid_denominator(self):
         with self.assertRaisesRegex(ValueError, POSITIVE):
             table(frame(), expanded=frame([0], [1], [0.1]))

@@ -12,7 +12,9 @@ from typing import BinaryIO, Optional
 
 logger = logging.getLogger(__name__)
 
-CACHE_FORMAT_VERSION = 1
+# Older full-file reads could turn late nonnumeric text into nulls.
+# Derived caches from those reads must be rebuilt as well.
+CACHE_FORMAT_VERSION = 3
 CACHE_METADATA_KEY = b"amr_cache"
 
 

@@ -56,8 +56,10 @@ REGIONAL_RESISTANCE_REGIONS = (
     ("europe", "Europe"),
     ("oceania", "Oceania"),
 )
+REGIONAL_CHUNK_ROWS = 2048
 REGIONAL_PREVALENCE = "Infection resistance mean (%)"
 REGIONAL_CONDITIONAL = "Conditional mean any_r among positives (%)"
+REGIONAL_COLUMNS = ["Region", REGIONAL_PREVALENCE, "Prevalence pairs", REGIONAL_CONDITIONAL, "Conditional pairs"]
 
 LOG_RATIO_FLOOR_VALUE = 1e-3  # floor simulation values to 0.001 units before log ratios
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -656,14 +658,74 @@ def _validate_regional_values(
         raise ValueError("Regional resistance sums exceed positive counts")
 
 
+@dataclass(repr=False)
+class _RegionalLayout:
+    """The only Full fields needed to validate a regional CSV."""
+
+    steps: pd.Series
+    run_id: int
+    bacteria: list[str]
+    drugs: list[str]
+
+
+def _regional_layout(full_df: pd.DataFrame) -> _RegionalLayout:
+    full_steps = pd.to_numeric(full_df["time_step"], errors="raise").astype("int64")
+    full_run_ids = pd.to_numeric(full_df["run_id"], errors="raise")
+    if full_run_ids.nunique() != 1:
+        raise ValueError("Selected Full artifact must have one run_id")
+    expected_run_id = int(full_run_ids.iloc[0])
+    return _RegionalLayout(full_steps, expected_run_id, *_regional_axes(full_df.columns))
+
+
+def _regional_axes(columns):
+    """Derive the same axes from the physical Full header and selected rows."""
+    bacteria = sorted(_bacteria_slugs(columns))
+    drugs_by_bacterium = []
+    for bacterium in bacteria:
+        prefix = f"{bacterium}_infected_with_any_r_positive_"
+        drugs_by_bacterium.append({
+            column[len(prefix):]
+            for column in columns
+            if column.startswith(prefix)
+            and not column[len(prefix):].startswith(("hospital_", "community_"))
+        })
+    drugs = sorted(drugs_by_bacterium[0]) if drugs_by_bacterium else []
+    if any(candidate != set(drugs) for candidate in drugs_by_bacterium):
+        raise ValueError("Regional resistance Full bacterium-drug axes are inconsistent")
+    if len(bacteria) != 42 or len(drugs) != 62:
+        raise ValueError(f"Regional resistance Full axes must be 42 bacteria x 62 drugs; got {len(bacteria)} x {len(drugs)}")
+    return bacteria, drugs
+
+
+def _regional_pairs(layout: _RegionalLayout, prevalence_targets, conditional_targets):
+    bacteria, drugs = layout.bacteria, layout.drugs
+    # Resolve canonical reference slugs onto the loader's validated axes.
+    # Report labels outside those axes without widening the header check.
+    aliases = _regional_bacteria_aliases(bacteria)
+    prevalence_pairs, prevalence_outside = _regional_target_pairs(prevalence_targets, aliases, drugs)
+    conditional_pairs, conditional_outside = _regional_target_pairs(conditional_targets, aliases, drugs)
+    outside = prevalence_outside | conditional_outside
+    if outside:
+        logging.getLogger(__name__).warning(
+            "%d reference pairs are outside the validated regional CSV axes "
+            "and cannot contribute to the regional comparison "
+            "(unsupported bacteria: %s; unsupported drugs: %s).",
+            len(outside),
+            ", ".join(sorted({b for b, _ in outside if b not in aliases})) or "none",
+            ", ".join(sorted({d for _, d in outside if d not in drugs})) or "none",
+        )
+    return prevalence_pairs, conditional_pairs
+
+
 def _load_regional_resistance_sidecar(
     simulation_csv_path: Optional[Path],
-    full_df: pd.DataFrame,
+    full_df: pd.DataFrame | _RegionalLayout,
     selected_time_steps: Iterable[int],
     prevalence_targets: pd.DataFrame,
     conditional_targets: pd.DataFrame,
     *,
-    chunk_size: int = 2048,
+    chunk_size: int = REGIONAL_CHUNK_ROWS,
+    regional_workers: int = 1,
 ) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
     if simulation_csv_path is None:
         return None, "Unavailable: compatible Full artifact path is unknown"
@@ -679,33 +741,14 @@ def _load_regional_resistance_sidecar(
     if sidecar_id is None or sidecar_id.group(1) != artifact_id:
         raise ValueError("Regional resistance sidecar run/repeat artifact identity mismatch")
     required_identity = {"schema_version", "time_step", "run_id", "regional_resistance_collected"}
-    header_columns = set(get_csv_columns(sidecar_path))
+    names = get_csv_columns(sidecar_path)
+    header_columns = set(names)
     missing_identity = sorted(required_identity - header_columns)
     if missing_identity:
         raise ValueError(f"Regional resistance sidecar missing identity fields: {missing_identity}")
 
-    full_steps = pd.to_numeric(full_df["time_step"], errors="raise").astype("int64")
-    full_run_ids = pd.to_numeric(full_df["run_id"], errors="raise")
-    if full_run_ids.nunique() != 1:
-        raise ValueError("Selected Full artifact must have one run_id")
-    expected_run_id = int(full_run_ids.iloc[0])
-
-    bacteria_set, _ = _extract_bacteria_and_drugs(full_df)
-    bacteria = sorted(bacteria_set)
-    drugs_by_bacterium = []
-    for bacterium in bacteria:
-        prefix = f"{bacterium}_infected_with_any_r_positive_"
-        drugs_by_bacterium.append({
-            column[len(prefix):]
-            for column in full_df.columns
-            if column.startswith(prefix)
-            and not column[len(prefix):].startswith(("hospital_", "community_"))
-        })
-    drugs = sorted(drugs_by_bacterium[0]) if drugs_by_bacterium else []
-    if any(candidate != set(drugs) for candidate in drugs_by_bacterium):
-        raise ValueError("Regional resistance Full bacterium-drug axes are inconsistent")
-    if len(bacteria) != 42 or len(drugs) != 62:
-        raise ValueError(f"Regional resistance Full axes must be 42 bacteria x 62 drugs; got {len(bacteria)} x {len(drugs)}")
+    layout = full_df if isinstance(full_df, _RegionalLayout) else _regional_layout(full_df)
+    bacteria, drugs = layout.bacteria, layout.drugs
     expected = set(required_identity)
     for region, _ in REGIONAL_RESISTANCE_REGIONS:
         for bacterium in bacteria:
@@ -719,24 +762,8 @@ def _load_regional_resistance_sidecar(
     if missing or extra:
         raise ValueError(f"Regional resistance sidecar axes are incomplete (missing={len(missing)}, extra={len(extra)})")
 
-    # The reference tables use canonical bacterium slugs and can cover more
-    # labels than this release emits. Resolve them onto the axes validated
-    # above with the main table's alias; anything else is reported and never
-    # widens the strict header check.
-    aliases = _regional_bacteria_aliases(bacteria)
-    prevalence_pairs, prevalence_outside = _regional_target_pairs(prevalence_targets, aliases, drugs)
-    conditional_pairs, conditional_outside = _regional_target_pairs(conditional_targets, aliases, drugs)
+    prevalence_pairs, conditional_pairs = _regional_pairs(layout, prevalence_targets, conditional_targets)
     selected_pairs = sorted(prevalence_pairs | conditional_pairs)
-    outside = prevalence_outside | conditional_outside
-    if outside:
-        logging.getLogger(__name__).warning(
-            "%d reference pairs are outside the validated regional CSV axes "
-            "and cannot contribute to the regional comparison "
-            "(unsupported bacteria: %s; unsupported drugs: %s).",
-            len(outside),
-            ", ".join(sorted({b for b, _ in outside if b not in aliases})) or "none",
-            ", ".join(sorted({d for _, d in outside if d not in drugs})) or "none",
-        )
     infected_columns = [
         f"regional_resistance_{region}_{bacterium}_infected_count"
         for region, _ in REGIONAL_RESISTANCE_REGIONS
@@ -753,6 +780,44 @@ def _load_regional_resistance_sidecar(
                 sum_limits[f"{prefix}_any_r_sum"] = positive
     use_columns = sorted([*required_identity, *infected_columns, *positive_limits, *sum_limits])
     selected_steps = {int(step) for step in selected_time_steps}
+    retained_chunks = None
+    if regional_workers > 1 and 1 <= chunk_size <= REGIONAL_CHUNK_ROWS:
+        from .regional_csv import read_window
+
+        retained_chunks = read_window(
+            sidecar_path, names, REGIONAL_RESISTANCE_SCHEMA, REGIONAL_RESISTANCE_REGIONS,
+            layout, selected_steps, use_columns, chunk_size, regional_workers,
+        )
+    if retained_chunks is None:
+        retained_chunks, peak_chunk_rows = _read_regional_projection(
+            sidecar_path, layout, selected_steps, use_columns, chunk_size,
+            infected_columns, positive_limits, sum_limits,
+        )
+    else:
+        peak_chunk_rows = min(len(layout.steps), chunk_size)
+    sidecar = (
+        pd.concat(retained_chunks, ignore_index=True)
+        if retained_chunks
+        else pd.DataFrame(columns=use_columns)
+    )
+    sidecar.attrs.update({
+        "bacteria": bacteria,
+        "drugs": drugs,
+        "path": str(sidecar_path),
+        "prevalence_pairs": prevalence_pairs,
+        "conditional_pairs": conditional_pairs,
+        "loaded_columns": tuple(use_columns),
+        "peak_chunk_rows": peak_chunk_rows,
+    })
+    return sidecar, None
+
+
+def _read_regional_projection(
+    sidecar_path, layout, selected_steps, use_columns, chunk_size,
+    infected_columns, positive_limits, sum_limits,
+):
+    """General reader for historical inputs and callers without a parallel allocation."""
+    full_steps, expected_run_id = layout.steps, layout.run_id
     retained_chunks = []
     offset = 0
     peak_chunk_rows = 0
@@ -814,21 +879,7 @@ def _load_regional_resistance_sidecar(
         raise ValueError("Regional resistance sidecar has no observation rows")
     if offset != len(full_steps):
         raise ValueError("Regional resistance sidecar time rows do not match selected Full artifact")
-    sidecar = (
-        pd.concat(retained_chunks, ignore_index=True)
-        if retained_chunks
-        else pd.DataFrame(columns=use_columns)
-    )
-    sidecar.attrs.update({
-        "bacteria": bacteria,
-        "drugs": drugs,
-        "path": str(sidecar_path),
-        "prevalence_pairs": prevalence_pairs,
-        "conditional_pairs": conditional_pairs,
-        "loaded_columns": tuple(use_columns),
-        "peak_chunk_rows": peak_chunk_rows,
-    })
-    return sidecar, None
+    return retained_chunks, peak_chunk_rows
 
 
 def _calculate_regional_resistance_table(
@@ -836,7 +887,7 @@ def _calculate_regional_resistance_table(
     prevalence_targets: pd.DataFrame,
     conditional_targets: pd.DataFrame,
 ) -> Tuple[pd.DataFrame, Optional[str]]:
-    columns = ["Region", REGIONAL_PREVALENCE, "Prevalence pairs", REGIONAL_CONDITIONAL, "Conditional pairs"]
+    columns = REGIONAL_COLUMNS
     if sidecar is None:
         return pd.DataFrame(columns=columns), "Unavailable: regional sidecar was not loaded"
     bacteria = sidecar.attrs["bacteria"]
@@ -1077,19 +1128,27 @@ def _gather_calibration_context(
         simulation_start_year=config.start_year,
         references=targets.references,
     )
-    regional_sidecar, regional_unavailable = _load_regional_resistance_sidecar(
-        simulation_csv_path,
-        df,
-        year_df["time_step"],
-        resistance_targets,
-        resistance_average_targets,
+    from .regional_overlap import take_regional_report
+
+    regional_resistance_df = take_regional_report(
+        simulation_csv_path, loaded_source, df, year_df["time_step"],
+        resistance_targets, resistance_average_targets,
     )
-    regional_resistance_df, calculated_unavailable = _calculate_regional_resistance_table(
-        regional_sidecar,
-        resistance_targets,
-        resistance_average_targets,
-    )
-    regional_unavailable = regional_unavailable or calculated_unavailable
+    regional_unavailable = None
+    if regional_resistance_df is None:
+        regional_sidecar, regional_unavailable = _load_regional_resistance_sidecar(
+            simulation_csv_path,
+            df,
+            year_df["time_step"],
+            resistance_targets,
+            resistance_average_targets,
+        )
+        regional_resistance_df, calculated_unavailable = _calculate_regional_resistance_table(
+            regional_sidecar,
+            resistance_targets,
+            resistance_average_targets,
+        )
+        regional_unavailable = regional_unavailable or calculated_unavailable
     overall_resistance = _calculate_overall_resistance(resistance_df)
     bacteria_burden_df = _calculate_bacteria_burden_table(year_df, targets, scale_factor, window_years)
     (
@@ -1180,7 +1239,16 @@ def _ensure_year_slice(
     start_year = target_year - window_years_before
     end_year = target_year + window_years_after + 1
     years = pd.to_numeric(calendar_year, errors="coerce")
-    return df.loc[years.ge(start_year) & years.lt(end_year)]
+    selected = years.ge(start_year) & years.lt(end_year)
+    # Sorted native days normally occupy one interval. Slice the existing
+    # blocks only when the original label-aware mask proves that exact range.
+    if selected.index.equals(df.index):
+        rows = np.flatnonzero(selected.to_numpy(dtype=bool, na_value=False))
+        if not rows.size:
+            return df.iloc[:0]
+        if rows[-1] - rows[0] + 1 == rows.size:
+            return df.iloc[rows[0]:rows[-1] + 1]
+    return df.loc[selected]
 
 
 def _estimate_window_years(frame: pd.DataFrame) -> float:
@@ -1858,16 +1926,20 @@ def _load_bacteria_metric_values(
     return metric_df
 
 
-def _extract_bacteria_and_drugs(df: pd.DataFrame) -> Tuple[set[str], set[str]]:
+def _bacteria_slugs(columns) -> set[str]:
     # Exclude aggregate scalar columns that happen to end with _currently_infected
     # (e.g. total_currently_infected) but are not per-bacteria columns.
     _AGGREGATE_SLUGS = frozenset({"total"})
-    bacteria = {
+    return {
         col.replace("_currently_infected", "")
-        for col in df.columns
+        for col in columns
         if col.endswith("_currently_infected")
         and col.replace("_currently_infected", "") not in _AGGREGATE_SLUGS
     }
+
+
+def _extract_bacteria_and_drugs(df: pd.DataFrame) -> Tuple[set[str], set[str]]:
+    bacteria = _bacteria_slugs(df.columns)
     drugs = {
         col.replace("_currently_on_drug", "")
         for col in df.columns
@@ -1878,9 +1950,16 @@ def _extract_bacteria_and_drugs(df: pd.DataFrame) -> Tuple[set[str], set[str]]:
 
 def _resistance_field(frame: pd.DataFrame, column: str, *, count: bool) -> np.ndarray:
     """Read one projected Full column without promoting exact counts to floats."""
-    if column not in frame or not isinstance(frame[column], pd.Series):
+    series = frame.get(column)
+    if not isinstance(series, pd.Series):
         raise ValueError(f"Resistance reporting requires exactly one field {column}")
-    series = frame[column]
+    # Plain NumPy integers have no missing-value sentinel. Check signed values
+    # before casting. Keep nullable integers and text on the full parser below.
+    if isinstance(series.dtype, np.dtype) and series.dtype.kind in "iu":
+        values = series.to_numpy()
+        if values.dtype.kind == "i" and (values < 0).any():
+            raise ValueError(f"{column} requires finite non-negative values")
+        return values.astype(np.uint64, copy=False)
     if not (pd.api.types.is_integer_dtype(series) or pd.api.types.is_float_dtype(series)):
         # Numeric text is valid. A boolean must never become a count of 0 or 1.
         series = pd.to_numeric(series.astype(str), errors="coerce")
@@ -1923,7 +2002,10 @@ def _compute_resistance_stats(
 ) -> Optional[Tuple[float, float]]:
     if frame.empty:
         return None
-    infected, positive = _infection_counts(frame, infected_col, positive_count_col)
+    return _prevalence_stats(*_infection_counts(frame, infected_col, positive_count_col))
+
+
+def _prevalence_stats(infected: np.ndarray, positive: np.ndarray) -> Tuple[float, float]:
     mask = infected > 0
     if not mask.any():
         return (np.nan, 0.0)
@@ -1944,6 +2026,12 @@ def _compute_average_resistant_stats(
         _, positive = _infection_counts(frame, f"{slug}_currently_infected", positive_count_col)
     else:
         positive = _resistance_field(frame, positive_count_col, count=True)
+    return _conditional_stats(frame, sum_any_col, positive_count_col, positive)
+
+
+def _conditional_stats(
+    frame: pd.DataFrame, sum_any_col: str, positive_count_col: str, positive: np.ndarray,
+) -> Tuple[float, float, bool]:
     sums = _resistance_field(frame, sum_any_col, count=False)
     # S62 adds one value in [0, 1] for each S63 positive. No positives
     # means exactly zero mass, never permission to use mass as exposure.
@@ -2050,19 +2138,31 @@ def _calculate_resistance_table(
     average_lookup: Dict[Tuple[str, str], Optional[float]] = {}
     microbiome_lookup: Dict[Tuple[str, str], Optional[float]] = {}
 
-    for _, row in resistance_targets.iterrows():
+    def target_rows(table):
+        # Each target row carries many provenance columns. Pull only fields
+        # used here and avoid constructing a Series per pair and component.
+        if not table.columns.is_unique or not {"bacteria_slug", "drug_slug"}.issubset(table.columns):
+            for _, row in table.iterrows():
+                yield row
+            return
+        fields = [name for name in ("bacteria_slug", "drug_slug", "Bacteria", "drug", "target", "reason")
+                  if name in table]
+        for values in table[fields].itertuples(index=False, name=None):
+            yield dict(zip(fields, values))
+
+    for row in target_rows(resistance_targets):
         key = (row["bacteria_slug"], row["drug_slug"])
         if key not in combo_display:
             combo_display[key] = (row.get("Bacteria", key[0]), row.get("drug", key[1]))
         prevalence_lookup[key] = (row.get("target"), str(row.get("reason") or ""))
 
-    for _, row in average_targets.iterrows():
+    for row in target_rows(average_targets):
         key = (row["bacteria_slug"], row["drug_slug"])
         if key not in combo_display:
             combo_display[key] = (row.get("Bacteria", key[0]), row.get("drug", key[1]))
         average_lookup[key] = row.get("target")
 
-    for _, row in microbiome_targets.iterrows():
+    for row in target_rows(microbiome_targets):
         key = (row["bacteria_slug"], row["drug_slug"])
         if key not in combo_display:
             combo_display[key] = (row.get("Bacteria", key[0]), row.get("drug", key[1]))
@@ -2186,18 +2286,25 @@ def _calculate_resistance_table(
 
             return value, sample, used_expanded, fallback_flag
 
-        (
-            prevalence_simulation,
-            total_infected,
-            prevalence_used_expanded,
-            _,
-        ) = compute_with_fallback(
-            lambda frame: _compute_resistance_stats(frame, infected_col, positive_col)
-        )
-
-        average_simulation, total_resistant, _, _ = compute_with_fallback(
-            lambda frame: _compute_average_resistant_stats(frame, sum_any_r_col, positive_col)
-        )
+        # The snapshot uses one exact window for both metrics. Validate S01
+        # and S63 once per pair, retaining the different masks and reductions.
+        # Keep the independent fallback checks for distinct windows and for
+        # ambiguous legacy names where the conditional stock key may differ.
+        if (expanded_df is year_df and not year_df.empty
+                and positive_col.partition("_infected_with_any_r_positive_")[0] == col_slug):
+            infected, positive = _infection_counts(year_df, infected_col, positive_col)
+            prevalence_simulation, total_infected = _prevalence_stats(infected, positive)
+            prevalence_used_expanded = False
+            average_simulation, total_resistant, _ = _conditional_stats(
+                year_df, sum_any_r_col, positive_col, positive,
+            )
+        else:
+            prevalence_simulation, total_infected, prevalence_used_expanded, _ = compute_with_fallback(
+                lambda frame: _compute_resistance_stats(frame, infected_col, positive_col)
+            )
+            average_simulation, total_resistant, _, _ = compute_with_fallback(
+                lambda frame: _compute_average_resistant_stats(frame, sum_any_r_col, positive_col)
+            )
 
         microbiome_simulation = np.nan
         total_carriers = 0.0
@@ -3241,6 +3348,13 @@ def _calculate_drug_class_history_table(
     window_years_before = max(0, int(history_cfg.get("window_years_before", 0)))
     window_years_after = max(0, int(history_cfg.get("window_years_after", 0)))
 
+    # Keep the full time axis and run identity for each window check. The
+    # history calculations read only daily columns with this suffix.
+    df = df.loc[:, [
+        isinstance(name, str) and (name in ("time_step", "run_id") or name.endswith("_currently_on_drug"))
+        for name in df.columns
+    ]]
+
     year_frames: Dict[int, pd.DataFrame] = {}
     total_drug_days_by_year: Dict[int, Optional[float]] = {}
     for year in years:
@@ -3591,10 +3705,14 @@ def _render_table_with_alignment(
     string_rows = []
     widths: Dict[str, int] = {col: len(str(col)) for col in columns}
 
-    for _, row in df.iterrows():
+    # Iterate the same rectangular values as iterrows without constructing
+    # an indexed Series for every already formatted line of the benchmark.
+    rows = df.to_numpy() if df.columns.is_unique else (
+        [row.get(col) for col in columns] for _, row in df.iterrows()
+    )
+    for row in rows:
         row_values = []
-        for col in columns:
-            value = row.get(col)
+        for col, value in zip(columns, row):
             if value is None:
                 value_str = "---"
             elif not isinstance(value, str) and pd.isna(value):
@@ -3887,9 +4005,9 @@ def _calculate_calibration_score(
                     f"First affected pair is {first['Bacteria']} / {first['Drug']}."
                 )
         subset = subset.dropna(subset=[sim_col, target_col_name])
-        for _, row in subset.iterrows():
-            simulation = _coerce_float(row.get(sim_col))
-            target = _coerce_float(row.get(target_col_name))
+        for bacterium, drug, observed, reference in subset.itertuples(index=False, name=None):
+            simulation = _coerce_float(observed)
+            target = _coerce_float(reference)
             if simulation is None or target is None:
                 continue
             normalized_distance = abs(simulation - target) / tolerance
@@ -3902,7 +4020,7 @@ def _calculate_calibration_score(
                 infection_normalized_distances.append(normalized_distance)
             contributors.append({
                 "Block": CALIBRATION_SCORE_BLOCK_LABELS["resistance"],
-                "Target": f"{row.get('Bacteria')} / {row.get('Drug')} ({component_label})",
+                "Target": f"{bacterium} / {drug} ({component_label})",
                 "Distance": distance,
                 "Detail": f"|Δ|={abs(simulation - target):.2f} pp, scale={tolerance:.2f} pp",
             })
@@ -4589,7 +4707,7 @@ def generate_calibration_summary(
             handle.write("The AMR model has not been scientifically calibrated.\n")
         handle.write(f"Simulation source CSV: {simulation_csv_path}\n")
         if targets.references is not None:
-            handle.write(f"V3 summary reference set: {targets.references.definition}\n")
+            handle.write(f"Summary reference set: {targets.references.definition}\n")
             handle.write(f"Reference manifest SHA-256: {MANIFEST_SHA256}\n")
         handle.write(f"Target year: {targets.target_year}\n")
         handle.write(
@@ -5069,17 +5187,7 @@ def generate_calibration_summary(
                     cols.insert(drug_index + 1, cols.pop(class_index))
                     resistance_display_df = resistance_display_df.loc[:, cols]
 
-            def _format_numeric_value(
-                row: pd.Series,
-                column: str,
-                *,
-                show_sign: bool = False,
-                zero_decimals: bool = False,
-            ) -> str:
-                note_text = str(row.get("Note", ""))
-                value = row.get(column)
-                if "negligible potency" in note_text.lower():
-                    return "---"
+            def _format_numeric_value(value: object, zero_decimals: bool) -> str:
                 if value is None or (isinstance(value, float) and pd.isna(value)):
                     return "---"
                 if isinstance(value, str):
@@ -5087,25 +5195,20 @@ def generate_calibration_summary(
                 numeric_value = float(value)
                 if zero_decimals:
                     return f"{numeric_value:,.0f}"
-                return f"{numeric_value:+.2f}" if show_sign else f"{numeric_value:,.2f}"
+                return f"{numeric_value:,.2f}"
 
-            zero_decimal_columns = {
-                col
-                for col in resistance_display_df.columns
-                if "person-days" in col.lower() or "carrier-days" in col.lower()
-            }
-            signed_columns: Set[str] = set()
+            # Apply the note mask in the final sorted order. Format values
+            # column by column without rebuilding a mixed row for every cell.
+            hidden = ["negligible potency" in str(note).lower() for note in resistance_display_df["Note"]]
 
             for column in resistance_display_df.columns:
                 if column in {"Bacteria", "Drug", "Drug class", "Note"}:
                     continue
-                resistance_display_df[column] = resistance_display_df.apply(
-                    _format_numeric_value,
-                    axis=1,
-                    column=column,
-                    show_sign=column in signed_columns,
-                    zero_decimals=column in zero_decimal_columns,
-                )
+                counts = "person-days" in column.lower() or "carrier-days" in column.lower()
+                resistance_display_df[column] = [
+                    "---" if suppress else _format_numeric_value(value, counts)
+                    for value, suppress in zip(resistance_display_df[column], hidden, strict=True)
+                ]
 
             resistance_display_df.rename(
                 columns={

@@ -19,6 +19,7 @@ from .plotting.grouped_plots import create_grouped_plots
 from .plotting.detail_plots import create_detail_plots, enabled_detail_plot_names
 
 import time as _time
+from contextlib import nullcontext
 from copy import copy
 
 def create_all_plots(config=None):
@@ -60,6 +61,15 @@ def create_all_plots(config=None):
         run_identifier = extract_simulation_run_id(config.simulation_run_id)
         config.simulation_run_id = run_identifier
     
+    from .data_loader import retained_batch_frame
+    from .regional_overlap import start_regional_report
+
+    # The verified raw rows already supply the complete time axis. Start
+    # validating the regional companion while the main frame is converted.
+    single_pass = retained_batch_frame(df) and getattr(config, 'grouped_plots', True)
+    if single_pass:
+        start_regional_report(df, config)
+
     # Preprocess data (adds time_in_years and other derived columns)
     _t1 = _time.time()
     df = data_cache.get_preprocessed_data(plot_config=config, for_plots=True)
@@ -87,20 +97,29 @@ def create_all_plots(config=None):
             f"{sorted(policy_set)} (dropped {dropped} rows)."
         )
 
-    # Create grouped plots only when enabled
-    if getattr(config, 'grouped_plots', True):
-        print("Creating grouped plots...")
-        _t2 = _time.time()
-        create_grouped_plots(df, config, run_identifier=run_identifier)
-        print(f"[TIME] Grouped plots took {_time.time() - _t2:.1f} seconds")
-    else:
-        print("Skipping grouped plots (config.grouped_plots=False)...")
-    
-    if enabled_detail_plots:
-        print("Creating detailed individual plots...")
-        _t3 = _time.time()
-        create_detail_plots(df, config)
-        print(f"[TIME] Detail plots took {_time.time() - _t3:.1f} seconds")
+    preview = nullcontext()
+    if single_pass and config.figure_format == "png" and not config.show_plots:
+        from .plotting import detail_render
+        from .plotting.detail_plots import preview_detail_charts
+
+        preview = detail_render.overlap(preview_detail_charts(df, config), len(df))
+
+    with preview:
+        if getattr(config, 'grouped_plots', True):
+            if not single_pass:
+                start_regional_report(df, config)
+            print("Creating grouped plots...")
+            _t2 = _time.time()
+            create_grouped_plots(df, config, run_identifier=run_identifier)
+            print(f"[TIME] Grouped plots took {_time.time() - _t2:.1f} seconds")
+        else:
+            print("Skipping grouped plots (config.grouped_plots=False)...")
+
+        if enabled_detail_plots:
+            print("Creating detailed individual plots...")
+            _t3 = _time.time()
+            create_detail_plots(df, config)
+            print(f"[TIME] Detail plots took {_time.time() - _t3:.1f} seconds")
     print("Plot workflow completed; unavailable plots may have been skipped.")
 
 # Empirical data integration

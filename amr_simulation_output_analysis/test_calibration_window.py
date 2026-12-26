@@ -9,7 +9,9 @@ import numpy as np
 import pandas as pd
 
 from amr_simulation_output_analysis import calibration_summary as calibration
+from amr_simulation_output_analysis import regional_overlap
 from amr_simulation_output_analysis.config import PlotConfig
+from amr_simulation_output_analysis.parse_calibration import parse_file
 
 
 FIRST_STEP = 33_580
@@ -55,6 +57,25 @@ class ExactWindowTests(unittest.TestCase):
         )
         self.assertTrue(unavailable.empty)
         self.assertEqual(unavailable.columns.tolist(), frame.columns.tolist())
+
+    def test_slice_preserves_mask_alignment_order_and_exact_values(self):
+        frame = pd.DataFrame({
+            "count": [2**53 + 1, 11, 13, 17],
+            "value": np.array([1.0, -0.0, 1 / 3, np.nan], dtype="float32"),
+        }, index=[9, 7, 3, 8])
+        years = pd.Series([2024, 2025, 2025, pd.NA], index=frame.index, dtype="Int64")
+        for calendar in (
+            years,
+            years.iloc[[1, 2, 3, 0]],
+            years.mask(years.index == 9, 2025).mask(years.index == 7, 2024),
+        ):
+            with self.subTest(calendar=calendar.tolist()):
+                expected = frame.loc[calendar.eq(2025)]
+                actual = calibration._ensure_year_slice(frame, calendar, 2025)
+                pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+                self.assertEqual(
+                    actual["value"].to_numpy().tobytes(), expected["value"].to_numpy().tobytes()
+                )
 
     def test_complete_window_accepts_shuffled_rows_and_exact_duration(self):
         frame = daily_frame().sample(frac=1, random_state=7)
@@ -219,6 +240,25 @@ class CalibrationContextAdmissionTests(unittest.TestCase):
                 calibration._gather_calibration_context(self.config)
             regional.assert_called_once()
 
+    def test_prepared_regional_report_replaces_only_the_serial_read(self):
+        prepared = pd.DataFrame(columns=calibration.REGIONAL_COLUMNS)
+        prevalence, severity = pd.DataFrame(), pd.DataFrame()
+        with (
+            self.source_frame(daily_frame()),
+            patch.object(calibration, "_load_resistance_targets", return_value=(prevalence, severity)),
+            patch.object(regional_overlap, "take_regional_report", return_value=prepared) as take,
+            patch.object(calibration, "_load_regional_resistance_sidecar") as serial,
+        ):
+            context = calibration._gather_calibration_context(self.config)
+        serial.assert_not_called()
+        self.assertIs(context["regional_resistance_df"], prepared)
+        self.assertIsNone(context["regional_resistance_unavailable"])
+        # A mismatch here would silently discard every prepared report.
+        *_, selected, scored_prevalence, scored_severity = take.call_args.args
+        self.assertEqual(selected.tolist(), list(range(FIRST_STEP, END_STEP)))
+        self.assertIs(scored_prevalence, prevalence)
+        self.assertIs(scored_severity, severity)
+
     def test_complete_baseline_window_is_sorted_without_mutating_input(self):
         baseline = daily_frame().sample(frac=1, random_state=7)
         outside = daily_frame([0, FIRST_STEP - 1, END_STEP])
@@ -253,8 +293,46 @@ class CalibrationContextAdmissionTests(unittest.TestCase):
         with self.source_frame(daily_frame()):
             output = calibration.generate_calibration_summary(self.config)
         report = output.read_text(encoding="utf-8")
-        self.assertIn("V3 summary reference set: amr.v3.summary.v2", report)
+        self.assertIn("Summary reference set: amr.v3.summary.v2", report.splitlines())
         self.assertIn(f"Reference manifest SHA-256: {calibration.MANIFEST_SHA256}", report)
+
+    def test_summary_reference_headers_share_one_identity(self):
+        snapshot = self.root / "calibration_summary_123456.txt"
+        headers = ("Summary reference set:", "V3 summary reference set:")
+        for first in headers:
+            text = f"Calibration Snapshot\n{first} amr.v3.summary.v2\n"
+            snapshot.write_text(text, encoding="utf-8")
+            self.assertEqual(parse_file(snapshot)["meta"]["summary_reference_set"], "amr.v3.summary.v2")
+            for second in headers:
+                with self.subTest(first=first, second=second):
+                    snapshot.write_text(text + f"{second} amr.v3.summary.v2\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "Duplicate summary reference set"):
+                        parse_file(snapshot)
+
+    def test_sorted_resistance_display_masks_only_the_negligible_potency_row(self):
+        table = pd.DataFrame({
+            "Bacteria": ["Beta", "Alpha"], "Drug": ["drug_b", "drug_a"],
+            calibration.RESISTANCE_SIM_COL: [91.5, 0.0],
+            calibration.RESISTANCE_TARGET_COL: [15.0, 1.25],
+            calibration.RESISTANCE_DELTA_COL: [76.5, -1.25],
+            "Average resistant simulation": [33.0, np.nan],
+            "Infected person-days": [3745.0, 1234.0],
+            "Microbiome carrier-days": [100.0, 2345.0],
+            "Note": ["Negligible Potency", ""],
+        }, index=[9, 3])
+        before = table.copy(deep=True)
+        with (
+            self.source_frame(daily_frame()),
+            patch.object(calibration, "_calculate_resistance_table", return_value=table),
+        ):
+            output = calibration.generate_calibration_summary(self.config)
+        section = output.read_text(encoding="utf-8").split(
+            "Resistance Benchmarks (percent resistant) (10)\n", 1
+        )[1]
+        _, first, second = section.splitlines()[:3]
+        self.assertEqual(" ".join(first.split()), "Alpha drug_a Other / unspecified 0.00 1.25 --- 1,234 2,345")
+        self.assertEqual(" ".join(second.split()), "Beta drug_b Other / unspecified --- --- --- --- --- Negligible Potency")
+        pd.testing.assert_frame_equal(table, before, check_exact=True)
 
     def test_selected_repeat_source_overrides_stale_config_identity(self):
         source = self.root / "simulation_summary_123456_repeat_2.csv"
@@ -386,6 +464,7 @@ class OptionalHistoryTests(unittest.TestCase):
                 "run_id": 123456,
                 "drug_a_currently_on_drug": 10,
                 "drug_b_currently_on_drug": 30,
+                "unrelated": "text",
             }
         )
         years = 1930 + frame["time_step"] / 365
@@ -402,10 +481,16 @@ class OptionalHistoryTests(unittest.TestCase):
         }
         with patch.object(
             calibration, "_load_drug_class_history_targets", return_value=targets
-        ):
+        ), patch.object(
+            calibration, "_validate_calibration_window", wraps=calibration._validate_calibration_window
+        ) as validate:
             table = calibration._calculate_drug_class_history_table(
                 frame, years, config, simulation_start_year=1930
             ).set_index("Class")
+        self.assertEqual(validate.call_count, 2)
+        for call in validate.call_args_list:
+            self.assertEqual(call.args[0].columns.tolist(), frame.columns.drop("unrelated").tolist())
+        self.assertIn("unrelated", frame)
         self.assertTrue(table["Share 1950 (%)"].isna().all())
         self.assertEqual(table["Target 1950 (%)"].tolist(), [20.0, 80.0])
         self.assertEqual(table["Share 2025 (%)"].tolist(), [25.0, 75.0])

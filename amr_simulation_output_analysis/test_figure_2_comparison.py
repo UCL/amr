@@ -43,6 +43,41 @@ def bar_labels(svg):
 
 
 class Figure2ComparisonTests(unittest.TestCase):
+    def test_ordered_run_means_stay_with_their_own_class_and_organism(self):
+        runs = [
+            run(row("z", 0.1, 20, "Mixed"), row("a", 0.2, 40, "Mixed"),
+                row("u", None, 5, "Target"), row("v", 87, None, "Only"),
+                row("z", 3, 5, "Mixed") | {"Bacteria": "A"},
+                row("missing", None, None, "Empty")),
+            run(row("a", 0.7, 60, "Mixed"), row("b", 90, None, "Mixed")),
+        ]
+        organism = "Treponema pallidum"
+        for mode in ("mean_ci", "median_range"):
+            result = paper._f2_class_comparisons(runs, mode).set_index(["Bacteria", "Class"])
+            self.assertEqual(list(result.index), [
+                ("A", "Mixed"), (organism, "Mixed"), (organism, "Only"), (organism, "Target"),
+            ])
+            mixed = result.loc[(organism, "Mixed")]
+            self.assertEqual((mixed.n_runs, mixed.paired_drugs, mixed.target), (2, "a, z", 45))
+            self.assertEqual(mixed.sim.hex(), (((0.1 + 0.2) / 2 + 0.7) / 2).hex())
+            self.assertEqual(result.loc[("A", "Mixed"), "sim"], 3)
+            self.assertEqual(result.loc[(organism, "Only"), "simulation_only"], 87)
+            self.assertEqual(result.loc[(organism, "Target"), "simulation_runs"], 0)
+        unpaired = paper._f2_class_comparisons([run(row("a", None, 20))], "mean_ci")
+        self.assertEqual(unpaired.iloc[0].paired_drugs, "")
+
+    def test_s2_intervals_match_independent_reductions_including_signed_zero(self):
+        for values in (["-"], [-0.0], [0.0], ["0.1%", None], [0.3, "0.1%", np.inf, 0.2]):
+            series = pd.Series(values)
+            finite = paper._st2_numeric_values(series)
+            expected = [paper._st2_median(series)] + [
+                float(np.nanpercentile(finite, q)) if len(finite) else np.nan for q in (5, 95)
+            ]
+            raw, _, _ = paper._st2_rows_from_runs([run(row("a", value, 40)) for value in values])
+            actual = paper._st2_summarise_rows(raw).iloc[0]
+            self.assertEqual([actual["inf_sim_" + k].hex() for k in ("median", "p5", "p95")],
+                             [x.hex() for x in expected])
+
     def test_equal_weight_per_run_after_matching_the_drugs(self):
         # Use distinct synthetic references to expose weighting errors.
         drugs = ["tetracycline", "doxycycline", "minocycline", "tigecycline"]
@@ -70,6 +105,29 @@ class Figure2ComparisonTests(unittest.TestCase):
         np.testing.assert_allclose([median.sim, median.lo, median.hi], [20, 11, 38])
         self.assertEqual(median.simulation_only, 45)
         pd.testing.assert_frame_equal(before, runs[0]["resistance_benchmarks"])
+
+    def test_interleaved_cells_keep_their_own_drugs_and_run_counts(self):
+        runs = [
+            run(row("a", None, 20, "A", bacterium="Beta"),
+                row("b", 50, 100, "A", bacterium="Alpha"),
+                row("d", 0, None, "B", bacterium="Alpha"),
+                row("a", 0, 0, "A", bacterium="Alpha"),
+                row("c", 100, None, "A", bacterium="Alpha")),
+            run(row("d", None, 100, "B", bacterium="Alpha"),
+                row("b", 75, 20, "A", bacterium="Alpha"),
+                row("c", None, None, "B", bacterium="Beta")),
+        ]
+        for mode in ("mean_ci", "median_range"):
+            with self.subTest(mode=mode):
+                result = paper._f2_class_comparisons(runs, mode)
+                self.assertEqual(list(zip(result.Bacteria, result.Class)),
+                                 [("Alpha", "A"), ("Alpha", "B"), ("Beta", "A")])
+                self.assertEqual(result.paired_drugs.tolist(), ["a, b", "", ""])
+                self.assertEqual(result.n_runs.tolist(), [2, 0, 0])
+                self.assertEqual(result.simulation_runs.tolist(), [2, 1, 0])
+                np.testing.assert_equal(result.sim.to_numpy(), [50, np.nan, np.nan])
+                np.testing.assert_equal(result.target.to_numpy(), [35, np.nan, np.nan])
+                np.testing.assert_equal(result.simulation_only.to_numpy(), [62.5, 0, np.nan])
 
     def test_invalid_percentages_and_absent_denominators_do_not_form_pairs(self):
         for value in (None, "-", "missing 20", np.inf, -1, 101):
@@ -274,6 +332,18 @@ class Figure2ComparisonTests(unittest.TestCase):
                         top.get_window_extent(renderer).y0,
                         fig.axes[0].get_tightbbox(renderer).y1,
                     )
+
+    def test_one_run_preserves_bar_positions_colours_and_label_order(self):
+        source = run(row("a", 11, 0, "A"), row("b", 0, None, "B"), row("c", None, 10, "C"))
+        summary = paper._f2_class_comparisons([source], "mean_ci")
+        axis = self.chart(summary).axes[0]
+        bars = axis.patches
+        np.testing.assert_allclose([bar.get_x() for bar in bars], [-0.38, 0, 0.62])
+        np.testing.assert_equal([bar.get_height() for bar in bars], [11, 0, 0])
+        colours = [paper._F2_COLOUR_SIM, paper._F2_COLOUR_TARGET, paper._F2_COLOUR_SIM_ONLY]
+        self.assertEqual([bar.get_facecolor() for bar in bars],
+                         [matplotlib.colors.to_rgba(c, alpha=0.85) for c in colours])
+        self.assertEqual([label.get_text() for label in axis.texts], ["0.00%", "0.00%", "N/A", "N/A"])
 
     def test_labels_clear_error_bars_and_centre_on_a_class_without_bars(self):
         runs = [run(row("a", sim, 40), row("b", None, 80, "Other")) for sim in (0, 0, 20)]

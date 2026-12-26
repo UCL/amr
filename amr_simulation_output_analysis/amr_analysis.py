@@ -29,8 +29,10 @@ from amr_simulation_output_analysis.calibration_summary import (
     generate_calibration_summary,
 )
 from amr_simulation_output_analysis.config import STANDALONE_DETAIL_PLOTS
+from amr_simulation_output_analysis.data_loader import batch_frames
 from amr_simulation_output_analysis.node_analysis_protocol import NodePaths, run_node_analysis
 from amr_simulation_output_analysis.plot_provenance import NativeInputError, standalone_plot_source
+from amr_simulation_output_analysis.regional_overlap import regional_overlap
 from amr_simulation_output_analysis.plotting.detail_plots import (
     DETAIL_PLOT_REGISTRY, capture_detail_results,
 )
@@ -76,7 +78,7 @@ def main(argv=()):
     )
     parser.add_argument(
         "--legacy-v1", action="store_true",
-        help="Use only with a known V1 CSV to show fields V3 no longer measures.",
+        help="Show discontinued fields only for a CSV known to come from the earlier engine.",
     )
     inputs.add_argument("--csv", metavar="PATH", help="Runner-selected native summary CSV.")
     parser.add_argument("--cache-dir", type=Path, metavar="PATH", help="Runner-owned cache directory.")
@@ -107,10 +109,15 @@ def main(argv=()):
             "summary": not args.get("no_summary", False), "overlay": False,
         }
         config = PlotConfig.for_node(paths.csv, paths.outputs, selection, detail_flags)
-        return run_node_analysis(
-            paths, PROJECT_ROOT, config, create_all_plots, generate_calibration_summary,
-            selection=selection, unavailable_summary=CalibrationWindowNotReached,
-        )
+        # Default jobs own a disposable cache. Leave other selections on the
+        # persistent path, even if their detail choices happen to match.
+        automatic = (selection["profile"] == "default" and not requested
+                     and selection["grouped"] and selection["summary"])
+        with batch_frames(runner_cache=paths.cache if automatic else None):
+            return run_node_analysis(
+                paths, PROJECT_ROOT, config, create_all_plots, generate_calibration_summary,
+                selection=selection, unavailable_summary=CalibrationWindowNotReached,
+            )
     legacy_v1 = args.pop("legacy_v1", False)
     if args.keys() - {"simulation_csv", "output_dir"}:
         parser.error("Runner options require --csv")
@@ -128,6 +135,11 @@ def main(argv=()):
     except (OSError, ValueError, TypeError) as error:
         parser.error(str(error))
 
+    with batch_frames(), regional_overlap():
+        return _standalone_reports(config, options["simulation_csv"], legacy_v1)
+
+
+def _standalone_reports(config, simulation_csv, legacy_v1):
     comprehensive_failed = False
     expected_run_id = None
     detail_results = {}
@@ -135,7 +147,7 @@ def main(argv=()):
         for flag in STANDALONE_DETAIL_PLOTS:
             setattr(config, flag, True)
         with (
-            standalone_plot_source(options["simulation_csv"], legacy_v1=legacy_v1) as expected_run_id,
+            standalone_plot_source(simulation_csv, legacy_v1=legacy_v1) as expected_run_id,
             capture_detail_results() as detail_results,
         ):
             create_all_plots(config)

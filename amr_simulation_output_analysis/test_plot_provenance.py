@@ -4,16 +4,19 @@ from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 from io import StringIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
-from unittest.mock import patch
+import warnings
+from unittest.mock import ANY, patch
 
 import matplotlib.pyplot as plt
 import pandas as pd
 
 import amr_simulation_output_analysis as analysis
-from . import amr_analysis, cache_provenance, calibration_summary, data_loader
+from . import amr_analysis, cache_provenance, calibration_summary, data_loader, wide_csv
 from . import node_analysis_protocol as protocol, plot_provenance as provenance
 from .cache_provenance import SourceChangedError, source_fingerprint
 from .test_detail_column_selection import profile_flags
@@ -27,6 +30,18 @@ COMMUNITY_POSITIVE = "acinetobacter_baumannii_infected_with_any_r_positive_commu
 
 
 class MappingTests(unittest.TestCase):
+    def test_downcast_preserves_identity_column_order_and_float_bits(self):
+        raw = pd.DataFrame({
+            "rate": [-0.0, 1 / 3], "run_id": [float(2**24), float(2**24 + 1)],
+            "policy_option": [0.0, 1.0], "cases": [2, 3], "share": [float("nan"), 1.0],
+            "simulation_summary_schema_version": [6.0, 6.0], "label": ["a", "b"],
+        }, index=[5, 1])
+        expected = raw.astype({"rate": "float32", "share": "float32"})
+        actual = data_loader.downcast_floats(raw)
+        pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+        for column in ("rate", "share"):
+            self.assertEqual(actual[column].to_numpy().tobytes(), expected[column].to_numpy().tobytes())
+
     def test_exact_release_mapping(self):
         names, unavailable = provenance._full_schema()
         # Header identity from ops/bench/validate_v3_current_full_output.py.
@@ -57,6 +72,29 @@ class MappingTests(unittest.TestCase):
             self.assertIn(f"{bacterium}_infected_with_any_r_positive_hospital_{drug}", keep)
             self.assertIn(f"{bacterium}_infected_with_any_r_positive_community_{drug}", keep)
             self.assertNotIn(f"hospital_{drug}_currently_on_drug", keep)
+
+    def test_projection_reuse_requires_same_batch_header_and_flags(self):
+        detail = "example_infected_carrier_count"
+        names = ["time_step", detail, "run_id", HOSPITAL_SUM]
+
+        def project(header, flags=None):
+            return data_loader._requested_source_columns(
+                header, True, False, flags, omit_hospital_sums=True,
+            )
+
+        with patch.object(data_loader, "get_required_columns", wraps=data_loader.get_required_columns) as select:
+            with data_loader.batch_frames():
+                project(names).clear()
+                self.assertEqual(project(list(names)), ["time_step", "run_id"])
+                select.assert_called_once()
+                self.assertEqual(project(names[::-1]), ["run_id", "time_step"])
+                self.assertEqual(project(names, ["carrier_infection_share"]), names[:3])
+                unverified = data_loader._requested_source_columns(names, True, False, None)
+                self.assertIn(HOSPITAL_SUM, unverified)
+                self.assertEqual(select.call_count, 4)
+            with data_loader.batch_frames():
+                self.assertEqual(project(names), ["time_step", "run_id"])
+                self.assertEqual(select.call_count, 5)
 
 
 class PlotProvenanceTests(unittest.TestCase):
@@ -126,6 +164,150 @@ class PlotProvenanceTests(unittest.TestCase):
                 self.assertEqual(provenance.activity_input_identity(self.csv), "d" * 64)
         self.manifest.unlink()
         self.assertIsNone(provenance.activity_input_identity(self.csv))
+
+    def test_cancellation_survives_source_loss_during_plotting(self):
+        for error in (KeyboardInterrupt, SystemExit):
+            self.write_fixture()
+            with self.subTest(error=error), self.assertRaises(error), provenance.standalone_plot_source(self.csv):
+                self.csv.unlink()
+                raise error
+            self.assertIsNone(protocol.verified_plot_source.get())
+
+    def test_verified_cli_passes_raw_projection_once_without_cache_round_trip(self):
+        self.write_fixture(runs=(17,) * 2048)
+        self.config.drop_raw_data_after_preprocess = True
+        flags = profile_flags("default")
+        with (
+            patch.object(data_loader.wide_csv, "available_cpus", return_value=8),
+            patch.object(data_loader.wide_csv, "available_memory", return_value=100 * 1024**3),
+            patch.object(data_loader, "_read_simulation_subset", wraps=data_loader._read_simulation_subset) as reads,
+            patch.object(data_loader, "_write_parquet_cache") as write,
+            patch.object(data_loader, "preprocess_data",
+                         side_effect=lambda frame, **kw: frame.assign(total_population=777)),
+            data_loader.batch_frames(),
+        ):
+            with provenance.standalone_plot_source(self.csv):
+                raw = self.cache.get_simulation_data(self.csv, enabled_detail_plots=flags)
+                self.assertTrue(data_loader.retained_batch_frame(raw))
+                plotted = self.cache.get_preprocessed_data(plot_config=self.config, for_plots=True)
+                self.assertTrue(plotted["total_population"].eq(777).all())
+                self.assertTrue(POLYPHARMACY.isdisjoint(plotted))
+                self.assertIsNone(self.cache._simulation_data)
+                with patch.object(data_loader, "_read_parquet_cache", side_effect=AssertionError("disk reload")):
+                    benchmark = self.cache.get_simulation_data(self.csv)
+            snapshot = self.cache.get_simulation_data(self.csv)
+            self.assertIs(snapshot, benchmark)
+            self.assertTrue(snapshot["total_population"].eq(10).all())
+            self.assertTrue(POLYPHARMACY <= set(snapshot))
+            self.assertNotIn(HOSPITAL_SUM, snapshot)
+            pd.testing.assert_frame_equal(snapshot, raw.loc[:, snapshot.columns], check_exact=True)
+            reads.assert_called_once()
+            write.assert_not_called()
+        self.assertFalse(data_loader.retained_batch_frame(raw))
+
+    def test_mixed_batch_projection_can_add_calendar_fields_without_fragmentation(self):
+        self.write_fixture(runs=(17,) * 2048)
+        with (
+            patch.object(data_loader.wide_csv, "available_cpus", return_value=8),
+            patch.object(data_loader.wide_csv, "available_memory", return_value=100 * 1024**3),
+            data_loader.batch_frames(),
+            provenance.standalone_plot_source(self.csv),
+        ):
+            raw = self.cache.get_simulation_data(self.csv, enabled_detail_plots=profile_flags("default"))
+            columns = list(raw.columns)
+            self.assertGreater(len(columns), 100)
+            batch = data_loader._batch_frames.get()
+            # Simulate an input whose columns occupied separate parser blocks.
+            batch.raw = pd.concat([raw[[name]] for name in columns], axis=1)
+            source = batch.context["source"]
+            digest = batch.context["options"]["source_sha256"]
+            projected = self.cache._read_plot_subset(self.csv, source, columns, digest)
+            self.assertIsNone(batch.raw)
+            pd.testing.assert_frame_equal(projected, raw, check_exact=True)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", pd.errors.PerformanceWarning)
+                snapshot = projected.copy(deep=False)
+                snapshot["time_in_years"] = snapshot["time_step"] / 365.0
+                snapshot["calendar_year"] = 1930 + snapshot["time_in_years"]
+            self.assertNotIn("calendar_year", raw)
+
+    def test_configured_cache_is_written_and_reused_across_cli_scopes(self):
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            self.skipTest("Optional Parquet cache requires pyarrow")
+        self.write_fixture(runs=(17,) * 2048)
+        self.config.drop_raw_data_after_preprocess = True
+        flags = profile_flags("default")
+        folder = self.root / "explicit"
+        folder.mkdir()
+        with (
+            patch.object(data_loader.wide_csv, "available_cpus", return_value=8),
+            patch.object(data_loader.wide_csv, "available_memory", return_value=128 * 1024**3),
+            patch.object(data_loader, "_read_simulation_subset", wraps=data_loader._read_simulation_subset) as reads,
+            patch.object(data_loader, "preprocess_data", side_effect=lambda frame, **kw: frame.copy()) as preprocess,
+            data_loader.node_cache_directory(folder),
+        ):
+            for fresh in (True, False):
+                self.cache.clear_cache()
+                with data_loader.batch_frames(), provenance.standalone_plot_source(self.csv):
+                    raw = self.cache.get_simulation_data(self.csv, enabled_detail_plots=flags)
+                    self.assertEqual(data_loader.retained_batch_frame(raw), fresh)
+                    self.cache.get_preprocessed_data(plot_config=self.config, for_plots=True)
+                    benchmark = self.cache.get_simulation_data(self.csv)
+                    self.assertFalse(data_loader.retained_batch_frame(raw))
+                    self.assertTrue(benchmark["total_population"].eq(10).all())
+                self.assertEqual(len(list(folder.glob("*.parquet"))), 2)
+            reads.assert_called_once()
+            preprocess.assert_called_once()
+
+    def test_standalone_refreshes_a_partial_cache_and_reuses_it_until_the_source_changes(self):
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            self.skipTest("Optional Parquet cache requires pyarrow")
+        flags = profile_flags("default")
+        # A previous use left only the preprocessed cache, now unreadable.
+        self.csv.with_suffix(".preprocessed.parquet").write_bytes(b"incomplete")
+        with (
+            patch.object(data_loader.wide_csv, "available_cpus", return_value=8),
+            patch.object(data_loader.wide_csv, "available_memory", return_value=128 * 1024**3),
+            patch.object(data_loader, "_read_simulation_subset", wraps=data_loader._read_simulation_subset) as reads,
+            patch.object(data_loader, "preprocess_data", side_effect=lambda frame, **kw: frame.copy()) as preprocess,
+        ):
+            for population in (10, 11):
+                self.write_fixture(runs=(17,) * 2048, population=population)
+                for fresh in (True, False):
+                    self.cache.clear_cache()
+                    with data_loader.batch_frames(), provenance.standalone_plot_source(self.csv):
+                        raw = self.cache.get_simulation_data(self.csv, enabled_detail_plots=flags)
+                        self.assertEqual(data_loader.retained_batch_frame(raw), fresh)
+                        plotted = self.cache.get_preprocessed_data(plot_config=self.config, for_plots=True)
+                        snapshot = self.cache.get_simulation_data(self.csv)
+                        for frame in (raw, plotted, snapshot):
+                            self.assertTrue(frame["total_population"].eq(population).all())
+            self.assertEqual(reads.call_count, 2)
+            self.assertEqual(preprocess.call_count, 2)
+
+    def test_batch_cache_keeps_serial_policy_on_low_memory_or_unverified_sources(self):
+        self.write_fixture(runs=(17,) * 2048)
+        for cpus, memory, verified in (
+            (1, 100 * 1024**3, True), (8, None, True), (8, 1024**3, True), (8, 100 * 1024**3, False),
+        ):
+            self.cache.clear_cache()
+            with (
+                self.subTest(cpus=cpus, memory=memory, verified=verified),
+                patch.object(data_loader.wide_csv, "available_cpus", return_value=cpus),
+                patch.object(data_loader.wide_csv, "available_memory", return_value=memory),
+                patch.object(data_loader, "_write_parquet_cache") as write,
+                data_loader.batch_frames(),
+            ):
+                if not verified:
+                    self.manifest.unlink()
+                with provenance.standalone_plot_source(self.csv):
+                    raw = self.cache.get_simulation_data(self.csv, enabled_detail_plots=profile_flags("default"))
+                    self.assertFalse(data_loader.retained_batch_frame(raw))
+                    write.assert_called_once()
 
     def test_verified_default_projection_survives_warm_reads_and_supplies_snapshot(self):
         try:
@@ -411,7 +593,7 @@ class PlotProvenanceTests(unittest.TestCase):
         ):
             code = amr_analysis.main(["--simulation-csv", str(self.csv), "--legacy-v1"])
         self.assertEqual(code, 1)
-        self.assertIn("verified V3 manifest", output.getvalue())
+        self.assertIn("verified run manifest", output.getvalue())
         snapshot.assert_not_called()
         plots.assert_not_called()
 
@@ -525,6 +707,145 @@ class PlotProvenanceTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(self.record))
         return companion, data
 
+    def enable_digest_overlap(self):
+        self.enterContext(patch.object(wide_csv, "_MIN_BYTES", 0))
+        self.enterContext(patch.object(wide_csv, "available_cpus", return_value=2))
+        self.enterContext(patch.object(wide_csv, "available_memory", return_value=1024**3))
+        self.enterContext(patch.object(os, "memfd_create", create=True))
+        companion, data = self.declare_regional_companion()
+        companion.write_bytes(data)
+        return companion
+
+    def test_limited_capacity_keeps_serial_digest_checks(self):
+        companion = self.enable_digest_overlap()
+        for cpus, memory in ((1, 1024**3), (2, None), (2, 256 * 1024**2)):
+            with (
+                self.subTest(cpus=cpus, memory=memory),
+                patch.object(wide_csv, "available_cpus", return_value=cpus),
+                patch.object(wide_csv, "available_memory", return_value=memory),
+                patch.object(protocol, "_digest", wraps=protocol._digest) as digest,
+            ):
+                self.assertEqual(provenance.standalone_run_id(self.csv), 17)
+                self.assertEqual([call.args[0] for call in digest.call_args_list], [self.csv, companion])
+
+    def test_overlapped_companion_is_checked_before_and_after_plots(self):
+        companion = self.enable_digest_overlap()
+        with patch.object(protocol, "_digest", wraps=protocol._digest) as digest:
+            with provenance.standalone_plot_source(self.csv):
+                digest.assert_called_once_with(companion, stop=ANY)
+                verified = protocol.verified_plot_source.get()
+                self.assertEqual(verified.fingerprint["sha256"], self.record["outputs"]["full"]["sha256"])
+            self.assertEqual(digest.call_count, 2)
+        self.assertIsNone(protocol.verified_plot_source.get())
+
+    def test_hashing_rejects_short_reads_and_never_follows_appends(self):
+        original = self.csv.read_bytes()
+        for mode in ("full", "regional", "serial"):
+            for delta in (-1, 1):
+                self.csv.write_bytes(original)
+                with self.subTest(mode=mode, delta=delta), self.csv.open("rb") as stream:
+                    read = stream.read
+
+                    def resize(count):
+                        # Mutate after fstat. Fail immediately if a reader
+                        # tries to chase the new end of the file.
+                        self.assertEqual(reads.call_count, 1)
+                        os.truncate(self.csv, len(original) + delta)
+                        return read(count)
+
+                    with (
+                        patch.object(Path, "open", return_value=stream),
+                        patch.object(stream, "read", side_effect=resize) as reads,
+                        self.assertRaisesRegex(SourceChangedError, self.csv.name),
+                    ):
+                        if mode == "full":
+                            protocol._digest_and_lengths(stream)
+                        else:
+                            protocol._digest(self.csv, stop=Event() if mode == "regional" else None)
+                    reads.assert_called_once_with(len(original))
+
+    def test_regional_hash_stops_after_current_block_on_failure_or_interrupt(self):
+        companion = self.enable_digest_overlap()
+        companion.write_bytes(b"x" * (256 * 1024 + 1))
+        self.record["outputs"]["regional_resistance"]["bytes"] = companion.stat().st_size
+        fingerprint = source_fingerprint(self.csv)
+        for operation, error in (("_digest_and_lengths", OSError("full read")), ("wait", KeyboardInterrupt())):
+            started, stop = Event(), Event()
+            regional = companion.open("rb")
+            read = regional.read
+
+            def first_block(count):
+                started.set()
+                stop.wait(5)
+                return read(count)
+
+            def abort(*args):
+                self.assertTrue(started.wait(5))
+                raise error
+
+            with (
+                self.subTest(operation=operation),
+                patch.object(protocol, "Event", return_value=stop),
+                regional, self.csv.open("rb") as full,
+                patch.object(Path, "open", side_effect=(full, regional)),
+                patch.object(regional, "read", side_effect=first_block) as reads,
+                patch.object(protocol, operation, side_effect=abort),
+                self.assertRaises(type(error)) as caught,
+            ):
+                protocol.NativeDigests(self.csv, self.record["outputs"]).digest(self.csv, fingerprint)
+            self.assertIs(caught.exception, error)
+            self.assertTrue(regional.closed)
+            reads.assert_called_once()
+
+    def test_full_is_rechecked_after_regional_join(self):
+        self.enable_digest_overlap()
+        with (
+            patch.object(protocol, "wait", side_effect=lambda _: self.csv.write_bytes(b"changed")),
+            self.assertRaisesRegex(SourceChangedError, self.csv.name),
+        ):
+            provenance.standalone_run_id(self.csv)
+
+    def test_overlapped_companion_failure_preserves_full_error_priority(self):
+        companion = self.enable_digest_overlap()
+        valid = self.csv.read_bytes()
+        with patch.object(protocol, "_digest", side_effect=OSError("regional read failed")) as regional:
+            self.csv.write_bytes(valid[:-1] + b"!")
+            with (
+                patch.object(protocol, "wait") as join,
+                self.assertRaisesRegex(provenance.NativeInputError, self.csv.name),
+            ):
+                provenance.standalone_run_id(self.csv)
+            join.assert_not_called()
+            self.assertTrue(regional.call_args.kwargs["stop"].is_set())
+            self.csv.write_bytes(valid)
+            with self.assertRaisesRegex(OSError, "regional read failed"):
+                provenance.standalone_run_id(self.csv)
+        with patch.object(protocol.ThreadPoolExecutor, "submit", side_effect=RuntimeError("no thread")):
+            self.assertEqual(provenance.standalone_run_id(self.csv), 17)
+            companion.write_bytes(companion.read_bytes().replace(b"17", b"18"))
+            with self.assertRaisesRegex(provenance.NativeInputError, companion.name):
+                provenance.standalone_run_id(self.csv)
+
+    def test_overlapped_companion_cannot_disappear_or_be_replaced(self):
+        companion = self.enable_digest_overlap()
+        data = companion.read_bytes()
+        digest = protocol._digest
+
+        def change(path, *, stop):
+            result = digest(path, stop=stop)
+            if replace:
+                other = companion.with_suffix(".tmp")
+                other.write_bytes(data)
+                other.replace(companion)
+            else:
+                companion.unlink()
+            return result
+
+        for replace in (True, False):
+            with self.subTest(replace=replace), patch.object(protocol, "_digest", side_effect=change):
+                with self.assertRaises(SourceChangedError):
+                    provenance.standalone_run_id(self.csv)
+
     def test_snapshot_only_rejects_wrong_repeat_and_changed_companion_before_loading(self):
         companion, data = self.declare_regional_companion()
         for repeat, content, mismatch in (
@@ -613,6 +934,179 @@ class PlotProvenanceTests(unittest.TestCase):
 
 
 class RunnerPlotIdentityTests(NodeAnalysisCLIFixture):
+    def _snapshot_inputs(self):
+        columns = ("time_step", "simulation_summary_schema_version", "policy_option", "run_id", "total_population")
+        rows = [",".join(columns), *(f"{step},7,0,{self.run_id},10" for step in range(2048))]
+        self.csv.write_bytes(("\n".join(rows) + "\n").encode())
+        regional = self.csv.with_name(f"regional_resistance_{self.artifact}.csv")
+        regional.write_bytes(b"time_step,run_id,value\n0,17,10\n")
+        for key, path in (("full", self.csv), ("regional_resistance", regional)):
+            raw = path.read_bytes()
+            self.manifest["outputs"][key] = {
+                "name": path.name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        self.manifest["outputs"]["full"].update(rows=len(rows) - 1, columns=len(columns))
+        self.receipt["config_check"]["planned_outputs"].insert(1, regional.name)
+        argv = self.select_request(detail=[])
+        self.enterContext(patch.object(provenance, "_SCHEMA_COLUMNS", len(columns)))
+        self.enterContext(patch.object(provenance, "_full_schema", return_value=(columns, frozenset())))
+        self.enterContext(patch.object(wide_csv, "available_cpus", return_value=24))
+        self.enterContext(patch.object(wide_csv, "available_memory", return_value=100 * 1024**3))
+        self.enterContext(patch.object(os, "memfd_create", create=True))
+        self.enterContext(patch.object(wide_csv, "_MIN_BYTES", 0))
+        return argv, regional
+
+    def test_standalone_snapshot_rechecks_full_bytes(self):
+        self._check_snapshot_edit(runner=False, companion=False)
+
+    def test_standalone_snapshot_rechecks_regional_bytes(self):
+        self._check_snapshot_edit(runner=False, companion=True)
+
+    def test_runner_snapshot_rechecks_full_bytes(self):
+        self._check_snapshot_edit(runner=True, companion=False)
+
+    def test_runner_snapshot_rechecks_regional_bytes(self):
+        self._check_snapshot_edit(runner=True, companion=True)
+
+    def _check_snapshot_edit(self, *, runner, companion):
+        argv, regional = self._snapshot_inputs()
+        if not runner:
+            argv = ["--simulation-csv", str(self.csv), "--output-dir", str(self.outputs)]
+        target = regional if companion else self.csv
+        original = source_fingerprint(target)
+        cache = data_loader.DataCache()
+        projections = []
+        rejected = []
+        submit = protocol.ThreadPoolExecutor.submit
+
+        def same_tick(path):
+            return original if path == target else source_fingerprint(path)
+
+        def finish_read(pool, *args, **kwargs):
+            # Any speculative reads at projection must finish before the edit.
+            future = submit(pool, *args, **kwargs)
+            future.result(timeout=5)
+            return future
+
+        def plots(config):
+            raw = cache.get_simulation_data(self.csv, enabled_detail_plots=profile_flags("default"))
+            self.assertTrue(data_loader.retained_batch_frame(raw))
+            with patch.object(protocol.ThreadPoolExecutor, "submit", finish_read):
+                projected = cache.get_simulation_data(self.csv)
+            self.assertEqual(len(projected), 2048)
+            projections.append(projected)
+            (config.output_dir / "grouped_figure_1.png").write_bytes(b"fixture")
+            if runner:
+                self.render_selected_details(config)
+
+        def summary(config, **kwargs):
+            # Even standalone's post-plot companion check has finished by now.
+            frame = cache.get_simulation_data(self.csv)
+            self.assertIs(frame, projections[0])
+            with target.open("r+b") as stream:
+                stream.seek(-2, os.SEEK_END)
+                stream.write(b"1")
+            try:
+                calibration_summary.load_scoped_death_observations(
+                    self.csv, frame, frame["time_step"], loaded_source=cache.get_simulation_source_fingerprint(),
+                )
+            except provenance.NativeInputError as error:
+                rejected.append(str(error))
+                raise
+
+        with (
+            patch.object(protocol, "source_fingerprint", same_tick),
+            patch.object(data_loader, "source_fingerprint", same_tick),
+            patch.object(cache_provenance, "source_fingerprint", same_tick),
+            patch.object(provenance, "source_fingerprint", same_tick),
+            redirect_stdout(StringIO()),
+        ):
+            code, error = self.run_cli(argv, plots, summary)
+        self.assertEqual(code, 1, error)
+        self.assertEqual(rejected, [f"Native manifest {self.paths.native_manifest.name} does not match {target.name}"])
+        if runner:
+            workflows = json.loads(self.paths.status.read_bytes())["workflows"]
+            self.assertEqual({row["id"]: row["status"] for row in workflows},
+                             {"grouped": "rendered", "detail": "rendered", "summary": "failed"})
+
+    def test_default_projection_miss_reloads_without_speculative_readers(self):
+        self._snapshot_inputs()
+        cache = data_loader.DataCache()
+        with (
+            data_loader.batch_frames(runner_cache=self.cache),
+            data_loader.node_cache_directory(self.cache),
+            provenance.standalone_plot_source(self.csv),
+            patch.object(data_loader, "_read_parquet_cache", return_value=None),
+            patch.object(data_loader, "_write_parquet_cache"),
+        ):
+            raw = cache.get_simulation_data(self.csv, enabled_detail_plots=profile_flags("default"))
+            self.assertTrue(data_loader.retained_batch_frame(raw))
+            # Force both the retained projection and the disk copy to miss.
+            data_loader._batch_frames.get().raw = None
+            with (
+                patch.object(protocol.ThreadPoolExecutor, "submit", side_effect=AssertionError("early reader")),
+                patch.object(wide_csv, "read_projection", wraps=wide_csv.read_projection) as reload_csv,
+            ):
+                projected = cache.get_simulation_data(self.csv)
+            reload_csv.assert_called_once()
+            pd.testing.assert_frame_equal(projected, raw.loc[:, projected.columns], check_exact=True)
+
+    def test_default_job_reuses_raw_data_without_disposable_cache_writes(self):
+        self._check_default_cache(warm=False)
+
+    def test_existing_job_cache_still_gets_both_files_on_miss(self):
+        self._check_default_cache(warm=True)
+
+    def _check_default_cache(self, *, warm):
+        columns = ("time_step", "simulation_summary_schema_version", "policy_option", "run_id",
+                   "total_population", "total_currently_infected", "total_deaths", "total_with_resistance",
+                   "infected_10_days_count", "infected_21_days_count", "time_in_years")
+        rows = [",".join(columns), *(f"{step},7,0,{self.run_id},10,1,0,0,0,0,0" for step in range(2048))]
+        raw = ("\n".join(rows) + "\n").encode()
+        self.csv.write_bytes(raw)
+        self.manifest["outputs"]["full"].update(
+            rows=len(rows) - 1, columns=len(columns), bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+        )
+        argv = self.select_request(detail=[])
+        # Matplotlib and Parquet share this directory on the runner.
+        (self.cache / "fontlist-v390.json").write_text("{}")
+        if warm:
+            (self.cache / "other.parquet").touch()
+
+        cache = data_loader.DataCache()
+
+        def plots(config):
+            loaded = cache.get_simulation_data(self.csv, enabled_detail_plots=analysis.enabled_detail_plot_names(config))
+            self.assertTrue(data_loader.retained_batch_frame(loaded))
+            plotted = cache.get_preprocessed_data(plot_config=config, for_plots=True)
+            self.assertEqual(plotted["time_in_years"].iloc[-1], 2047 / 365)
+            self.assertTrue(loaded["time_in_years"].eq(0).all())
+            (config.output_dir / "grouped_figure_1.png").write_bytes(b"figure")
+            self.render_selected_details(config)
+
+        def summary(config):
+            frame = cache.get_simulation_data(self.csv)
+            self.assertTrue(frame["total_population"].eq(10).all())
+            self.assertTrue(frame["time_in_years"].eq(0).all())
+            path = config.output_dir / "summary.txt"
+            path.write_bytes(b"fixture")
+            return path
+
+        with (
+            patch.object(provenance, "_full_schema", return_value=(columns, frozenset())),
+            patch.object(data_loader.wide_csv, "available_cpus", return_value=8),
+            patch.object(data_loader.wide_csv, "available_memory", return_value=100 * 1024**3),
+            patch.object(data_loader, "_read_simulation_subset", wraps=data_loader._read_simulation_subset) as reads,
+            patch.object(data_loader, "_write_parquet_cache") as write,
+            patch.object(data_loader, "is_polars_available", return_value=False),
+        ):
+            code, error = self.run_cli(argv, plots, summary)
+        self.assertEqual(code, 0, error)
+        self.assertIsNone(data_loader._batch_frames.get())
+        reads.assert_called_once()
+        expected = [self.cache / f"{self.csv.stem}.{part}.parquet" for part in ("subset", "preprocessed")]
+        self.assertEqual([call.args[1] for call in write.call_args_list], expected if warm else [])
+
     def test_verified_plot_source_is_scoped_to_plot_callback(self):
         seen = []
 

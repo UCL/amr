@@ -8,15 +8,16 @@ import json
 import os
 from pathlib import Path
 import platform
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from amr_simulation_output_analysis import amr_analysis
+from amr_simulation_output_analysis import amr_analysis, wide_csv
 from amr_simulation_output_analysis import calibration_summary as calibration
 from amr_simulation_output_analysis import node_analysis_protocol as protocol
 from amr_simulation_output_analysis.data_loader import DataCache, _disk_cache_config
@@ -645,6 +646,26 @@ class NodeAnalysisProtocolTests(NodeAnalysisCLIFixture):
         self.assertEqual([row["status"] for row in workflows], ["failed", "failed"])
         self.assertTrue(all(not row["files"] for row in workflows))
 
+    def test_summary_failure_and_regional_cancellation_withhold_status(self):
+        from . import regional_overlap
+
+        child = Mock()
+        child.poll.return_value = child.wait.return_value = -signal.SIGTERM
+
+        def plots(config):
+            regional_overlap._current.get().child = child
+
+        summary = Mock(side_effect=ValueError("failed before consuming the regional report"))
+        with self.assertRaises(SystemExit) as cancelled:
+            self.run_cli(self.argv, plots, summary)
+        self.assertEqual(cancelled.exception.code, 128 + signal.SIGTERM)
+        summary.assert_called_once()
+        child.wait.assert_called_once_with()
+        child.stdout.close.assert_called_once_with()
+        self.assertIsNone(regional_overlap._current.get())
+        self.assertFalse(self.paths.status.exists())
+        self.assertFalse((self.outputs / ".analysis-in-progress").exists())
+
     def assert_window_status(self, steps, run_ids, expected, reason):
         def plots(config):
             (config.output_dir / "grouped_figure_1_fixture.png").write_bytes(b"grouped")
@@ -805,6 +826,28 @@ class VerifiedNativeLayoutTests(NodeAnalysisCLIFixture):
         self.receipt["config_check"]["planned_outputs"].insert(-1, path.name)
         self.record_fixture()
         return path
+
+    @unittest.skipUnless(hasattr(os, "memfd_create"), "Linux wide reader")
+    def test_parallel_verification_rejects_linked_and_mismatched_regional_files(self):
+        regional = self.declare_companion("regional_resistance")
+        with (
+            patch.object(wide_csv, "_MIN_BYTES", 0),
+            patch.object(wide_csv, "available_cpus", return_value=2),
+            patch.object(wide_csv, "available_memory", return_value=1024**3),
+        ):
+            original = regional.rename(regional.with_suffix(".original"))
+            regional.symlink_to(original)
+            with patch.object(protocol.ThreadPoolExecutor, "submit") as start:
+                self.assert_rejected("regular nonsymlink file")
+                start.assert_not_called()
+            regional.unlink()
+            original.rename(regional)
+            data = regional.read_bytes()
+            regional.write_bytes(data.replace(b"7", b"8"))
+            self.assert_rejected("selected bytes")
+            regional.write_bytes(data)
+            status = self.run_successful_fixture()
+        self.assertNotIn("row_lengths", status["source_fingerprint"])
 
     def test_flat_run_requires_unchanged_declared_companions(self):
         regional = self.declare_companion("regional_resistance")

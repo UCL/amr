@@ -138,7 +138,7 @@ def load_scoped_death_observations(
     files = {}
     verified = provenance._standalone_source(path, files)
     if verified is None or not loaded_source:
-        return None, "Full input lacks verified native V3 provenance"
+        return None, "Full input lacks verified native provenance"
     manifest = protocol._read_json(manifest_path)
     assert_source_unchanged(manifest_path, files[manifest_path])
     with path.open(encoding="utf-8", newline="") as stream:

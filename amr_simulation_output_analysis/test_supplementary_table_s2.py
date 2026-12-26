@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
 import pandas as pd
 
 from . import make_paper_tables as paper
@@ -56,6 +57,23 @@ class SupplementaryTableS2Tests(unittest.TestCase):
         self.assertNotIn("amr-report-status", page)
         # The measured zero counts towards the median of 10 and 0.
         self.assertIn("<td>5.00</td>", page)
+
+    def test_each_interval_uses_its_own_finite_observations(self):
+        first = run(self.root, "123456", "a.csv", -0.0)
+        second = run(self.root, "123457", "b.csv", None)
+        first["resistance_benchmarks"]["Avg sim (%)"] = 20.0
+        second["resistance_benchmarks"]["Avg sim (%)"] = 40.0
+        raw, _, _ = paper._st2_rows_from_runs([first, second])
+        summary = paper._st2_summarise_rows(raw).iloc[0]
+        # A singleton negative zero can have different signs for the median and bounds.
+        negative = np.array([-0.0])
+        reference = [np.nanmedian(negative), np.nanpercentile(negative, 5), np.nanpercentile(negative, 95)]
+        for metric, expected in [
+            ("inf", reference), ("avg", [30, 21, 39]), ("micro", [np.nan] * 3),
+        ]:
+            values = [summary[f"{metric}_sim_{field}"] for field in ("median", "p5", "p95")]
+            np.testing.assert_equal(values, expected)
+            np.testing.assert_equal(np.signbit(values), np.signbit(expected))
 
     def test_a_summary_without_the_table_makes_the_page_partial(self):
         source = run(self.root, "123456", "simulation_summary_123456.csv", 10.0)

@@ -2,7 +2,7 @@
 make_paper_tables.py
 
 Generate the paper-facing HTML outputs from one or more calibration_summary_*.txt
-files: Table 1, Supplementary Table S2, main Figures 1-14, Supplementary Figures
+files: Table 1, Supplementary Table S2, main Figures 1-15, Supplementary Figures
 S1-S3, S5, S6 and S8, and two diagnostic companions to Figure 6.
 
 Usage
@@ -32,6 +32,7 @@ run and the command exits with status 1.
 A snapshot can record the SHA-256 of its simulation CSV. Only that exact file, at
 its recorded path or beside the snapshot, can then supply its daily data. If the
 files found there differ, the command stops and leaves any earlier report unchanged.
+It does the same if a simulation CSV changes before the report is complete.
 
 Without --out-dir, the command updates the generated files in OUT_DIR. It removes
 generated files that this run did not produce and keeps unrelated ones. A run
@@ -82,7 +83,8 @@ Only an item with a chart has .png and .svg files.
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
+from contextvars import ContextVar
 import csv
 from decimal import Decimal
 from functools import lru_cache
@@ -779,13 +781,15 @@ def _matched_simulation_csvs(
     digests: list[str | None] | None = None,
     *,
     supplied: set[Path] | None = None,
+    identities: dict[Path, tuple[int, ...]] | None = None,
 ) -> list[tuple[Path, Path]]:
     """Reject duplicate runs even when the recorded CSV is on another machine.
 
     digests holds the CSV SHA-256 recorded by each snapshot, or None. A snapshot
     with a digest matches only that exact file. Hashing reads the whole CSV, so
     main does it once per report. Figures pass supplied, the resolved files they
-    were given, and never hash.
+    were given, and never hash. identities receives the identity that each matched
+    file had before it was hashed, so main can notice any later change.
     """
     matches = []
     recorded: dict[Path, Path] = {}
@@ -815,6 +819,7 @@ def _matched_simulation_csvs(
                 # Some servers allow stat but deny access to the file itself.
                 with candidate.open("rb") as stream:
                     info = os.fstat(stream.fileno())
+                before = _f2_file_identity(candidate.stat())
                 # A reused folder can hold another run under the same name.
                 if digest and csv_sha256(candidate.resolve()) != digest:
                     different.add(str(candidate.resolve()))
@@ -833,6 +838,8 @@ def _matched_simulation_csvs(
                 raise ValueError(f"Same simulation source for {files[identity]} and {path}")
             files[identity] = path
             matches.append((path, candidate))
+            if identities is not None:
+                identities[candidate] = before
             break
         else:
             if different:
@@ -871,12 +878,13 @@ def _population_scale_factor_from_calibration(path: Union[str, Path]) -> float |
 def _discover_simulation_csvs_with_scale(
     input_paths: list[Union[str, Path]],
     digests: list[str | None] | None = None,
+    identities: dict[Path, tuple[int, ...]] | None = None,
 ) -> list[tuple[Path, float | None]]:
     """
     Return matching simulation_summary CSVs paired with their calibration scale factor.
     """
     rows: list[tuple[Path, float | None]] = []
-    for path, csv in _matched_simulation_csvs(input_paths, digests):
+    for path, csv in _matched_simulation_csvs(input_paths, digests, identities=identities):
         scale = None if path == csv else _population_scale_factor_from_calibration(path)
         rows.append((csv, scale))
     return rows
@@ -918,6 +926,21 @@ def _filter_simulation_csvs_with_columns(
     return filtered
 
 
+# Set only while main renders a report. Every other caller reads the CSV itself.
+_shared_csv = ContextVar("shared_csv", default=None)
+
+
+def _read_shared(csv_path: Path, columns: list[str] | dict[str, object], read: Callable, *, mode: str):
+    """Apply `read` to the report's narrow copy of the CSV, or to the CSV itself.
+
+    The copy is used only when it is sure to give the same result. SharedCsvColumns.read
+    explains the modes. `read` may run twice, so it must not change anything else.
+    """
+    shared = _shared_csv.get()
+    result = None if shared is None else shared.read(csv_path, columns, read, mode=mode)
+    return read(csv_path) if result is None else result
+
+
 def _read_csv_selected(csv_path: Path, usecols: list[str] | set[str]) -> pd.DataFrame:
     selected = list(dict.fromkeys(usecols))
     available = _simulation_csv_columns(csv_path)
@@ -926,7 +949,18 @@ def _read_csv_selected(csv_path: Path, usecols: list[str] | set[str]) -> pd.Data
     try:
         return pd.read_csv(csv_path, usecols=selected, engine="pyarrow")
     except Exception:
-        return pd.read_csv(csv_path, usecols=selected)
+        return _read_shared(
+            csv_path, selected, lambda path: pd.read_csv(path, usecols=selected), mode="inferred",
+        )
+
+
+def _read_csv_text(csv_path: Path, columns: list[str]) -> pd.DataFrame:
+    """Read every cell as the text in the file, including blanks."""
+    return _read_shared(
+        csv_path, columns,
+        lambda path: pd.read_csv(path, usecols=columns, dtype=str, na_filter=False, engine="c"),
+        mode="literal",
+    )
 
 
 _F6_PAPER_STEM = "Figure_6__resistance_trends_by_bacterium"
@@ -2071,16 +2105,31 @@ def _f2_class_comparisons(runs: list[dict], mode: str) -> pd.DataFrame:
     if "Inf days" in rb:
         rb["sim"] = rb["sim"].where(rb["Inf days"].map(_st2_numeric).gt(0))
 
+    # Compute each set of run means in one pass over all panels. Grouping on
+    # the cell and run together preserves drug order within every mean, and
+    # sorting the keys keeps the original run order for interval calculations.
+    cell = ["Bacteria", "Class"]
+    run_keys = [*cell, "_f2_run"]
+    paired = rb.dropna(subset=["sim", "target"])
+    paired_means = paired.groupby(run_keys)[["sim", "target"]].mean()
+    all_means = rb.groupby(run_keys)["sim"].mean().dropna()
+    pairs = {key: group for key, group in paired_means.groupby(level=cell, sort=False)}
+    simulated = {key: group for key, group in all_means.groupby(level=cell, sort=False)}
+    drugs: dict[tuple[str, str], set[str]] = {}
+    for bacterium, cls, drug in paired[[*cell, "Drug"]].itertuples(index=False, name=None):
+        drugs.setdefault((bacterium, cls), set()).add(drug)
+
     rows = []
     summarize = np.mean if mode == _F2_SUMMARY_MEAN_CI else np.median
-    for (bacterium, cls), group in rb.groupby(["Bacteria", "Class"], sort=True):
-        paired = group.dropna(subset=["sim", "target"])
-        by_run = paired.groupby("_f2_run")[["sim", "target"]].mean()
-        simulations = group.groupby("_f2_run")["sim"].mean().dropna()
-        if simulations.empty and group["target"].isna().all():
+    # A target-only cell must still appear even though it has no paired mean.
+    for key, targets in rb.groupby(cell, sort=True)["target"].count().items():
+        bacterium, cls = key
+        by_run = pairs.get(key)
+        simulations = simulated.get(key)
+        if simulations is None and not targets:
             continue
         center = lo = hi = target = None
-        if not by_run.empty:
+        if by_run is not None:
             target = float(summarize(by_run["target"]))
             if mode == _F2_SUMMARY_MEAN_CI:
                 center, lo, hi = _f2_ci95(by_run["sim"].tolist())
@@ -2093,10 +2142,10 @@ def _f2_class_comparisons(runs: list[dict], mode: str) -> pd.DataFrame:
             "lo": lo,
             "hi": hi,
             "target": target,
-            "n_runs": len(by_run),
-            "paired_drugs": ", ".join(sorted(paired["Drug"].unique())),
-            "simulation_only": float(summarize(simulations)) if not simulations.empty else None,
-            "simulation_runs": len(simulations),
+            "n_runs": len(by_run) if by_run is not None else 0,
+            "paired_drugs": ", ".join(sorted(drugs.get(key, ()))),
+            "simulation_only": float(summarize(simulations)) if simulations is not None else None,
+            "simulation_runs": len(simulations) if simulations is not None else 0,
         })
     return pd.DataFrame(rows)
 
@@ -2190,6 +2239,10 @@ def _f2_draw_bacterium(ax, organism: str, rows: pd.DataFrame, slots: int) -> Non
     ordered = [cls for cls in _F2_CLASS_ORDER if cls in classes]
     ordered += sorted(classes.difference(ordered))
     width = 0.38
+    # On panels without error bars, one bar() call can create all the same
+    # rectangles in order. Keep individual calls for asymmetric intervals.
+    batch = not rows["n_runs"].gt(1).any()
+    bars: list[tuple[float, float, str]] = []
 
     def mark(x: float, text: str, top: float = 0) -> None:
         # Vertical labels fit side by side when a zero meets a missing benchmark.
@@ -2199,7 +2252,10 @@ def _f2_draw_bacterium(ax, organism: str, rows: pd.DataFrame, slots: int) -> Non
     def draw(
         x: float, value: float, colour: str, exact: bool = False, top: float = 0, **options
     ) -> None:
-        ax.bar(x, value, width, color=colour, alpha=0.85, **options)
+        if batch:
+            bars.append((x, value, colour))
+        else:
+            ax.bar(x, value, width, color=colour, alpha=0.85, **options)
         if value < 1:
             # A bar this short is hard to see. Without a label it would look like missing data.
             mark(x, "0%" if exact and value == 0 else f"{value:.2f}%", top)
@@ -2223,6 +2279,9 @@ def _f2_draw_bacterium(ax, organism: str, rows: pd.DataFrame, slots: int) -> Non
             # With no bar to stand beside, the label belongs to the whole class.
             mark(i, "N/A")
 
+    if bars:
+        positions, heights, colours = zip(*bars)
+        ax.bar(positions, heights, width, color=colours, alpha=0.85)
     ax.set_xticks(
         np.arange(len(ordered)), [_F2_CLASS_SHORT.get(cls, cls) for cls in ordered],
         rotation=45, ha="right", fontsize=7.5,
@@ -2428,9 +2487,20 @@ _F2_SETTING_BATCH_CELLS = 500_000
 
 def _f2_setting_exact_counts(tokens: pd.Series) -> list[int]:
     """Parse unsigned daily counts as Python integers, which neither round nor wrap."""
-    if not tokens.str.fullmatch(r"[0-9]{1,20}", na=False).all():
+    if tokens.dtype == object:
+        # Native rows already contain Python strings. Match the same ASCII digits,
+        # including leading zeros, without building a regex mask for each drug.
+        cells = tokens.to_numpy(copy=False)
+        valid = all(
+            isinstance(cell, str) and len(cell) <= 20 and cell.isascii() and cell.isdecimal()
+            for cell in cells
+        )
+    else:
+        cells = tokens
+        valid = tokens.str.fullmatch(r"[0-9]{1,20}", na=False).all()
+    if not valid:
         raise ValueError(f"missing or invalid count in {tokens.name}")
-    values = [int(token) for token in tokens]
+    values = list(map(int, cells))
     if max(values) >= 2**64:
         raise ValueError(f"out-of-range count in {tokens.name}")
     return values
@@ -2525,6 +2595,9 @@ def _f2_setting_batches(path: Path, stamp: tuple[int, ...], header, offsets, wan
     selected = [positions[name] for name in wanted]
     take = itemgetter(*selected)
     limit = max(selected) + 1
+    # The native index already checked plain ASCII without quoting. Keep the split
+    # strings themselves instead of converting millions to pandas strings and back.
+    dtype = object if offsets is not None else str
     with path.open("rb") as source:
         if _f2_file_identity(os.fstat(source.fileno())) != stamp:
             raise ValueError("source changed before reading daily counts")
@@ -2532,10 +2605,10 @@ def _f2_setting_batches(path: Path, stamp: tuple[int, ...], header, offsets, wan
         for fields in _f2_setting_records(source, header, offsets, limit):
             rows.append(take(fields))
             if len(rows) == batch:
-                yield pd.DataFrame(rows, columns=wanted, dtype=str)
+                yield pd.DataFrame(rows, columns=wanted, dtype=dtype)
                 rows = []
         if rows:
-            yield pd.DataFrame(rows, columns=wanted, dtype=str)
+            yield pd.DataFrame(rows, columns=wanted, dtype=dtype)
 
 
 def _f2_setting_person_days(
@@ -3368,6 +3441,14 @@ _REGION_LABELS = {
     "oceania": "Oceania",
     "south_america": "South America",
 }
+_F7_CAUSES = ("deaths_sepsis", "deaths_infection_non_sepsis")
+_F7_MEASURES = [f"{cause}_model_scope" for cause in _F7_CAUSES] + [
+    f"{region}_{field}" for region in _REGION_LABELS for field in ("population", *_F7_CAUSES)
+]
+_F7_REQUIRED_COLUMNS = [
+    "simulation_summary_schema_version", "run_id", "time_step", "policy_option",
+    "regional_resistance_collected", *_F7_MEASURES,
+]
 
 
 def _figure_7_rows_from_simulation_csv(
@@ -3378,24 +3459,15 @@ def _figure_7_rows_from_simulation_csv(
         if problems is not None:
             problems.append(f"{csv_path.name}: {reason}.")
 
-    causes = ("deaths_sepsis", "deaths_infection_non_sepsis")
-    measures = [f"{cause}_model_scope" for cause in causes]
-    measures.extend(
-        f"{region}_{field}" for region in _REGION_LABELS for field in ("population", *causes)
-    )
-    required = [
-        "simulation_summary_schema_version", "run_id", "time_step", "policy_option",
-        "regional_resistance_collected", *measures,
-    ]
     header = _simulation_csv_columns(csv_path)
-    if not header or not set(required).issubset(header):
+    if not header or not set(_F7_REQUIRED_COLUMNS).issubset(header):
         report("missing required schema-7 regional observations or run metadata")
         return []
-    if any(f"{name}.1" in header for name in required):
+    if any(f"{name}.1" in header for name in _F7_REQUIRED_COLUMNS):
         report("duplicate regional input columns")
         return []
     try:
-        df = pd.read_csv(csv_path, usecols=required, dtype=str, na_filter=False, engine="c")
+        df = _read_csv_text(csv_path, _F7_REQUIRED_COLUMNS)
     except (OSError, ValueError):
         report("cannot read required regional observations")
         return []
@@ -3427,7 +3499,7 @@ def _figure_7_rows_from_simulation_csv(
         return []
 
     counts: dict[str, list[int]] = {}
-    for name in measures:
+    for name in _F7_MEASURES:
         if not window[name].str.fullmatch(r"[0-9]{1,20}", na=False).all():
             report(f"missing or invalid count in {name}")
             return []
@@ -3435,7 +3507,7 @@ def _figure_7_rows_from_simulation_csv(
         if max(counts[name]) >= 2**64:
             report(f"out-of-range count in {name}")
             return []
-    for cause in causes:
+    for cause in _F7_CAUSES:
         regional = [counts[f"{region}_{cause}"] for region in _REGION_LABELS]
         if [sum(day) for day in zip(*regional)] != counts[f"{cause}_model_scope"]:
             report(f"regional {cause} do not reconcile with the daily headline counts")
@@ -3447,7 +3519,7 @@ def _figure_7_rows_from_simulation_csv(
         if not person_days:
             report(f"{label} has no person-time in the baseline window")
             continue
-        deaths = sum(sum(counts[f"{region}_{cause}"]) for cause in causes)
+        deaths = sum(sum(counts[f"{region}_{cause}"]) for cause in _F7_CAUSES)
         rows.append({
             "source": csv_path.name,
             "run": ids.iloc[0],
@@ -6093,14 +6165,21 @@ def _st2_median(values: pd.Series) -> float:
     arr = _st2_numeric_values(values)
     if arr.size == 0:
         return np.nan
+    # With one observation, both the median and the bounds below are that
+    # observation. Leave signed zeros to NumPy so formatting stays identical.
+    if arr.size == 1 and not np.signbit(arr[0]):
+        return float(arr[0])
     return float(np.nanmedian(arr))
 
 
-def _st2_percentile(values: pd.Series, q: float) -> float:
+def _st2_interval(values: pd.Series) -> tuple[float, float, float]:
+    """Calculate the median and both bounds from the same finite observations."""
     arr = _st2_numeric_values(values)
     if arr.size == 0:
-        return np.nan
-    return float(np.nanpercentile(arr, q))
+        return np.nan, np.nan, np.nan
+    if arr.size == 1 and not np.signbit(arr[0]):
+        return (float(arr[0]),) * 3
+    return float(np.nanmedian(arr)), float(np.nanpercentile(arr, 5)), float(np.nanpercentile(arr, 95))
 
 
 def _st2_delta(sim_value: float, target_value: float) -> float:
@@ -6241,21 +6320,24 @@ def _st2_summarise_rows(raw: pd.DataFrame) -> pd.DataFrame:
     ):
         inf_target = _st2_first_nonmissing(group["Inf target (%)"])
         avg_target = _st2_first_nonmissing(group["Avg target (%)"])
+        inf, inf_lo, inf_hi = _st2_interval(group["Inf sim (%)"])
+        avg, avg_lo, avg_hi = _st2_interval(group["Avg sim (%)"])
+        micro, micro_lo, micro_hi = _st2_interval(group["Micro sim (%)"])
         record = {
             "bacterium": str(bacterium),
             "drug": str(drug),
             "drug_class": str(drug_class),
-            "inf_sim_median": _st2_median(group["Inf sim (%)"]),
-            "inf_sim_p5": _st2_percentile(group["Inf sim (%)"], 5),
-            "inf_sim_p95": _st2_percentile(group["Inf sim (%)"], 95),
+            "inf_sim_median": inf,
+            "inf_sim_p5": inf_lo,
+            "inf_sim_p95": inf_hi,
             "inf_target": inf_target,
-            "avg_sim_median": _st2_median(group["Avg sim (%)"]),
-            "avg_sim_p5": _st2_percentile(group["Avg sim (%)"], 5),
-            "avg_sim_p95": _st2_percentile(group["Avg sim (%)"], 95),
+            "avg_sim_median": avg,
+            "avg_sim_p5": avg_lo,
+            "avg_sim_p95": avg_hi,
             "avg_target": avg_target,
-            "micro_sim_median": _st2_median(group["Micro sim (%)"]),
-            "micro_sim_p5": _st2_percentile(group["Micro sim (%)"], 5),
-            "micro_sim_p95": _st2_percentile(group["Micro sim (%)"], 95),
+            "micro_sim_median": micro,
+            "micro_sim_p5": micro_lo,
+            "micro_sim_p95": micro_hi,
             "inf_days_median": _st2_median(group["Inf days"]),
             "res_days_median": _st2_median(group["Res days"]),
             "carrier_days_median": _st2_median(group["Carrier days"]),
@@ -8193,7 +8275,15 @@ def _sf4_run_totals(csv_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray 
     dtypes.update({name: str for name in ("policy_option", "run_id", *vectors) if name in header})
     if any(f"{name}.1" in header for name in dtypes):
         raise ValueError("duplicate input columns")
+    return _read_shared(
+        csv_path, dtypes, lambda path: _sf4_total_days(path, dtypes, vectors, exact_columns), mode="typed",
+    )
 
+
+def _sf4_total_days(
+    csv_path: Path, dtypes: dict[str, object], vectors: list[str], exact_columns: list[str],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """Check and add the baseline days. `vectors` names active infections, then any acquisitions."""
     totals = {name: np.zeros(len(_F15_KNOWN_BACTERIA_SLUGS), dtype="int64") for name in vectors}
     mechanism_days = np.zeros(len(exact_columns), dtype="int64")
     observed_days: list[int] = []
@@ -8220,16 +8310,17 @@ def _sf4_run_totals(csv_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray 
 
     if sorted(observed_days) != list(_SF4_DAYS):
         raise ValueError("expected one baseline observation on each day of 2022\u20132025")
-    if "run_id" in header:
+    if "run_id" in dtypes:
         run_id = run_ids.pop()
         if run_ids or not re.fullmatch(r"[0-9]{1,7}", run_id) or not 1 <= int(run_id) <= 1_000_000:
             raise ValueError("expected one valid run ID")
-    active_days = totals[active_column]
+    active_days = totals[vectors[0]]
     mechanism_days = mechanism_days.reshape(len(active_days), -1)
     # Each active infection counts at most once for each mechanism.
     if (mechanism_days > active_days[:, None]).any():
         raise ValueError("a mechanism has more infection-days than its bacterium")
-    return active_days, mechanism_days, totals.get(acquisition_column)
+    acquisitions = totals[vectors[1]] if len(vectors) > 1 else None
+    return active_days, mechanism_days, acquisitions
 
 
 def _sf4_reliability_flag(active_days: float, acquisitions: float, largest_count: float) -> str:
@@ -8662,7 +8753,7 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             continue
         try:
             # Read literal tokens. Inferred floats can erase fractions or change large integers.
-            df = pd.read_csv(csv_path, usecols=wanted, dtype=str, na_filter=False, engine="c")
+            df = _read_csv_text(csv_path, wanted)
         except (FileNotFoundError, ValueError, OSError) as exc:
             problems.append(f"{csv_path.name}: could not read required S5 columns ({exc}).")
             continue
@@ -11026,6 +11117,87 @@ def _check_snapshot_set(paths: list[Path], runs: list[dict]):
     return references
 
 
+def _columns_for_figures(csv_path: Path) -> set[str]:
+    """Name this file's daily columns for the figures that share one copy.
+
+    A renderer that needs any other column reads the CSV itself, so a column missing
+    here costs time but cannot change a figure. Figures 2A, 2B and 15 instead share
+    their own index of the complete rows.
+    """
+    header = _simulation_csv_column_names(csv_path) or ()
+    available = set(header)
+    wanted = {
+        "policy_option", "run_id", "simulation_year", "year", "time_in_years", "time_step",
+        *_SF4_ACQUISITION_COLUMNS,  # Figures 6 and 12
+        *_F7_REQUIRED_COLUMNS,  # Figure 8
+        *(column for _, column in _F8_OLD_CONTEXT_COLUMNS + _F8_DETAILED_CONTEXT_COLUMNS),  # Figure 9
+        *_F11_REQUIRED_COLUMNS, *_F11_OPTIONAL_COLUMNS,  # Figure 10
+        *_sf4_exact_required_columns(),  # Figure 12
+        _SF1_NUMERATOR_COLUMN, _SF1_DENOMINATOR_COLUMN,
+        *_SF3_REQUIRED_COLUMNS, *_SF3_ANY_R_COLUMNS,
+        _SF5_SCHEMA_COLUMN, _SF5_COLLECTION_ENABLED_COLUMN,
+        _SF6_TOTAL_COLUMN,
+        # Figure 12 also reads the active infection-days of Supplementary Figure S8.
+        *_ST1_REQUIRED_VECTOR_COLUMNS, *_ST1_REQUIRED_SEPSIS_COLUMNS, *_ST1_OPTIONAL_VECTOR_COLUMNS,
+    }
+    for _, suffix in _SF5_SETTINGS:
+        wanted.update(_sf5_stage_columns_for_suffix(suffix))
+    for slug in _F15_KNOWN_BACTERIA_SLUGS:
+        wanted.update(_sf6_hospital_columns_for_slug(slug, available))
+        if slug not in _F6_EXCLUDED_BACTERIA_SLUGS:
+            wanted.update(_f6b_any_r_columns_for_slug(slug, available))
+    for pair in _figure_15_applied_pairs(header)[0].values():  # Figure 11
+        wanted.update(pair)
+    return wanted & available
+
+
+@contextmanager
+def _stable_report_sources(
+    csv_runs: list[tuple[Path, float | None]],
+    identities: dict[Path, tuple[int, ...]] | None = None,
+):
+    """Reject an inconsistent report if a matched CSV changes before rendering ends.
+
+    main passes the identities from before it checked the recorded digests. Otherwise a
+    file replaced after its check would count as the original.
+    """
+    identities = identities or {path: _f2_file_identity(path.stat()) for path, _ in csv_runs}
+    for path in identities:
+        # A new invocation can reuse a pathname for a different file.
+        resolved = path.resolve()
+        _CSV_HEADER_CACHE.pop(resolved, None)
+        _FIGURE_15_ROWS_CACHE.pop(resolved, None)
+    yield
+    for path, original in identities.items():
+        if _f2_file_identity(path.stat()) != original:
+            raise ValueError(f"Source changed while rendering {path.name}")
+
+
+@contextmanager
+def _share_csv_columns(out: Path):
+    """Let the figures share one pass over each very wide CSV while a report is rendered.
+
+    This only saves time. Without the helper, every figure reads the CSV itself.
+    """
+    try:
+        if __package__:
+            from .shared_csv_columns import SharedCsvColumns
+        else:
+            from shared_csv_columns import SharedCsvColumns
+    except ImportError as error:
+        print(f"  Every figure reads its simulation CSVs directly, which takes longer: {error}")
+        sharing = nullcontext()
+    else:
+        sharing = SharedCsvColumns(_columns_for_figures, out)
+
+    with sharing as shared:
+        token = _shared_csv.set(shared)
+        try:
+            yield
+        finally:
+            _shared_csv.reset(token)
+
+
 def main(input_args: list[str]) -> None:
     args = _parse_arguments(input_args)
     out = args.out_dir if args.out_dir is not None else OUT_DIR
@@ -11036,8 +11208,9 @@ def main(input_args: list[str]) -> None:
     runs = parse_files(paths)
     references = _check_snapshot_set(paths, runs)
     # Check each recorded CSV digest once, before anything is aggregated or published.
+    identities: dict[Path, tuple[int, ...]] = {}
     csv_runs_with_scale = _discover_simulation_csvs_with_scale(
-        paths, [run["meta"].get("scoped_death_full_sha256") for run in runs],
+        paths, [run["meta"].get("scoped_death_full_sha256") for run in runs], identities,
     )
     agg = aggregate(runs)
     if args.target_ranges is not None:
@@ -11058,7 +11231,11 @@ def main(input_args: list[str]) -> None:
     with TemporaryDirectory(dir=out.parent, prefix=".paper-") as temporary:
         staged = Path(temporary)
         options = {"include_exposure": True} if args.include_exposure_diagnostic else {}
-        errors = _render_report(paths, runs, agg, staged, csv_runs_with_scale, **options)
+        with _stable_report_sources(csv_runs_with_scale, identities), _share_csv_columns(out):
+            errors = _render_report(paths, runs, agg, staged, csv_runs_with_scale, **options)
+            shared = _shared_csv.get()
+            if shared is not None:
+                shared.verify_sources()
         if errors and (out / "index.html").exists():
             raise ValueError("\n  ".join([
                 f"The earlier report in {out} was not changed because some items failed. "

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 from importlib import metadata
 import json
@@ -15,8 +16,9 @@ import re
 import stat
 import sys
 import tempfile
+from threading import Event
 
-from .cache_provenance import assert_source_unchanged, source_fingerprint
+from .cache_provenance import SourceChangedError, assert_source_unchanged, source_fingerprint
 from .report_inputs import ReportInputError
 
 
@@ -33,6 +35,8 @@ class VerifiedPlotSource:
     fingerprint: dict
     run_id: int
     resolved_identity_sha256: str | None
+    regional_fingerprint: dict | None = field(default=None, repr=False)
+    row_lengths: tuple[int, ...] | None = field(default=None, repr=False, compare=False)
 
 
 # Only the plot callback may reuse the verified CSV and model identities.
@@ -53,10 +57,107 @@ def _regular_file(path: Path) -> None:
         raise NodeProtocolError(f"Expected a regular nonsymlink file at {path.name}")
 
 
-def _digest(path: Path) -> str:
+def _file_blocks(stream, stop: Event | None = None):
+    """Hash only the initial extent, even if a writer keeps appending."""
+    size = remaining = os.fstat(stream.fileno()).st_size
+    block_size = 256 * 1024 if stop is not None else 1024**2
+    while stop is None or not stop.is_set():
+        if not remaining:
+            if os.fstat(stream.fileno()).st_size != size:
+                raise SourceChangedError(f"Source size changed while hashing: {stream.name}")
+            return
+        count = min(block_size, remaining)
+        block = stream.read(count)
+        if len(block) != count:
+            raise SourceChangedError(f"Short read while hashing: {stream.name}")
+        remaining -= count
+        yield block
+    raise CancelledError
+
+
+def _digest(path: Path, *, stop: Event | None = None) -> str:
     _regular_file(path)
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        for block in _file_blocks(stream, stop):
+            digest.update(block)
+        return digest.hexdigest()
+
+
+def _digest_and_lengths(stream):
+    """Collect LF record boundaries only from bytes fed to SHA-256."""
+    digest = hashlib.sha256()
+    lengths = []
+    offset = previous = 0
+    for block in _file_blocks(stream):
+        digest.update(block)
+        if lengths is not None:
+            position = 0
+            while (end := block.find(b"\n", position)) >= 0:
+                position = end + 1
+                stop = offset + position
+                if len(lengths) >= 131072 or not 512 <= stop - previous <= 8 * 1024**2:
+                    lengths = None
+                    break
+                lengths.append(stop - previous)
+                previous = stop
+        offset += len(block)
+    return digest.hexdigest(), tuple(lengths) if lengths and previous == offset else None
+
+
+@dataclass
+class NativeDigests:
+    """One verification pass shared by the standalone and runner entry points."""
+
+    full: Path
+    outputs: dict
+    row_lengths: tuple[int, ...] | None = None
+    regional: tuple[Path, dict, Future] | None = None
+
+    def _start_regional(self, stack):
+        descriptor = self.outputs.get("regional_resistance")
+        path = self.full.with_name(self.full.name.replace("simulation_summary_", "regional_resistance_"))
+        if (not isinstance(descriptor, dict) or descriptor.get("name") != path.name
+                or type(descriptor.get("bytes")) is not int):
+            return
+        try:
+            _regular_file(path)
+            before = source_fingerprint(path)
+            if descriptor["bytes"] == before["st_size"]:
+                stop = Event()
+                pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+                # Always signal cancellation before joining the reader.
+                stack.callback(stop.set)
+                self.regional = path, before, pool.submit(_digest, path, stop=stop)
+        except (OSError, ValueError, RuntimeError, MemoryError):
+            # A missing/invalid optional file or unavailable thread leaves
+            # its normal serial checker responsible for the diagnostic.
+            return
+
+    def digest(self, path, fingerprint):
+        from . import wide_csv
+
+        if self.regional is not None and path == self.regional[0]:
+            _, before, result = self.regional
+            _regular_file(path)
+            assert_source_unchanged(path, before)
+            return result.result()
+        if (path != self.full or fingerprint["st_size"] < wide_csv._MIN_BYTES
+                or not hasattr(os, "memfd_create") or wide_csv.available_cpus() < 2
+                or (wide_csv.available_memory() or 0) < 512 * 1024**2):
+            return _digest(path)
+        _regular_file(path)
+        with path.open("rb") as stream, ExitStack() as stack:
+            self._start_regional(stack)
+            digest, self.row_lengths = _digest_and_lengths(stream)
+            # Cancel immediately on a bad Full file. The caller owns
+            # the diagnostic and rechecks the source after the join.
+            full = self.outputs["full"]
+            if (self.regional is not None and full["bytes"] == fingerprint["st_size"]
+                    and full.get("sha256") == digest):
+                assert_source_unchanged(path, fingerprint)
+                wait((self.regional[2],))
+        return digest
 
 
 def _json_object(data: bytes) -> dict:
@@ -135,7 +236,9 @@ def _require_absent(path: Path) -> None:
         raise NodeProtocolError(f"Undeclared native companion: {path.name}")
 
 
-def _verify_native_files(paths: NodePaths, manifest: dict, receipt: dict) -> dict[Path, dict | None]:
+def _verify_native_files(
+    paths: NodePaths, manifest: dict, receipt: dict,
+) -> tuple[dict[Path, dict | None], tuple[int, ...] | None]:
     """Recheck bytes after runner validation, including siblings found by filename."""
     flat = paths.csv.parent == paths.job / "run"
     if flat or "native_run_summary" in receipt:
@@ -164,6 +267,7 @@ def _verify_native_files(paths: NodePaths, manifest: dict, receipt: dict) -> dic
         descriptors[effective_path] = effective
 
     verified = {}
+    digests = NativeDigests(paths.csv, outputs)
     for path, descriptor in descriptors.items():
         if descriptor is None:
             _require_absent(path)
@@ -176,12 +280,12 @@ def _verify_native_files(paths: NodePaths, manifest: dict, receipt: dict) -> dic
             raise NodeProtocolError(f"Missing native file identity for {path.name}")
         _regular_file(path)
         fingerprint = source_fingerprint(path)
-        digest = _digest(path)
+        digest = digests.digest(path, fingerprint)
         assert_source_unchanged(path, fingerprint)
         if identity["bytes"] != fingerprint["st_size"] or identity.get("sha256") != digest:
             raise NodeProtocolError(f"Native descriptor differs from the selected bytes for {path.name}")
         verified[path] = {**fingerprint, "sha256": digest}
-    return verified
+    return verified, digests.row_lengths
 
 
 def matches_native_artifact(identity: dict, artifact: str) -> bool:
@@ -200,7 +304,7 @@ def matches_native_artifact(identity: dict, artifact: str) -> bool:
     return identity.get("artifact_id") == actual == artifact
 
 
-def _verify_native(paths: NodePaths) -> tuple[dict, dict, dict]:
+def _verify_native(paths: NodePaths) -> tuple[dict, dict, dict, VerifiedPlotSource]:
     """Bind the original CSV and native manifest to the runner's verified handoff."""
     _regular_file(paths.native_manifest)
     raw_manifest = paths.native_manifest.read_bytes()
@@ -276,13 +380,17 @@ def _verify_native(paths: NodePaths) -> tuple[dict, dict, dict]:
     if binary_sha256 != receipt.get("binary_sha256") or binary_sha256 != _digest(paths.binary):
         raise NodeProtocolError("Native binary digest differs from the runner's recorded binary")
 
-    verified = _verify_native_files(paths, manifest, receipt)
+    verified, lengths = _verify_native_files(paths, manifest, receipt)
     attestation = {
         "sha256": manifest_digest, "config_sha256": config_sha256,
         "binary_sha256": binary_sha256, "source_commit": source_commit,
         "run": run, "identity": identity, **inputs,
     }
-    return verified, attestation, receipt
+    source = VerifiedPlotSource(
+        verified[paths.csv], identity["run_id"], inputs["resolved_identity_sha256"],
+        verified.get(paths.csv.with_name(f"regional_resistance_{paths.artifact}.csv")), lengths,
+    )
+    return verified, attestation, receipt, source
 
 
 def _analysis_source(project_root: Path, paths: NodePaths, receipt: dict, selection: dict) -> dict:
@@ -462,9 +570,10 @@ def run_node_analysis(
 ) -> int:
     """Invoke the existing selected-CSV workflows and attest their observed files."""
     from .data_loader import node_cache_directory
+    from .regional_overlap import regional_overlap
 
     try:
-        verified, attestation, receipt = _verify_native(paths)
+        verified, attestation, receipt, plot_source = _verify_native(paths)
         source = _analysis_source(project_root, paths, receipt, selection)
     except (OSError, ValueError, RuntimeError, metadata.PackageNotFoundError) as error:
         print(f"Node analysis did not start: {error}", file=sys.stderr)
@@ -477,51 +586,53 @@ def run_node_analysis(
     workflows = []
     try:
         with _claim_outputs(paths) as claim, node_cache_directory(paths.cache):
-            plot_failure = None
-            detail_results = {}
-            if grouped or details:
-                token = verified_plot_source.set(VerifiedPlotSource(
-                    verified[paths.csv], attestation["identity"]["run_id"], attestation["resolved_identity_sha256"],
-                ))
-                try:
-                    with capture_detail_results() as detail_results:
-                        plot(config)
-                except Exception as error:
-                    plot_failure = str(error) if isinstance(error, ReportInputError) else (
-                        f"Plot workflow raised {type(error).__name__}."
-                    )
-                finally:
-                    verified_plot_source.reset(token)
-            plot_files = _output_files(paths, claim)
-            if grouped:
-                # Detail dispatch starts only after all grouped rendering has returned.
-                grouped_failure = None if detail_results else plot_failure
-                grouped_files = [
-                    entry for path, entry in plot_files.items()
-                    if Path(path).name.startswith("grouped_figure_")
-                ]
-                workflows.append(_workflow(
-                    "grouped", [] if grouped_failure else grouped_files, failure=grouped_failure,
-                ))
-            if details:
-                workflows.append(_detail_workflow(details, detail_results, plot_files, plot_failure))
-
-            if selection["summary"]:
-                summary_failure = summary_unavailable = None
-                try:
-                    token = verified_summary_run_id.set(attestation["identity"]["run_id"])
+            with regional_overlap(enabled=grouped and selection["summary"]):
+                plot_failure = None
+                detail_results = {}
+                if grouped or details:
+                    token = verified_plot_source.set(plot_source)
                     try:
-                        report = summarize(config)
+                        with capture_detail_results() as detail_results:
+                            plot(config)
+                    except Exception as error:
+                        plot_failure = str(error) if isinstance(error, ReportInputError) else (
+                            f"Plot workflow raised {type(error).__name__}."
+                        )
                     finally:
-                        verified_summary_run_id.reset(token)
-                except unavailable_summary:
-                    report = None
-                    summary_unavailable = "The run ended before the requested observation window was complete."
-                except Exception as error:
-                    report = None
-                    summary_failure = str(error) if isinstance(error, ReportInputError) else (
-                        f"Summary workflow raised {type(error).__name__}."
-                    )
+                        verified_plot_source.reset(token)
+                plot_files = _output_files(paths, claim)
+                if grouped:
+                    # Detail dispatch starts only after all grouped rendering has returned.
+                    grouped_failure = None if detail_results else plot_failure
+                    grouped_files = [
+                        entry for path, entry in plot_files.items()
+                        if Path(path).name.startswith("grouped_figure_")
+                    ]
+                    workflows.append(_workflow(
+                        "grouped", [] if grouped_failure else grouped_files, failure=grouped_failure,
+                    ))
+                if details:
+                    workflows.append(_detail_workflow(details, detail_results, plot_files, plot_failure))
+
+                if selection["summary"]:
+                    summary_failure = summary_unavailable = None
+                    try:
+                        token = verified_summary_run_id.set(attestation["identity"]["run_id"])
+                        try:
+                            report = summarize(config)
+                        finally:
+                            verified_summary_run_id.reset(token)
+                    except unavailable_summary:
+                        report = None
+                        summary_unavailable = "The run ended before the requested observation window was complete."
+                    except Exception as error:
+                        report = None
+                        summary_failure = str(error) if isinstance(error, ReportInputError) else (
+                            f"Summary workflow raised {type(error).__name__}."
+                        )
+
+            # An early summary failure may leave a cancelled child to reap before verification.
+            if selection["summary"]:
                 outputs = _output_files(paths, claim)
                 files = [file for name, file in outputs.items() if name not in plot_files]
                 if report is not None and str(report) not in {file["path"] for file in files}:

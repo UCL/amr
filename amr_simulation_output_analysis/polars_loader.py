@@ -38,13 +38,10 @@ def load_csv_with_polars(csv_path: Path) -> Optional["pl.DataFrame"]:
         return None
     
     try:
+        # A late type change must reach the fallback reader intact.
         df = pl.scan_csv(
-            csv_path,
-            infer_schema_length=50000,  # Sample more rows for better type inference
-            low_memory=True,  # Prefer memory efficiency over speed
-            rechunk=False,  # Skip rechunking to reduce memory usage
-            ignore_errors=True,  # Be lenient with parsing errors
-        ).collect(streaming=True)  # Use streaming mode for large files
+            csv_path, infer_schema_length=50_000, low_memory=True,
+        ).collect(engine="streaming")
         
         logger.info(f"Loaded {len(df)} rows from {csv_path} using Polars")
         print(f"Loaded {len(df)} time steps of simulation data (Polars)")

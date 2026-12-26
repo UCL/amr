@@ -18,6 +18,7 @@ import logging
 import math
 from copy import copy
 
+from . import detail_render
 from ..config import PlotConfig
 from ..calibration_summary import (
     get_resistance_benchmark_table,
@@ -1347,27 +1348,76 @@ def create_regional_drug_usage_proportion_plots(df: pd.DataFrame, config: PlotCo
     print(f"     - Overall plots in: overall/")
 
 
-@safe_plot_creation
-def create_incidence_of_infection_plots(df: pd.DataFrame, config: PlotConfig) -> None:
-    """
-    Create incidence of infection plots by bacteria and region.
-    Creates one plot per bacteria showing incidence rate for each region over time.
-    """
-    df = single_policy_plot_rows(df)
-    print("\n=== CREATING INCIDENCE OF INFECTION PLOTS ===")
-    out_dir = config.output_dir / "incidence_of_infection"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    
+def _draw_chart(chart, output):
+    """Use the same artists, layout and save calls in serial and isolated Agg."""
+    name = chart.name
+    years, *lines = chart.lines
+    settings = chart.settings
+    save = dict(dpi=settings["dpi"], bbox_inches=settings["bbox"])
+    if not isinstance(output, Path):
+        save["format"] = "png"
+
+    if chart.kind == "incidence":
+        legacy = settings["legacy"]
+        fig, ax = plt.subplots(figsize=(12, 8))
+        for (region, color), values in zip(settings["regions"], lines, strict=True):
+            ax.plot(years, values, label=region, color=color, linewidth=2)
+        region_basis = "region" if legacy else "home region"
+        ax.set_title(f"{name.replace('_', ' ').title()} · Acquisitions by {region_basis}", fontsize=14)
+        if not legacy:
+            fig.text(
+                0.5, 0.015,
+                "Approximate rates. Events use home region. Population uses effective region, including travel.",
+                ha="center", fontsize=10,
+            )
+        ax.set_ylabel('Daily events per 1,000 people in the region', fontsize=12)
+        ax.set_xlabel('Time (Years)', fontsize=12)
+        ax.set_ylim(bottom=0)
+        ax.grid(True, alpha=0.3)
+        ax.legend(title='Region')
+        fig.tight_layout(rect=(0, 0 if legacy else 0.05, 1, 1))
+        plt.savefig(output, **save)
+        plt.close()
+    elif chart.kind == "microbiome":
+        micro_smoothed, infection_smoothed = lines
+        fig, ax = plt.subplots(figsize=FIGURE_SIZE_SINGLE)
+        ax.plot(years, micro_smoothed, color='tab:green', linewidth=2, label='Resistant microbiome %')
+        ax.plot(years, infection_smoothed, color='tab:red', linewidth=2, label='Resistant infection %')
+
+        display_name = name.replace('_', ' ').replace('.', ' ').title()
+        ax.set_title(f"{display_name}: Resistant Share – Microbiome vs Infection", fontsize=14)
+        ax.set_xlabel('Time (Years)', fontsize=12)
+        ax.set_ylabel('Share with Resistance (%)', fontsize=12)
+        ax.grid(True, alpha=0.3)
+        ax.legend(loc='upper left', fontsize=9)
+        ax.set_ylim(0, settings["upper"])
+        plt.tight_layout()
+        fig.savefig(output, **save)
+        plt.close(fig)
+    else:
+        raise ValueError(f"Unknown chart type {chart.kind!r}")
+
+
+def preview_detail_charts(frame, config):
+    """Prepare only large independent families. Handlers own skips and errors."""
+    df = single_policy_plot_rows(frame)
+    if config.incidence_of_infection:
+        yield from _incidence_charts(df, config, preview=True)
+    if config.microbiome_resistance_microbiome_vs_infection:
+        yield from _microbiome_charts(df, config, preview=True)
+
+
+def _incidence_charts(df, config, *, preview=False):
     # Define regions and their population columns (matching legacy code)
     regions = {
         'North America': 'north_america_population',
-        'South America': 'south_america_population', 
+        'South America': 'south_america_population',
         'Africa': 'africa_population',
         'Asia': 'asia_population',
         'Europe': 'europe_population',
         'Oceania': 'oceania_population'
     }
-    
+
     # Define region colors for consistent coloring
     region_colors = {
         'North America': '#1f77b4',  # blue
@@ -1377,7 +1427,7 @@ def create_incidence_of_infection_plots(df: pd.DataFrame, config: PlotConfig) ->
         'Europe': '#9467bd',         # purple
         'Oceania': '#8c564b'         # brown
     }
-    
+
     home = '_infection_acquisition_events_home_region_'
     regional = {name.lower().replace(' ', '_') for name in regions}
     bacteria_list = sorted({
@@ -1393,21 +1443,23 @@ def create_incidence_of_infection_plots(df: pd.DataFrame, config: PlotConfig) ->
         })
 
     if not bacteria_list:
-        _skip_detail("No regional new-infection columns were available for the incidence plot.")
+        if not preview:
+            _skip_detail("No regional new-infection columns were available for the incidence plot.")
         return
-    
-    print(f"  Found {len(bacteria_list)} bacteria with newly infected data")
-    plots_created = 0
-    
+
+    if not preview:
+        print(f"  Found {len(bacteria_list)} bacteria with newly infected data")
+
+    available = False
     for bacteria_name in bacteria_list:
-        fig, ax = plt.subplots(figsize=(12, 8))
-        found_data = False
-        
+        labels = []
+        lines = []
+
         for region_name, pop_col in regions.items():
             # Check if population column exists
             if pop_col not in df.columns:
                 continue
-                
+
             region_suffix = region_name.lower().replace(' ', '_')
             if legacy:
                 # Older files split community and hospital events.
@@ -1427,51 +1479,48 @@ def create_incidence_of_infection_plots(df: pd.DataFrame, config: PlotConfig) ->
                 if name not in df:
                     continue
                 combined_cases = df[name]
-            found_data = True
 
             # Get consistent color for this region
             region_color = region_colors.get(region_name, '#000000')
-            
+
             # Calculate incidence rate per 1000 people
             incidence_rate = safe_divide(combined_cases, df[pop_col]) * 1000
-            
+
             # Apply smoothing
             incidence_smooth = pd.Series(incidence_rate).rolling(
                 window=config.smoothing_window_days, min_periods=1, center=True
             ).mean()
-            
-            ax.plot(df['time_in_years'], incidence_smooth, 
-                   label=region_name, color=region_color, linewidth=2)
-        
-        if not found_data:
-            plt.close(fig)
-            continue
-        
-        region_basis = "region" if legacy else "home region"
-        ax.set_title(f"{bacteria_name.replace('_', ' ').title()} · Acquisitions by {region_basis}", fontsize=14)
-        if not legacy:
-            fig.text(
-                0.5, 0.015,
-                "Approximate rates. Events use home region. Population uses effective region, including travel.",
-                ha="center", fontsize=10,
-            )
-        ax.set_ylabel('Daily events per 1,000 people in the region', fontsize=12)
-        ax.set_xlabel('Time (Years)', fontsize=12)
-        ax.set_ylim(bottom=0)
-        ax.grid(True, alpha=0.3)
-        ax.legend(title='Region')
-        fig.tight_layout(rect=(0, 0 if legacy else 0.05, 1, 1))
 
-        fname = out_dir / f"{bacteria_name}_incidence_by_region.png"
-        plt.savefig(fname, dpi=config.dpi, bbox_inches=config.bbox_inches)
-        plt.close()
+            labels.append((region_name, region_color))
+            lines.append(incidence_smooth)
+
+        if lines:
+            settings = dict(legacy=legacy, regions=labels, dpi=config.dpi, bbox=config.bbox_inches)
+            available = True
+            yield detail_render.Chart("incidence", bacteria_name, settings, (df['time_in_years'], *lines))
+    if not preview and not available:
+        _skip_detail("No region had matching population and new-infection columns.")
+
+
+@safe_plot_creation
+def create_incidence_of_infection_plots(df: pd.DataFrame, config: PlotConfig) -> None:
+    """
+    Create incidence of infection plots by bacteria and region.
+    Creates one plot per bacteria showing incidence rate for each region over time.
+    """
+    df = single_policy_plot_rows(df)
+    print("\n=== CREATING INCIDENCE OF INFECTION PLOTS ===")
+    out_dir = config.output_dir / "incidence_of_infection"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    plots_created = 0
+    for chart in _incidence_charts(df, config):
+        fname = out_dir / f"{chart.name}_incidence_by_region.png"
+        if not detail_render.publish(chart, fname):
+            _draw_chart(chart, fname)
         print(f"  [OK] {fname} saved.")
         plots_created += 1
-    
     if plots_created:
         print(f"  [OK] Created {plots_created} incidence plots")
-    else:
-        _skip_detail("No region had matching population and new-infection columns.")
 
 
 @safe_plot_creation
@@ -4411,28 +4460,24 @@ def create_proportion_of_population_with_microbiome_presence_bacteria_plots(df: 
     logger.info(f"✓ Created {plot_count} microbiome presence proportion plots")
 
 
-@safe_plot_creation
-def create_microbiome_resistance_microbiome_vs_infection_plots(df: pd.DataFrame, config: PlotConfig) -> None:
-    """Plot resistant share in microbiome versus resistant share among active infections for each bacteria."""
-    output_dir = config.output_dir / 'microbiome_resistance_microbiome_vs_infection'
-    output_dir.mkdir(parents=True, exist_ok=True)
-
+def _microbiome_charts(df, config, *, preview=False):
     micro_suffix = '_resistant_microbiome_share'
     infection_suffix = '_resistant_infection_share'
     smoothing_window = max(1, getattr(config, 'smoothing_window_days', SMOOTHING_WINDOW_DAYS))
 
     time_axis = df.get('time_in_years')
     if time_axis is None:
-        _skip_detail("The microbiome resistance comparison requires time_in_years.")
+        if not preview:
+            _skip_detail("The microbiome resistance comparison requires time_in_years.")
         return
 
     share_columns = sorted(col for col in df.columns if col.endswith(micro_suffix))
     if not share_columns:
-        _skip_detail("No microbiome resistance share columns were available for comparison.")
+        if not preview:
+            _skip_detail("No microbiome resistance share columns were available for comparison.")
         return
 
-    plots_created = 0
-
+    available = False
     for micro_col in share_columns:
         slug = micro_col[:-len(micro_suffix)]
         infection_col = f"{slug}{infection_suffix}"
@@ -4453,36 +4498,35 @@ def create_microbiome_resistance_microbiome_vs_infection_plots(df: pd.DataFrame,
         if micro_smoothed.dropna().empty and infection_smoothed.dropna().empty:
             continue
 
-        fig, ax = plt.subplots(figsize=FIGURE_SIZE_SINGLE)
-        ax.plot(time_axis, micro_smoothed, color='tab:green', linewidth=2, label='Resistant microbiome %')
-        ax.plot(time_axis, infection_smoothed, color='tab:red', linewidth=2, label='Resistant infection %')
-
-        display_name = slug.replace('_', ' ').replace('.', ' ').title()
-        ax.set_title(f"{display_name}: Resistant Share – Microbiome vs Infection", fontsize=14)
-        ax.set_xlabel('Time (Years)', fontsize=12)
-        ax.set_ylabel('Share with Resistance (%)', fontsize=12)
-        ax.grid(True, alpha=0.3)
-        ax.legend(loc='upper left', fontsize=9)
-
         ymax_candidates = []
         if not micro_smoothed.dropna().empty:
             ymax_candidates.append(float(micro_smoothed.max()))
         if not infection_smoothed.dropna().empty:
             ymax_candidates.append(float(infection_smoothed.max()))
         upper_bound = min(100.0, max(5.0, (max(ymax_candidates) * 1.1) if ymax_candidates else 5.0))
-        ax.set_ylim(0, upper_bound)
+        settings = dict(upper=upper_bound, dpi=config.plot_dpi, bbox=config.bbox_inches)
+        available = True
+        yield detail_render.Chart("microbiome", slug, settings, (time_axis, micro_smoothed, infection_smoothed))
+    if not preview and not available:
+        _skip_detail("No bacteria had valid data for the microbiome resistance comparison.")
 
-        plt.tight_layout()
-        file_stub = slug.replace(' ', '_').replace('/', '_').replace('.', '_')
+
+@safe_plot_creation
+def create_microbiome_resistance_microbiome_vs_infection_plots(df: pd.DataFrame, config: PlotConfig) -> None:
+    """Plot resistant share in microbiome versus resistant share among active infections for each bacteria."""
+    output_dir = config.output_dir / 'microbiome_resistance_microbiome_vs_infection'
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    plots_created = 0
+    for chart in _microbiome_charts(df, config):
+        file_stub = chart.name.replace(' ', '_').replace('/', '_').replace('.', '_')
         output_path = output_dir / f"{file_stub}_microbiome_vs_infection_resistance.{config.figure_format}"
-        fig.savefig(output_path, dpi=config.plot_dpi, bbox_inches=config.bbox_inches)
-        plt.close(fig)
+        if not detail_render.publish(chart, output_path):
+            _draw_chart(chart, output_path)
         plots_created += 1
         logger.debug("Saved microbiome resistance comparison plot: %s", output_path)
 
-    if plots_created == 0:
-        _skip_detail("No bacteria had valid data for the microbiome resistance comparison.")
-    else:
+    if plots_created:
         logger.info("✓ Created %d microbiome resistance comparison plots", plots_created)
 
 
@@ -4704,8 +4748,8 @@ def create_carrier_vs_non_carrier_incidence_plots(df: pd.DataFrame, config: Plot
             ax2.grid(True, alpha=0.3)
         else:
             ax1.set_xlabel('Time (Years)')
-
-        plt.tight_layout()
+            # The two-panel variant already has explicit GridSpec spacing.
+            fig.tight_layout()
 
         output_path = output_dir / f"{file_stub}_carrier_vs_non_carrier_incidence.{config.figure_format}"
         fig.savefig(output_path, dpi=config.plot_dpi, bbox_inches=config.bbox_inches)

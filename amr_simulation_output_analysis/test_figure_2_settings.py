@@ -242,6 +242,23 @@ class SettingWindowTests(unittest.TestCase):
     def read(self, setting="hospital"):
         return paper._f2_setting_person_days(self.path, setting, self.keys)
 
+    def test_native_count_tokens_match_the_literal_reader_at_the_unsigned_boundary(self):
+        for dtype in (object, str):
+            with self.subTest(dtype=dtype):
+                def counts_for(*items):
+                    tokens = pd.Series(items, dtype=dtype, name="daily")
+                    return paper._f2_setting_exact_counts(tokens)
+
+                values = counts_for("0", "00000000000000000004", str(2**64 - 1))
+                self.assertEqual(values, [0, 4, 2**64 - 1])
+                self.assertTrue(all(type(value) is int for value in values))
+                with self.assertRaisesRegex(ValueError, "out-of-range count in daily"):
+                    counts_for(str(2**64))
+                # Validate the entire column before reporting its first overflow.
+                for invalid in ("", "⁴", "٤", "0" * 21, " 5", "5.0", "+5", "-0", None):
+                    with self.assertRaisesRegex(ValueError, "missing or invalid count in daily"):
+                        counts_for(str(2**64), invalid)
+
     def test_one_index_for_both_settings_keeps_exact_counts_and_reloads_changed_files(self):
         self.save(self.rows + ["0,7,0,123456,0,0,0,0", f"{FIRST_DAY},7,2,123456,0,0,0,0"])
         cache = paper._f2_setting_window.cache_info

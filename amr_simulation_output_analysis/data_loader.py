@@ -16,6 +16,7 @@ import logging
 import gc
 import re
 from .config import DataConfig, PlotConfig, STANDALONE_DETAIL_PLOTS
+from . import wide_csv
 from .plot_provenance import (
     check_run_rows,
     native_plot_columns,
@@ -35,24 +36,50 @@ from .cache_provenance import (
 )
 
 
+_FLOAT64_COLUMNS = ('run_id', 'policy_option', 'simulation_summary_schema_version')
+
+
+def _frame_bytes(df: pd.DataFrame) -> int:
+    """Equal to df.memory_usage(deep=True).sum() without boxing each NumPy column."""
+    total = int(df.index.memory_usage(deep=True))
+    others = []
+    for position, dtype in enumerate(df.dtypes):
+        if isinstance(dtype, np.dtype) and dtype.kind in "biufcmM":
+            total += dtype.itemsize * len(df)
+        else:
+            others.append(position)
+    if others:
+        total += int(df.iloc[:, others].memory_usage(index=False, deep=True).sum())
+    return total
+
+
 def downcast_floats(df: pd.DataFrame, target_dtype: str = 'float32') -> pd.DataFrame:
     """
     Downcast float64 columns to float32. Other columns retain their types.
-    
+
     Args:
         df: DataFrame with float64 columns
         target_dtype: Target dtype ('float32' or 'float16')
-        
+
     Returns:
         DataFrame with downcasted float columns
     """
     # Distinct preview run IDs can collapse to the same float32 value.
     float_cols = df.select_dtypes(include=['float64']).columns.drop(
-        ['run_id', 'policy_option', 'simulation_summary_schema_version'], errors='ignore'
+        list(_FLOAT64_COLUMNS), errors='ignore'
     )
     if len(float_cols) > 0:
         mem_before = df.memory_usage(deep=True).sum() / 1024**2
-        df[float_cols] = df[float_cols].astype(target_dtype)
+        # Assigning thousands of columns individually fragments the raw
+        # frame and makes a later calibration column insertion expensive.
+        # Keep a single converted block and restore original source order.
+        if df.columns.is_unique and all(isinstance(t, np.dtype) for t in df[float_cols].dtypes):
+            converted = pd.DataFrame(
+                df[float_cols].to_numpy(dtype=target_dtype), index=df.index, columns=float_cols,
+            )
+            df = pd.concat([df.drop(columns=float_cols), converted], axis=1).loc[:, df.columns]
+        else:
+            df[float_cols] = df[float_cols].astype(target_dtype)
         mem_after = df.memory_usage(deep=True).sum() / 1024**2
         print(f"[MEMORY] Downcasted {len(float_cols)} float columns: {mem_before:.0f}MB -> {mem_after:.0f}MB")
     return df
@@ -75,11 +102,22 @@ def get_csv_columns(csv_path: Path) -> List[str]:
 
 # 2,048 rows reduced time and peak memory on the full 64,704-column file.
 # Limit parser working memory independently of the requested duration.
-_FULL_BATCH_ROWS = 2048
+_FULL_BATCH_ROWS = wide_csv.BATCH_ROWS
 
 
-def _read_simulation_subset(csv_path: Path, usecols: List[str]) -> pd.DataFrame:
-    """Parse the wide Full projection in bounded batches before downcasting."""
+def _read_simulation_subset(csv_path: Path, usecols: List[str], *, downcast: bool = False) -> pd.DataFrame:
+    """Parse the wide Full projection in bounded batches before downcasting.
+
+    With ``downcast``, the parallel reader applies downcast_floats while
+    assembling its batches. The serial readers still return pandas' types.
+    """
+    if downcast:
+        result = wide_csv.read_projection(csv_path, usecols, float32_except=_FLOAT64_COLUMNS)
+    else:
+        result = wide_csv.read_projection(csv_path, usecols)
+    if result is not None:
+        return result
+
     # pandas' low-memory parser infers types in very small blocks on wide
     # files. Give it a whole batch at once, keeping CSV order across batches.
     batches = []
@@ -89,18 +127,14 @@ def _read_simulation_subset(csv_path: Path, usecols: List[str]) -> pd.DataFrame:
             # Full contains numbers and semicolon-separated vectors. For
             # ambiguous text, booleans or unsigned integers, use the original
             # parser's type inference across the entire projection.
-            vectors = batch.select_dtypes(exclude=["int64", "float64"])
+            vectors = wide_csv.vector_columns(batch)
             if (
                 not isinstance(batch.index, pd.RangeIndex)
-                or (vector_columns is not None and not vectors.columns.equals(vector_columns))
-                or any(
-                    not pd.api.types.is_string_dtype(series)
-                    or not series.str.contains(";", regex=False, na=False).all()
-                    for _, series in vectors.items()
-                )
+                or vectors is None
+                or (vector_columns is not None and not vectors.equals(vector_columns))
             ):
                 break
-            vector_columns = vectors.columns
+            vector_columns = vectors
             batches.append(batch)
         else:
             if batches:
@@ -108,6 +142,38 @@ def _read_simulation_subset(csv_path: Path, usecols: List[str]) -> pd.DataFrame:
 
     batches.clear()
     return pd.read_csv(csv_path, usecols=usecols)
+
+
+def _dense_projection(frame: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
+    """Equal to frame.loc[:, columns].copy(deep=True), moving each value once.
+
+    A take and then a deep copy moved every value twice, and a third time to
+    consolidate a fragmented source. Each NumPy dtype now gets one new block.
+    """
+    if (not frame.columns.is_unique or frame.columns.nlevels != 1 or frame.columns.name is not None
+            or len(set(columns)) != len(columns) or not frame.index.is_unique
+            or frame.attrs or not frame.flags.allows_duplicate_labels):
+        return frame.loc[:, columns].copy(deep=True)
+    groups: Dict[np.dtype, List[str]] = {}
+    others = []
+    for name, dtype in frame.dtypes.loc[columns].items():
+        if isinstance(dtype, np.dtype) and dtype.kind in "biuf":
+            groups.setdefault(dtype, []).append(name)
+        else:
+            others.append(name)
+    parts = []
+    for dtype, names in groups.items():
+        values = np.empty((len(names), len(frame)), dtype=dtype)
+        for row, name in zip(values, names):
+            row[:] = frame[name].to_numpy()
+        parts.append(pd.DataFrame(values.T, index=frame.index, columns=names, copy=False))
+    if others:
+        parts.append(frame.loc[:, others].copy(deep=True))
+    if not parts:
+        return frame.loc[:, columns].copy(deep=True)
+    result = parts[0] if len(parts) == 1 else pd.concat(parts, axis=1)
+    # Each part keeps the requested order, so pandas reorders whole blocks as views.
+    return result if result.columns.tolist() == list(columns) else result.loc[:, columns]
 
 
 # Import Polars loader for optimized CSV processing
@@ -139,6 +205,16 @@ def _requested_source_columns(
 ) -> List[str]:
     if not use_column_subset or (include_detail_plots and not enabled_detail_plots):
         return list(source_columns)
+
+    # The verified CLI asks for the same ordered projection at several cache
+    # boundaries. Reuse only the pattern match, never a source identity check.
+    batch = _batch_frames.get() if omit_hospital_sums else None
+    if batch is not None:
+        key = (tuple(source_columns), include_detail_plots, tuple(enabled_detail_plots or ()))
+        cached = batch.selections.get(key)
+        if cached is not None:
+            return list(cached)
+
     selected = get_required_columns(
         source_columns,
         include_grouped_plots=True,
@@ -149,7 +225,9 @@ def _requested_source_columns(
     if omit_hospital_sums:
         # Schema 7 supplies the split positive counts (S64/S65) for every
         # snapshot pair. Only the optional hospital chart still needs S67.
-        return [name for name in selected if "_sum_any_r_hospital_" not in name]
+        selected = [name for name in selected if "_sum_any_r_hospital_" not in name]
+        if batch is not None:
+            batch.selections[key] = tuple(selected)
     return selected
 
 
@@ -173,6 +251,73 @@ def _cache_identity(fingerprint: dict, projection_digest: Optional[str] = None) 
     if digest:
         identity['source_sha256'] = digest
     return identity
+
+
+class _BatchFrames:
+    """One verified default CLI invocation. Never hold a processed frame here."""
+
+    def __init__(self, runner_cache=None):
+        self.runner_cache = runner_cache
+        self.raw = None
+        self.context = None
+        self.persist = False
+        self.selections = {}
+
+    def _persist_cache(self, cache_path):
+        try:
+            if cache_path is None:
+                # Refresh an existing standalone pair, even after a partial write.
+                source = Path(self.context["source"]["path"])
+                return any(source.with_suffix(suffix).exists()
+                           for suffix in (".subset.parquet", ".preprocessed.parquet"))
+            # Only the default CLI job can omit Parquet in its own fresh cache
+            # directory. Matplotlib may already have built its font cache here.
+            if cache_path != self.runner_cache or cache_path != _node_cache.get():
+                return True
+            return any(path.suffix.lower() in (".parquet", ".pq") for path in cache_path.iterdir())
+        except OSError:
+            return True
+
+    def retain(self, frame, context, digest, *, cache_path):
+        # Warm disk reads and the public cache API keep their usual behavior.
+        # Reserve memory for both conversions, grouped drawing and the regional
+        # tokenizer. Do not make a large low-memory job depend on keeping raw.
+        if (self.raw is not None or not digest or digest != verified_source_digest(context["source"])
+                or not _default_plot_request(context["options"])
+                or not 2048 <= len(frame) <= 65536 or wide_csv.available_cpus() < 4):
+            return False
+        needed = 32 * 1024**3 + 5 * _frame_bytes(frame)
+        if needed > (wide_csv.available_memory() or 0) * 3 // 4:
+            return False
+        if frame.columns.tolist() != context["options"]["selected_columns"]:
+            return False
+        self.context = context
+        self.raw = frame
+        self.persist = self._persist_cache(cache_path)
+        logger.info("Retained verified raw data for plotting and calibration")
+        return True
+
+    def matches(self, fingerprint, digest):
+        return (self.raw is not None and self.context["source"] == fingerprint
+                and self.context["options"].get("source_sha256") == digest)
+
+
+_batch_frames = ContextVar("analysis_batch_frames", default=None)
+
+
+@contextmanager
+def batch_frames(*, runner_cache=None):
+    """Allow the CLI to pass raw data directly from plotting to its snapshot."""
+    token = _batch_frames.set(_BatchFrames(runner_cache))
+    try:
+        yield
+    finally:
+        _batch_frames.reset(token)
+
+
+def retained_batch_frame(frame):
+    batch = _batch_frames.get()
+    return batch is not None and batch.raw is frame
 
 
 class DataCache:
@@ -371,6 +516,21 @@ class DataCache:
             **options, 'selected_columns': selection['selected_columns'],
             **_cache_identity(fingerprint, projection_digest),
         })
+        batch = _batch_frames.get()
+        if batch is not None and batch.raw is not None and batch.context == context:
+            # The singleton will own the narrower projection for the following
+            # snapshot. Release the sole extra reference to the full-width input.
+            frame, batch.raw = batch.raw, None
+            if frame.columns.tolist() != selection['selected_columns']:
+                return None
+            # Concatenating mixed-type reader batches can leave many tiny
+            # numeric blocks. Consolidate just the requested raw projection
+            # before the snapshot adds its calendar fields. This also releases
+            # the original wider backing arrays once plotting finishes.
+            result = _dense_projection(frame, columns)
+            logger.info("Projected original raw data for calibration")
+            return result
+
         path = _resolve_parquet_cache_path(csv_path, config.parquet_cache_path)
         frame = _read_parquet_cache(path.with_suffix('.subset.parquet'), context=context)
         if frame is None or frame.columns.tolist() != selection['selected_columns']:
@@ -494,6 +654,10 @@ class DataCache:
             check_run_rows(sim_data, expected_run_id)
             if unavailable:
                 sim_data = sim_data.loc[:, required_columns]
+            elif retained_batch_frame(sim_data):
+                # The pandas fallback adds and replaces columns in place.
+                # Keep the snapshot's raw frame intact even without a mask.
+                sim_data = sim_data.copy(deep=False)
             processed = preprocess_data(
                 sim_data,
                 enable_microbiome_aggregates=enable_microbiome_aggregates,
@@ -501,12 +665,14 @@ class DataCache:
             assert_source_unchanged(csv_path, fingerprint)
             self._preprocessed_data = processed
             self._preprocessed_context = context
-            _write_parquet_cache(
-                processed,
-                preprocessed_path,
-                getattr(data_cfg, 'parquet_cache_compression', 'snappy'),
-                context=context,
-            )
+            batch = _batch_frames.get()
+            if batch is None or batch.persist or not batch.matches(fingerprint, projection_digest):
+                _write_parquet_cache(
+                    processed,
+                    preprocessed_path,
+                    getattr(data_cfg, 'parquet_cache_compression', 'snappy'),
+                    context=context,
+                )
             assert_source_unchanged(csv_path, fingerprint)
 
         self._preprocess_options['enable_microbiome_aggregates'] = enable_microbiome_aggregates
@@ -810,14 +976,26 @@ def load_simulation_data(
     try:
         print(f"[MEMORY] Loading CSV with pandas (usecols={len(usecols) if usecols else 'all'} columns)...")
         if usecols:
-            df = _read_simulation_subset(csv_path, usecols)
+            df = _read_simulation_subset(csv_path, usecols, downcast=True)
         else:
             df = pd.read_csv(csv_file, usecols=usecols)
         logger.info(f"Loaded {len(df)} time steps, {len(df.columns)} columns from {csv_file}")
         print(f"Loaded {len(df)} time steps × {len(df.columns)} columns")
+        # pandas never parses float32. Those columns were downcast while the
+        # parallel reader assembled them. Report them as downcast_floats does.
+        converted = sum(dtype == np.float32 for dtype in df.dtypes)
+        if converted:
+            after = _frame_bytes(df)
+            before = after + 4 * len(df) * converted
+            print(f"[MEMORY] Downcasted {converted} float columns: "
+                  f"{before / 1024**2:.0f}MB -> {after / 1024**2:.0f}MB")
         df = downcast_floats(df)
         assert_source_unchanged(csv_path, fingerprint)
-        _write_parquet_cache(df, parquet_path, parquet_compression, context=context)
+        batch = _batch_frames.get()
+        retained = (batch is not None and not force_reload and parquet_path is not None
+                    and batch.retain(df, context, projection_digest, cache_path=configured_cache_path))
+        if not retained or batch.persist:
+            _write_parquet_cache(df, parquet_path, parquet_compression, context=context)
         assert_source_unchanged(csv_path, fingerprint)
         return df
 
