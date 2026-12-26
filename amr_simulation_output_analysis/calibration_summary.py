@@ -4386,8 +4386,6 @@ def _write_scoped_death_reporting(handle, tables: ScopedDeathTables) -> None:
         handle.write(f"Infection Death Counts by {dimension}\n")
         if tables.observation_window:
             handle.write(f"Observation window: {tables.observation_window}.\n")
-        if tables.schema_version:
-            handle.write(f"Scoped-death schema: {tables.schema_version}\n")
         if tables.unavailable:
             handle.write(f"Unavailable: {tables.unavailable}.\n\n")
             continue
@@ -4405,8 +4403,6 @@ def _write_scoped_death_reporting(handle, tables: ScopedDeathTables) -> None:
     )
     if tables.observation_window:
         handle.write(f"Observation window: {tables.observation_window}.\n")
-    if tables.schema_version:
-        handle.write(f"Scoped-death schema: {tables.schema_version}\n")
     if tables.unavailable:
         handle.write(f"Unavailable: {tables.unavailable}.\n\n")
     else:
@@ -5369,9 +5365,10 @@ def generate_calibration_summary(
         handle.write(
             "\n(10) Resistance targets are benchmarks, not measured observations for every pair.\n"
             "     The reviewed resistance_targets_v2 table and source register document each\n"
-            "     component's eligibility and provenance (docs/V3_REPORTS.md). Fifteen former\n"
-            "     prevalence targets were withdrawn. Where no value is assigned the reference\n"
-            "     is missing. Three T. pallidum zeros are explicit structural priors.\n"
+            "     component's eligibility and provenance. See the AMR report guide linked\n"
+            "     from the README. Fifteen former prevalence targets were withdrawn. Where\n"
+            "     no value is assigned, the reference is missing. Three T. pallidum zeros\n"
+            "     are explicit structural priors.\n"
             "     Inf sim (%) measures active-infection person-days with any_r > 0. Avg target\n"
             "     (%) is a conditional model-scale level among positives. Flags distinguish\n"
             "     exclusions from the prevalence and conditional scores. Negligible potency\n"

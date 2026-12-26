@@ -117,9 +117,12 @@ class SnapshotTargetWordingTests(unittest.TestCase):
             self.assertNotIn(claim, footnote)
         self.assertIn("not measured observations", footnote)
         self.assertIn("no value is assigned", footnote)
-        guide = re.search(r"docs/\w+\.md", footnote)
-        self.assertIsNotNone(guide, footnote)
-        self.assertTrue((calibration.REPO_ROOT / guide[0]).is_file(), guide[0])
+        self.assertIn("AMR report guide linked from the README", footnote)
+        readme = (calibration.REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        guide = re.search(r"\[Report guide\]\((docs/[\w.-]+\.md)\)", readme)
+        self.assertIsNotNone(guide, "The README must link to the report guide")
+        contents = (calibration.REPO_ROOT / guide[1]).read_text(encoding="utf-8")
+        self.assertEqual(contents.splitlines()[0], "# AMR report guide")
 
 
 if __name__ == "__main__":
