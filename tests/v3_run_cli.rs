@@ -123,8 +123,8 @@ fn aliased_outputs_are_rejected_before_starting_the_model() {
                 "policy_option",
                 "run_id",
             ],
-            ["0", "6", "0", "314159"],
-            ["1", "6", "0", "314159"],
+            ["0", "7", "0", "314159"],
+            ["1", "7", "0", "314159"],
         ],
     );
     check(

@@ -1478,8 +1478,79 @@ impl ParameterStore {
 }
 
 #[cfg(test)]
+pub(crate) use matched_baseline_input_tests::reference_inputs_for_test;
+
+#[cfg(test)]
 mod matched_baseline_input_tests {
     use super::*;
+
+    // Use only names from the validated schema. Every value, including each
+    // introduction day, comes from the fixed reference. Check row anchors
+    // and the original digest so an omitted or reordered value fails closed.
+    fn reference_table<T: std::str::FromStr>(
+        names: impl Iterator<Item = String>,
+        rows: &mut impl Iterator<Item = &'static str>,
+    ) -> Vec<(String, T)> {
+        let mut names = names.collect::<BTreeSet<_>>().into_iter().peekable();
+        let mut entries = Vec::new();
+        while let Some(first) = names.peek() {
+            let mut row = rows
+                .next()
+                .expect("missing reference row")
+                .split_whitespace();
+            assert_eq!(row.next(), Some(first.as_str()));
+            for value in row {
+                let key = names.next().expect("extra reference value");
+                let value = value
+                    .parse()
+                    .unwrap_or_else(|_| panic!("invalid value for {key}"));
+                entries.push((key, value));
+            }
+        }
+        entries
+    }
+
+    pub(crate) fn reference_inputs_for_test() -> &'static ParameterStore {
+        static REFERENCE: std::sync::LazyLock<ParameterStore> = std::sync::LazyLock::new(|| {
+            let mut rows = include_str!("../tests/fixtures/eq01-inputs.txt")
+                .lines()
+                .filter(|line| !line.starts_with('#'));
+            let store = build(
+                reference_table(PARAMETERS.keys().cloned(), &mut rows),
+                reference_table(STRING_PARAMETERS.keys().cloned(), &mut rows),
+                reference_table(
+                    DRUG_INTRODUCTION_DATES.keys().map(|key| (*key).to_owned()),
+                    &mut rows,
+                ),
+            )
+            .expect("the EQ-01 reference inputs must validate");
+            assert_eq!(rows.next(), None);
+            assert_eq!(
+                store.matched_baseline_identity_sha256(),
+                V1_REFERENCE_INPUT_SHA256
+            );
+            store
+        });
+        &REFERENCE
+    }
+
+    impl ParameterStore {
+        // Keep all three source tables from the same fixture for differential tests.
+        pub(crate) fn with_numeric_overrides_for_test(&self, pairs: &[(&str, f64)]) -> Self {
+            let mut numeric = self.source_numeric.clone();
+            for &(key, value) in pairs {
+                *numeric
+                    .get_mut(key)
+                    .unwrap_or_else(|| panic!("missing parameter {key}")) = value;
+            }
+            Self::try_from_matched_baseline_entries(
+                numeric,
+                self.source_strings.clone(),
+                self.source_drug_introduction_days.clone(),
+            )
+            .unwrap_or_else(|error| panic!("invalid matched-baseline parameter source: {error}"))
+        }
+    }
 
     fn canonical_numeric() -> Vec<(String, f64)> {
         PARAMETERS
@@ -1508,6 +1579,24 @@ mod matched_baseline_input_tests {
         introductions: Vec<(String, usize)>,
     ) -> Result<ParameterStore, MatchedBaselineInputError> {
         ParameterStore::try_from_matched_baseline_entries(numeric, strings, introductions)
+    }
+
+    #[test]
+    fn reference_inputs_preserve_original_consumption_digests() {
+        let reference = reference_inputs_for_test();
+        assert!(reference.official_v1_default_consumption_contract_bound());
+        assert_eq!(
+            reference.get_or_default_consumption_sha256(),
+            V1_GET_OR_DEFAULT_CONSUMPTION_TSV_SHA256
+        );
+        assert_eq!(
+            reference.get_or_default_fallback_sha256(),
+            V1_GET_OR_DEFAULT_FALLBACK_TSV_SHA256
+        );
+        assert_eq!(
+            reference.direct_parameter_consumption_sha256(),
+            V1_DIRECT_PARAMETER_CONSUMPTION_TSV_SHA256
+        );
     }
 
     #[test]
@@ -1555,20 +1644,12 @@ mod matched_baseline_input_tests {
         );
         assert_eq!(
             canonical.get_or_default_consumption_sha256(),
-            V1_GET_OR_DEFAULT_CONSUMPTION_TSV_SHA256
-        );
-        assert_eq!(
-            canonical.get_or_default_consumption_sha256(),
             reversed.get_or_default_consumption_sha256()
         );
         assert_eq!(canonical.get_or_default_consumption_sha256_hex().len(), 64);
         assert_eq!(
             canonical.get_or_default_fallback_count(),
             V1_GET_OR_DEFAULT_FALLBACK_COUNT
-        );
-        assert_eq!(
-            canonical.get_or_default_fallback_sha256(),
-            V1_GET_OR_DEFAULT_FALLBACK_TSV_SHA256
         );
         assert_eq!(
             canonical.get_or_default_fallback_sha256(),
@@ -1581,18 +1662,22 @@ mod matched_baseline_input_tests {
         );
         assert_eq!(
             canonical.direct_parameter_consumption_sha256(),
-            V1_DIRECT_PARAMETER_CONSUMPTION_TSV_SHA256
-        );
-        assert_eq!(
-            canonical.direct_parameter_consumption_sha256(),
             reversed.direct_parameter_consumption_sha256()
         );
         assert_eq!(
             canonical.direct_parameter_consumption_sha256_hex().len(),
             64
         );
-        assert!(canonical.official_v1_default_consumption_contract_bound());
-        assert!(reversed.official_v1_default_consumption_contract_bound());
+        assert_eq!(
+            canonical_bytes_sha256,
+            matched_baseline_inputs().matched_baseline_identity_sha256()
+        );
+        for store in [&canonical, &reversed] {
+            assert_eq!(
+                store.official_v1_default_consumption_contract_bound(),
+                canonical_bytes_sha256 == V1_REFERENCE_INPUT_SHA256
+            );
+        }
         assert_eq!(DRUG_INTRODUCTION_DATES.len(), DRUG_SHORT_NAMES.len());
         assert_eq!(
             canonical.matched_baseline_input_descriptors().len(),
@@ -1619,7 +1704,7 @@ mod matched_baseline_input_tests {
         assert!(!changed_string.official_v1_default_consumption_contract_bound());
 
         let mut changed_introductions = canonical_introductions();
-        changed_introductions[0].1 += 1;
+        changed_introductions[0].1 ^= 1;
         let changed_introduction = build(
             canonical_numeric(),
             canonical_strings(),
@@ -1630,7 +1715,10 @@ mod matched_baseline_input_tests {
             canonical.matched_baseline_identity_sha256(),
             changed_introduction.matched_baseline_identity_sha256()
         );
-        assert!(!changed_introduction.official_v1_default_consumption_contract_bound());
+        assert_eq!(
+            changed_introduction.official_v1_default_consumption_contract_bound(),
+            changed_introduction.matched_baseline_identity_sha256() == V1_REFERENCE_INPUT_SHA256
+        );
     }
 
     #[test]
@@ -1936,27 +2024,44 @@ mod matched_baseline_input_tests {
     }
 
     #[test]
+    fn reference_pathway_sensitivity_controls_are_neutral() {
+        let reference = reference_inputs_for_test();
+        for key in [
+            RUN_PATHWAY_INFECTION_DE_NOVO_MULTIPLIER_KEY,
+            RUN_PATHWAY_REVERSION_RATE_MULTIPLIER_KEY,
+            RUN_PATHWAY_HGT_MULTIPLIER_KEY,
+            RUN_PATHWAY_MICROBIOME_ACQUISITION_MULTIPLIER_KEY,
+            RUN_PATHWAY_RATCHET_ENABLED_KEY,
+        ] {
+            assert_eq!(
+                reference.required_numeric(key).to_bits(),
+                1.0_f64.to_bits(),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
     fn required_pathway_override_changes_only_the_supplied_artifact_identity() {
-        let canonical_identity = parameter_store().matched_baseline_identity_sha256();
-        let mut numeric = canonical_numeric();
-        numeric
-            .iter_mut()
-            .find(|(name, _)| name == RUN_PATHWAY_HGT_MULTIPLIER_KEY)
-            .expect("HGT multiplier is mandatory")
-            .1 = 2.0;
-        let overridden = build(numeric, canonical_strings(), canonical_introductions())
-            .expect("valid source-bound override must compile");
+        let canonical = parameter_store();
+        let canonical_identity = canonical.matched_baseline_identity_sha256();
+        let original = canonical.required_numeric(RUN_PATHWAY_HGT_MULTIPLIER_KEY);
+        let replacement = if original == 2.0 { 1.0 } else { 2.0 };
+        let overridden = canonical
+            .with_numeric_overrides_for_test(&[(RUN_PATHWAY_HGT_MULTIPLIER_KEY, replacement)]);
         assert_eq!(
             overridden.required_numeric(RUN_PATHWAY_HGT_MULTIPLIER_KEY),
-            2.0
+            replacement
         );
         assert_ne!(
             overridden.matched_baseline_identity_sha256(),
             canonical_identity
         );
         assert_eq!(
-            parameter_store().required_numeric(RUN_PATHWAY_HGT_MULTIPLIER_KEY),
-            1.0,
+            parameter_store()
+                .required_numeric(RUN_PATHWAY_HGT_MULTIPLIER_KEY)
+                .to_bits(),
+            original.to_bits(),
             "building an override must not mutate the ambient canonical artifact"
         );
     }

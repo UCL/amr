@@ -121,8 +121,10 @@ static inline size_t amr_v3_disruption_tier_scalar(
     if (!isfinite(value) || value < 0.0) {
         return isinf(value) && value > 0.0 ? tier_count - 1U : 0U;
     }
-    const size_t tier = (size_t)(value / tier_width);
-    return tier < tier_count ? tier : tier_count - 1U;
+    // A finite value can still yield an infinite or out-of-range quotient.
+    // Cap it before converting to match Rust's saturating cast and tier limit.
+    const double tier = value / tier_width;
+    return tier >= (double)(tier_count - 1U) ? tier_count - 1U : (size_t)tier;
 }
 
 #if defined(__linux__) && defined(__x86_64__)

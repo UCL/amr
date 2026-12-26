@@ -742,8 +742,8 @@ pub struct ProfileReservoirExchange {
 //   active retention can discard them; archive state is monotone
 //   append-only within and across phases.
 // - Publication ordering: the ordinary route releases readers behind the
-//   merged barrier after every owner returns; the counted/pipelined route
-//   publishes each completed pair by its AcqRel increment and readers/commit
+//   merged barrier after every owner returns. On the pipelined route each
+//   owner publishes its batch by one AcqRel increment. Readers and commit
 //   wait for the full expected pair count. Acquisition readers and any
 //   next-phase writer are excluded until the phase's publication completes.
 // - Stored empiric-max and peak cells: after a phase's merge completes,
@@ -1175,8 +1175,8 @@ impl ProfileReservoirExchange {
     ///    `worker_id`. Pair ownership is unique per pair via the static
     ///    assignment or the dynamic cursor.
     /// 2. Every worker scratch row remains immutable through all of this
-    ///    function's pair work. Completion is published per finished pair by
-    ///    the AcqRel counter increment on `completed`; readers and commit
+    ///    function's pair work. Each owner publishes all its completed pairs
+    ///    by one AcqRel counter increment on `completed`. Readers and commit
     ///    wait for the full expected pair count, not for every
     ///    `merge_worker_counted` invocation to return.
     /// 3. No reader of the previously published state (acquisition
@@ -1196,43 +1196,23 @@ impl ProfileReservoirExchange {
         dynamic_merge: bool,
         completed: &AtomicUsize,
     ) {
-        assert!(worker_id < self.worker_count);
-        // SAFETY: the caller's ownership contract above.
-        let workspace = unsafe { &mut *self.merge_workspaces[worker_id].get() };
-        let pair_count = self.merge_pair_count();
-        let sparse_worker_rows = profile_sparse_worker_rows_enabled();
-        if dynamic_merge {
-            loop {
-                let pair = self.merge_cursor.fetch_add(1, Ordering::AcqRel);
-                if pair >= pair_count {
-                    break;
-                }
-                self.merge_pair(
-                    workspace,
-                    pair,
-                    community_retention,
-                    hospital_retention,
-                    retention_key,
-                    sparse_worker_rows,
-                );
-                completed.fetch_add(1, Ordering::AcqRel);
-            }
-        } else {
-            for pair in (worker_id..pair_count).step_by(self.worker_count) {
-                self.merge_pair(
-                    workspace,
-                    pair,
-                    community_retention,
-                    hospital_retention,
-                    retention_key,
-                    sparse_worker_rows,
-                );
-                completed.fetch_add(1, Ordering::AcqRel);
-            }
+        // SAFETY: the caller establishes the ownership and publication
+        // contract above. All writes finish before the batch is counted.
+        let count = unsafe {
+            self.merge_worker(
+                worker_id,
+                community_retention,
+                hospital_retention,
+                retention_key,
+                dynamic_merge,
+            )
+        };
+        if count != 0 {
+            completed.fetch_add(count, Ordering::AcqRel);
         }
     }
 
-    /// Merges this worker's claimed pairs.
+    /// Merges this worker's claimed pairs and returns their count.
     ///
     /// # Safety
     ///
@@ -1245,8 +1225,8 @@ impl ProfileReservoirExchange {
     ///    assignment or the dynamic cursor.
     /// 2. Every worker scratch row remains immutable through all of this
     ///    function's pair work; all scratch writers are published before
-    ///    this phase's merge, and readers wait behind the merged barrier
-    ///    until every merge owner has returned.
+    ///    this phase's merge. Readers wait for the merged barrier or for
+    ///    publication of the full pair count in `merge_worker_counted`.
     /// 3. No reader of the previously published state (acquisition
     ///    sampling, prevalence/peak readers, or test observers) runs
     ///    concurrently with this merge: the old published state is
@@ -1260,41 +1240,39 @@ impl ProfileReservoirExchange {
         hospital_retention: f64,
         retention_key: u64,
         dynamic_merge: bool,
-    ) {
+    ) -> usize {
         assert!(worker_id < self.worker_count);
-        // A region-bacteria pair owns both strata, allowing enrichment metadata to be rebuilt
-        // in the same parallel phase without another cross-worker barrier.
-        // SAFETY: the caller's ownership contract above.
+        // Each pair owns both strata, so enrichment needs no further barrier.
+        // SAFETY: this caller exclusively owns its reusable workspace.
         let workspace = unsafe { &mut *self.merge_workspaces[worker_id].get() };
-        let pair_count = PROFILE_RESERVOIR_REGION_COUNT * self.bacteria_count;
+        let pair_count = self.merge_pair_count();
         let sparse_worker_rows = profile_sparse_worker_rows_enabled();
+        let mut count = 0;
+        let mut merge = |pair| {
+            self.merge_pair(
+                workspace,
+                pair,
+                community_retention,
+                hospital_retention,
+                retention_key,
+                sparse_worker_rows,
+            );
+            count += 1;
+        };
         if dynamic_merge {
-            loop {
-                let pair = self.merge_cursor.fetch_add(1, Ordering::AcqRel);
+            while self.merge_cursor.load(Ordering::Relaxed) < pair_count {
+                let pair = self.merge_cursor.fetch_add(1, Ordering::Relaxed);
                 if pair >= pair_count {
                     break;
                 }
-                self.merge_pair(
-                    workspace,
-                    pair,
-                    community_retention,
-                    hospital_retention,
-                    retention_key,
-                    sparse_worker_rows,
-                );
+                merge(pair);
             }
         } else {
             for pair in (worker_id..pair_count).step_by(self.worker_count) {
-                self.merge_pair(
-                    workspace,
-                    pair,
-                    community_retention,
-                    hospital_retention,
-                    retention_key,
-                    sparse_worker_rows,
-                );
+                merge(pair);
             }
         }
+        count
     }
 
     fn merge_pair(
@@ -1394,8 +1372,8 @@ impl ProfileReservoirExchange {
         }
     }
 
-    /// Gather the published fresh candidates for one slot and merge them
-    /// in descending canonical priority order, keeping at most 1,000.
+    /// Gather up to 1,000 masks in canonical priority order. When every
+    /// mask is identical, only the retained length affects either consumer.
     /// The same bounded gather and selection pass
     /// serves archive discovery and active filling. The sparse
     /// publication words are consumed exactly once, as before.
@@ -1438,7 +1416,7 @@ impl ProfileReservoirExchange {
                 workspace.extend_from_slice(&worker.slots[slot].profiles);
             }
         }
-        retain_highest_priorities(workspace, MAX_PROFILES_PER_RESERVOIR_SLOT);
+        retain_fresh_masks(workspace, MAX_PROFILES_PER_RESERVOIR_SLOT);
     }
 
     /// Discover archive entries before active retention on every merge, even
@@ -1757,23 +1735,30 @@ impl ProfileReservoirExchange {
     /// complete, `committed_generation` not yet published). Test witnesses:
     /// quiescent fixture exchange on the calling thread.
     pub(crate) unsafe fn update_empiric_max_resistance_prevalences(&self) {
+        // A block holds all 62 current drugs. Wider tables use additional blocks.
+        // Each drug still visits bacteria in the original order, starting at +0.
+        const BLOCK: usize = 64;
         for region in 0..PROFILE_RESERVOIR_REGION_COUNT {
             for hospital in [false, true] {
-                let context = region * 2 + usize::from(hospital);
-                for drug in 0..self.drug_count {
-                    let maximum = (0..self.bacteria_count)
-                        .map(|bacteria| {
-                            self.resistance_prevalence(region, bacteria, hospital, drug)
-                        })
-                        .fold(0.0f64, f64::max);
-                    // SAFETY: the caller proved it is this epoch's sole
-                    // writer with readers barred (ordinary global-last
-                    // closure or pipelined CAS winner; see the Safety
-                    // contract on this method).
-                    unsafe {
-                        *self.empiric_max_prevalence_by_context_drug
-                            [context * self.drug_count + drug]
-                            .get() = maximum;
+                let start = (region * 2 + usize::from(hospital)) * self.drug_count;
+                let output =
+                    &self.empiric_max_prevalence_by_context_drug[start..start + self.drug_count];
+                for (block, destination) in output.chunks(BLOCK).enumerate() {
+                    let mut maxima = [0.0f64; BLOCK];
+                    let maxima = &mut maxima[..destination.len()];
+                    for bacteria in 0..self.bacteria_count {
+                        let slot = slot_index(region, bacteria, hospital, self.bacteria_count);
+                        let base = slot * self.drug_count + block * BLOCK;
+                        let values = &self.resistance_prevalence_by_slot_drug
+                            [base..base + destination.len()];
+                        for (maximum, value) in maxima.iter_mut().zip(values) {
+                            // SAFETY: all slot owners published before this commit.
+                            *maximum = (*maximum).max(unsafe { *value.get() });
+                        }
+                    }
+                    for (cell, &maximum) in destination.iter().zip(maxima.iter()) {
+                        // SAFETY: the sole commit writer still has readers barred.
+                        unsafe { *cell.get() = maximum };
                     }
                 }
             }
@@ -2185,6 +2170,19 @@ fn unit_f64(draw: u64) -> f64 {
     ((draw >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
 }
 
+// Only the ordered masks and their multiplicity reach archive and blend.
+// Keep worker-local priority selection intact, as other workers can supply
+// different masks during the global merge.
+fn retain_fresh_masks(profiles: &mut Vec<PriorityProfile>, keep: usize) {
+    if let Some((first, rest)) = profiles.split_first() {
+        if rest.iter().all(|profile| profile.mask == first.mask) {
+            profiles.truncate(keep);
+            return;
+        }
+    }
+    retain_highest_priorities(profiles, keep);
+}
+
 fn retain_highest_priorities(profiles: &mut Vec<PriorityProfile>, keep: usize) {
     if keep == 0 {
         profiles.clear();
@@ -2228,6 +2226,65 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::thread;
+
+    #[test]
+    fn fresh_masks_match_priority_selection_across_capacity() {
+        let cap = MAX_PROFILES_PER_RESERVOIR_SLOT;
+        for n in [0, 1, cap - 1, cap, cap + 1, cap * 2] {
+            for (mask, mixed) in [(0, false), (3, false), (3, true)] {
+                // In mixed rows the final candidate wins on priority or the tie break.
+                let mut actual: Vec<_> = (0..n)
+                    .map(|i| PriorityProfile {
+                        priority: (i / 2) as u64,
+                        tie_break: i as u64,
+                        mask: if mixed && i + 1 == n { 5 } else { mask },
+                    })
+                    .collect();
+                let mut expected = actual.clone();
+                retain_highest_priorities(&mut expected, cap);
+                retain_fresh_masks(&mut actual, cap);
+                assert!(actual
+                    .iter()
+                    .map(|p| p.mask)
+                    .eq(expected.iter().map(|p| p.mask)));
+            }
+        }
+    }
+
+    #[test]
+    fn empiric_maxima_match_original_fold_for_each_context_and_drug() {
+        for drugs in [0, 1, 62, 64, 65, 129] {
+            let mut exchange = ProfileReservoirExchange::new_with_resistance_masks(
+                1,
+                vec![0.0; 3],
+                vec![1; 3 * drugs],
+                LocalPersistenceParams::DISABLED,
+            );
+            for scale in [1.0, 0.0] {
+                for (i, cell) in exchange
+                    .resistance_prevalence_by_slot_drug
+                    .iter_mut()
+                    .enumerate()
+                {
+                    *cell.get_mut() = scale * ((i * 37 + 11) % 101) as f64 / 100.0;
+                }
+                // SAFETY: the exchange is local to this thread and quiescent.
+                unsafe { exchange.update_empiric_max_resistance_prevalences() };
+                for region in 0..PROFILE_RESERVOIR_REGION_COUNT {
+                    for hospital in [false, true] {
+                        for drug in 0..drugs {
+                            let expected = (0..exchange.bacteria_count)
+                                .map(|b| exchange.resistance_prevalence(region, b, hospital, drug))
+                                .fold(0.0f64, f64::max);
+                            let actual =
+                                exchange.empiric_max_resistance_prevalence(region, hospital, drug);
+                            assert_eq!(actual.to_bits(), expected.to_bits());
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /// This test wrapper inherits every safety obligation of
     /// `peak_mechanism_prevalence`. It establishes none of them itself. Each

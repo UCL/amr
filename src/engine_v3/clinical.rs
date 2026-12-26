@@ -427,6 +427,11 @@ mod tests {
         let program = ClinicalProgressionProgram::from_default_store();
         let mut observed_precise_f64_difference = false;
         for bacteria_idx in 0..program.bacteria_count {
+            let source = &parameter_store().bacteria;
+            assert_eq!(
+                program.symptom_base_log_odds.as_slice()[bacteria_idx].to_bits(),
+                source.symptom_onset_base_log_odds(bacteria_idx).to_bits()
+            );
             let threshold = program.symptom_threshold_level.as_slice()[bacteria_idx];
             let delay = program.symptom_delay_days.as_slice()[bacteria_idx].max(0) as u16;
             assert_eq!(
@@ -620,8 +625,8 @@ mod tests {
             -1.73, // burkholderia_cepacia_complex
         ];
 
-        let store = parameter_store();
-        let program = ClinicalProgressionProgram::from_default_store();
+        let store = crate::config::reference_inputs_for_test();
+        let program = ClinicalProgressionProgram::from_store(store);
         assert_eq!(
             BACTERIA_LIST.len(),
             GOVERNED_SYMPTOM_ONSET_BASE_LOG_ODDS.len()
@@ -671,7 +676,8 @@ mod tests {
 
     #[test]
     fn oracle_t4_gonorrhoeae_symptom_gate_frozen_bits() {
-        let program = ClinicalProgressionProgram::from_default_store();
+        let program =
+            ClinicalProgressionProgram::from_store(crate::config::reference_inputs_for_test());
         let ng = BACTERIA_LIST
             .iter()
             .position(|&b| b == "neisseria_gonorrhoeae")

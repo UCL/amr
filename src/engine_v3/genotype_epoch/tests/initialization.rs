@@ -244,6 +244,18 @@ fn current_demography_initialization_census_reads_actual_shards_and_is_partition
     one_worker.assert_complete();
 }
 
+// Keep the comparison runs and optional exports bound to the actual Git
+// settings. Check the runtime against the separately compiled default tree.
+fn assert_committed_identity(identity: &V3MatchedBaselineComparisonIdentity) {
+    let inputs = crate::config::matched_baseline_inputs();
+    let tree = matched_baseline_compiled_scientific_program_digest_tree();
+    assert_eq!(
+        identity.source_identity_sha256(),
+        inputs.matched_baseline_identity_sha256()
+    );
+    assert_eq!(identity.compiled_program_root_sha256(), tree.root_sha256());
+}
+
 #[test]
 fn matched_baseline_initialized_state_and_full_observation_are_partition_independent() {
     const DEFAULT_PEOPLE: usize =
@@ -349,22 +361,7 @@ fn matched_baseline_initialized_state_and_full_observation_are_partition_indepen
     );
     assert!(one_identity.current_state_output_cells() > 0);
     assert_eq!(one_identity.process_contract_bits(), 0x7d);
-    // Pin the input identity separately from the compiled root. Binding
-    // community mechanism reversion and then resistance dilution to
-    // governed-v1 ed0243b4 changed both. The 602-value alignment in the
-    // unaccepted D9 candidate also updated both without establishing
-    // acceptance. EQ-01 P2 adopted the original team's 775ab76 settings
-    // as a whole. Two later changes affected only the compiled root.
-    // EQ-01 P3 added the G2/G1 drug-effect rules and N3 added the three
-    // BL-03R selection thresholds to the resistance-dynamics leaf.
-    assert_eq!(
-        one_identity.source_identity_sha256_hex(),
-        "3fdd0d4b1418236f8cea7c079b4ce7f250c9f72c8db2664e15f0c6ab136c2385"
-    );
-    assert_eq!(
-        one_identity.compiled_program_root_sha256_hex(),
-        "157fb44bff39ba9290fb988655bf4a6c544cce53d85ea4d96aba06002aa7a1bd"
-    );
+    assert_committed_identity(&one_identity);
 
     let report = partitioned_runtime.run(GenotypeEpochRunConfig {
         passes: 1,
@@ -612,21 +609,7 @@ fn matched_baseline_bounded_multi_day_full_output_is_complete() {
     assert_eq!(identity.population(), people as u64);
     assert_eq!(identity.initialization_seed(), seed);
     assert_eq!(identity.process_contract_bits(), 0x7d);
-    // The bounded run replaced the retired G514 input identity when it
-    // adopted governed-v1 community reversion and resistance dilution
-    // from ed0243b4. The D9 alignment of 602 values remained unaccepted.
-    // Both hashes below reflect EQ-01 P2 adoption of the original team's
-    // 775ab76 model settings as a whole. Only the compiled root changed
-    // when EQ-01 P3 added the G2/G1 drug-effect rules and N3 added the
-    // BL-03R selection thresholds to resistance dynamics.
-    assert_eq!(
-        identity.source_identity_sha256_hex(),
-        "3fdd0d4b1418236f8cea7c079b4ce7f250c9f72c8db2664e15f0c6ab136c2385"
-    );
-    assert_eq!(
-        identity.compiled_program_root_sha256_hex(),
-        "157fb44bff39ba9290fb988655bf4a6c544cce53d85ea4d96aba06002aa7a1bd"
-    );
+    assert_committed_identity(&identity);
     let report = runtime.run(GenotypeEpochRunConfig {
         passes: days,
         epoch_start: 0,
@@ -827,13 +810,31 @@ fn modern_era_current_demography_activates_treatment_testing_and_output_paths() 
         })
         .unwrap_or(DEFAULT_DAYS);
 
-    let inputs = crate::config::matched_baseline_inputs();
+    // The activation witness depends on the reviewed values as well as
+    // the seed. Explicit campaign exports still use the committed settings.
+    let inputs = if external_campaign {
+        crate::config::matched_baseline_inputs()
+    } else {
+        crate::config::reference_inputs_for_test()
+    };
     let (mut runtime, _, identity) =
         GenotypeEpochRuntime::new_with_matched_baseline_initialization_observation(
             matched_baseline_comparison_config(workers, None, seed, people),
             inputs,
         );
     assert_eq!(identity.population(), people as u64);
+    if external_campaign {
+        assert_committed_identity(&identity);
+    } else {
+        assert_eq!(
+            identity.source_identity_sha256_hex(),
+            "3fdd0d4b1418236f8cea7c079b4ce7f250c9f72c8db2664e15f0c6ab136c2385"
+        );
+        assert_eq!(
+            identity.compiled_program_root_sha256_hex(),
+            REFERENCE_COMPILED_ROOT
+        );
+    }
     let report = runtime.run(GenotypeEpochRunConfig {
         passes: days,
         epoch_start: FIRST_DAY,

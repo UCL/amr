@@ -2142,14 +2142,15 @@ mod parameter_use_audit {
     #[test]
     fn original_read_settings_have_a_v3_engine_reader_or_recorded_reason() {
         let started = Instant::now();
-        let production_store = crate::config::matched_baseline_inputs();
-        let entries = Entries::from_store(production_store);
+        // The trace, classifications and perturbations belong to EQ-01.
+        let reference = crate::config::reference_inputs_for_test();
+        let entries = Entries::from_store(reference);
         let baseline_store = entries
             .build(None)
             .expect("the unperturbed entries are valid");
         assert_eq!(
             baseline_store.matched_baseline_identity_sha256(),
-            production_store.matched_baseline_identity_sha256()
+            reference.matched_baseline_identity_sha256()
         );
         assert!(baseline_store.official_v1_default_consumption_contract_bound());
 
@@ -2161,8 +2162,7 @@ mod parameter_use_audit {
         let capture = ParameterAccessorConsumptionCaptureGuard::start();
         let baseline_artifacts = compiled_artifacts(&baseline_store, &syndrome);
         let capture = capture.finish();
-        let production_tree =
-            crate::engine_v3::genotype_epoch::matched_baseline_compiled_scientific_program_digest_tree();
+        let production_tree = crate::engine_v3::genotype_epoch::reference_compiled_tree_for_test();
         let production_leaves = production_tree
             .leaves()
             .iter()

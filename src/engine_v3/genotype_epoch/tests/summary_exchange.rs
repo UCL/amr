@@ -425,6 +425,120 @@ fn pipelined_epoch_exchange_reuses_generations_under_skew() {
 }
 
 #[test]
+fn reduction_can_finish_before_all_workers_arrive() {
+    let queue = ReductionQueue::default();
+    let cells = std::array::from_fn::<_, 17, _>(|_| AtomicUsize::new(0));
+    let write = |owner: usize| assert_eq!(cells[owner].fetch_add(1, Ordering::Relaxed), 0);
+
+    // Park the first claimant while one helper finishes every other range.
+    // The helper cannot commit until the parked range has been published.
+    thread::scope(|scope| {
+        let (started, ready) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let (queue, cells) = (&queue, &cells);
+        let first = scope.spawn(move || {
+            let last = queue.drain(cells.len(), |owner| {
+                assert_eq!(owner, 0);
+                started.send(()).unwrap();
+                paused.recv().unwrap();
+                write(owner);
+            });
+            assert!(last);
+            assert!(cells.iter().all(|cell| cell.load(Ordering::Relaxed) == 1));
+        });
+        ready.recv().unwrap();
+        assert!(!queue.drain(cells.len(), write));
+        resume.send(()).unwrap();
+        first.join().unwrap();
+    });
+    assert!(!queue.drain(cells.len(), |_| panic!("late duplicate claim")));
+
+    queue.reset();
+    assert!(queue.drain(cells.len(), |owner| {
+        assert_eq!(cells[owner].fetch_add(1, Ordering::Relaxed), 1);
+    }));
+    assert!(cells.iter().all(|cell| cell.load(Ordering::Relaxed) == 2));
+}
+
+#[test]
+#[should_panic(expected = "pipelined exchange (summary): a peer worker failed")]
+fn failed_partition_never_counts_as_a_completed_summary() {
+    let coordinator = PipelinedEpochExchange::new(2);
+    let lost = std::panic::catch_unwind(|| {
+        coordinator.daily.drain(2, |_| panic!("lost reduction"));
+    });
+    assert!(lost.is_err());
+    assert!(!coordinator.daily.drain(2, |owner| assert_eq!(owner, 1)));
+    coordinator.fault.set();
+    coordinator.wait_for_summaries();
+}
+
+#[test]
+fn cooperative_summaries_match_serial_and_synchronous_on_sparse_days() {
+    let run = |lookahead, partitioned_summary, acquisition_events| {
+        let mut config = route_test_config(4_096);
+        config.worker_count = 4;
+        config.acquisition_events = acquisition_events;
+        let mut runtime = GenotypeEpochRuntime::new_with_exchange_mode_for_test(
+            config,
+            ExchangeModeOverride {
+                lookahead,
+                partitioned_summary,
+                ratchet_writer_moved_for_test: false,
+            },
+        );
+        runtime
+            .regional_resistance_exchange
+            .enable_writer(std::io::sink(), 1);
+        let report = runtime.run(GenotypeEpochRunConfig {
+            passes: 9,
+            epoch_start: 0,
+            seed: 0xA17E_5EED_D15E_A5E5,
+            calibration_collect_stride: 2,
+            clearance_prefetch_distance: 128,
+        });
+        let output = runtime
+            .regional_resistance_exchange
+            .finish()
+            .unwrap()
+            .unwrap();
+        assert_eq!(output.rows, 5);
+        assert_eq!(report.daily_summaries.len(), 5);
+        assert_eq!(report.calibration_collect_count, 5);
+        assert_eq!(
+            report.profile_feedback_evaluations,
+            if acquisition_events { 9 } else { 0 }
+        );
+        if partitioned_summary {
+            for worker in &report.workers {
+                let width = runtime.summary_exchange.cell_range(worker.worker_id).len();
+                assert_eq!(worker.calibration_profile_cells, (width * 4 * 5) as u64);
+            }
+        }
+        (
+            output,
+            report.checksum,
+            report.calibration_profile_cells,
+            runtime.profile_exchange.fingerprint(),
+            [
+                report.daily_summaries.fingerprint(),
+                report.activity_summaries.fingerprint(),
+                report.testing_summaries.fingerprint(),
+                report.infection_context_summaries.fingerprint(),
+                report.current_state_summaries.fingerprint(),
+                report.resistance_summaries.fingerprint(),
+                report.genotype_detail_summaries.fingerprint(),
+            ],
+        )
+    };
+    for acquisition_events in [false, true] {
+        let synchronous = run(false, true, acquisition_events);
+        assert_eq!(run(true, true, acquisition_events), synchronous);
+        assert_eq!(run(true, false, acquisition_events), synchronous);
+    }
+}
+
+#[test]
 fn summary_exchange_single_reducer_matches_partitioned_reduction() {
     let workers = 5usize;
     let pair_count = 7usize;

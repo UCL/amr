@@ -37,23 +37,338 @@ fn select_one_plane(
             }
             let first_word = block_idx * WORDS_PER_BLOCK;
             let final_word = (first_word + WORDS_PER_BLOCK).min(words.len());
-            for word_idx in first_word..final_word {
-                let mut bits = words[word_idx];
-                let count = bits.count_ones();
-                if remaining >= count {
-                    remaining -= count;
-                    continue;
-                }
-                for _ in 0..remaining {
-                    bits &= bits - 1;
-                }
-                return Some((word_idx * WORD_BITS + bits.trailing_zeros() as usize) as u32);
-            }
-            unreachable!("v3 HGT donor block count diverged from its bitplane");
+            let offset = select_in_block(&words[first_word..final_word], remaining);
+            return Some((first_word * WORD_BITS + offset) as u32);
         }
         unreachable!("v3 HGT donor superblock count diverged from its blocks");
     }
     unreachable!("v3 HGT donor plane count diverged from its superblocks");
+}
+
+// Inline the word scan into the selected implementation so that count_ones
+// can use POPCNT even when the rest of the binary targets generic x86-64.
+#[inline(always)]
+fn locate_word(words: &[u64], mut remaining: u32) -> (usize, u64, u32) {
+    for (index, &bits) in words.iter().enumerate() {
+        let count = bits.count_ones();
+        if remaining < count {
+            return (index, bits, remaining);
+        }
+        remaining -= count;
+    }
+    unreachable!("v3 HGT donor block count diverged from its bitplane");
+}
+
+#[inline]
+fn select_in_block_portable(words: &[u64], ordinal: u32) -> usize {
+    let (index, mut bits, rank) = locate_word(words, ordinal);
+    for _ in 0..rank {
+        bits &= bits - 1;
+    }
+    index * WORD_BITS + bits.trailing_zeros() as usize
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "popcnt,bmi2")]
+unsafe fn select_in_block_bmi2(words: &[u64], ordinal: u32) -> usize {
+    let (index, bits, rank) = locate_word(words, ordinal);
+    // rank < bits.count_ones() <= 64. PDEP maps the one-hot rank to the
+    // corresponding set bit in low-to-high order.
+    let selected = std::arch::x86_64::_pdep_u64(1u64 << rank, bits);
+    index * WORD_BITS + selected.trailing_zeros() as usize
+}
+
+#[inline]
+fn select_in_block(words: &[u64], ordinal: u32) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("popcnt") && std::is_x86_feature_detected!("bmi2") {
+        // SAFETY: Both target features were detected on this CPU.
+        return unsafe { select_in_block_bmi2(words, ordinal) };
+    }
+    select_in_block_portable(words, ordinal)
+}
+
+/// Person-space sets one phase can project onto the donor ordinals of a plane.
+const ORDINAL_FILTER_SETS: usize = 2;
+const NO_FILTER_PLANE: usize = usize::MAX;
+
+/// Sets the ordinal bit of every plane member in one word that is also in
+/// `hits`. A member's ordinal is the plane rank of its word plus the members
+/// below it in that word. Returns `false` if an ordinal lies outside the map.
+#[inline(always)]
+fn mark_member_ordinals(ordinals: &mut [u64], rank: usize, members: u64, mut hits: u64) -> bool {
+    let mut in_range = true;
+    while hits != 0 {
+        let lowest = hits & hits.wrapping_neg();
+        let ordinal = rank + (members & (lowest - 1)).count_ones() as usize;
+        match ordinals.get_mut(ordinal / WORD_BITS) {
+            Some(word) => *word |= 1u64 << (ordinal % WORD_BITS),
+            None => in_range = false,
+        }
+        hits ^= lowest;
+    }
+    in_range
+}
+
+/// Whether the stored count at `index` equals the members counted in the bitplane.
+#[inline(always)]
+fn count_matches<T: Copy + Into<u64>>(counts: &[T], index: usize, members: usize) -> bool {
+    let stored: Option<u64> = counts.get(index).map(|&count| count.into());
+    stored == Some(members as u64)
+}
+
+/// One plane and the person-space sets to project onto its donor ordinals.
+struct OrdinalProjectionPass<'a> {
+    words: &'a [u64],
+    block_counts: &'a [u16],
+    superblock_counts: &'a [u32],
+    plane_count: usize,
+    people: [&'a [u64]; ORDINAL_FILTER_SETS],
+    ordinals: [&'a mut [u64]; ORDINAL_FILTER_SETS],
+}
+
+impl OrdinalProjectionPass<'_> {
+    /// Visits the plane once in ascending person order. Returns `true` only if
+    /// every count that select consults agrees with the bitplane: each marked
+    /// ordinal is then exactly the member select returns for it.
+    #[inline(always)]
+    fn run(self) -> bool {
+        let words = self.words;
+        let [first_set, second_set] = self.people;
+        let [first_marks, second_marks] = self.ordinals;
+        let mut consistent = true;
+        let mut rank = 0usize;
+        let mut superblock_start = 0usize;
+        let mut blocks = 0usize;
+        for ((block, first_block), second_block) in words
+            .chunks(WORDS_PER_BLOCK)
+            .zip(first_set.chunks(WORDS_PER_BLOCK))
+            .zip(second_set.chunks(WORDS_PER_BLOCK))
+        {
+            let block_start = rank;
+            for ((&members, &first), &second) in block.iter().zip(first_block).zip(second_block) {
+                if members == 0 {
+                    continue;
+                }
+                consistent &= mark_member_ordinals(first_marks, rank, members, members & first);
+                consistent &= mark_member_ordinals(second_marks, rank, members, members & second);
+                rank += members.count_ones() as usize;
+            }
+            consistent &= count_matches(self.block_counts, blocks, rank - block_start);
+            blocks += 1;
+            if blocks % BLOCKS_PER_SUPERBLOCK == 0 {
+                let superblock = blocks / BLOCKS_PER_SUPERBLOCK - 1;
+                let members = rank - superblock_start;
+                consistent &= count_matches(self.superblock_counts, superblock, members);
+                superblock_start = rank;
+            }
+        }
+        if blocks % BLOCKS_PER_SUPERBLOCK != 0 {
+            let superblock = blocks / BLOCKS_PER_SUPERBLOCK;
+            let members = rank - superblock_start;
+            consistent &= count_matches(self.superblock_counts, superblock, members);
+        }
+        consistent && blocks == self.block_counts.len() && rank == self.plane_count
+    }
+}
+
+// As with select, inline the pass into a POPCNT build of itself so the rank
+// arithmetic does not fall back to the generic x86-64 bit count.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "popcnt")]
+unsafe fn project_plane_popcnt(pass: OrdinalProjectionPass<'_>) -> bool {
+    pass.run()
+}
+
+#[inline]
+fn project_plane(pass: OrdinalProjectionPass<'_>) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("popcnt") {
+        // SAFETY: The target feature was detected on this CPU.
+        return unsafe { project_plane_popcnt(pass) };
+    }
+    pass.run()
+}
+
+/// How the plane a filter has entered is being resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OrdinalProjection {
+    /// Unprojected: discarded selects are charged toward one projection pass.
+    Pending,
+    /// Projected and verified: every ordinal carries its exact set membership.
+    Ready,
+    /// The counts did not verify: every ordinal keeps going through select.
+    Declined,
+}
+
+/// Phase-scoped view of person-space sets in the donor ordinals of one plane.
+///
+/// A filtered HGT stream draws donor ordinals but keeps only the donors inside
+/// a small person-space set. Resolving each ordinal by rank/select just to
+/// discard it repeats the index walk for no result. Once a plane has paid for
+/// as many discarded selects as one pass over its words would cost, the sets
+/// are projected onto the plane's ordinals; from then on an ordinal outside a
+/// set is rejected by one bit test and only real members reach select.
+///
+/// The view is exact only while the planes and the state the sets come from
+/// stay frozen, so it lives for one phase. The index lends the scratch to a
+/// phase and takes it back before its planes may change; only the loader of
+/// the phase's first projection writes the sets; each new phase starts
+/// unloaded, so nothing loaded or projected for one phase reaches another.
+/// The caller keeps the loaded state frozen meanwhile, as the HGT phase
+/// transaction does. The view never changes which donors a stream keeps,
+/// their order, or any random draw.
+pub(crate) struct HgtDonorOrdinalFilter {
+    /// This phase's person-space sets, written once by its first projection.
+    people: [Vec<u64>; ORDINAL_FILTER_SETS],
+    people_loaded: bool,
+    retired: bool,
+    plane: usize,
+    charged: usize,
+    break_even: usize,
+    projection: OrdinalProjection,
+    /// The entered plane's ordinals in each set, consulted only when `Ready`.
+    ordinals: [Vec<u64>; ORDINAL_FILTER_SETS],
+    #[cfg(test)]
+    resolve_every_ordinal_for_test: bool,
+    #[cfg(test)]
+    projections_for_test: usize,
+}
+
+impl Default for HgtDonorOrdinalFilter {
+    /// A filter outside any phase: it admits every ordinal and charges nothing.
+    fn default() -> Self {
+        Self {
+            people: Default::default(),
+            people_loaded: false,
+            retired: true,
+            plane: NO_FILTER_PLANE,
+            charged: 0,
+            break_even: usize::MAX,
+            projection: OrdinalProjection::Pending,
+            ordinals: Default::default(),
+            #[cfg(test)]
+            resolve_every_ordinal_for_test: false,
+            #[cfg(test)]
+            projections_for_test: 0,
+        }
+    }
+}
+
+impl HgtDonorOrdinalFilter {
+    /// Opens a phase over the frozen `index`; nothing of an earlier phase survives.
+    fn begin_phase(&mut self, index: &HgtDonorIndex) {
+        self.people_loaded = false;
+        self.retired = false;
+        #[cfg(test)]
+        if self.resolve_every_ordinal_for_test {
+            self.retired = true;
+        }
+        self.plane = NO_FILTER_PLANE;
+        self.charged = 0;
+        self.break_even = index.ordinal_projection_break_even();
+        self.projection = OrdinalProjection::Pending;
+    }
+
+    /// Stops filtering until the next phase: every ordinal goes through select.
+    fn retire_phase(&mut self) {
+        self.retired = true;
+        self.projection = OrdinalProjection::Pending;
+    }
+
+    /// Scopes the charge and the projection to one plane of the index.
+    #[inline]
+    pub(crate) fn enter_plane(&mut self, plane: Option<usize>) {
+        let plane = plane.unwrap_or(NO_FILTER_PLANE);
+        if self.plane != plane {
+            self.plane = plane;
+            self.charged = 0;
+            self.projection = OrdinalProjection::Pending;
+        }
+    }
+
+    /// `false` proves that the donor at `ordinal` of the entered plane is
+    /// outside `set`; `true` leaves the decision to the caller's own check,
+    /// which on a ready plane always finds the donor inside `set`.
+    #[inline(always)]
+    pub(crate) fn may_contain(&self, set: usize, ordinal: usize) -> bool {
+        if self.projection != OrdinalProjection::Ready {
+            return true;
+        }
+        match self.ordinals[set].get(ordinal / WORD_BITS) {
+            Some(&word) => word & (1u64 << (ordinal % WORD_BITS)) != 0,
+            None => true,
+        }
+    }
+
+    /// Charges one select whose donor the caller then discarded as outside its
+    /// set: the work a projection of the entered plane would have avoided.
+    /// Returns `true` once those selects have paid for one projection pass.
+    #[inline(always)]
+    pub(crate) fn charge_discarded_select(&mut self) -> bool {
+        // A ready plane admits only members of the loaded sets, so a discard
+        // here means the caller's predicate no longer matches what it loaded.
+        debug_assert!(
+            self.projection != OrdinalProjection::Ready,
+            "v3 HGT ordinal filter admitted a donor outside its set"
+        );
+        if self.retired || self.projection != OrdinalProjection::Pending {
+            return false;
+        }
+        self.charged += 1;
+        self.charged >= self.break_even
+    }
+
+    /// Projects this phase's sets onto the ordinals of the entered plane.
+    ///
+    /// The phase's first projection has `load` fill the sets, by the same
+    /// predicates the caller applies to a selected donor; they then stay as
+    /// loaded until the phase ends, and later planes reuse them. A `load` that
+    /// returns `false` retires the phase. The plane is declined, leaving every
+    /// ordinal to select, unless the sets are loaded and every count verifies.
+    pub(crate) fn project(
+        &mut self,
+        index: &HgtDonorIndex,
+        load: impl FnOnce(&mut OrdinalFilterPeople<'_>) -> bool,
+    ) {
+        self.projection = OrdinalProjection::Declined;
+        if self.retired || self.plane >= index.plane_counts.len() {
+            return;
+        }
+        if !self.people_loaded {
+            for set in &mut self.people {
+                set.clear();
+                set.resize(index.words_per_plane, 0);
+            }
+            if !load(&mut OrdinalFilterPeople(&mut self.people)) {
+                self.retire_phase();
+                return;
+            }
+            self.people_loaded = true;
+        }
+        if index.project_onto_ordinals(self.plane, &self.people, &mut self.ordinals) {
+            self.projection = OrdinalProjection::Ready;
+            #[cfg(test)]
+            {
+                self.projections_for_test += 1;
+            }
+        }
+    }
+}
+
+/// The only write access to a phase's person-space sets, lent to the loader
+/// of its first projection.
+pub(crate) struct OrdinalFilterPeople<'a>(&'a mut [Vec<u64>; ORDINAL_FILTER_SETS]);
+
+impl OrdinalFilterPeople<'_> {
+    /// Adds `person` to `set`. A person beyond the index's people holds no
+    /// donor ordinal on any plane, so there is no bit to set for it.
+    #[inline]
+    pub(crate) fn insert(&mut self, set: usize, person: usize) {
+        if let Some(word) = self.0[set].get_mut(person / WORD_BITS) {
+            *word |= 1u64 << (person % WORD_BITS);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -88,6 +403,9 @@ pub(crate) struct HgtDonorIndex {
     block_counts: AlignedColumn<u16>,
     superblock_counts: AlignedColumn<u32>,
     plane_counts: AlignedColumn<u32>,
+    /// Ordinal-filter scratch, `None` while lent to a phase; between phases it
+    /// keeps only its allocations, never index state.
+    ordinal_filter: Option<HgtDonorOrdinalFilter>,
 }
 
 impl HgtDonorIndex {
@@ -188,6 +506,7 @@ impl HgtDonorIndex {
                 0,
             ),
             plane_counts: AlignedColumn::filled(mechanism_plane_count, 0),
+            ordinal_filter: Some(HgtDonorOrdinalFilter::default()),
         }
     }
 
@@ -443,6 +762,10 @@ impl HgtDonorIndex {
 
     #[inline(always)]
     fn transition_union_plane(&mut self, word: usize, person_bit: u64, plane: usize, insert: bool) {
+        debug_assert!(
+            self.ordinal_filter.is_some(),
+            "v3 HGT donor plane changed while its ordinal filter is lent to a phase"
+        );
         let word_offset = plane * self.words_per_plane + word;
         let old_word = self.mechanism_presence.as_slice()[word_offset];
         debug_assert_eq!(old_word & person_bit != 0, !insert);
@@ -518,6 +841,102 @@ impl HgtDonorIndex {
         )
     }
 
+    /// Lends the ordinal-filter scratch to one phase. The phase consults the
+    /// filter against the planes, so they stay frozen until
+    /// `end_ordinal_filter` takes the scratch back; plane transitions assert
+    /// that in debug builds. Frozen planes also let one release check here
+    /// bound every person the phase's selects resolve, which callers use to
+    /// index person storage, some of it unchecked.
+    pub(crate) fn begin_ordinal_filter(&mut self) -> HgtDonorOrdinalFilter {
+        assert!(
+            self.members_within_people(),
+            "v3 HGT donor plane holds a member beyond its people"
+        );
+        let mut filter = self
+            .ordinal_filter
+            .take()
+            .expect("v3 HGT ordinal filter is already lent to a phase");
+        filter.begin_phase(self);
+        filter
+    }
+
+    /// Takes the scratch back at the end of the phase, before the planes change.
+    pub(crate) fn end_ordinal_filter(&mut self, mut filter: HgtDonorOrdinalFilter) {
+        filter.retire_phase();
+        self.ordinal_filter = Some(filter);
+    }
+
+    /// Whether no plane has a member at or beyond `people`: the padding bits of
+    /// each plane's last word are clear, so select resolves only real people.
+    fn members_within_people(&self) -> bool {
+        let last = self.words_per_plane - 1;
+        let valid_bits = (self.people - last * WORD_BITS) as u32;
+        let padding = u64::MAX.checked_shl(valid_bits).unwrap_or(0);
+        self.mechanism_presence
+            .as_slice()
+            .chunks_exact(self.words_per_plane)
+            .all(|plane| plane[last] & padding == 0)
+    }
+
+    /// Makes every later phase resolve each ordinal by select, as if no plane
+    /// ever reached its break-even: the reference the filter has to match.
+    #[cfg(test)]
+    pub(crate) fn resolve_every_ordinal_for_test(&mut self, resolve: bool) {
+        self.ordinal_filter
+            .as_mut()
+            .expect("v3 HGT ordinal filter is lent to a phase")
+            .resolve_every_ordinal_for_test = resolve;
+    }
+
+    /// Planes the ordinal filter has projected and verified since construction.
+    #[cfg(test)]
+    pub(crate) fn ordinal_projections_for_test(&self) -> usize {
+        self.ordinal_filter
+            .as_ref()
+            .expect("v3 HGT ordinal filter is lent to a phase")
+            .projections_for_test
+    }
+
+    /// Discarded selects on one plane that visit as many words as one projection
+    /// pass: after its block counts a select scans half a block of words on
+    /// average, and a projection visits every word of the plane once.
+    #[inline]
+    fn ordinal_projection_break_even(&self) -> usize {
+        (self.words_per_plane / (WORDS_PER_BLOCK / 2)).max(1)
+    }
+
+    /// Marks, for each person-space set, the ordinals of the plane members in
+    /// that set. `false` leaves the marks unusable; see `OrdinalProjectionPass`.
+    fn project_onto_ordinals(
+        &self,
+        plane: usize,
+        people: &[Vec<u64>; ORDINAL_FILTER_SETS],
+        ordinals: &mut [Vec<u64>; ORDINAL_FILTER_SETS],
+    ) -> bool {
+        if people.iter().any(|set| set.len() != self.words_per_plane) {
+            return false;
+        }
+        let plane_count = self.plane_counts.as_slice()[plane] as usize;
+        for marks in ordinals.iter_mut() {
+            marks.clear();
+            marks.resize(plane_count.div_ceil(WORD_BITS), 0);
+        }
+        let [first_set, second_set] = people;
+        let [first_marks, second_marks] = ordinals;
+        let words = &self.mechanism_presence.as_slice()[plane * self.words_per_plane..];
+        let block_counts = &self.block_counts.as_slice()[plane * self.blocks_per_plane..];
+        let superblock_base = plane * self.superblocks_per_plane;
+        let superblock_counts = &self.superblock_counts.as_slice()[superblock_base..];
+        project_plane(OrdinalProjectionPass {
+            words: &words[..self.words_per_plane],
+            block_counts: &block_counts[..self.blocks_per_plane],
+            superblock_counts: &superblock_counts[..self.superblocks_per_plane],
+            plane_count,
+            people: [first_set.as_slice(), second_set.as_slice()],
+            ordinals: [first_marks.as_mut_slice(), second_marks.as_mut_slice()],
+        })
+    }
+
     /// The materialized plane index for one `(bacteria, mechanism)` pair,
     /// or `None` when the pair is not an indexed HGT donor pair.
     #[inline]
@@ -566,6 +985,24 @@ impl HgtDonorIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_select_matches_every_set_bit_in_order() {
+        let full = [u64::MAX; WORDS_PER_BLOCK];
+        let mut sparse = [0u64; WORDS_PER_BLOCK];
+        sparse[WORDS_PER_BLOCK - 1] = 1 << 63;
+        let partial = [0, 1, 0, 0xAAAA_5555_F00F_0FF0, 0, u64::MAX, 0b101];
+        for words in [&full[..], &sparse[..], &partial[..]] {
+            let mut ordinal = 0;
+            for offset in 0..words.len() * WORD_BITS {
+                if words[offset / WORD_BITS] & (1u64 << (offset % WORD_BITS)) != 0 {
+                    assert_eq!(select_in_block_portable(words, ordinal), offset);
+                    assert_eq!(select_in_block(words, ordinal), offset);
+                    ordinal += 1;
+                }
+            }
+        }
+    }
 
     #[test]
     fn rank_select_tracks_transitions_across_counting_levels() {
@@ -745,5 +1182,189 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn mixed(person: usize, salt: u64) -> u64 {
+        crate::engine_v3::rng::splitmix64(person as u64 ^ salt)
+    }
+
+    /// A loader body: sets 0 and 1 receive the people each predicate accepts.
+    fn fill_sets(
+        sets: &mut OrdinalFilterPeople<'_>,
+        people: usize,
+        in_first: impl Fn(usize) -> bool,
+        in_second: impl Fn(usize) -> bool,
+    ) -> bool {
+        for person in 0..people {
+            if in_first(person) {
+                sets.insert(0, person);
+            }
+            if in_second(person) {
+                sets.insert(1, person);
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn ordinal_filter_agrees_with_select_on_every_ordinal_once_projected() {
+        const PEOPLE: usize = 300_000;
+        const BIT: u64 = 1 << 2;
+        let hospitalized = |person: usize| mixed(person, 0x9E37_79B9_7F4A_7C15) % 97 == 0;
+        let pressured = |person: usize| mixed(person, 0xD1B5_4A32_D192_ED03) % 19 == 0;
+        let mut index = HgtDonorIndex::new(PEOPLE, 2, 8, [(0, 2), (1, 2)]);
+        for person in 0..PEOPLE {
+            // Leave runs of whole blocks empty so every counting level varies.
+            let populated = (person / 20_000) % 3 != 1;
+            if populated && mixed(person, 0xA24B_AED4_963E_E407) % 5 == 0 {
+                index.transition_microbiome(person, 0, 0, BIT, false);
+            }
+            if person % 1_000 == 3 {
+                index.transition_microbiome(person, 1, 0, BIT, false);
+            }
+        }
+        for person in (0..PEOPLE).step_by(7) {
+            if index.has_mechanism(person, 0, 2) {
+                index.transition_microbiome(person, 0, BIT, 0, false);
+            }
+        }
+
+        // Outside a phase the scratch admits every ordinal and charges nothing.
+        let home = index.ordinal_filter.as_mut().expect("scratch at home");
+        assert!(home.may_contain(0, 0));
+        assert!(!home.charge_discarded_select());
+
+        let mut filter = index.begin_ordinal_filter();
+        let break_even = index.ordinal_projection_break_even();
+        assert!(break_even > 1);
+        let mut loads = 0;
+        for bacteria in 0..2 {
+            let count = index.frontier_len(bacteria, 2);
+            assert_ne!(count, 0);
+            filter.enter_plane(index.plane_of(bacteria, 2));
+            // Before its break-even the plane rejects nothing and only counts.
+            for charged in 1..=break_even {
+                assert!(filter.may_contain(0, count - 1));
+                assert!(filter.may_contain(1, count - 1));
+                assert_eq!(filter.charge_discarded_select(), charged == break_even);
+            }
+            // Only the phase's first projection loads; the second plane reuses it.
+            filter.project(&index, |sets| {
+                loads += 1;
+                fill_sets(sets, PEOPLE, hospitalized, pressured)
+            });
+            let mut kept = [0usize; 2];
+            for ordinal in 0..count {
+                let person = index.select(bacteria, 2, ordinal).unwrap() as usize;
+                assert_eq!(filter.may_contain(0, ordinal), hospitalized(person));
+                assert_eq!(filter.may_contain(1, ordinal), pressured(person));
+                kept[0] += usize::from(hospitalized(person));
+                kept[1] += usize::from(pressured(person));
+            }
+            if bacteria == 0 {
+                // The dense plane exercises both outcomes of each set.
+                assert!((1..count).contains(&kept[0]));
+                assert!((1..count).contains(&kept[1]));
+            }
+        }
+        assert_eq!(loads, 1);
+
+        // A returned scratch is inert again. The next phase loads its own sets,
+        // here the complements, and every decision on the plane flips with them.
+        index.end_ordinal_filter(filter);
+        assert_eq!(index.ordinal_projections_for_test(), 2);
+        let home = index.ordinal_filter.as_mut().expect("scratch at home");
+        assert!(home.may_contain(0, 0));
+        assert!(!home.charge_discarded_select());
+        let outpatient = |person: usize| !hospitalized(person);
+        let unpressured = |person: usize| !pressured(person);
+        let mut filter = index.begin_ordinal_filter();
+        filter.enter_plane(index.plane_of(0, 2));
+        assert!(filter.may_contain(0, 0));
+        filter.project(&index, |sets| {
+            fill_sets(sets, PEOPLE, outpatient, unpressured)
+        });
+        for ordinal in 0..index.frontier_len(0, 2) {
+            let person = index.select(0, 2, ordinal).unwrap() as usize;
+            assert_eq!(filter.may_contain(0, ordinal), !hospitalized(person));
+            assert_eq!(filter.may_contain(1, ordinal), !pressured(person));
+        }
+
+        // The reference mode never reaches a break-even, so it never projects.
+        index.end_ordinal_filter(filter);
+        index.resolve_every_ordinal_for_test(true);
+        let mut filter = index.begin_ordinal_filter();
+        filter.enter_plane(index.plane_of(0, 2));
+        for _ in 0..=break_even {
+            assert!(!filter.charge_discarded_select());
+        }
+        filter.project(&index, |_| unreachable!("a retired phase loads nothing"));
+        assert!(filter.may_contain(0, 0));
+        index.end_ordinal_filter(filter);
+        assert_eq!(index.ordinal_projections_for_test(), 3);
+    }
+
+    #[test]
+    fn ordinal_filter_declines_a_plane_whose_counts_disagree_with_its_bits() {
+        const PEOPLE: usize = 9_000;
+        let mut index = HgtDonorIndex::new(PEOPLE, 1, 4, [(0, 1)]);
+        for person in (0..PEOPLE).step_by(3) {
+            index.transition_microbiome(person, 0, 0, 1 << 1, false);
+        }
+        let plane = index.plane_of(0, 1);
+        let count = index.frontier_len(0, 1);
+        let even = |person: usize| person % 2 == 0;
+        let nobody = |_: usize| false;
+
+        // Members are every third person, so ordinal parity is person parity.
+        let mut filter = index.begin_ordinal_filter();
+        filter.enter_plane(plane);
+        filter.project(&index, |sets| fill_sets(sets, PEOPLE, even, nobody));
+        for ordinal in 0..count {
+            assert_eq!(filter.may_contain(0, ordinal), ordinal % 2 == 0);
+            assert!(!filter.may_contain(1, ordinal));
+        }
+
+        // Skew each counting level in turn: the projection must refuse to
+        // reject anything, leaving every ordinal to select and its own checks.
+        for level in 0..3 {
+            match level {
+                0 => index.block_counts.as_mut_slice()[0] += 1,
+                1 => index.superblock_counts.as_mut_slice()[0] += 1,
+                _ => index.plane_counts.as_mut_slice()[0] += 1,
+            }
+            filter.begin_phase(&index);
+            filter.enter_plane(plane);
+            filter.project(&index, |sets| fill_sets(sets, PEOPLE, even, nobody));
+            for ordinal in 0..count {
+                assert!(filter.may_contain(0, ordinal));
+                assert!(filter.may_contain(1, ordinal));
+            }
+            assert!(!filter.charge_discarded_select());
+            match level {
+                0 => index.block_counts.as_mut_slice()[0] -= 1,
+                1 => index.superblock_counts.as_mut_slice()[0] -= 1,
+                _ => index.plane_counts.as_mut_slice()[0] -= 1,
+            }
+        }
+
+        // A loader that refuses, as on a stale activity snapshot, retires the
+        // phase: nothing is projected, charged or loaded again until the next.
+        filter.begin_phase(&index);
+        filter.enter_plane(plane);
+        filter.project(&index, |_| false);
+        assert!(filter.may_contain(0, 1));
+        assert!(filter.may_contain(1, 0));
+        assert!(!filter.charge_discarded_select());
+        filter.project(&index, |_| unreachable!("a retired phase loads nothing"));
+        assert!(filter.may_contain(0, 1));
+
+        // With intact counts the next phase loads afresh and projects again.
+        filter.begin_phase(&index);
+        filter.enter_plane(plane);
+        filter.project(&index, |sets| fill_sets(sets, PEOPLE, even, nobody));
+        assert!(!filter.may_contain(0, 1));
+        assert!(!filter.may_contain(1, 0));
+        index.end_ordinal_filter(filter);
     }
 }

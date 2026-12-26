@@ -20,8 +20,14 @@ fn hgt_one_person_shard() -> (GenotypeShard, Arc<V3ScientificProgram>) {
 /// `false` to keep the constructor-seeded SyntheticStress population.
 fn hgt_shard_with_people(people: usize, reset: bool) -> (GenotypeShard, Arc<V3ScientificProgram>) {
     let worker_count = 1usize;
-    let program = Arc::new(V3ScientificProgram::from_default_store());
-    let programs = CompiledScientificPrograms::from_program(Arc::clone(&program), people, 0.5, 64);
+    // These witnesses require nonempty paths and both correction streams.
+    let programs = CompiledScientificPrograms::from_store(
+        crate::config::reference_inputs_for_test(),
+        people,
+        0.5,
+        64,
+    );
+    let program = Arc::clone(&programs.program);
     let bacteria_count = program.bacteria_count();
     let drug_count = program.drug_count();
     let program_ref = &program;
@@ -1238,6 +1244,217 @@ fn hgt_dense_production_construction_owns_authority_and_runs_chain() {
         "C receives M on day D+1 on the dense route"
     );
     shard.assert_hgt_donor_index_matches_state();
+}
+
+#[test]
+fn hgt_group_dispatch_matches_each_independent_path_and_draw() {
+    let people = 8_193;
+    let (shard, _) = hgt_shard_with_people(people, false);
+    let index = shard.hgt_donor_index.as_ref().unwrap();
+    let mut skipped = 0;
+    let mut selected = 0;
+    for phase in 0..64 {
+        let seed = splitmix64(phase);
+        let mut cursor = HgtFrontierCursor::default();
+        for (i, path) in shard
+            .resistance_program
+            .hgt_envelope_paths()
+            .iter()
+            .enumerate()
+        {
+            let count = index.frontier_len(path.donor_bacteria as usize, path.mechanism as usize);
+            let key = seed
+                ^ (path.donor_bacteria as u64).wrapping_mul(0xC13F_A9A9_02A6_328F)
+                ^ (path.recipient_bacteria as u64).wrapping_mul(0xD6E8_FD93_3C8D_4F13)
+                ^ (path.mechanism as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+            let streams = [
+                splitmix64(key ^ 0x243F_6A88_85A3_08D3),
+                splitmix64(key ^ 0x1319_8A2E_0370_7344),
+                splitmix64(key ^ 0xA409_3822_299F_31D0),
+            ];
+            let probability = [
+                path.baseline_probability,
+                path.hospital_correction_probability,
+                path.antibiotic_correction_max_probability,
+            ];
+            let first: [usize; 3] = std::array::from_fn(|j| {
+                let p = probability[j];
+                if p <= 0.0 {
+                    count
+                } else {
+                    hgt_geometric_failures_log(streams[j], p, 1.0 / (-p).ln_1p()).min(count)
+                }
+            });
+            if first.iter().all(|&gap| gap >= count) {
+                skipped += 1;
+                continue;
+            }
+            let work = shard.next_hgt_frontier_path(&mut cursor, seed).unwrap();
+            assert_eq!(work.path_idx, i);
+            assert_eq!(cursor.donor_count, count);
+            assert_eq!(work.path_seed, key);
+            assert_eq!(work.streams, streams);
+            assert_eq!(work.first, first);
+            selected += 1;
+        }
+        assert!(shard.next_hgt_frontier_path(&mut cursor, seed).is_none());
+    }
+    assert!(skipped > 0 && selected > 0);
+}
+
+/// Lends the shard's ordinal filter for one phase, projects the donor plane of
+/// `(donor, mechanism)` with the shard's own loader and checks the decision on
+/// every ordinal against select and the streams' predicates. A `ready`
+/// projection must admit exactly the members of each set, and each set must
+/// both admit and reject; otherwise the phase must have declined to project,
+/// admitting every ordinal and charging nothing.
+fn assert_hgt_ordinal_decisions(
+    shard: &mut GenotypeShard,
+    donor: usize,
+    mechanism: usize,
+    ready: bool,
+) {
+    let mut filter = shard
+        .hgt_donor_index
+        .as_mut()
+        .expect("index")
+        .begin_ordinal_filter();
+    let index = shard.hgt_donor_index.as_ref().expect("index");
+    filter.enter_plane(index.plane_of(donor, mechanism));
+    shard.project_hgt_ordinal_filter(&mut filter);
+    let mut seen = [[false; 2]; 2];
+    for ordinal in 0..index.frontier_len(donor, mechanism) {
+        let person = index.select(donor, mechanism, ordinal).expect("donor") as usize;
+        for set in [HGT_FILTER_HOSPITALIZED, HGT_FILTER_PRESSURE] {
+            let admitted = filter.may_contain(set, ordinal);
+            if ready {
+                let member = match set {
+                    HGT_FILTER_HOSPITALIZED => shard.care_population.is_hospitalized(person),
+                    _ => shard.hgt_antibiotic_pressure(person),
+                };
+                assert_eq!(
+                    admitted, member,
+                    "set {set} misjudged donor {person} at ordinal {ordinal}"
+                );
+            }
+            seen[set][usize::from(admitted)] = true;
+        }
+    }
+    assert_eq!(
+        seen,
+        [[ready, true]; 2],
+        "decisions seen in each set as [rejected, admitted]"
+    );
+    if !ready {
+        assert!(!filter.charge_discarded_select());
+    }
+    let index = shard.hgt_donor_index.as_mut().expect("index");
+    index.end_ordinal_filter(filter);
+}
+
+// A correction stream stops resolving the donor ordinals that the ordinal
+// filter proves are outside the stream's set. Inpatients and pressured people
+// change before every phase, identically in two twin shards. In any selector
+// process, the filtered twin's own loader must then project exact decisions
+// for the new sets, so no phase can pass on another's, and a stale activity
+// snapshot must keep it from projecting at all. Every phase must also match,
+// result for result, the twin whose streams resolve each ordinal they draw:
+// the frontier selector has to project along the way, while the dense
+// selector never consults the filter.
+#[test]
+fn hgt_ordinal_filter_matches_resolving_every_correction_ordinal() {
+    const PEOPLE: usize = 12_000;
+    let build = |resolve_every_ordinal: bool| {
+        let (mut shard, program) = hgt_shard_with_people(PEOPLE, true);
+        // The path whose correction streams draw donor ordinals most often.
+        let carried = |bacteria: u8| program.has_microbiome_compartment(bacteria as usize);
+        let paths = shard.resistance_program.hgt_envelope_paths();
+        let path = paths
+            .iter()
+            .filter(|path| carried(path.donor_bacteria))
+            .filter(|path| carried(path.recipient_bacteria))
+            .max_by(|a, b| a.probability.total_cmp(&b.probability))
+            .copied()
+            .expect("fixture requires an HGT path between carried bacteria");
+        assert!(path.hospital_correction_probability > 0.0);
+        assert!(path.antibiotic_correction_max_probability > 0.0);
+        let donor = path.donor_bacteria as usize;
+        let recipient = path.recipient_bacteria as usize;
+        let bit = 1u64 << path.mechanism;
+        for person in 0..PEOPLE {
+            if person % 4 != 3 {
+                insert_route_test_microbiome(&mut shard, &program, person, donor, bit);
+            }
+            if person % 2 == 0 {
+                insert_route_test_microbiome(&mut shard, &program, person, recipient, 0);
+            }
+            if person % 3 == 0 {
+                shard.treatments.start(person, 0, 0, 1.0);
+            }
+        }
+        reseed_hgt_index(&mut shard);
+        let index = shard.hgt_donor_index.as_mut().expect("index");
+        index.resolve_every_ordinal_for_test(resolve_every_ordinal);
+        (shard, donor, path.mechanism as usize)
+    };
+    // Each phase admits an eighth of the people, discharges those the phase
+    // before admitted, and moves every treated person across the pressure
+    // level, so both sets gain and lose donors from one phase to the next.
+    let reshuffle = |shard: &mut GenotypeShard, phase: usize| {
+        for person in 0..PEOPLE {
+            match (person + phase) % 8 {
+                0 => {
+                    shard.care_population.admit(person, 26_000);
+                }
+                1 => {
+                    let age = shard.age_days_at_anchor_by_person[person];
+                    shard.care_population.discharge(person, age);
+                }
+                _ => {}
+            }
+            if person % 3 == 0 {
+                let pressured = (person / 3 + phase) % 2 == 0;
+                shard
+                    .treatments
+                    .start(person, 0, 0, if pressured { 1.0 } else { 0.25 });
+            }
+        }
+        shard.treatments.rebuild_activity_snapshot();
+    };
+    let projections = |shard: &GenotypeShard| {
+        let index = shard.hgt_donor_index.as_ref().expect("index");
+        index.ordinal_projections_for_test()
+    };
+    let (mut filtered, donor, mechanism) = build(false);
+    let (mut resolved, ..) = build(true);
+    let seed = 0xA4D3_2C1B_9E80_7F65;
+    let mut phase_projections = 0;
+    for (phase, timestep) in (26_000..26_006).enumerate() {
+        reshuffle(&mut filtered, phase);
+        reshuffle(&mut resolved, phase);
+        assert_hgt_ordinal_decisions(&mut filtered, donor, mechanism, true);
+        let before = projections(&filtered);
+        let expected = resolved.progress_hgt_uniform(timestep, seed);
+        let observed = filtered.progress_hgt_uniform(timestep, seed);
+        assert!(expected.0 > 0, "the fixture must draw HGT candidates");
+        assert_eq!(
+            observed, expected,
+            "ordinal filtering changed the HGT phase at timestep {timestep}"
+        );
+        phase_projections += projections(&filtered) - before;
+    }
+    assert_eq!(projections(&resolved), 0);
+    assert_eq!(
+        phase_projections > 0,
+        hgt_donor_frontier_enabled(),
+        "the frontier selector, and only it, drives the filter past its break-even"
+    );
+
+    // Any treatment change after the rebuild leaves the activity snapshot
+    // stale, and with it the phase resolves every ordinal by select.
+    filtered.treatments.start(0, 0, 0, 1.0);
+    assert!(!filtered.treatments.activity_snapshot_is_current());
+    assert_hgt_ordinal_decisions(&mut filtered, donor, mechanism, false);
 }
 
 // Contract C: fixed (timestep, seed, state) replays the phase

@@ -6,8 +6,8 @@
 //!
 //! State-only runs disable retained daily output at the runtime boundary.
 //! Full runs retain the seven typed daily logs required by the accepted
-//! compatibility artifact, then stream that borrowed artifact through one
-//! reusable row buffer. No second Full-output history is materialized.
+//! compatibility artifact, then stream that borrowed artifact through bounded
+//! reusable row buffers. No second Full-output history is materialized.
 
 #[cfg(feature = "v3-b17-mode-observer")]
 use super::b17_mode_observer::{B17ModeRunIdentity, B17_MODE_OBSERVER_HORIZON_DAYS};
@@ -2981,7 +2981,12 @@ pub fn execute_full_horizon<W: Write>(
                 )
             })?;
             let attestation = write_flush_sync(file, |writer| {
-                Ok(artifact.write_compatible_csv(writer, spill_reader, regional)?)
+                Ok(artifact.write_compatible_csv_with_budget(
+                    writer,
+                    spill_reader,
+                    regional,
+                    config.workers,
+                )?)
             })?;
             Some(attestation)
         }

@@ -273,6 +273,14 @@ const fn empty_pair_state() -> MicrobiomePairState {
     }
 }
 
+/// The record of a pair that `DenseMicrobiomeStore::insert_resolved` has just
+/// occupied. It is only ever produced by that insertion, so holding one proves
+/// the person/bacterium bounds, occupancy and packing checks already ran for
+/// the record it names.
+#[cfg(not(feature = "v3-versioned-pair-events"))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MicrobiomePairSlot(usize);
+
 /// Person-major microbiome state addressed directly by person/bacterium pair.
 ///
 /// The per-person occupancy mask is the only active index. Fields consumed by
@@ -287,6 +295,9 @@ pub(crate) struct DenseMicrobiomeStore {
     profile_shift: u32,
     max_profile_id: u32,
     len: usize,
+    /// People whose occupancy mask is nonzero. Maintained by the two occupancy
+    /// writers, so the daily report never rescans every person's mask.
+    occupied_people: usize,
     bacteria_mask_by_person: Vec<u64>,
     pair_state: Vec<MicrobiomePairState>,
 }
@@ -323,6 +334,7 @@ impl DenseMicrobiomeStore {
             profile_shift: mechanism_count as u32,
             max_profile_id,
             len: 0,
+            occupied_people: 0,
             bacteria_mask_by_person: vec![0; people],
             pair_state: vec![empty_pair_state(); pair_count],
         }
@@ -365,10 +377,7 @@ impl DenseMicrobiomeStore {
 
     #[inline]
     pub(crate) fn occupied_people(&self) -> usize {
-        self.bacteria_mask_by_person
-            .iter()
-            .map(|&mask| usize::from(mask != 0))
-            .sum()
+        self.occupied_people
     }
 
     #[inline(always)]
@@ -387,6 +396,39 @@ impl DenseMicrobiomeStore {
                 address = in(reg) address,
                 options(nostack, preserves_flags, readonly)
             );
+        }
+
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = (person, bacteria);
+    }
+
+    /// Request ownership of the cache line holding the LAST byte of the pair's
+    /// record. Records are not a divisor of the cache-line size, so a fixed
+    /// fraction of them straddle two lines and `prefetch_insert_pair` reaches
+    /// only the first. A commit writes the schedule fields at the record's end,
+    /// so the look-ahead resolves the whole record span. For a record inside one
+    /// line this repeats the first hint. A hint never faults and changes no
+    /// architectural state; the address is formed without creating a reference.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[inline(always)]
+    pub(crate) fn prefetch_insert_pair_tail(&self, person: usize, bacteria: usize) {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let address = self
+                .pair_state
+                .as_ptr()
+                .wrapping_add(self.pair(person, bacteria))
+                .cast::<u8>()
+                .wrapping_add(std::mem::size_of::<MicrobiomePairState>() - 1);
+            // SAFETY: prefetch is a hint that performs no architectural access,
+            // and `wrapping_add` forms the address without an in-bounds claim.
+            unsafe {
+                std::arch::asm!(
+                    "prefetchw [{address}]",
+                    address = in(reg) address,
+                    options(nostack, preserves_flags, readonly)
+                );
+            }
         }
 
         #[cfg(not(target_arch = "x86_64"))]
@@ -435,6 +477,82 @@ impl DenseMicrobiomeStore {
         acquired_day: u32,
         clearance_due: u32,
     ) {
+        self.insert_pair(person, bacteria, mask, profile, acquired_day, clearance_due);
+    }
+
+    /// `insert`, returning the resolved record of the pair it just occupied.
+    /// A commit transaction that owns the new pair finishes the record's
+    /// schedule fields through the slot instead of resolving person ×
+    /// bacterium again for each field. Validation, failure atomicity and every
+    /// stored value are those of `insert`: both run the same body.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[inline(always)]
+    pub(crate) fn insert_resolved(
+        &mut self,
+        person: usize,
+        bacteria: usize,
+        mask: u64,
+        profile: GenotypeProfileId,
+        acquired_day: u32,
+        clearance_due: u32,
+    ) -> MicrobiomePairSlot {
+        MicrobiomePairSlot(self.insert_pair(
+            person,
+            bacteria,
+            mask,
+            profile,
+            acquired_day,
+            clearance_due,
+        ))
+    }
+
+    /// `set_resistance_context` for a pair resolved by `insert_resolved`. The
+    /// record's stored due day is left exactly as it was.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[inline(always)]
+    pub(crate) fn set_resolved_resistance_context(
+        &mut self,
+        slot: MicrobiomePairSlot,
+        context: u32,
+    ) {
+        debug_assert!(self.slot_is_occupied(slot));
+        self.pair_state[slot.0].resistance_schedule.context = pack_pair_context(context);
+    }
+
+    /// `set_resistance_context` followed by `set_reversion_due` for a pair
+    /// resolved by `insert_resolved`, in that order.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[inline(always)]
+    pub(crate) fn set_resolved_resistance_schedule(
+        &mut self,
+        slot: MicrobiomePairSlot,
+        due: u32,
+        context: u32,
+    ) {
+        debug_assert!(self.slot_is_occupied(slot));
+        let schedule = &mut self.pair_state[slot.0].resistance_schedule;
+        schedule.context = pack_pair_context(context);
+        schedule.due = pack_pair_due(due);
+    }
+
+    /// Debug-only witness that a slot still names an occupied pair of this store.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[inline(always)]
+    fn slot_is_occupied(&self, slot: MicrobiomePairSlot) -> bool {
+        slot.0 < self.pair_state.len()
+            && self.contains(slot.0 / self.bacteria_count, slot.0 % self.bacteria_count)
+    }
+
+    #[inline(always)]
+    fn insert_pair(
+        &mut self,
+        person: usize,
+        bacteria: usize,
+        mask: u64,
+        profile: GenotypeProfileId,
+        acquired_day: u32,
+        clearance_due: u32,
+    ) -> usize {
         assert!(!self.contains(person, bacteria));
         // Validate each packed value before changing occupancy, length or
         // any pair payload. Only after all packed values exist may the commit
@@ -446,7 +564,9 @@ impl DenseMicrobiomeStore {
         #[cfg(feature = "v3-versioned-pair-events")]
         let _ = clearance_due;
         let pair = self.pair(person, bacteria);
-        self.bacteria_mask_by_person[person] |= 1u64 << bacteria;
+        let occupancy = &mut self.bacteria_mask_by_person[person];
+        self.occupied_people += usize::from(*occupancy == 0);
+        *occupancy |= 1u64 << bacteria;
         let state = &mut self.pair_state[pair];
         state.mask_profile = packed;
         #[cfg(not(feature = "v3-versioned-pair-events"))]
@@ -456,6 +576,7 @@ impl DenseMicrobiomeStore {
         state.acquired_day = packed_day;
         // The epoch's new-pair phase initializes resistance due/context before either is read.
         self.len += 1;
+        pair
     }
 
     #[inline(always)]
@@ -470,7 +591,9 @@ impl DenseMicrobiomeStore {
     #[inline(always)]
     pub(crate) fn remove_known_pair(&mut self, person: usize, bacteria: usize) {
         debug_assert!(self.contains(person, bacteria));
-        self.bacteria_mask_by_person[person] &= !(1u64 << bacteria);
+        let occupancy = &mut self.bacteria_mask_by_person[person];
+        *occupancy &= !(1u64 << bacteria);
+        self.occupied_people -= usize::from(*occupancy == 0);
         self.len -= 1;
     }
 
@@ -733,11 +856,17 @@ impl DenseMicrobiomeStore {
     #[cfg(any(test, debug_assertions))]
     pub(crate) fn assert_invariants(&self) {
         let mut count = 0usize;
+        let mut occupied_people = 0usize;
         for person in 0..self.people {
             let mask = self.bacteria_mask_by_person[person];
             count += mask.count_ones() as usize;
+            occupied_people += usize::from(mask != 0);
         }
         assert_eq!(count, self.len);
+        assert_eq!(
+            occupied_people, self.occupied_people,
+            "maintained occupied-people count diverged from the occupancy masks"
+        );
         for person in 0..self.people {
             let mut bacteria_mask = self.bacteria_mask_by_person[person];
             while bacteria_mask != 0 {
@@ -1276,5 +1405,95 @@ mod tests {
         store.set_profile(4, 2, replacement);
         assert_eq!(store.mask(4, 2), 0x2345_6789_ABCD);
         assert_eq!(store.profile(4, 2), replacement);
+    }
+
+    #[test]
+    fn occupied_people_counts_only_first_and_last_bacterium_transitions() {
+        // `assert_invariants` recounts the masks, so every step also compares
+        // the maintained count with the scan it replaced.
+        fn check(store: &DenseMicrobiomeStore, occupied_people: usize) {
+            store.assert_invariants();
+            assert_eq!(store.occupied_people(), occupied_people);
+        }
+
+        let mut store = DenseMicrobiomeStore::new(3, 4, 46);
+        let profile = GenotypeProfileId::from_u32(1);
+        check(&store, 0);
+        store.insert(0, 0, 0, profile, 1, 11);
+        check(&store, 1);
+        store.insert(0, 3, 0, profile, 1, 11);
+        check(&store, 1);
+        store.insert(2, 3, 0, profile, 1, 11);
+        check(&store, 2);
+        store.remove(0, 0);
+        check(&store, 2);
+        store.remove_known_pair(0, 3);
+        check(&store, 1);
+        store.insert(0, 3, 0, profile, 2, 12);
+        check(&store, 2);
+    }
+
+    // The resolved-slot writers are the addressed writers minus the repeated
+    // person × bacterium resolution: from the same stale record both leave the
+    // identical raw tuple, occupancy and length, including the stale due day a
+    // context-only (dynamic) new pair must not overwrite.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[test]
+    fn resolved_slot_writers_match_the_addressed_writers_from_stale_state() {
+        let profile = GenotypeProfileId::from_u32(7);
+        let raw = |store: &DenseMicrobiomeStore, pair: usize| {
+            let state = store.pair_state[pair];
+            (
+                state.mask_profile,
+                state.clearance_due,
+                state.acquired_day,
+                state.resistance_schedule.due,
+                state.resistance_schedule.context,
+            )
+        };
+        // Non-default stale payload in the target record and a live neighbour.
+        let stale_store = || {
+            let mut store = DenseMicrobiomeStore::new(3, 5, 46);
+            store.insert(1, 3, 0x55, profile, 9, 10);
+            store.set_resistance_context(1, 3, 21);
+            store.set_reversion_due(1, 3, 22);
+            store.remove(1, 3);
+            store.insert(1, 4, 0x66, profile, 3, 4);
+            store.set_resistance_context(1, 4, 31);
+            store.set_reversion_due(1, 4, 32);
+            store
+        };
+        let pair = stale_store().pair(1, 3);
+        let neighbour = stale_store().pair(1, 4);
+
+        // Scheduled new pair: context then due.
+        let mut addressed = stale_store();
+        addressed.insert(1, 3, 0x1234, profile, 40, 41);
+        addressed.set_clearance_due(1, 3, 41);
+        addressed.set_resistance_context(1, 3, 5);
+        addressed.set_reversion_due(1, 3, 77);
+        let mut resolved = stale_store();
+        let slot = resolved.insert_resolved(1, 3, 0x1234, profile, 40, 41);
+        assert_eq!(slot.0, pair, "the slot names the inserted pair's record");
+        resolved.set_resolved_resistance_schedule(slot, 77, 5);
+        assert_eq!(raw(&resolved, pair), raw(&addressed, pair));
+        assert_eq!(raw(&resolved, neighbour), raw(&addressed, neighbour));
+        assert_eq!(resolved.bacteria_masks(), addressed.bacteria_masks());
+        assert_eq!(resolved.len(), addressed.len());
+        assert_eq!(resolved.clearance_due(1, 3), 41);
+        assert_eq!(resolved.acquired_day(1, 3), 40);
+        assert_eq!(resolved.mask(1, 3), 0x1234);
+        assert_eq!(resolved.resistance_schedule(1, 3), (77, 5));
+
+        // Context-only new pair: the stale due day is retained, never rewritten.
+        let mut addressed = stale_store();
+        addressed.insert(1, 3, 0x1234, profile, 40, 41);
+        addressed.set_resistance_context(1, 3, u32::MAX);
+        let mut resolved = stale_store();
+        let slot = resolved.insert_resolved(1, 3, 0x1234, profile, 40, 41);
+        resolved.set_resolved_resistance_context(slot, u32::MAX);
+        assert_eq!(raw(&resolved, pair), raw(&addressed, pair));
+        assert_eq!(raw(&resolved, neighbour), raw(&addressed, neighbour));
+        assert_eq!(resolved.resistance_schedule(1, 3), (22, u32::MAX));
     }
 }

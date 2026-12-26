@@ -455,6 +455,84 @@ fn serious_resistance_marker_drug(bacteria: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    fn reference_testing_program() -> TestingProgram {
+        TestingProgram::from_store(crate::config::reference_inputs_for_test())
+    }
+
+    #[test]
+    fn compiled_testing_controls_match_configured_inputs() {
+        let program = TestingProgram::from_default_store();
+        let store = parameter_store();
+        for (value, key) in [
+            (program.test_delay_days, "test_delay_days"),
+            (
+                program.resistance_result_delay_days,
+                "resistance_test_result_delay_days",
+            ),
+            (
+                program.bacterial_available_from_day,
+                "bacterial_testing_available_from_day",
+            ),
+            (
+                program.resistance_available_from_day,
+                "resistance_testing_available_from_day",
+            ),
+        ] {
+            assert_eq!(value, store.required_numeric(key) as i32, "{key}");
+        }
+        for (value, key) in [
+            (
+                program.bacterial_base_rate,
+                "bacterial_testing_base_rate_per_day",
+            ),
+            (
+                program.resistance_base_rate,
+                "resistance_testing_base_rate_per_day",
+            ),
+            (
+                program.bacterial_initial_adoption,
+                "bacterial_testing_initial_adoption_rate",
+            ),
+            (
+                program.resistance_initial_adoption,
+                "resistance_testing_initial_adoption_rate",
+            ),
+            (
+                program.bacterial_max_temporal_multiplier,
+                "bacterial_testing_max_temporal_multiplier",
+            ),
+            (
+                program.resistance_max_temporal_multiplier,
+                "resistance_testing_max_temporal_multiplier",
+            ),
+            (
+                program.bacterial_hospital_multiplier,
+                "bacterial_testing_hospital_multiplier",
+            ),
+            (
+                program.resistance_hospital_multiplier,
+                "resistance_testing_hospital_multiplier",
+            ),
+            (
+                program.immunodeficient_multiplier,
+                "testing_immunosuppressed_multiplier",
+            ),
+            (program.sepsis_multiplier, "testing_sepsis_multiplier"),
+        ] {
+            assert_eq!(
+                value.to_bits(),
+                store.required_numeric(key).to_bits(),
+                "{key}"
+            );
+        }
+        for (index, region) in REGION_ORDER.into_iter().enumerate() {
+            assert_eq!(
+                program.region_multiplier[index].to_bits(),
+                store.region.testing_multiplier(region).to_bits()
+            );
+        }
+    }
+
     fn ed0243_sigmoid(day: i32, available: i32, adoption_years: f64) -> f64 {
         let years_since_availability = (day - available) as f64 / 365.0;
         let midpoint = adoption_years / 2.0;
@@ -496,7 +574,7 @@ mod tests {
         }
         // End-to-end through the program: daily rates then context
         // multipliers reproduce the same v1 composition exactly.
-        let program = TestingProgram::from_default_store();
+        let program = reference_testing_program();
         let day = 25_550u64;
         let rates = program.daily_rates(day);
         let context = TestingContext {
@@ -648,7 +726,7 @@ mod tests {
     // CLAIM BOUNDARY: these cells pin v3 testing/identification behavior
     // (eligibility predicate, temporal adoption base, context composition,
     // and the Bernoulli event law on the production draw derivation)
-    // against expectations composed independently from the default-store
+    // against expectations composed independently from the reference
     // literals and the pinned governed-v1 fast-math surfaces. They prove
     // no equivalence, model-output, or empirical-binary claim, and they
     // cannot pin v1 RNG keying or consumption order: D17 daily-order
@@ -657,8 +735,8 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-    fn oracle_t1_identification_eligibility_default_store_cells() {
-        let program = TestingProgram::from_default_store();
+    fn oracle_t1_identification_eligibility_reference_cells() {
+        let program = reference_testing_program();
         let ng = BACTERIA_LIST
             .iter()
             .position(|&b| b == "neisseria_gonorrhoeae")
@@ -718,7 +796,7 @@ mod tests {
 
     #[test]
     fn oracle_t2_daily_rates_temporal_base_named_days() {
-        let program = TestingProgram::from_default_store();
+        let program = reference_testing_program();
         // Store-value self-assertions (the literals the expectations consume).
         assert_eq!(
             program.bacterial_base_rate.to_bits(),
@@ -793,7 +871,7 @@ mod tests {
 
     #[test]
     fn oracle_t3_bacterial_probability_context_corner_composition() {
-        let program = TestingProgram::from_default_store();
+        let program = reference_testing_program();
         // Store-value self-assertions (the literals the expectations consume).
         assert_eq!(
             program.bacterial_hospital_multiplier.to_bits(),
@@ -859,7 +937,7 @@ mod tests {
 
     #[test]
     fn oracle_t6_identification_bernoulli_event_law() {
-        let program = TestingProgram::from_default_store();
+        let program = reference_testing_program();
         let ng = BACTERIA_LIST
             .iter()
             .position(|&b| b == "neisseria_gonorrhoeae")

@@ -96,7 +96,7 @@ fn run<W: io::Write>(telemetry: &mut FullHorizonTelemetry<W>) -> Result<(), Box<
     if let Some(seed) = config.random_seed() {
         eprintln!(
             "amr: Seed {seed} was chosen at random for this run. To repeat it, use --config \
-             with the amr-effective-config file this run saves."
+             with the effective configuration JSON saved in the run directory."
         );
     }
     execute_full_horizon(&config, telemetry)?;

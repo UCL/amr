@@ -29,7 +29,7 @@ fn eq01_p3_drug(name: &str) -> usize {
 /// replacement, and de novo infection emergence disabled so the activity
 /// stage cannot change a fixture's (susceptible) resistance profile.
 fn eq01_p3_shard(people: usize) -> (GenotypeShard, Arc<V3ScientificProgram>) {
-    let (mut shard, program) = route_test_shard(people);
+    let (mut shard, program) = reference_route_test_shard(people);
     reset_route_test_state(
         &mut shard,
         people,
@@ -123,7 +123,9 @@ fn eq01_p3_start_drugs_on(shard: &mut GenotypeShard, person: usize, drugs: &[usi
             person,
             drug,
             day,
-            parameter_store().drug.initial_level(drug),
+            crate::config::reference_inputs_for_test()
+                .drug
+                .initial_level(drug),
         );
     }
 }
@@ -132,7 +134,7 @@ fn eq01_p3_start_drugs_on(shard: &mut GenotypeShard, person: usize, drugs: &[usi
 /// configured initial levels: potency * level * penetration * (1 - 0),
 /// summed in canonical drug order (upstream applied-activity sum).
 fn eq01_p3_explicit_activity(bacteria: usize, syndrome: usize, drugs: &[usize]) -> f64 {
-    let store = parameter_store();
+    let store = crate::config::reference_inputs_for_test();
     let mut sorted = drugs.to_vec();
     sorted.sort_unstable();
     let mut total = 0.0f64;
@@ -229,7 +231,7 @@ fn eq01_p3_g2_bonus_enters_only_the_scientific_mdr_tb_effect() {
     // The applied-activity output planes are the stored per-drug values
     // (upstream applied observation); neither bonus term enters them.
     let stored = |drug: usize| {
-        let store = parameter_store();
+        let store = crate::config::reference_inputs_for_test();
         half::f16::from_f64(
             store.drug_bacteria.potency(tb, drug)
                 * (store.drug.initial_level(drug)

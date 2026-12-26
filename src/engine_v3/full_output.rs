@@ -1,8 +1,8 @@
 //! V3 Full schema 7 preserves the original column positions and appends CFRs.
 //!
 //! The native artifact is a borrowed, allocation-free view over the seven
-//! retained typed logs. The compatibility adapter streams the frozen 33,202
-//! column schema through one reusable row buffer; it never materializes a
+//! retained typed logs. The compatibility adapter streams the pinned 64,796
+//! column schema using bounded reusable buffers. It never materializes a
 //! second output history. Schema compatibility does not preserve documented
 //! v1 reporting defects: S03 and S35-S38 project their populated v3 daily
 //! counters instead of v1's flag-suppressed zeros. Only policy option 0 is
@@ -20,7 +20,9 @@ use super::daily_summary::{
 };
 use super::genotype::ResistanceCompartment;
 use super::genotype_epoch::GenotypeEpochRunReport;
-use super::regional_resistance_output::RegionalResistanceOutputAttestation;
+use super::regional_resistance_output::{
+    RegionalResistanceOutputAttestation, REGIONAL_RESISTANCE_SCHEMA_VERSION,
+};
 use sha2::{Digest, Sha256};
 use std::fmt::{self, Write as _};
 use std::io::{self, BufRead, Read, Write as IoWrite};
@@ -483,9 +485,39 @@ impl<'a> V3FullOutputArtifact<'a> {
     /// it is evidence, not a parity or speed claim.
     pub fn write_compatible_csv<W: IoWrite, R: BufRead>(
         self,
+        writer: W,
+        regional: R,
+        regional_attestation: &RegionalResistanceOutputAttestation,
+    ) -> io::Result<V3FullOutputAttestation> {
+        self.write_compatible_csv_with_budget(writer, regional, regional_attestation, 1)
+    }
+
+    pub(super) fn write_compatible_csv_with_budget<W: IoWrite, R: BufRead>(
+        self,
+        writer: W,
+        regional: R,
+        regional_attestation: &RegionalResistanceOutputAttestation,
+        worker_budget: usize,
+    ) -> io::Result<V3FullOutputAttestation> {
+        let helpers = encoding_threads(self.rows, worker_budget);
+        self.write_compatible_csv_with_helpers(
+            writer,
+            regional,
+            regional_attestation,
+            helpers,
+            std::thread::Builder::new,
+        )
+    }
+
+    /// `helper_thread` configures each helper before it starts. Tests use it to
+    /// make a start fail without exhausting the host.
+    fn write_compatible_csv_with_helpers<W: IoWrite, R: BufRead>(
+        self,
         mut writer: W,
         mut regional: R,
         regional_attestation: &RegionalResistanceOutputAttestation,
+        helpers: usize,
+        helper_thread: impl FnMut() -> std::thread::Builder,
     ) -> io::Result<V3FullOutputAttestation> {
         if regional_attestation.rows != self.rows
             || regional_attestation.columns != CFR_START - CURRENT_V1_REGIONAL_COLLECTION_COLUMN + 3
@@ -528,82 +560,33 @@ impl<'a> V3FullOutputArtifact<'a> {
             &mut bytes,
         )?;
 
-        let mut encoder = FullRowEncoder::new();
-        let mut max_row_buffer_capacity = encoder.capacity();
-        for index in 0..self.rows {
-            encoder.clear();
-            encode_row(
-                &mut encoder,
-                self.identity,
-                self.row(index).expect("artifact rows were validated"),
-            )?;
-            regional_line.clear();
-            if read_bounded_regional_line(
-                &mut regional,
-                &mut regional_line,
-                CURRENT_V1_FULL_COLUMN_COUNT * 512,
-            )? == 0
+        let mut read = |line: &mut String| {
+            line.clear();
+            if read_bounded_regional_line(&mut regional, line, CURRENT_V1_FULL_COLUMN_COUNT * 512)?
+                == 0
             {
                 return Err(invalid_data("regional spill is truncated"));
             }
-            regional_hasher.update(regional_line.as_bytes());
-            regional_bytes += regional_line.len() as u64;
-            let mut cells = regional_line.trim_end_matches('\n').split(',');
-            if cells.next()
-                != Some(super::regional_resistance_output::REGIONAL_RESISTANCE_SCHEMA_VERSION)
-                || cells.next().and_then(|value| value.parse::<u64>().ok())
-                    != Some(self.row(index).expect("validated row").epoch())
-                || cells.next().and_then(|value| value.parse::<u32>().ok())
-                    != Some(self.identity.run_id())
-                || cells.next() != Some("1")
-            {
-                return Err(invalid_data(
-                    "regional spill identity, epoch or collection flag mismatch",
-                ));
-            }
-            encoder.push_u64(1);
-            for _ in 0..V1_OUTPUT_REGION_COUNT * V1_FULL_COMPAT_BACTERIA_COUNT {
-                let infected = cells
-                    .next()
-                    .ok_or_else(|| invalid_data("regional spill infected cell missing"))?;
-                let infected_count = infected
-                    .parse::<u64>()
-                    .map_err(|_| invalid_data("regional infected count is invalid"))?;
-                encoder.push_display(infected);
-                for _ in 0..V1_FULL_COMPAT_DRUG_COUNT {
-                    let positive = cells
-                        .next()
-                        .ok_or_else(|| invalid_data("regional spill positive cell missing"))?;
-                    let sum = cells
-                        .next()
-                        .ok_or_else(|| invalid_data("regional spill sum cell missing"))?;
-                    let positive_count = positive
-                        .parse::<u64>()
-                        .map_err(|_| invalid_data("regional positive count is invalid"))?;
-                    let sum_value = sum
-                        .parse::<f64>()
-                        .map_err(|_| invalid_data("regional sum is invalid"))?;
-                    if positive_count > infected_count
-                        || !sum_value.is_finite()
-                        || sum_value < 0.0
-                        || sum_value > positive_count as f64
-                    {
-                        return Err(invalid_data(
-                            "regional spill values exceed their observation bounds",
-                        ));
-                    }
-                    encoder.push_display(positive);
-                    encoder.push_display(sum);
-                }
-            }
-            if cells.next().is_some() {
-                return Err(invalid_data("regional spill has extra columns"));
-            }
-            let row = self.row(index).expect("validated row");
-            encoder.push_u64_cells(row.daily.case_fatality_counts());
-            encoder.finish()?;
+            regional_hasher.update(line.as_bytes());
+            regional_bytes += line.len() as u64;
+            Ok(())
+        };
+        let mut max_row_buffer_capacity = 0;
+        let mut emit = |encoder: &FullRowEncoder| {
             max_row_buffer_capacity = max_row_buffer_capacity.max(encoder.capacity());
-            write_hashed(&mut writer, encoder.as_bytes(), &mut hasher, &mut bytes)?;
+            write_hashed(&mut writer, encoder.as_bytes(), &mut hasher, &mut bytes)
+        };
+        // A helper that cannot start leaves every row unread, so encode serially.
+        if helpers == 0 || !self.stream_parallel(helpers, helper_thread, &mut read, &mut emit)? {
+            let mut encoder = FullRowEncoder::new();
+            for index in 0..self.rows {
+                encoder.clear();
+                let row = self.row(index).expect("artifact rows were validated");
+                encode_row(&mut encoder, self.identity, row)?;
+                read(&mut regional_line)?;
+                finish_row(&mut encoder, self.identity, row, &regional_line)?;
+                emit(&encoder)?;
+            }
         }
         regional_line.clear();
         if read_bounded_regional_line(
@@ -638,6 +621,186 @@ impl<'a> V3FullOutputArtifact<'a> {
             elapsed: started.elapsed(),
         })
     }
+
+    // Only immutable native rows and owned buffers cross the thread boundary.
+    // One extra slot lets the caller overlap I/O and hashing even with one helper.
+    // Returns false, before any row is read or emitted, if a helper cannot start.
+    fn stream_parallel(
+        self,
+        helpers: usize,
+        mut helper_thread: impl FnMut() -> std::thread::Builder,
+        mut read: impl FnMut(&mut String) -> io::Result<()>,
+        mut emit: impl FnMut(&FullRowEncoder) -> io::Result<()>,
+    ) -> io::Result<bool> {
+        use std::sync::mpsc::sync_channel;
+
+        std::thread::scope(|scope| {
+            let mut lanes = Vec::with_capacity(helpers);
+            let mut free = Vec::with_capacity(helpers + 1);
+            free.push(RowBuffers::new());
+            for _ in 0..helpers {
+                let (submit, jobs) = sync_channel::<(usize, RowBuffers, io::Result<()>)>(2);
+                let (complete, results) = sync_channel(2);
+                let started = helper_thread().spawn_scoped(scope, move || {
+                    while let Ok((index, mut buffers, input)) = jobs.recv() {
+                        let row = self.row(index).expect("artifact rows were validated");
+                        let result = buffers.encode(self.identity, row, input);
+                        if complete.send(result.map(|()| buffers)).is_err() {
+                            break;
+                        }
+                    }
+                });
+                if started.is_err() {
+                    // Dropping the lanes stops the helpers already started, and
+                    // the scope joins them before the caller encodes serially.
+                    return Ok(false);
+                }
+                lanes.push((submit, results));
+                free.push(RowBuffers::new());
+            }
+
+            // Each helper has at most two outstanding jobs. On error, dropping
+            // the lanes disconnects both channels before the scope joins workers.
+            let mut submitted = 0;
+            let mut draining = false;
+            for index in 0..self.rows {
+                while !draining && submitted < self.rows && !free.is_empty() {
+                    let mut buffers = free.pop().expect("available row slot");
+                    let input = read(&mut buffers.regional);
+                    // Stop read-ahead on a failed read or an exceptionally large
+                    // spill. Only one such line can be live, even for hostile data.
+                    draining = input.is_err() || buffers.regional.len() > MAX_POOLED_SPILL_BYTES;
+                    lanes[submitted % helpers]
+                        .0
+                        .send((submitted, buffers, input))
+                        .map_err(|_| invalid_data("Full row encoder disconnected"))?;
+                    submitted += 1;
+                }
+                let mut buffers = lanes[index % helpers]
+                    .1
+                    .recv()
+                    .map_err(|_| invalid_data("Full row encoder disconnected"))??;
+                emit(&buffers.encoder)?;
+                if draining && index + 1 == submitted {
+                    buffers = RowBuffers::new();
+                    draining = false;
+                }
+                free.push(buffers);
+            }
+            Ok(true)
+        })
+    }
+}
+
+// Short runs keep the serial path. The caller occupies one CPU doing ordered
+// I/O and both hashes. Bound workspace independently of machine size and passes.
+const MAX_ENCODING_THREADS: usize = 4;
+const MAX_POOLED_SPILL_BYTES: usize = 512 * 1024;
+
+fn encoding_threads(rows: usize, budget: usize) -> usize {
+    if rows < 16 || budget <= 1 {
+        return 0;
+    }
+    let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+    (budget.min(available) - 1).min(MAX_ENCODING_THREADS)
+}
+
+struct RowBuffers {
+    encoder: FullRowEncoder,
+    regional: String,
+}
+
+impl RowBuffers {
+    fn new() -> Self {
+        Self {
+            encoder: FullRowEncoder::new(),
+            regional: String::new(),
+        }
+    }
+
+    fn encode(
+        &mut self,
+        identity: V3FullOutputIdentity,
+        row: V3FullOutputRow<'_>,
+        input: io::Result<()>,
+    ) -> io::Result<()> {
+        self.encoder.clear();
+        encode_row(&mut self.encoder, identity, row)?;
+        // The serial writer checks the base projection before reading the spill.
+        input?;
+        finish_row(&mut self.encoder, identity, row, &self.regional)
+    }
+}
+
+/// Append the validated regional spill row and the 30-day outcome counts, then
+/// end the line.
+fn finish_row(
+    encoder: &mut FullRowEncoder,
+    identity: V3FullOutputIdentity,
+    row: V3FullOutputRow<'_>,
+    regional_line: &str,
+) -> io::Result<()> {
+    let mut fields = regional_line.trim_end_matches('\n').splitn(4, ',');
+    let schema = fields.next();
+    let epoch = fields.next().and_then(|value| value.parse::<u64>().ok());
+    let run_id = fields.next().and_then(|value| value.parse::<u32>().ok());
+    let suffix = fields.next().unwrap_or_default();
+    let mut cells = suffix.split(',');
+    if schema != Some(REGIONAL_RESISTANCE_SCHEMA_VERSION)
+        || epoch != Some(row.epoch())
+        || run_id != Some(identity.run_id())
+        || cells.next() != Some("1")
+    {
+        return Err(invalid_data(
+            "regional spill identity, epoch or collection flag mismatch",
+        ));
+    }
+    let groups = V1_OUTPUT_REGION_COUNT * V1_FULL_COMPAT_BACTERIA_COUNT;
+    for _ in 0..groups {
+        let infected = cells
+            .next()
+            .ok_or_else(|| invalid_data("regional spill infected cell missing"))?;
+        let infected_count = infected
+            .parse::<u64>()
+            .map_err(|_| invalid_data("regional infected count is invalid"))?;
+        for _ in 0..V1_FULL_COMPAT_DRUG_COUNT {
+            let positive = cells
+                .next()
+                .ok_or_else(|| invalid_data("regional spill positive cell missing"))?;
+            let sum = cells
+                .next()
+                .ok_or_else(|| invalid_data("regional spill sum cell missing"))?;
+            // Two exact zero fields satisfy the bounds for every infected count.
+            if positive == "0" && sum == "0" {
+                continue;
+            }
+            let positive_count = positive
+                .parse::<u64>()
+                .map_err(|_| invalid_data("regional positive count is invalid"))?;
+            let sum_value = sum
+                .parse::<f64>()
+                .map_err(|_| invalid_data("regional sum is invalid"))?;
+            if positive_count > infected_count
+                || !sum_value.is_finite()
+                || sum_value < 0.0
+                || sum_value > positive_count as f64
+            {
+                return Err(invalid_data(
+                    "regional spill values exceed their observation bounds",
+                ));
+            }
+        }
+    }
+    if cells.next().is_some() {
+        return Err(invalid_data("regional spill has extra columns"));
+    }
+    // The flag is exactly "1" and all other fields were already text.
+    // Copy their original spelling, including signs and exponents, in one pass.
+    encoder.separator();
+    encoder.line.push_str(suffix);
+    encoder.columns += 1 + groups * (1 + 2 * V1_FULL_COMPAT_DRUG_COUNT);
+    encoder.push_u64_cells(row.daily.case_fatality_counts());
+    encoder.finish()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1575,14 +1738,25 @@ impl FullRowEncoder {
     }
 
     fn push_u64(&mut self, value: u64) {
-        self.push_display(value);
+        if value < 10 {
+            self.separator();
+            self.line.push(char::from(b'0' + value as u8));
+            self.columns += 1;
+        } else {
+            self.push_display(value);
+        }
     }
 
     fn push_f64(&mut self, value: f64) -> io::Result<()> {
         if !value.is_finite() {
             return Err(invalid_data("v3 Full output contains a non-finite value"));
         }
-        self.push_display(value);
+        // Only positive zero has the same spelling as integer zero.
+        if value.to_bits() == 0 {
+            self.push_u64(0);
+        } else {
+            self.push_display(value);
+        }
         Ok(())
     }
 
@@ -2790,6 +2964,141 @@ mod tests {
     }
 
     #[test]
+    fn writer_reserves_a_cpu_for_ordered_io_and_skips_small_inputs() {
+        assert_eq!(encoding_threads(15, usize::MAX), 0);
+        assert_eq!(encoding_threads(16, 1), 0);
+        let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+        for budget in [2, 3, 8, usize::MAX] {
+            let helpers = encoding_threads(16, budget);
+            assert!(helpers < budget && helpers < available);
+            assert!(helpers <= MAX_ENCODING_THREADS);
+            assert_eq!(helpers > 0, available > 1);
+        }
+    }
+
+    #[test]
+    fn writer_encodes_serially_when_a_helper_cannot_start() {
+        let fixture = FixtureLogs::asymmetric(3);
+        let artifact = V3FullOutputArtifact::new(
+            V3FullOutputIdentity::baseline(17).unwrap(),
+            fixture.sources(),
+        )
+        .unwrap();
+        let (spill, attestation) = artifact.fixture_regional_source().unwrap();
+        let mut expected = Vec::new();
+        let mut serial = artifact
+            .write_compatible_csv(&mut expected, spill.as_slice(), &attestation)
+            .unwrap();
+        serial.elapsed = Duration::ZERO;
+
+        // Fail each helper in turn, then let all of them start. The writer checks
+        // the spill digest, so success also proves each row was read exactly once.
+        for startable in 0..=MAX_ENCODING_THREADS {
+            let mut requested = 0;
+            let helper_thread = || {
+                requested += 1;
+                let thread = std::thread::Builder::new();
+                if requested <= startable {
+                    thread
+                } else {
+                    // No address space can hold this stack, so the start fails.
+                    thread.stack_size(1 << 60)
+                }
+            };
+            let mut actual = Vec::new();
+            let mut written = artifact
+                .write_compatible_csv_with_helpers(
+                    &mut actual,
+                    spill.as_slice(),
+                    &attestation,
+                    MAX_ENCODING_THREADS,
+                    helper_thread,
+                )
+                .unwrap();
+            written.elapsed = Duration::ZERO;
+            assert_eq!(requested, MAX_ENCODING_THREADS.min(startable + 1));
+            assert_eq!(written, serial);
+            assert!(actual == expected);
+        }
+    }
+
+    #[test]
+    fn budgeted_writer_preserves_bytes_across_an_oversized_spill_and_orders_errors() {
+        let fixture = FixtureLogs::asymmetric(17);
+        let artifact = V3FullOutputArtifact::new(
+            V3FullOutputIdentity::baseline(17).unwrap(),
+            fixture.sources(),
+        )
+        .unwrap();
+        let (bytes, mut attestation) = artifact.fixture_regional_source().unwrap();
+        let mut spill = String::from_utf8(bytes).unwrap();
+        // Exercise a drain and refill with a valid, unusually long infected count.
+        let start = spill.match_indices('\n').nth(5).unwrap().0 + 1;
+        let infected = start + spill[start..].match_indices(',').nth(3).unwrap().0 + 1;
+        spill.insert_str(infected, &"0".repeat(MAX_POOLED_SPILL_BYTES));
+        attestation.bytes = spill.len() as u64;
+        attestation.sha256 = format!("{:x}", Sha256::digest(spill.as_bytes()));
+
+        let mut expected = Vec::new();
+        let mut serial = artifact
+            .write_compatible_csv(&mut expected, spill.as_bytes(), &attestation)
+            .unwrap();
+        serial.elapsed = Duration::ZERO;
+        for budget in [2, 5] {
+            let mut actual = Vec::new();
+            let mut parallel = artifact
+                .write_compatible_csv_with_budget(
+                    &mut actual,
+                    spill.as_bytes(),
+                    &attestation,
+                    budget,
+                )
+                .unwrap();
+            parallel.elapsed = Duration::ZERO;
+            assert_eq!(serial, parallel);
+            assert!(actual == expected);
+        }
+
+        // A malformed second row precedes an incomplete third row. Only the
+        // header and first row may reach the consumer, even after read-ahead.
+        let mut broken: String = spill.split_inclusive('\n').take(2).collect();
+        broken.push_str("bad identity\nunterminated");
+        let mut partial = Vec::new();
+        let error = artifact
+            .write_compatible_csv_with_budget(&mut partial, broken.as_bytes(), &attestation, 5)
+            .unwrap_err();
+        assert!(error.to_string().contains("identity"));
+        assert!(expected.starts_with(&partial));
+        assert_eq!(partial.iter().filter(|&&byte| byte == b'\n').count(), 2);
+
+        // Exhaust the sink at the first data row. Its error must beat both
+        // later input errors, and outstanding encoders must still shut down.
+        let header = canonical_current_v1_full_header_line().len();
+        let error = artifact
+            .write_compatible_csv_with_budget(
+                &mut partial[..header],
+                broken.as_bytes(),
+                &attestation,
+                5,
+            )
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+
+        // On the same row, base projection errors precede even an EOF.
+        let invalid = FixtureLogs::coverage(17, CoverageFault::NonFiniteActivity);
+        let artifact = V3FullOutputArtifact::new(
+            V3FullOutputIdentity::baseline(17).unwrap(),
+            invalid.sources(),
+        )
+        .unwrap();
+        let only_header = spill.split_inclusive('\n').next().unwrap();
+        let error = artifact
+            .write_compatible_csv_with_budget(io::sink(), only_header.as_bytes(), &attestation, 5)
+            .unwrap_err();
+        assert!(error.to_string().contains("non-finite"));
+    }
+
+    #[test]
     fn current_schema_asymmetric_fixture_populates_every_observed_route() {
         let fixture = FixtureLogs::asymmetric(3);
         let artifact = V3FullOutputArtifact::new(
@@ -2829,6 +3138,55 @@ mod tests {
                 "AMR_SCHEMA6_ASYMMETRIC rows=3 columns={} sha256={}",
                 attestation.columns, attestation.sha256
             );
+        }
+    }
+
+    #[test]
+    fn scalar_shortcuts_preserve_display_and_fixed_precision() {
+        let mut encoder = FullRowEncoder::new();
+        for value in [0, 1, 9, 10, u64::MAX] {
+            encoder.push_u64(value);
+        }
+        encoder.push_f64(0.0).unwrap();
+        encoder.push_f64(-0.0).unwrap();
+        encoder.push_f64_fixed(0.0, 3).unwrap();
+        assert_eq!(encoder.columns, 8);
+        assert_eq!(encoder.line, format!("0,1,9,10,{},0,-0,0.000", u64::MAX));
+    }
+
+    #[test]
+    fn validated_regional_suffix_preserves_spelling_and_checks_zero_pairs() {
+        let fixture = FixtureLogs::asymmetric(1);
+        let artifact = V3FullOutputArtifact::new(
+            V3FullOutputIdentity::baseline(42).unwrap(),
+            fixture.sources(),
+        )
+        .unwrap();
+        let (bytes, mut attestation) = artifact.fixture_regional_source().unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        let (header, row) = text.split_once('\n').unwrap();
+        let mut cells = row.trim_end_matches('\n').split(',').collect::<Vec<_>>();
+        cells[4..11].copy_from_slice(&["+1000000", "0", "0", "01", "-0", "+1", "5e-1"]);
+        let mut write = |cells: &[&str]| -> io::Result<Vec<u8>> {
+            let spill = format!("{header}\n{}\n", cells.join(","));
+            // Re-attest each variant so a bad digest cannot mask skipped field checks.
+            attestation.bytes = spill.len() as u64;
+            attestation.sha256 = format!("{:x}", Sha256::digest(spill.as_bytes()));
+            let mut output = Vec::new();
+            artifact.write_compatible_csv(&mut output, spill.as_bytes(), &attestation)?;
+            Ok(output)
+        };
+        let output = write(&cells).unwrap();
+        // The outcome counts follow the copied text and end the row.
+        let outcomes = artifact.row(0).unwrap().daily.case_fatality_counts();
+        let outcomes = outcomes.iter().map(u64::to_string).collect::<Vec<_>>();
+        let ending = format!(",{},{}\n", cells[3..].join(","), outcomes.join(","));
+        assert!(output.ends_with(ending.as_bytes()));
+        for (index, value) in [(4, " 1000000"), (5, "0x"), (6, "0 "), (6, "1"), (6, "NaN")] {
+            let previous = cells[index];
+            cells[index] = value;
+            assert!(write(&cells).is_err());
+            cells[index] = previous;
         }
     }
 

@@ -10,7 +10,7 @@
 # Each value stands on its own. A change to a general value leaves the explicit values for
 # individual organisms and drugs untouched. Historical entries at the end are read-only.
 #
-# Search by the exact v1 name, a section such as [parameters.mortality], or its number below.
+# Search by the exact parameter name, a section such as [parameters.mortality], or its number below.
 # Values named log_odds use the log-odds scale. Probabilities are fractions unless marked
 # as percentages. Keep switches at 0 or 1. See model_description/v3/MODEL_DESCRIPTION.md
 # for how the model uses the inputs. Section 13 explains names retained for earlier work.
@@ -24,9 +24,9 @@ format_version = 2
 population_size = 50000000
 # Days from the start of 1930, from 1 to 35040. The full window ends in 2025.
 time_steps = 35040
-# Starting seed for copies. "random" chooses a new one for each fresh run and saves its number.
-# To use the same seed every time, set a whole number from 0 to 18446744073709551615.
-# A replay keeps the saved seed. Record each effective seed.
+# "random" gives each new submission or standalone run a fresh seed. A whole number from
+# 0 to 18446744073709551615 fixes the seed of a single run. With multiple copies, Job Runner
+# derives a separate seed for each copy. Replaying a single run keeps its recorded seed.
 base_seed = "random"
 # "auto" uses the CPU budget assigned to this run, up to one worker per person.
 # For replay, set the original worker count as a positive integer.
@@ -12793,7 +12793,7 @@ workers = "auto"
 # ===========================================================================
 # 13   Historical entries and exceptions
 # ===========================================================================
-# Read-only. Retained for v1 comparison and reproducibility. Changes here are rejected.
+# Read-only. Kept for reproducibility and comparison with previous runs. Changes here are rejected.
 
 # Loaded but without an applicable effect in this base model
 # The notes below explain each group. Inclusion in a checksum does not imply an effect.
@@ -12803,7 +12803,7 @@ workers = "auto"
 "community_human_reservoir_profile_probability" = 0.3
 "log_odds_hospital_acquired" = 2.0
 "log_odds_microbiome_vs_infection" = 2.0
-# Legacy cleanup has no corresponding state in v3.
+# Unused cleanup rates. The model does not store the resistance state they would clear.
 "acinetobacter_baumannii_mechanismless_resistance_reversion_rate" = 0.0004
 "bacteroides_fragilis_mechanismless_resistance_reversion_rate" = 0.0004
 "bordetella_pertussis_mechanismless_resistance_reversion_rate" = 0.0004
@@ -12847,7 +12847,7 @@ workers = "auto"
 "treponema_pallidum_mechanismless_resistance_reversion_rate" = 0.0004
 "vibrio_cholerae_mechanismless_resistance_reversion_rate" = 0.0004
 "yersinia_enterocolitica_mechanismless_resistance_reversion_rate" = 0.0004
-# Legacy debugging switch. The v3 base run has no corresponding path.
+# Inactive debugging switch. The base run has no corresponding path.
 "debug_seed_hospital_cache_resistant_profiles" = 0.0
 # No configured drug belongs to the Other class.
 "resistance_mechanism_efflux_mtr_cde_enhancement_other" = 0.0
@@ -12862,7 +12862,7 @@ workers = "auto"
 "mechanism_assignment_probability_on_any_r_gain" = 0.8
 
 # Unused numeric entries
-# These names were already inactive in the audited v1 input set.
+# These settings were already inactive in the audited inputs from previous runs.
 [inactive.numeric]
 "acinetobacter_baumannii_age_effect_scaling" = 1.0
 "acinetobacter_baumannii_daily_symptom_onset_probability" = 0.15

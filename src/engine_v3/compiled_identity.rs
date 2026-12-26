@@ -427,6 +427,34 @@ fn hex_sha256(bytes: &[u8; 32]) -> String {
 mod tests {
     use super::*;
 
+    impl CompiledScientificProgramDigestTree {
+        // Compare the two reviewed encodings on a copy of the serialized
+        // artifact. This never modifies a program or supplies a runtime input.
+        pub(crate) fn with_test_allergy_mask(&self, expected: u64, replacement: u64) -> Self {
+            let mut leaves = self.leaves.clone();
+            let treatment = leaves
+                .iter_mut()
+                .find(|leaf| leaf.component == "treatment")
+                .expect("missing treatment leaf");
+            let mut record = Vec::new();
+            append_bytes(&mut record, b"drug.mask_penicillin");
+            append_bytes(&mut record, b"u64-be");
+            record.extend_from_slice(&1u64.to_be_bytes());
+            append_bytes(&mut record, &expected.to_be_bytes());
+            let bytes = &mut treatment.canonical_bytes;
+            let mut matches = bytes
+                .windows(record.len())
+                .enumerate()
+                .filter(|(_, window)| *window == record.as_slice());
+            let (start, _) = matches.next().expect("missing reviewed allergy mask");
+            assert!(matches.next().is_none(), "ambiguous allergy mask");
+            let end = start + record.len();
+            bytes[end - 8..end].copy_from_slice(&replacement.to_be_bytes());
+            treatment.sha256 = sha256(bytes);
+            Self::new(self.source_identity_sha256, leaves)
+        }
+    }
+
     #[test]
     fn component_identity_is_insertion_order_independent_and_mutation_sensitive() {
         let mut first = CanonicalComponentBuilder::new();

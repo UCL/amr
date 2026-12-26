@@ -347,3 +347,254 @@ fn canonical_acquisition_snapshot_retains_fallback_when_native_route_is_disabled
         );
     }
 }
+
+/// One occupied pair exactly as the store holds it: identity, payload, and
+/// the stored clearance due plus the resistance schedule's due and context.
+#[cfg(not(feature = "v3-versioned-pair-events"))]
+#[derive(Debug, PartialEq)]
+struct OccupiedPairProjection {
+    person: usize,
+    bacteria: usize,
+    mask: u64,
+    profile: u32,
+    acquired_day: u32,
+    clearance_due: u32,
+    resistance_due: u32,
+    resistance_context: u32,
+}
+
+/// Everything a new-pair commit can leave behind, with nothing normalized
+/// away that the model can later observe: both timing wheels are captured in
+/// level, bucket and INSERTION order, because that order is the order in which
+/// later days process due pairs.
+#[cfg(not(feature = "v3-versioned-pair-events"))]
+#[derive(Debug, PartialEq)]
+struct NewPairCommitProjection {
+    /// Every occupied pair, in `(person, bacteria)` order.
+    records: Vec<OccupiedPairProjection>,
+    occupancy: Vec<u64>,
+    store_len: usize,
+    clearance_wheel: Vec<(u32, u32)>,
+    resistance_wheel: Vec<(u32, u32)>,
+    new_pairs: Vec<u32>,
+    presence: Vec<bool>,
+    episode: Vec<bool>,
+    presence_counts: Vec<u64>,
+    /// `(bacterium, mechanism, frontier length, members)` per indexed donor plane.
+    donor_union: Vec<(usize, usize, usize, Vec<u32>)>,
+    route: MicrobiomeRouteProjection,
+    generation: (AcquisitionGenerationReport, AcquisitionGenerationReport),
+    counters: [u64; 7],
+    retained_b16: Option<u64>,
+}
+
+#[cfg(not(feature = "v3-versioned-pair-events"))]
+fn capture_new_pair_commit_projection(
+    shard: &GenotypeShard,
+    program: &V3ScientificProgram,
+    report: &AcquisitionApplyReport,
+    day: u64,
+    collect: bool,
+) -> NewPairCommitProjection {
+    let bacteria_count = program.bacteria_count();
+    let mut records = Vec::new();
+    let mut presence = Vec::with_capacity(bacteria_count * shard.people);
+    let mut episode = Vec::with_capacity(bacteria_count * shard.people);
+    for person in 0..shard.people {
+        for bacteria in 0..bacteria_count {
+            if shard.microbiomes.contains(person, bacteria) {
+                records.push(OccupiedPairProjection {
+                    person,
+                    bacteria,
+                    mask: shard.microbiomes.mask(person, bacteria),
+                    profile: shard.microbiomes.profile(person, bacteria).as_u32(),
+                    acquired_day: shard.microbiomes.acquired_day(person, bacteria),
+                    clearance_due: shard.microbiomes.clearance_due(person, bacteria),
+                    resistance_due: shard.microbiomes.reversion_due(person, bacteria),
+                    resistance_context: shard.microbiomes.resistance_schedule(person, bacteria).1,
+                });
+            }
+            presence.push(
+                shard
+                    .acquisition_population
+                    .has_microbiome(bacteria, person),
+            );
+            episode.push(shard.acquisition_population.is_infected(bacteria, person));
+        }
+    }
+    let index = shard
+        .hgt_donor_index
+        .as_ref()
+        .expect("the route-test shard owns a production donor index");
+    let mut donor_union = Vec::new();
+    for bacteria in 0..bacteria_count {
+        for mechanism in 0..program.mechanism_count() {
+            if index.plane_of(bacteria, mechanism).is_none() {
+                continue;
+            }
+            let members = (0..shard.people)
+                .filter(|&person| index.has_mechanism(person, bacteria, mechanism))
+                .map(|person| person as u32)
+                .collect();
+            donor_union.push((
+                bacteria,
+                mechanism,
+                index.frontier_len(bacteria, mechanism),
+                members,
+            ));
+        }
+    }
+    NewPairCommitProjection {
+        records,
+        occupancy: shard.microbiomes.bacteria_masks().to_vec(),
+        store_len: shard.microbiomes.len(),
+        clearance_wheel: shard
+            .microbiome_clearance_wheel
+            .projected_entries_for_test(),
+        resistance_wheel: shard
+            .microbiome_resistance_wheel
+            .projected_entries_for_test(),
+        new_pairs: shard.microbiome_new_pairs.clone(),
+        presence,
+        episode,
+        presence_counts: shard.acquisition_population.microbiome_counts().collect(),
+        donor_union,
+        route: capture_microbiome_route_projection(shard, 0, 0, day),
+        generation: (report.microbiome.clone(), report.infection.clone()),
+        counters: [
+            report.microbiome_treated_events,
+            report.treated_baseline_clearances,
+            report.same_day_microbiome_clearances,
+            report.same_day_treated_microbiome_clearances,
+            report.checksum,
+            report.local_persistence_sample_hits_carriage,
+            report.local_persistence_incorporations_carriage,
+        ],
+        retained_b16: collect.then(|| {
+            shard
+                .daily_summary
+                .scalar_for_test(DailyScalar::LocalPersistenceIncorporationsCarriage)
+        }),
+    }
+}
+
+// The resolved new-pair commit transaction against the addressed commit it
+// stands in for. Both legs apply the same generated acquisition day: real
+// events, real profile sampling against a planted archive, real same-day
+// clearance and real infection application. The direct leg takes the
+// resolved transaction wherever it is eligible; the deferred leg commits the
+// same pairs in the same order through the addressed commit. Every kind of
+// new pair that day produces is therefore committed by both. The complete
+// carriage state must agree, and the wheels must agree in insertion order,
+// for retained and unretained output. The queued new-pair route is not
+// eligible: there the direct leg must leave the addressed commit's queue.
+#[cfg(not(feature = "v3-versioned-pair-events"))]
+#[test]
+fn resolved_pair_commit_matches_the_addressed_commit_on_a_generated_day() {
+    const PEOPLE: usize = 4_096;
+    const DAY: u64 = 25_550;
+    const SEED: u64 = 0x5EED_C0DE_0B5E_55ED;
+
+    // One leg: `(projection, new pairs, new pairs with a nonzero mask)`.
+    let run = |direct: bool, fused: bool, collect: bool| {
+        let _new_pair_route = if fused {
+            FusedRouteOverrideGuard::fused()
+        } else {
+            FusedRouteOverrideGuard::non_fused()
+        };
+        let (mut shard, program) =
+            route_test_shard_with_local_persistence(PEOPLE, FORCED_PERSISTENCE_PARAMS);
+        shard.acquisition_events = true;
+        shard.acquisition_direct_microbiome_commit_override_for_test = Some(direct);
+        // The resolved transaction stands in for the commit that does not
+        // poll carrier flags; pin that commit on both legs.
+        shard.deferred_carrier_reconciliation = true;
+        plant_persistence_archive_grid(&mut shard, &program);
+        shard.treatments.rebuild_activity_snapshot();
+        shard.daily_summary.begin_day(collect);
+        shard
+            .daily_summary
+            .prepare_current_drug_people(shard.treatments.current_people());
+        let occupancy_before = shard.microbiomes.bacteria_masks().to_vec();
+
+        let report = shard.apply_acquisition_events(DAY, SEED);
+
+        let mut new_pairs = 0usize;
+        let mut new_resistant_pairs = 0usize;
+        for (person, (&after, &before)) in shard
+            .microbiomes
+            .bacteria_masks()
+            .iter()
+            .zip(&occupancy_before)
+            .enumerate()
+        {
+            let mut acquired = after & !before;
+            while acquired != 0 {
+                let bacteria = acquired.trailing_zeros() as usize;
+                acquired &= acquired - 1;
+                new_pairs += 1;
+                new_resistant_pairs += usize::from(shard.microbiomes.mask(person, bacteria) != 0);
+            }
+        }
+        (
+            capture_new_pair_commit_projection(&shard, &program, &report, DAY, collect),
+            new_pairs,
+            new_resistant_pairs,
+        )
+    };
+
+    for collect in [false, true] {
+        for fused in [true, false] {
+            let case = format!("fused={fused} collect={collect}");
+            let (addressed, addressed_new, addressed_resistant) = run(false, fused, collect);
+            let (resolved, resolved_new, resolved_resistant) = run(true, fused, collect);
+
+            // The day must actually commit new pairs, including pairs whose
+            // sampled mask is nonzero (the HGT-union and resistance-schedule
+            // side of the transaction), or the comparison below would hold
+            // vacuously.
+            assert!(
+                resolved.generation.0.events > 0,
+                "{case}: no carriage event"
+            );
+            assert!(resolved_new > 0, "{case}: no new carriage pair committed");
+            assert!(
+                resolved_resistant > 0,
+                "{case}: no new pair carried a sampled nonzero mask"
+            );
+            assert_eq!(
+                (resolved_new, resolved_resistant),
+                (addressed_new, addressed_resistant),
+                "{case}"
+            );
+            assert_eq!(
+                resolved.new_pairs.is_empty(),
+                fused,
+                "{case}: only the queued route defers new pairs"
+            );
+
+            assert_eq!(resolved.records, addressed.records, "{case}: records");
+            assert_eq!(resolved.occupancy, addressed.occupancy, "{case}: occupancy");
+            assert_eq!(
+                resolved.clearance_wheel, addressed.clearance_wheel,
+                "{case}: clearance wheel insertion order"
+            );
+            assert_eq!(
+                resolved.resistance_wheel, addressed.resistance_wheel,
+                "{case}: resistance wheel insertion order"
+            );
+            assert_eq!(resolved.new_pairs, addressed.new_pairs, "{case}: queue");
+            assert_eq!(resolved.presence, addressed.presence, "{case}: presence");
+            assert_eq!(
+                resolved.presence_counts, addressed.presence_counts,
+                "{case}: presence counts"
+            );
+            assert_eq!(
+                resolved.donor_union, addressed.donor_union,
+                "{case}: donor union"
+            );
+            assert_eq!(resolved.counters, addressed.counters, "{case}: report");
+            assert_eq!(resolved, addressed, "{case}");
+        }
+    }
+}

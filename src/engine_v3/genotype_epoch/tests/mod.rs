@@ -29,6 +29,11 @@ mod syndromes_and_care;
 mod time_boundaries;
 mod treatment_courses;
 
+// Current compiler on the fixed EQ-01 inputs, including the reviewed
+// flucloxacillin allergy correction. The parent tree is checked separately.
+const REFERENCE_COMPILED_ROOT: &str =
+    "555757241e1114421b9f86f61727c154e5db88b8ac98c293e9bc873e25eb324d";
+
 fn route_test_shard(people: usize) -> (GenotypeShard, Arc<V3ScientificProgram>) {
     route_test_shard_with_infection_context(people, true, true)
 }
@@ -93,12 +98,6 @@ fn route_test_shard_with_program_and_config(
 /// Source-bound route-test shard. The complete compiled scientific stack
 /// and profile exchange derive from the same supplied matched-baseline
 /// store; no subsystem can silently return to the ambient artifact.
-/// Compiled only where the source-bound native-full parity proof exists.
-#[cfg(all(
-    feature = "native-c-kernels",
-    target_arch = "x86_64",
-    target_os = "linux"
-))]
 fn route_test_shard_with_store_and_config(
     store: &crate::config::ParameterStore,
     config: GenotypeEpochRuntimeConfig,
@@ -1058,6 +1057,14 @@ const FORCED_PERSISTENCE_PARAMS: crate::engine_v3::profile_reservoir::LocalPersi
         max_sampling_probability: 1.0,
     };
 
+// Use this for scenarios that need nonempty paths or a particular draw outcome.
+fn reference_route_test_shard(people: usize) -> (GenotypeShard, Arc<V3ScientificProgram>) {
+    route_test_shard_with_local_persistence(
+        people,
+        crate::engine_v3::profile_reservoir::LocalPersistenceParams::DISABLED,
+    )
+}
+
 /// A route-test shard whose profile exchange carries the given typed
 /// persistence parameters; the archive is planted explicitly through
 /// the production direct-collective route.
@@ -1065,30 +1072,14 @@ fn route_test_shard_with_local_persistence(
     people: usize,
     params: crate::engine_v3::profile_reservoir::LocalPersistenceParams,
 ) -> (GenotypeShard, Arc<V3ScientificProgram>) {
-    let (mut shard, program) = route_test_shard(people);
-    let bacteria_count = program.bacteria_count();
-    let drug_count = program.drug_count();
-    let program_ref = &program;
-    let applicable_mechanism_mask_by_pair = (0..bacteria_count)
-        .flat_map(|bacteria| {
-            (0..drug_count).map(move |drug| {
-                (0..program_ref.mechanism_count()).fold(0u64, |mask, mechanism| {
-                    mask | (u64::from(program_ref.mechanism_applies(mechanism, bacteria, drug))
-                        << mechanism)
-                })
-            })
-        })
-        .collect::<Vec<_>>();
-    shard.profile_exchange = Arc::new(ProfileReservoirExchange::new_with_resistance_masks(
-        1,
-        shard
-            .acquisition_program
-            .hospital_resistance_prune_susceptible_percent()
-            .to_vec(),
-        applicable_mechanism_mask_by_pair,
-        params,
-    ));
-    (shard, program)
+    // Forced archive cases require a day with both acquisitions and inherited profiles.
+    let programs = CompiledScientificPrograms::from_store(
+        crate::config::reference_inputs_for_test(),
+        people,
+        0.5,
+        64,
+    );
+    route_test_shard_with_compiled_programs(programs, route_test_config(people), true, true, params)
 }
 
 /// Plant one host-eligible genotype per (region, stratum, bacterium)

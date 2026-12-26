@@ -53,6 +53,61 @@ pub(crate) struct HgtEnvelopePath {
     pub antibiotic_correction_max_geometric_table: u16,
 }
 
+/// Consecutive paths read the same frozen index plane. Store their boundaries
+/// once, without reordering paths or reseeding any stream.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HgtDonorGroup {
+    pub donor: u8,
+    pub mechanism: u8,
+    pub end: usize,
+}
+
+/// The first draw needs only these eight bytes per path. Load the full
+/// envelope after at least one stream selects a donor ordinal.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HgtDispatchPath {
+    pub recipient: u8,
+    certain: u8,
+    tables: [u16; 3],
+}
+
+impl HgtDispatchPath {
+    fn new(path: &HgtEnvelopePath) -> Self {
+        Self {
+            recipient: path.recipient_bacteria,
+            certain: u8::from(path.baseline_probability >= 1.0)
+                | (u8::from(path.hospital_correction_probability >= 1.0) << 1)
+                | (u8::from(path.antibiotic_correction_max_probability >= 1.0) << 2),
+            tables: [
+                path.baseline_geometric_table,
+                path.hospital_correction_geometric_table,
+                path.antibiotic_correction_max_geometric_table,
+            ],
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn first_positions(
+        self,
+        program: &ResistanceDynamicsProgram,
+        streams: [u64; 3],
+        count: usize,
+    ) -> [usize; 3] {
+        std::array::from_fn(|i| {
+            let table = self.tables[i];
+            if table != NO_HGT_GEOMETRIC_TABLE {
+                program
+                    .hgt_geometric_sampler
+                    .table_gap(table, streams[i], count)
+            } else if self.certain & (1 << i) != 0 {
+                0
+            } else {
+                count
+            }
+        })
+    }
+}
+
 /// Immutable resistance pathway program shared by all owner workers.
 ///
 /// Drug/mechanism relationships are compiled into masks once. Runtime work is
@@ -77,6 +132,8 @@ pub(crate) struct ResistanceDynamicsProgram {
     carriage_compartment_mask: Vec<u32>,
     hgt_probability_by_pair: Vec<f64>,
     hgt_envelope_paths: Vec<HgtEnvelopePath>,
+    hgt_donor_groups: Vec<HgtDonorGroup>,
+    hgt_dispatch_paths: Vec<HgtDispatchPath>,
     hgt_geometric_sampler: HgtGeometricSampler,
     infection_de_novo_multiplier: f64,
     reversion_multiplier: f64,
@@ -514,6 +571,8 @@ impl ResistanceDynamicsProgram {
             carriage_compartment_mask: carriage_compartment_masks,
             hgt_probability_by_pair,
             hgt_envelope_paths,
+            hgt_donor_groups: Vec::new(),
+            hgt_dispatch_paths: Vec::new(),
             hgt_geometric_sampler: HgtGeometricSampler::default(),
             infection_de_novo_multiplier: store
                 .required_numeric(RUN_PATHWAY_INFECTION_DE_NOVO_MULTIPLIER_KEY),
@@ -1106,6 +1165,8 @@ impl ResistanceDynamicsProgram {
             .filter(|&probability| probability > 0.0)
             .collect();
         self.hgt_geometric_sampler = HgtGeometricSampler::compile(probabilities, maximum_failures);
+        self.hgt_donor_groups.clear();
+        self.hgt_dispatch_paths.clear();
         for path in &mut self.hgt_envelope_paths {
             path.baseline_geometric_table =
                 hgt_table_id(&self.hgt_geometric_sampler, path.baseline_probability);
@@ -1117,7 +1178,32 @@ impl ResistanceDynamicsProgram {
                 &self.hgt_geometric_sampler,
                 path.antibiotic_correction_max_probability,
             );
+            self.hgt_dispatch_paths.push(HgtDispatchPath::new(path));
+            let end = self.hgt_dispatch_paths.len();
+            match self.hgt_donor_groups.last_mut() {
+                Some(group)
+                    if group.donor == path.donor_bacteria && group.mechanism == path.mechanism =>
+                {
+                    group.end = end;
+                }
+                _ => self.hgt_donor_groups.push(HgtDonorGroup {
+                    donor: path.donor_bacteria,
+                    mechanism: path.mechanism,
+                    end,
+                }),
+            }
         }
+    }
+
+    #[inline]
+    pub(crate) fn hgt_dispatch(&self) -> (&[HgtDonorGroup], &[HgtDispatchPath]) {
+        // An uncompiled program must fail here, not run a phase without paths.
+        assert_eq!(
+            self.hgt_dispatch_paths.len(),
+            self.hgt_envelope_paths.len(),
+            "v3 HGT dispatch was not compiled"
+        );
+        (&self.hgt_donor_groups, &self.hgt_dispatch_paths)
     }
 
     #[inline(always)]
@@ -1674,13 +1760,42 @@ fn syndrome_compartment_mask(syndrome: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::reference_inputs_for_test;
 
-    /// The resistance-dynamics program compiled from the default store. The
-    /// BL-03R rule tests read the selection-rule thresholds from it (the
-    /// production program is compiled from the same matched-baseline store).
-    fn default_resistance_program() -> ResistanceDynamicsProgram {
-        let science = V3ScientificProgram::from_default_store();
-        ResistanceDynamicsProgram::from_default_store(&science)
+    // The pinned boundary and positive-path cases require the original settings.
+    fn reference_programs() -> (V3ScientificProgram, ResistanceDynamicsProgram) {
+        let store = reference_inputs_for_test();
+        let science = V3ScientificProgram::from_parameter_store(store);
+        let program = ResistanceDynamicsProgram::from_store(store, &science, 1.0);
+        (science, program)
+    }
+
+    #[test]
+    fn hgt_dispatch_distinguishes_zero_and_certain_streams_on_recompile() {
+        let (_, mut program) = reference_programs();
+        assert!(
+            !program.hgt_envelope_paths.is_empty(),
+            "reference requires an HGT path"
+        );
+        program.hgt_envelope_paths.truncate(1);
+        for certain in 0..3 {
+            let mut p = [0.0; 3];
+            p[certain] = 1.0;
+            let path = &mut program.hgt_envelope_paths[0];
+            path.baseline_probability = p[0];
+            path.hospital_correction_probability = p[1];
+            path.antibiotic_correction_max_probability = p[2];
+            program.prepare_hgt_geometric_sampler(8);
+            let (groups, paths) = program.hgt_dispatch();
+            assert_eq!(groups.len(), 1);
+            assert_eq!(groups[0].end, 1);
+            assert_eq!(paths.len(), 1);
+            let mut expected = [8; 3];
+            expected[certain] = 0;
+            for draw in [0, u64::MAX] {
+                assert_eq!(paths[0].first_positions(&program, [draw; 3], 8), expected);
+            }
+        }
     }
 
     #[test]
@@ -1733,8 +1848,7 @@ mod tests {
         // E. faecium 1.5 and N. gonorrhoeae 0.01 (upstream src/config.rs:7623-7627).
         // The earlier 27 July `ed0243b4` snapshot used global 1.0 and 200 for
         // the first three. Keep those values here to distinguish the snapshots.
-        let science = V3ScientificProgram::from_default_store();
-        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        let (_, program) = reference_programs();
         let governed_multiplier = |name: &str| match name {
             "acinetobacter_baumannii" | "stenotrophomonas_maltophilia" => 3.0_f64,
             "enterococcus_faecium" => 1.5_f64,
@@ -1797,8 +1911,7 @@ mod tests {
     fn hgt_recipient_masks_match_exact_host_eligibility() {
         use crate::simulation::population::{bacteria_group_mask, mechanism_allowed_group_mask};
 
-        let science = V3ScientificProgram::from_default_store();
-        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, program) = reference_programs();
         let bacteria_index = |name: &str| {
             BACTERIA_LIST
                 .iter()
@@ -1938,7 +2051,7 @@ mod tests {
         );
     }
 
-    /// BL-03R rule-derived fixture discovery: scans the default store for a
+    /// BL-03R rule-derived fixture discovery: scans the reference store for a
     /// `(bacteria, syndrome, drug0, drug1)` context in which mechanism 0 is
     /// known, host-eligible and de-novo allowed, both drugs penetrate the
     /// syndrome, and each drug's rule unit activity `potency * penetration`
@@ -2012,7 +2125,7 @@ mod tests {
         drug1: usize,
     ) -> ResistanceDynamicsProgram {
         penalty_probe_program_from(
-            ResistanceDynamicsProgram::from_default_store(science),
+            ResistanceDynamicsProgram::from_store(reference_inputs_for_test(), science, 1.0),
             science,
             bacteria,
             drug0,
@@ -2088,8 +2201,7 @@ mod tests {
 
     #[test]
     fn multi_drug_penalty_ignores_drugs_below_protective_site_activity() {
-        let science = V3ScientificProgram::from_default_store();
-        let template = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, template) = reference_programs();
         let (bacteria, syndrome, drug0, drug1) = protective_penalty_context(&science, &template);
         // Rule-derived levels: drug 1 sits below the inclusive 0.15
         // site-effective-activity threshold (0.075), so it is not a
@@ -2114,8 +2226,7 @@ mod tests {
 
     #[test]
     fn multi_drug_penalty_applies_with_two_protective_site_components() {
-        let science = V3ScientificProgram::from_default_store();
-        let template = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, template) = reference_programs();
         let (bacteria, syndrome, drug0, drug1) = protective_penalty_context(&science, &template);
         // Both drugs protective (rule-derived activity 0.6 each): mechanism 0
         // covers only drug 0, so the single-drug inhibition (0.0) blocks
@@ -2137,8 +2248,7 @@ mod tests {
 
     #[test]
     fn multi_drug_penalty_ignores_inactive_drug_level() {
-        let science = V3ScientificProgram::from_default_store();
-        let template = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, template) = reference_programs();
         let (bacteria, syndrome, drug0, drug1) = protective_penalty_context(&science, &template);
         // Drug 1 has level 0 (inactive): zero site exposure, not protective.
         let program = penalty_probe_program(&science, bacteria, drug0, drug1);
@@ -2153,8 +2263,7 @@ mod tests {
 
     #[test]
     fn fully_resisted_drug_is_not_a_protective_combination_component() {
-        let science = V3ScientificProgram::from_default_store();
-        let template = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, template) = reference_programs();
         let (bacteria, syndrome, drug0, drug1) = protective_penalty_context(&science, &template);
         assert!(science.max_resistance_level() > f64::EPSILON);
         // Drug 1's raw site activity would be protective (0.6) but it is
@@ -2179,8 +2288,7 @@ mod tests {
 
     #[test]
     fn de_novo_gate_blocks_host_ineligible_infection_emergence() {
-        let science = V3ScientificProgram::from_default_store();
-        let template = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, template) = reference_programs();
         let (bacteria, syndrome, drug0, drug1) = protective_penalty_context(&science, &template);
         let mut program = penalty_probe_program(&science, bacteria, drug0, drug1);
         program.de_novo_mask_by_bacteria[bacteria] &= !1;
@@ -2221,7 +2329,7 @@ mod tests {
         // never registers the test target it lives in, so its copy runs
         // nowhere there - the verified author-side defect this tree must not
         // inherit. Expected values are derived from the revised rule.
-        let program = default_resistance_program();
+        let (_, program) = reference_programs();
         let zero = program.emergence_drug_factor(0.0, 1.0, 0.65);
         let tiny = program.emergence_drug_factor(1.0e-9, 1.0, 1.0);
         let low = program.emergence_drug_factor(0.01, 1.0, 1.0);
@@ -2260,7 +2368,7 @@ mod tests {
         };
         // The pins are derived for H = 0.05, the half-saturation the
         // program compiles from the adopted store.
-        let program = default_resistance_program();
+        let (_, program) = reference_programs();
         assert_eq!(
             program.emergence_low_exposure_half_saturation.to_bits(),
             0.05f64.to_bits()
@@ -2312,7 +2420,7 @@ mod tests {
         // raw level, no normalization level, or a non-positive level) has
         // exactly zero selection pressure - not the window value at x = 0
         // (0.01 + 0.99 * exp(-3.125) = 0.0535...).
-        let program = default_resistance_program();
+        let (_, program) = reference_programs();
         assert_eq!(
             program.emergence_drug_factor(1.0, 1.0, 0.0).to_bits(),
             0.0f64.to_bits(),
@@ -2345,7 +2453,7 @@ mod tests {
             (EMERGENCE_DRUG_BASELINE + (1.0 - EMERGENCE_DRUG_BASELINE) * exponent.exp())
                 .clamp(0.0, 1.0)
         };
-        let program = default_resistance_program();
+        let (_, program) = reference_programs();
         for x in [0.5, 0.6, 0.65, 0.7, 1.0, 2.0, 3.3, 5.0, 10.0] {
             assert_eq!(
                 program.emergence_drug_factor(x, 1.0, 1.0).to_bits(),
@@ -2365,7 +2473,7 @@ mod tests {
             (EMERGENCE_DRUG_BASELINE + (1.0 - EMERGENCE_DRUG_BASELINE) * exponent.exp())
                 .clamp(0.0, 1.0)
         };
-        let program = default_resistance_program();
+        let (_, program) = reference_programs();
         let half_saturation = program.emergence_low_exposure_half_saturation;
         let peak_gate = EMERGENCE_DRUG_PEAK / (EMERGENCE_DRUG_PEAK + half_saturation);
         for x in [0.01, 0.05, 0.1, 0.25, 0.4, 0.4999] {
@@ -2394,7 +2502,7 @@ mod tests {
     fn protective_counting_threshold_is_inclusive() {
         // Rule E2 boundary: `>= 0.15` is inclusive; one ulp below does not
         // count; a fully resisted drug has exactly zero remaining activity.
-        let program = default_resistance_program();
+        let (_, program) = reference_programs();
         let threshold = program.protective_combination_minimum_site_effective_activity;
         assert_eq!(threshold.to_bits(), 0.15f64.to_bits());
         assert!(program.is_protective_site_active_drug(threshold));
@@ -2407,7 +2515,7 @@ mod tests {
     fn local_selection_threshold_is_inclusive() {
         // Rule E3 boundary: `>= 0.05` is inclusive; one ulp below does not
         // pass; zero site pressure never passes.
-        let program = default_resistance_program();
+        let (_, program) = reference_programs();
         let threshold = program.local_selection_minimum_site_activity;
         assert_eq!(threshold.to_bits(), 0.05f64.to_bits());
         assert!(program.has_local_site_selection_pressure(threshold));
@@ -2418,8 +2526,7 @@ mod tests {
 
     #[test]
     fn site_effective_activity_excludes_resisted_and_zero_penetration_drugs() {
-        let science = V3ScientificProgram::from_default_store();
-        let template = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, template) = reference_programs();
         let (bacteria, syndrome, drug0, _drug1) = protective_penalty_context(&science, &template);
         let initial = vec![1.0; science.drug_count()];
         let level = rule_level_for_activity(&science, bacteria, syndrome, drug0, 0.6);
@@ -2474,8 +2581,7 @@ mod tests {
 
     #[test]
     fn protective_counting_boundary_flips_the_penalty_through_the_transition() {
-        let science = V3ScientificProgram::from_default_store();
-        let template = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, template) = reference_programs();
         let (bacteria, syndrome, drug0, drug1) = protective_penalty_context(&science, &template);
         let program = penalty_probe_program(&science, bacteria, drug0, drug1);
         let threshold = program.protective_combination_minimum_site_effective_activity;
@@ -2523,8 +2629,7 @@ mod tests {
 
     #[test]
     fn promotion_selection_gate_boundary_is_inclusive_through_the_transition() {
-        let science = V3ScientificProgram::from_default_store();
-        let template = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, template) = reference_programs();
         let (bacteria, syndrome, drug0, drug1) = protective_penalty_context(&science, &template);
         let mut program = penalty_probe_program(&science, bacteria, drug0, drug1);
         program.emergence_rate_by_bacteria_mechanism[bacteria * science.mechanism_count()] = 0.0;
@@ -2588,10 +2693,9 @@ mod tests {
 
     #[test]
     fn reversion_blocking_gate_boundary_is_inclusive_through_the_production_mask() {
-        let science = V3ScientificProgram::from_default_store();
-        let template = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, template) = reference_programs();
         let (bacteria, syndrome, drug0, _drug1) = protective_penalty_context(&science, &template);
-        let mut program = ResistanceDynamicsProgram::from_default_store(&science);
+        let mut program = template;
         let drug_count = science.drug_count();
         let mechanism_count = science.mechanism_count();
         for drug in 0..drug_count {
@@ -2874,6 +2978,78 @@ mod tests {
     }
 
     #[test]
+    fn compiled_resistance_controls_match_configured_inputs() {
+        let store = parameter_store();
+        let science = V3ScientificProgram::from_default_store();
+        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        let rule = program
+            .mdr_tb_multidrug_bonus_rule()
+            .expect("MDR-TB on roster");
+        for (value, key) in [
+            (program.hgt_multiplier, RUN_PATHWAY_HGT_MULTIPLIER_KEY),
+            (
+                program.reversion_multiplier,
+                RUN_PATHWAY_REVERSION_RATE_MULTIPLIER_KEY,
+            ),
+            (
+                program.infection_de_novo_multiplier,
+                RUN_PATHWAY_INFECTION_DE_NOVO_MULTIPLIER_KEY,
+            ),
+            (rule.synergy_multiplier(), MDR_TB_SYNERGY_MULTIPLIER_KEY),
+            (
+                rule.background_effectiveness(),
+                MDR_TB_BACKGROUND_EFFECTIVENESS_KEY,
+            ),
+            (
+                rule.component_activity_threshold(),
+                COMBINATION_MINIMUM_SITE_EFFECTIVE_ACTIVITY_KEY,
+            ),
+            (
+                program.drug_assisted_carriage_clearance_probability(),
+                DRUG_ASSISTED_CARRIAGE_CLEARANCE_PROBABILITY_KEY,
+            ),
+        ] {
+            assert_eq!(
+                value.to_bits(),
+                store.required_numeric(key).to_bits(),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            rule.minimum_qualifying_drugs(),
+            store.required_numeric(MDR_TB_SYNERGY_THRESHOLD_KEY) as usize
+        );
+        if store.required_numeric(RUN_PATHWAY_HGT_MULTIPLIER_KEY) == 0.0 {
+            assert!(program.hgt_envelope_paths().is_empty());
+        }
+        let globals = &store.globals;
+        assert_eq!(
+            program.emergence_low_exposure_half_saturation.to_bits(),
+            globals
+                .resistance_emergence_low_exposure_half_saturation
+                .to_bits()
+        );
+        assert_eq!(
+            program
+                .protective_combination_minimum_site_effective_activity
+                .to_bits(),
+            globals
+                .resistance_combination_minimum_site_effective_activity
+                .to_bits()
+        );
+        assert_eq!(
+            program.local_selection_minimum_site_activity.to_bits(),
+            globals
+                .resistance_local_selection_minimum_site_activity
+                .to_bits()
+        );
+        assert_eq!(
+            program.community_reversion_multiplier_by_bacteria,
+            store.bacteria.community_mechanism_reversion_multiplier
+        );
+    }
+
+    #[test]
     fn compiled_daily_mechanism_probabilities_match_current_science() {
         let science = V3ScientificProgram::from_default_store();
         let program = ResistanceDynamicsProgram::from_default_store(&science);
@@ -2918,9 +3094,9 @@ mod tests {
         const V3_PRECISE_F64_PNEUMOCOCCAL_MAX_LOAD_PROBABILITY_BITS: u64 = 0x3ea9_6914_f920_6e58;
         const RESPIRATORY_SYNDROME: usize = 3;
 
-        let store = parameter_store();
-        let science = V3ScientificProgram::from_default_store();
-        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        let store = crate::config::reference_inputs_for_test();
+        let science = V3ScientificProgram::from_parameter_store(store);
+        let program = ResistanceDynamicsProgram::from_store(store, &science, 1.0);
         let bacteria = BACTERIA_LIST
             .iter()
             .position(|&name| name == "streptococcus_pneumoniae")
@@ -3070,7 +3246,7 @@ mod tests {
             .collect::<Vec<_>>();
         let weakest_unit = units.iter().copied().fold(f64::INFINITY, f64::min);
         assert!(
-            weakest_unit > 0.0 && weakest_unit >= 0.005,
+            weakest_unit.is_finite() && weakest_unit >= 0.005,
             "fixture needs gate-reachable drugs"
         );
         let exposures = (0..science.drug_count())
@@ -3210,8 +3386,7 @@ mod tests {
 
     #[test]
     fn scheduled_reversion_event_removes_at_least_one_candidate() {
-        let science = V3ScientificProgram::from_default_store();
-        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        let (_, program) = reference_programs();
         let mechanism = program
             .reversion_rate_by_mechanism
             .iter()
@@ -3225,8 +3400,7 @@ mod tests {
 
     #[test]
     fn microbiome_reversion_is_mechanism_specific_under_unrelated_pressure() {
-        let science = V3ScientificProgram::from_default_store();
-        let mut program = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, mut program) = reference_programs();
         let (bacteria, drug, selected, unrelated) = (0..science.bacteria_count())
             .find_map(|bacteria| {
                 (0..science.drug_count()).find_map(|drug| {
@@ -3260,8 +3434,7 @@ mod tests {
 
     #[test]
     fn scheduled_emergence_event_adds_an_applicable_mechanism() {
-        let science = V3ScientificProgram::from_default_store();
-        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, program) = reference_programs();
         let (bacteria, drug) = (0..science.bacteria_count())
             .find_map(|bacteria| {
                 (0..science.drug_count()).find_map(|drug| {
@@ -3283,10 +3456,20 @@ mod tests {
         assert!(transition.changes >= 1);
     }
 
+    fn check_hgt_envelopes(check: fn(&ResistanceDynamicsProgram)) {
+        let (_, reference) = reference_programs();
+        assert!(!reference.hgt_envelope_paths().is_empty());
+        check(&reference);
+        let science = V3ScientificProgram::from_default_store();
+        check(&ResistanceDynamicsProgram::from_default_store(&science));
+    }
+
     #[test]
     fn hgt_envelopes_bound_every_runtime_context() {
-        let science = V3ScientificProgram::from_default_store();
-        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        check_hgt_envelopes(assert_hgt_context_bounds);
+    }
+
+    fn assert_hgt_context_bounds(program: &ResistanceDynamicsProgram) {
         for path in program.hgt_envelope_paths() {
             let donor = path.donor_bacteria as usize;
             let recipient = path.recipient_bacteria as usize;
@@ -3321,8 +3504,10 @@ mod tests {
 
     #[test]
     fn hgt_context_corrections_reconstruct_each_envelope() {
-        let science = V3ScientificProgram::from_default_store();
-        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        check_hgt_envelopes(assert_hgt_corrections);
+    }
+
+    fn assert_hgt_corrections(program: &ResistanceDynamicsProgram) {
         for path in program.hgt_envelope_paths() {
             let hospital = 1.0
                 - (1.0 - path.baseline_probability) * (1.0 - path.hospital_correction_probability);
@@ -3367,7 +3552,8 @@ mod tests {
         let drug = default_drug_index(name);
         ResistanceExposure {
             drug: drug as u8,
-            level: parameter_store().drug.initial_level(drug) * exposure_before_penetration,
+            level: reference_inputs_for_test().drug.initial_level(drug)
+                * exposure_before_penetration,
         }
     }
 
@@ -3388,7 +3574,7 @@ mod tests {
             profile[default_drug_index(name)] = value;
         }
         let initial_levels = (0..science.drug_count())
-            .map(|drug| parameter_store().drug.initial_level(drug))
+            .map(|drug| reference_inputs_for_test().drug.initial_level(drug))
             .collect::<Vec<_>>();
         program.mdr_tb_multidrug_bonus(
             science,
@@ -3567,15 +3753,14 @@ mod tests {
         // rule: for every drug and syndrome of the configured program, a valid
         // MDR-TB component qualifies exactly when its protective site-effective
         // activity is positive and reaches the shared inclusive threshold.
-        let science = V3ScientificProgram::from_default_store();
-        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, program) = reference_programs();
         let tb = default_bacteria_index(MDR_TB);
         let threshold = program.protective_combination_minimum_site_effective_activity;
         let mut qualifying_cells = 0usize;
         let mut nonqualifying_positive_cells = 0usize;
         for syndrome in 0..science.syndrome_count() {
             for drug in 0..science.drug_count() {
-                let initial_level = parameter_store().drug.initial_level(drug);
+                let initial_level = reference_inputs_for_test().drug.initial_level(drug);
                 for exposure in [0.05, 0.5, 1.0, 2.0, 25.0] {
                     for any_r in [0.0, 0.5, 0.95, science.max_resistance_level()] {
                         let level = initial_level * exposure;
@@ -3643,8 +3828,7 @@ mod tests {
 
     #[test]
     fn mdr_tb_bonus_rule_compiles_the_original_parameters() {
-        let science = V3ScientificProgram::from_default_store();
-        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        let (_, program) = reference_programs();
         let rule = program
             .mdr_tb_multidrug_bonus_rule()
             .expect("the canonical roster has MDR-TB");
@@ -3675,8 +3859,7 @@ mod tests {
 
     #[test]
     fn mdr_tb_bonus_follows_the_original_daily_cases() {
-        let science = V3ScientificProgram::from_default_store();
-        let program = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, program) = reference_programs();
         let tb = default_bacteria_index(MDR_TB);
         let explicit = 0.37;
         let bonus = |exposures: &[ResistanceExposure], any_r: &[(&str, f64)], syndrome: usize| {
@@ -3787,14 +3970,15 @@ mod tests {
 
     #[test]
     fn mdr_tb_bonus_requires_the_configured_count_of_qualifying_components() {
-        let science = V3ScientificProgram::from_default_store();
+        let science = V3ScientificProgram::from_parameter_store(reference_inputs_for_test());
         let tb = default_bacteria_index(MDR_TB);
         let linezolid = mdr_tb_exposure("linezolid", 1.0);
         let amikacin = mdr_tb_exposure("amikacin", 1.0);
         let levofloxacin = mdr_tb_exposure("levofloxacin", 1.0);
         let explicit = 0.25;
         let with_minimum = |minimum: usize, exposures: &[ResistanceExposure]| {
-            let mut program = ResistanceDynamicsProgram::from_default_store(&science);
+            let mut program =
+                ResistanceDynamicsProgram::from_store(reference_inputs_for_test(), &science, 1.0);
             program.set_mdr_tb_minimum_qualifying_drugs_for_test(minimum);
             mdr_tb_bonus_for(
                 &program,
@@ -3817,7 +4001,8 @@ mod tests {
         assert_eq!(with_minimum(1, &[linezolid]), full_bonus);
         // Upstream compares `count >= threshold`: a zero minimum applies the
         // bonus even without any exposure (explicit activity is then zero).
-        let mut zero = ResistanceDynamicsProgram::from_default_store(&science);
+        let mut zero =
+            ResistanceDynamicsProgram::from_store(reference_inputs_for_test(), &science, 1.0);
         zero.set_mdr_tb_minimum_qualifying_drugs_for_test(0);
         assert_eq!(
             mdr_tb_bonus_for(
@@ -3838,15 +4023,7 @@ mod tests {
     }
 
     fn resistance_program_from_overrides(overrides: &[(&str, f64)]) -> ResistanceDynamicsProgram {
-        let mut map = crate::config::PARAMETERS.clone();
-        for &(key, value) in overrides {
-            assert!(
-                map.contains_key(key),
-                "{key} must be a configured parameter"
-            );
-            map.insert(key.to_string(), value);
-        }
-        let store = crate::config::parameter_store_from_map_for_test(&map);
+        let store = reference_inputs_for_test().with_numeric_overrides_for_test(overrides);
         let science = V3ScientificProgram::from_parameter_store(&store);
         ResistanceDynamicsProgram::from_store(&store, &science, 1.0)
     }
@@ -3867,7 +4044,7 @@ mod tests {
             rule.component_activity_threshold().to_bits(),
             (-0.01f64).to_bits()
         );
-        let science = V3ScientificProgram::from_default_store();
+        let science = V3ScientificProgram::from_parameter_store(reference_inputs_for_test());
         let tb = default_bacteria_index(MDR_TB);
         assert_eq!(
             mdr_tb_bonus_for(
@@ -3996,11 +4173,10 @@ mod tests {
 
     #[test]
     fn bl03r_selection_thresholds_are_compiled_from_the_program_store() {
-        let science = V3ScientificProgram::from_default_store();
-        let default_program = ResistanceDynamicsProgram::from_default_store(&science);
+        let (science, default_program) = reference_programs();
         // The adopted settings (upstream 775ab76 src/config.rs) are 0.05, 0.15
         // and 0.05; a program compiled from an unmodified copy of the
-        // configured parameters is the default program.
+        // reference inputs must reproduce the original program.
         assert_eq!(
             default_program
                 .emergence_low_exposure_half_saturation
@@ -4029,11 +4205,11 @@ mod tests {
         let initial = vec![1.0; science.drug_count()];
         let no_resistance = vec![0.0; science.drug_count()];
 
-        // Half-saturation H = 0.2 in the program's store; the process-wide
+        // Half-saturation H = 0.2 in the program's store; the reference
         // store keeps 0.05. The override reaches exactly the compiled field.
         let program = resistance_program_from_overrides(&[(HALF_SATURATION_KEY, 0.2)]);
         assert_eq!(
-            parameter_store()
+            reference_inputs_for_test()
                 .globals
                 .resistance_emergence_low_exposure_half_saturation
                 .to_bits(),

@@ -48,6 +48,15 @@ pub struct RegionalResistanceOutputStream<W> {
     columns: usize,
 }
 
+/// A consecutive range of region/bacteria groups, including all drug columns.
+/// Keep the bytes private so the writer only receives validated fragments.
+pub(super) struct RegionalResistanceFragment {
+    epoch: u64,
+    first: usize,
+    groups: usize,
+    bytes: Vec<u8>,
+}
+
 impl<W: Write> RegionalResistanceOutputStream<W> {
     pub fn new(output: W, run_id: u32) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let columns = 4 + REGIONAL_RESISTANCE_REGION_NAMES.len()
@@ -90,11 +99,107 @@ impl<W: Write> RegionalResistanceOutputStream<W> {
         sum_q: &[u64],
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let infected_cells = REGIONAL_RESISTANCE_REGION_NAMES.len() * BACTERIA_LIST.len();
-        let pair_cells = infected_cells * DRUG_SHORT_NAMES.len();
-        if infected.len() != infected_cells
-            || positive.len() != pair_cells
-            || sum_q.len() != pair_cells
-        {
+        if infected.len() != infected_cells {
+            return Err(RegionalResistanceOutputError::new(format!(
+                "regional resistance row {epoch} has invalid dimensions"
+            ))
+            .into());
+        }
+        self.begin_row(epoch)?;
+        RegionalResistanceFragment::append_groups(&mut self.row, epoch, infected, positive, sum_q)?;
+        self.finish_row()?;
+        Ok(())
+    }
+
+    pub(super) fn write_fragments(
+        &mut self,
+        epoch: u64,
+        parts: &[RegionalResistanceFragment],
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.begin_row(epoch)?;
+        let mut groups = 0;
+        for part in parts {
+            if part.epoch != epoch || part.first != groups {
+                return Err(RegionalResistanceOutputError::new(format!(
+                    "regional resistance row {epoch} has stale or unordered partitions"
+                ))
+                .into());
+            }
+            groups += part.groups;
+            self.row.extend_from_slice(&part.bytes);
+        }
+        if groups != REGIONAL_RESISTANCE_REGION_NAMES.len() * BACTERIA_LIST.len() {
+            return Err(RegionalResistanceOutputError::new(format!(
+                "regional resistance row {epoch} has invalid dimensions"
+            ))
+            .into());
+        }
+        self.finish_row()?;
+        Ok(())
+    }
+
+    fn begin_row(&mut self, epoch: u64) -> io::Result<()> {
+        self.row.clear();
+        write!(
+            self.row,
+            "{REGIONAL_RESISTANCE_SCHEMA_VERSION},{epoch},{},1",
+            self.run_id
+        )
+    }
+
+    fn finish_row(&mut self) -> io::Result<()> {
+        // Submit a complete row to the hashing writer. This keeps file errors
+        // observable on this row without a write and hash update per field.
+        writeln!(self.row)?;
+        self.output.write_all(&self.row)?;
+        self.rows += 1;
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> io::Result<RegionalResistanceOutputAttestation> {
+        self.output.flush()?;
+        let (bytes, sha256) = self.output.finish();
+        Ok(RegionalResistanceOutputAttestation {
+            rows: self.rows,
+            columns: self.columns,
+            bytes,
+            sha256,
+        })
+    }
+}
+
+impl RegionalResistanceFragment {
+    pub(super) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub(super) fn encode(
+        epoch: u64,
+        first: usize,
+        infected: &[u64],
+        positive: &[u64],
+        sum_q: &[u64],
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let groups = infected.len();
+        let mut bytes = Vec::with_capacity(2 * groups * (1 + 2 * DRUG_SHORT_NAMES.len()));
+        Self::append_groups(&mut bytes, epoch, infected, positive, sum_q)?;
+        Ok(Self {
+            epoch,
+            first,
+            groups,
+            bytes,
+        })
+    }
+
+    fn append_groups(
+        row: &mut Vec<u8>,
+        epoch: u64,
+        infected: &[u64],
+        positive: &[u64],
+        sum_q: &[u64],
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let pair_cells = infected.len() * DRUG_SHORT_NAMES.len();
+        if positive.len() != pair_cells || sum_q.len() != pair_cells {
             return Err(RegionalResistanceOutputError::new(format!(
                 "regional resistance row {epoch} has invalid dimensions"
             ))
@@ -115,42 +220,20 @@ impl<W: Write> RegionalResistanceOutputStream<W> {
                 .into());
             }
         }
-        // Submit a complete row to the hashing writer. This keeps file errors
-        // observable on this row without a write and hash update per field.
-        self.row.clear();
-        write!(
-            self.row,
-            "{REGIONAL_RESISTANCE_SCHEMA_VERSION},{epoch},{},1",
-            self.run_id
-        )?;
-        for infected_index in 0..infected_cells {
-            write!(self.row, ",{}", infected[infected_index])?;
+        for infected_index in 0..infected.len() {
+            write!(row, ",{}", infected[infected_index])?;
             for drug in 0..DRUG_SHORT_NAMES.len() {
                 let pair = infected_index * DRUG_SHORT_NAMES.len() + drug;
                 // Validation above guarantees a zero sum for a zero count.
                 if positive[pair] == 0 {
-                    self.row.extend_from_slice(b",0,0");
+                    row.extend_from_slice(b",0,0");
                     continue;
                 }
                 let any_r_sum = sum_q[pair] as f64 / f64::from(u16::MAX);
-                write!(self.row, ",{},{any_r_sum}", positive[pair])?;
+                write!(row, ",{},{any_r_sum}", positive[pair])?;
             }
         }
-        writeln!(self.row)?;
-        self.output.write_all(&self.row)?;
-        self.rows += 1;
         Ok(())
-    }
-
-    pub fn finish(mut self) -> io::Result<RegionalResistanceOutputAttestation> {
-        self.output.flush()?;
-        let (bytes, sha256) = self.output.finish();
-        Ok(RegionalResistanceOutputAttestation {
-            rows: self.rows,
-            columns: self.columns,
-            bytes,
-            sha256,
-        })
     }
 }
 
@@ -210,6 +293,41 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn fragments_reject_stale_missing_or_reversed_groups_before_writing() {
+        let (groups, pairs) = dimensions();
+        let mut stream =
+            RegionalResistanceOutputStream::new(RecordingWriter::default(), 9).unwrap();
+        let infected = vec![0; groups];
+        let zeros = vec![0; pairs];
+        let part = |start: usize, end: usize| {
+            let range = start * DRUG_SHORT_NAMES.len()..end * DRUG_SHORT_NAMES.len();
+            RegionalResistanceFragment::encode(
+                17,
+                start,
+                &infected[start..end],
+                &zeros[range.clone()],
+                &zeros[range],
+            )
+            .unwrap()
+        };
+        let mut parts = [part(0, 1), part(1, groups)];
+        assert!(stream.write_fragments(18, &parts).is_err());
+        assert!(stream.write_fragments(17, &parts[..1]).is_err());
+        parts.reverse();
+        assert!(stream.write_fragments(17, &parts).is_err());
+        assert_eq!(stream.output.inner.writes, 1);
+        assert_eq!(stream.rows, 0);
+        parts.reverse();
+        stream.write_fragments(17, &parts).unwrap();
+        assert_eq!(stream.output.inner.writes, 2);
+        assert_eq!(stream.rows, 1);
+        let mut reference = RegionalResistanceOutputStream::new(Vec::new(), 9).unwrap();
+        reference.write_row(17, &infected, &zeros, &zeros).unwrap();
+        assert_eq!(stream.output.inner.bytes, reference.output.inner);
+        assert_eq!(stream.finish().unwrap(), reference.finish().unwrap());
     }
 
     #[test]

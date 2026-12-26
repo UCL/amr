@@ -27,6 +27,14 @@ fn hierarchical_epoch_barrier_releases_all_numa_groups_each_generation() {
 
 #[test]
 fn weighted_worker_ranges_cover_the_population_without_gaps() {
+    assert_eq!(
+        worker_population_range(usize::MAX, 2, None, 1),
+        (usize::MAX / 2, usize::MAX)
+    );
+    assert_eq!(
+        worker_population_range(usize::MAX, 2, Some(&[u32::MAX; 2]), 1),
+        (usize::MAX / 2, usize::MAX)
+    );
     let weights = [1, 2, 1];
     let ranges = (0..weights.len())
         .map(|worker| worker_population_range(100, weights.len(), Some(&weights), worker))

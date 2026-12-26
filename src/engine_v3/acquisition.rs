@@ -1532,6 +1532,82 @@ impl AcquisitionPopulation {
         }
     }
 
+    /// `set_microbiome(bacteria_idx, person, true)` for the acquisition commit,
+    /// with the pair's word and bit resolved once and shared by the presence
+    /// read, the presence write and the blocked write. An acquisition blocks
+    /// the pair whatever the episode plane holds (`true || infection_present`
+    /// short-circuits in `set_microbiome` as well), so that plane is not read.
+    /// Every transition, its order, the idempotent early return and the checked
+    /// count are those of `set_microbiome`.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[inline]
+    pub(crate) fn set_microbiome_acquired(&mut self, bacteria_idx: usize, person: usize) {
+        debug_assert!(person < self.people);
+        debug_assert_eq!(
+            self.microbiome_present.words_per_row,
+            self.microbiome_acquisition_blocked.words_per_row
+        );
+        let word = bacteria_idx * self.microbiome_present.words_per_row + person / 64;
+        let bit = 1u64 << (person % 64);
+        let present = &mut self.microbiome_present.words[word];
+        if *present & bit != 0 {
+            return;
+        }
+        *present |= bit;
+        self.microbiome_acquisition_blocked.words[word] |= bit;
+        self.microbiome_counts[bacteria_idx] = self.microbiome_counts[bacteria_idx]
+            .checked_add(1)
+            .expect("v3 microbiome count overflow");
+    }
+
+    /// Look-ahead for one upcoming carriage acquisition: the episode-ownership
+    /// word its writer rechecks and the presence and blocked words its commit
+    /// updates. The three planes share one shape, so one resolved word position
+    /// serves all of them. Hints never fault and change no architectural state;
+    /// the address is formed without creating a reference.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[inline(always)]
+    pub(crate) fn prefetch_microbiome_commit(&self, bacteria_idx: usize, person: usize) {
+        debug_assert!(bacteria_idx < self.bacteria_count && person < self.people);
+        #[cfg(target_arch = "x86_64")]
+        {
+            use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+
+            let word = bacteria_idx * self.microbiome_present.words_per_row + person / 64;
+            // SAFETY: prefetch is a hint that performs no architectural access,
+            // and `wrapping_add` forms the address without an in-bounds claim.
+            unsafe {
+                _mm_prefetch(
+                    self.infection_present
+                        .words
+                        .as_ptr()
+                        .wrapping_add(word)
+                        .cast(),
+                    _MM_HINT_T0,
+                );
+                _mm_prefetch(
+                    self.microbiome_present
+                        .words
+                        .as_ptr()
+                        .wrapping_add(word)
+                        .cast(),
+                    _MM_HINT_T0,
+                );
+                _mm_prefetch(
+                    self.microbiome_acquisition_blocked
+                        .words
+                        .as_ptr()
+                        .wrapping_add(word)
+                        .cast(),
+                    _MM_HINT_T0,
+                );
+            }
+        }
+
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = (bacteria_idx, person);
+    }
+
     #[inline]
     pub fn set_infected(&mut self, bacteria_idx: usize, person: usize, value: bool) {
         self.infection_present.set(bacteria_idx, person, value);
@@ -1808,7 +1884,7 @@ impl AcquisitionPopulation {
         seed: u64,
         events: &mut Vec<AcquisitionEvent>,
     ) -> AcquisitionGenerationReport {
-        self.generate_microbiome_events_with_disruption(
+        self.generate_scalar_microbiome_events::<true>(
             program,
             envelopes,
             timestep,
@@ -1830,6 +1906,25 @@ impl AcquisitionPopulation {
     where
         F: Fn(usize) -> f64,
     {
+        self.generate_scalar_microbiome_events::<false>(
+            program,
+            envelopes,
+            timestep,
+            seed,
+            events,
+            disruption_for_person,
+        )
+    }
+
+    fn generate_scalar_microbiome_events<const REUSE_ZERO: bool>(
+        &self,
+        program: &AcquisitionProgram,
+        envelopes: &AcquisitionEnvelopeTable,
+        timestep: u64,
+        seed: u64,
+        events: &mut Vec<AcquisitionEvent>,
+        disruption_for_person: impl Fn(usize) -> f64,
+    ) -> AcquisitionGenerationReport {
         events.clear();
         let mut report = AcquisitionGenerationReport::default();
         for bacteria_idx in 0..self.bacteria_count {
@@ -1854,6 +1949,11 @@ impl AcquisitionPopulation {
                 let mut draw = splitmix64(stream);
                 let mut position =
                     first_candidate_position(draw, envelope_probability, log_failure);
+                // Program, timestep and bacterium are fixed here. Reuse only for
+                // the exact group context and vaccination state. Tier zero
+                // also includes nonzero disruption, so test the value's bits.
+                let group_context = context_from_index(context_idx);
+                let mut zero_probability = [None; 2];
                 while position < members.len() {
                     report.envelope_candidates += 1;
                     let person = members[position] as usize;
@@ -1863,13 +1963,30 @@ impl AcquisitionPopulation {
                     {
                         report.eligible_candidates += 1;
                         report.exact_probability_evaluations += 1;
-                        let probability = program.microbiome_probability(
-                            bacteria_idx,
-                            self.context[person],
-                            self.vaccinated.get(bacteria_idx, person),
-                            disruption_for_person(person),
-                            timestep,
-                        );
+                        let context = self.context[person];
+                        let vaccinated = self.vaccinated.get(bacteria_idx, person);
+                        let disruption = disruption_for_person(person);
+                        let evaluate = || {
+                            program.microbiome_probability(
+                                bacteria_idx,
+                                context,
+                                vaccinated,
+                                disruption,
+                                timestep,
+                            )
+                        };
+                        // Keep arbitrary disruption callbacks on the original path.
+                        let probability = if REUSE_ZERO
+                            && disruption.to_bits() == 0
+                            && context == group_context
+                        {
+                            let cached = *zero_probability[usize::from(vaccinated)]
+                                .get_or_insert_with(evaluate);
+                            debug_assert_eq!(cached.to_bits(), evaluate().to_bits());
+                            cached
+                        } else {
+                            evaluate()
+                        };
                         debug_assert!(probability <= envelope_probability);
                         let event_stream = person_event_stream(
                             seed,
@@ -4183,6 +4300,7 @@ pub struct AcquisitionGenerationReport {
     pub eligible_candidates: u64,
     pub base_candidates: u64,
     pub correction_candidates: u64,
+    /// Counts exact decisions, including values reused within a scalar group.
     pub exact_probability_evaluations: u64,
     pub events: u64,
     pub(crate) expected_hazard: Option<ExpectedHazardReport>,
@@ -4952,6 +5070,81 @@ mod tests {
             .get(bacteria, person));
     }
 
+    // The acquisition-commit setter is `set_microbiome(.., true)` with the
+    // pair's bit resolved once. From every presence × episode state of the
+    // target, with live neighbours in the same and the adjacent word, both
+    // leave identical presence, blocked and episode planes and identical
+    // counts; the look-ahead hint changes nothing.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[test]
+    fn acquired_setter_matches_set_microbiome_true_from_every_pair_state() {
+        let program = AcquisitionProgram::from_default_store();
+        let envelopes = AcquisitionEnvelopeTable::new(&program, 0.5, 63);
+        let people = 130usize;
+        let build = || {
+            AcquisitionPopulation::new(
+                0,
+                vec![AcquisitionPersonContext::new(0, 0, false); people],
+                vec![0.0; people],
+                program.bacteria_count(),
+                &envelopes,
+            )
+        };
+        let last_bacteria = program.bacteria_count() - 1;
+        for (bacteria, person) in [(0usize, 0usize), (0, 63), (1, 64), (last_bacteria, 129)] {
+            for present in [false, true] {
+                for infected in [false, true] {
+                    let mut addressed = build();
+                    let mut resolved = build();
+                    for population in [&mut addressed, &mut resolved] {
+                        population.set_microbiome(bacteria, (person + 1) % people, true);
+                        population.set_infected(bacteria, (person + 2) % people, true);
+                        if present {
+                            population.set_microbiome(bacteria, person, true);
+                        }
+                        if infected {
+                            population.set_infected(bacteria, person, true);
+                        }
+                    }
+                    addressed.set_microbiome(bacteria, person, true);
+                    resolved.set_microbiome_acquired(bacteria, person);
+                    resolved.prefetch_microbiome_commit(bacteria, person);
+                    let case = format!(
+                        "bacteria={bacteria} person={person} present={present} infected={infected}"
+                    );
+                    assert_eq!(
+                        resolved.microbiome_present.words, addressed.microbiome_present.words,
+                        "{case}"
+                    );
+                    assert_eq!(
+                        resolved.microbiome_acquisition_blocked.words,
+                        addressed.microbiome_acquisition_blocked.words,
+                        "{case}"
+                    );
+                    assert_eq!(
+                        resolved.infection_present.words, addressed.infection_present.words,
+                        "{case}"
+                    );
+                    assert_eq!(
+                        resolved.microbiome_counts, addressed.microbiome_counts,
+                        "{case}"
+                    );
+                    assert!(resolved.has_microbiome(bacteria, person), "{case}");
+                    assert!(
+                        resolved
+                            .microbiome_acquisition_blocked
+                            .get(bacteria, person),
+                        "{case}"
+                    );
+                    assert_eq!(resolved.is_infected(bacteria, person), infected, "{case}");
+                    // The neighbour and the target, each counted exactly once.
+                    assert_eq!(resolved.microbiome_counts[bacteria], 2, "{case}");
+                    assert_eq!(resolved.microbiome_present.count_row(bacteria), 2, "{case}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn acquisition_logistic_matches_current_v1_fast_math_surface() {
         let mut differs_from_precise_f64 = false;
@@ -5011,7 +5204,7 @@ mod tests {
 
     #[test]
     fn cdiff_carrier_progression_law_bounds_and_nonapplicable_matrix() {
-        let program = AcquisitionProgram::from_default_store();
+        let program = AcquisitionProgram::from_store(crate::config::reference_inputs_for_test());
         let cdiff = program
             .cdiff_bacteria_idx
             .expect("C. difficile must be named");
@@ -5098,19 +5291,16 @@ mod tests {
 
     #[test]
     fn cdiff_carrier_progression_configuration_identity_and_disable_controls() {
-        let default_store = crate::config::parameter_store();
+        let default_store = crate::config::reference_inputs_for_test();
         let default = AcquisitionProgram::from_store(default_store);
         assert!(
             !crate::config::PARAMETERS.contains_key("run_pathway_microbiome_disruption_multiplier")
         );
 
-        let mut negative_map = crate::config::PARAMETERS.clone();
-        negative_map.insert(
-            "cdiff_carrier_progression_log_odds_per_disruption".to_owned(),
-            -0.25,
-        );
-        negative_map.insert("cdiff_carrier_progression_max_log_odds".to_owned(), -1.0);
-        let negative_store = crate::config::parameter_store_from_map_for_test(&negative_map);
+        let negative_store = default_store.with_numeric_overrides_for_test(&[
+            ("cdiff_carrier_progression_log_odds_per_disruption", -0.25),
+            ("cdiff_carrier_progression_max_log_odds", -1.0),
+        ]);
         let disabled = AcquisitionProgram::from_store(&negative_store);
         assert_eq!(
             disabled
@@ -5447,6 +5637,39 @@ mod tests {
     }
 
     #[test]
+    fn compiled_acquisition_controls_match_configured_inputs() {
+        let store = parameter_store();
+        let program = AcquisitionProgram::from_default_store();
+        assert_eq!(
+            program
+                .cdiff_carrier_progression_log_odds_per_disruption
+                .to_bits(),
+            store
+                .globals
+                .cdiff_carrier_progression_log_odds_per_disruption
+                .to_bits()
+        );
+        assert_eq!(
+            program.cdiff_carrier_progression_max_log_odds.to_bits(),
+            store
+                .globals
+                .cdiff_carrier_progression_max_log_odds
+                .to_bits()
+        );
+        for (bacteria, expected) in store
+            .bacteria
+            .community_resistance_dilution_factor
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(
+                program.community_resistance_dilution(bacteria).to_bits(),
+                expected.to_bits()
+            );
+        }
+    }
+
+    #[test]
     fn microbiome_inheritance_probability_uses_folded_tip_formula() {
         // Tip `carriage_profile_sampling_probability`: pathway multiplier x
         // counterfactual, diluted only for community acquisitions. The retired
@@ -5458,7 +5681,11 @@ mod tests {
             .iter()
             .position(|&bacteria| bacteria == "acinetobacter_baumannii")
             .expect("acinetobacter_baumannii should exist");
-        let pathway = program.microbiome_acquisition_sampling_multiplier;
+        let pathway = store.required_numeric(RUN_PATHWAY_MICROBIOME_ACQUISITION_MULTIPLIER_KEY);
+        assert_eq!(
+            program.microbiome_acquisition_sampling_multiplier.to_bits(),
+            pathway.to_bits()
+        );
 
         let hospitalized =
             program.microbiome_profile_inheritance_probability(acinetobacter, true, 0.2);
@@ -5550,8 +5777,8 @@ mod tests {
             0.30, // burkholderia_cepacia_complex
         ];
 
-        let store = parameter_store();
-        let program = AcquisitionProgram::from_default_store();
+        let store = crate::config::reference_inputs_for_test();
+        let program = AcquisitionProgram::from_store(store);
         assert_eq!(BACTERIA_LIST.len(), GOVERNED_DILUTION.len());
         assert_eq!(program.bacteria_count(), GOVERNED_DILUTION.len());
 
@@ -6584,6 +6811,72 @@ mod tests {
     }
 
     #[test]
+    fn scalar_zero_disruption_reuse_matches_uncached_events_and_report() {
+        // Give both vaccination states enough trials to expose accidental sharing.
+        let mut program = AcquisitionProgram::from_default_store();
+        program.base_log_odds_by_bacteria_context.fill(-1.0);
+        program
+            .microbiome_vs_infection_log_odds_by_bacteria
+            .fill(0.0);
+        program.vaccinated_log_odds_by_bacteria.fill(-2.0);
+        program.hospital_log_odds_by_bacteria.fill(0.75);
+        let envelopes = AcquisitionEnvelopeTable::new(&program, 0.5, 2);
+        let people = 257usize;
+        let disruptions = [0.0, 0.0, -0.0, 0.0, 0.0, 0.25, -0.25, 0.5, 0.0];
+        let mut population = AcquisitionPopulation::new(
+            10_000,
+            (0..people)
+                .map(|person| AcquisitionPersonContext::new(1, 2, person % 3 == 0))
+                .collect(),
+            (0..people)
+                .map(|person| disruptions[person % disruptions.len()])
+                .collect(),
+            program.bacteria_count(),
+            &envelopes,
+        );
+        for bacteria in 0..program.bacteria_count() {
+            for person in (0..people).step_by(2) {
+                population.set_vaccinated(bacteria, person, true);
+            }
+            population.set_infected(bacteria, 1, true);
+            population.set_microbiome(bacteria, 3, true);
+        }
+        population.set_alive(4, false, &envelopes);
+
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        for day in [0, 1, 5_110, 7_299, 7_300, 25_550] {
+            let calls = std::cell::Cell::new(0u64);
+            let reference = population.generate_microbiome_events_with_disruption(
+                &program,
+                &envelopes,
+                day,
+                0xA17E_5EED,
+                &mut expected,
+                |person| {
+                    calls.set(calls.get() + 1);
+                    population.disruption(person)
+                },
+            );
+            let report = population.generate_microbiome_events(
+                &program,
+                &envelopes,
+                day,
+                0xA17E_5EED,
+                &mut actual,
+            );
+            assert!(reference.events > 0 && reference.events < reference.eligible_candidates);
+            assert_eq!(calls.get(), reference.eligible_candidates);
+            assert_eq!(
+                report.exact_probability_evaluations,
+                report.eligible_candidates
+            );
+            assert_eq!(report, reference, "day {day}");
+            assert_eq!(actual, expected, "day {day}");
+        }
+    }
+
+    #[test]
     #[should_panic(
         expected = "legacy microbiome acquisition traversal cannot use a canonical group snapshot"
     )]
@@ -7131,6 +7424,41 @@ mod tests {
         scalar_events.sort_unstable_by_key(|event| (event.bacteria, event.person, event.stream));
         native_events.sort_unstable_by_key(|event| (event.bacteria, event.person, event.stream));
         assert_eq!(native_events, scalar_events);
+    }
+
+    #[test]
+    fn disruption_tier_saturates_for_large_quotients_in_vector_and_tail() {
+        let program = AcquisitionProgram::from_default_store();
+        // The first quotient is infinite and the second is finite but exceeds usize.
+        for (width, large) in [(0.5, f64::MAX), (f64::MIN_POSITIVE, 1.0)] {
+            let envelopes = AcquisitionEnvelopeTable::new(&program, width, 64);
+            let mut population = AcquisitionPopulation::new(
+                0,
+                vec![AcquisitionPersonContext::new(0, 0, false); 9],
+                vec![0.0; 9],
+                program.bacteria_count(),
+                &envelopes,
+            );
+            let mut inputs = [0.0; 9];
+            // Person 0 is in the vector block and person 8 in the scalar tail.
+            // Check both entering and remaining in the top tier, then leaving it.
+            for (value, tier, moves) in [
+                (large, 63, 2),
+                (63.0 * width, 63, 0),
+                (62.5 * width, 62, 2),
+                (0.0, 0, 2),
+            ] {
+                assert_eq!(envelopes.disruption_tier(value), tier);
+                inputs[0] = value;
+                inputs[8] = value;
+                let moved = population.advance_microbiome_disruption(0.0, &mut inputs, &envelopes);
+                assert_eq!(moved, moves, "width {width:e}, value {value:e}");
+                for person in [0, 8] {
+                    assert_eq!(population.disruption(person).to_bits(), value.to_bits());
+                    assert_eq!(population.microbiome_group[person] as usize, tier);
+                }
+            }
+        }
     }
 
     #[test]

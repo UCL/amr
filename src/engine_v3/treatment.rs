@@ -3428,6 +3428,12 @@ impl TreatmentExposureStore {
         self.activity_snapshot_dirty = false;
     }
 
+    /// Whether the activity snapshot reflects every treatment mutation so far.
+    #[inline]
+    pub(crate) fn activity_snapshot_is_current(&self) -> bool {
+        !self.activity_snapshot_dirty
+    }
+
     #[inline]
     pub(crate) fn activity_snapshot_locators(&self) -> &[u32] {
         debug_assert!(!self.activity_snapshot_dirty);
@@ -3496,6 +3502,17 @@ impl TreatmentExposureStore {
         &self.activity_snapshot_exposures[start..end]
     }
 
+    /// Whether some snapshot exposure of `person` is above `threshold`. While
+    /// the snapshot is current, exactly the people
+    /// `activity_people_over_level(threshold)` yields pass this test.
+    #[inline(always)]
+    pub(crate) fn activity_over_level(&self, person: usize, threshold: f64) -> bool {
+        exposures_over_level(self.activity_exposures_for_person(person), threshold)
+    }
+
+    /// The snapshot's active people with an exposure above `threshold`, in
+    /// active order. Valid only while the snapshot is current: a stale one no
+    /// longer lines up with the active positions it is walked by.
     pub(crate) fn activity_people_over_level(
         &self,
         threshold: f64,
@@ -3508,9 +3525,7 @@ impl TreatmentExposureStore {
             .filter_map(move |(position, person)| {
                 let start = self.activity_snapshot_offsets[position] as usize;
                 let end = self.activity_snapshot_offsets[position + 1] as usize;
-                self.activity_snapshot_exposures[start..end]
-                    .iter()
-                    .any(|exposure| exposure.level > threshold)
+                exposures_over_level(&self.activity_snapshot_exposures[start..end], threshold)
                     .then_some(person)
             })
     }
@@ -3541,6 +3556,32 @@ impl TreatmentExposureStore {
     #[inline]
     pub(crate) fn active_generation(&self, person: usize) -> u32 {
         self.active_generation_by_person[person]
+    }
+
+    /// Look-ahead for the `active_generation` read that stamps a new carriage
+    /// pair's resistance context. A hint never faults and changes no
+    /// architectural state; the address is formed without creating a reference.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[inline(always)]
+    pub(crate) fn prefetch_active_generation(&self, person: usize) {
+        debug_assert!(person < self.active_generation_by_person.len());
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: prefetch is a hint that performs no architectural access, and
+        // `wrapping_add` forms the address without an in-bounds claim.
+        unsafe {
+            use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+
+            _mm_prefetch(
+                self.active_generation_by_person
+                    .as_ptr()
+                    .wrapping_add(person)
+                    .cast(),
+                _MM_HINT_T0,
+            );
+        }
+
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = person;
     }
 
     pub(crate) fn suspend_person(&mut self, person: usize) {
@@ -4150,6 +4191,12 @@ impl TreatmentExposureStore {
             }
         }
     }
+}
+
+/// The one comparison behind every activity-over-level predicate.
+#[inline(always)]
+fn exposures_over_level(exposures: &[TreatmentActivityExposure], threshold: f64) -> bool {
+    exposures.iter().any(|exposure| exposure.level > threshold)
 }
 
 #[inline]

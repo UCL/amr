@@ -47,13 +47,14 @@ use crate::engine_v3::demography::{
     age_at_delta, BirthCalendar, CurrentDemographyInitializationCensus, DemographyProgram,
     GenotypeEpochInitialization,
 };
+#[cfg(any(test, debug_assertions))]
 use crate::engine_v3::genotype::current_v1_resistance_numerator;
 use crate::engine_v3::genotype::{
     current_v1_bounded_resistance, CanonicalMicrobiomeGenotypeTable, GenotypeProfileId,
-    InfectionProfileContext, MechanismCountDelta, ResistanceCompartment, ResistanceContextDelta,
-    ResistanceGenotypeSummary, ResistanceGenotypeTable,
+    InfectionProfileContext, InfectionSnapshot, MechanismCountDelta, ResistanceCompartment,
+    ResistanceContextDelta, ResistanceGenotypeSummary, ResistanceGenotypeTable,
 };
-use crate::engine_v3::hgt_donor_index::HgtDonorIndex;
+use crate::engine_v3::hgt_donor_index::{HgtDonorIndex, HgtDonorOrdinalFilter};
 use crate::engine_v3::lifecycle::{
     AgeTransitionScheduler, ImmunodeficiencyProgressReport, ImmunodeficiencyScheduler,
     LifecycleProgram, TravelPopulation, TravelProgressReport, IMMUNODEFICIENCY_CHRONIC,
@@ -78,7 +79,7 @@ use crate::engine_v3::post_infection::{
     PostInfectionEvaluationStore,
 };
 use crate::engine_v3::regional_resistance_output::{
-    RegionalResistanceOutputAttestation, RegionalResistanceOutputStream,
+    RegionalResistanceFragment, RegionalResistanceOutputAttestation, RegionalResistanceOutputStream,
 };
 use crate::engine_v3::resistance::{
     site_pressure_drug_mask, ResistanceDynamicsProgram, ResistanceExposure,
@@ -116,7 +117,7 @@ use std::cell::UnsafeCell;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -1085,6 +1086,7 @@ enum WorkerCommand {
     Stop,
 }
 
+#[derive(Default)]
 #[repr(align(128))]
 struct CachePaddedAtomicUsize(AtomicUsize);
 
@@ -1210,14 +1212,54 @@ impl EpochBarrier {
     }
 }
 
+/// A frozen row has one partition per logical owner. Any worker reaching the
+/// exchange may claim any number of partitions, including none. Claims only
+/// assign disjoint ranges. Publication and completion provide the ordering.
+#[derive(Default)]
+struct ReductionQueue {
+    next: CachePaddedAtomicUsize,
+    completed: CachePaddedAtomicUsize,
+}
+
+impl ReductionQueue {
+    fn reset(&self) {
+        self.next.0.store(0, Ordering::Relaxed);
+        self.completed.0.store(0, Ordering::Relaxed);
+    }
+
+    fn claim(&self, partitions: usize) -> Option<usize> {
+        // Most late arrivals find an empty queue. Avoid writing its cache line.
+        if self.next.0.load(Ordering::Relaxed) >= partitions {
+            return None;
+        }
+        let owner = self.next.0.fetch_add(1, Ordering::Relaxed);
+        (owner < partitions).then_some(owner)
+    }
+
+    /// Return true to the unique worker that finished the row. No worker has
+    /// to wait here for a different worker to finish a claimed partition.
+    fn drain(&self, partitions: usize, reduce: impl Fn(usize)) -> bool {
+        let mut count = 0;
+        while let Some(owner) = self.claim(partitions) {
+            reduce(owner);
+            count += 1;
+        }
+        // Publish once per participating worker. The final RMW acquires the
+        // writes to every partition before its caller reads the whole row.
+        count != 0 && self.completed.0.fetch_add(count, Ordering::AcqRel) + count == partitions
+    }
+}
+
 struct PipelinedEpochExchange {
     parties: usize,
     published: CachePaddedAtomicUsize,
     ready_generation: CachePaddedAtomicUsize,
     committed_generation: CachePaddedAtomicUsize,
     profile_pairs_completed: CachePaddedAtomicUsize,
-    summary_workers_completed: CachePaddedAtomicUsize,
-    summary_state: CachePaddedAtomicUsize,
+    daily: ReductionQueue,
+    genotype: ReductionQueue,
+    regional: ReductionQueue,
+    summaries_committed: CachePaddedAtomicUsize,
     commit_claimed: CachePaddedAtomicUsize,
     /// The runtime shares this fault flag across workers. Standalone fixtures use a flag
     /// that stays clear.
@@ -1225,6 +1267,8 @@ struct PipelinedEpochExchange {
 }
 
 impl PipelinedEpochExchange {
+    const SUMMARY_COUNT: usize = 3;
+
     fn new(parties: usize) -> Self {
         assert!(parties > 0);
         Self {
@@ -1233,8 +1277,10 @@ impl PipelinedEpochExchange {
             ready_generation: CachePaddedAtomicUsize::new(0),
             committed_generation: CachePaddedAtomicUsize::new(0),
             profile_pairs_completed: CachePaddedAtomicUsize::new(0),
-            summary_workers_completed: CachePaddedAtomicUsize::new(0),
-            summary_state: CachePaddedAtomicUsize::new(0),
+            daily: ReductionQueue::default(),
+            genotype: ReductionQueue::default(),
+            regional: ReductionQueue::default(),
+            summaries_committed: CachePaddedAtomicUsize::new(0),
             commit_claimed: CachePaddedAtomicUsize::new(0),
             fault: FaultSignal::new(),
         }
@@ -1256,8 +1302,12 @@ impl PipelinedEpochExchange {
         if self.published.0.fetch_add(1, Ordering::AcqRel) + 1 == self.parties {
             last();
             self.profile_pairs_completed.0.store(0, Ordering::Relaxed);
-            self.summary_workers_completed.0.store(0, Ordering::Relaxed);
-            self.summary_state.0.store(0, Ordering::Relaxed);
+            // Every worker has left the previous exchange before publishing
+            // again, including workers that previously found no work left.
+            self.daily.reset();
+            self.genotype.reset();
+            self.regional.reset();
+            self.summaries_committed.0.store(0, Ordering::Relaxed);
             self.commit_claimed.0.store(0, Ordering::Relaxed);
             self.published.0.store(0, Ordering::Relaxed);
             self.ready_generation.0.store(target, Ordering::Release);
@@ -1271,6 +1321,43 @@ impl PipelinedEpochExchange {
             target,
             &self.fault,
             "pipelined exchange (ready)",
+        );
+    }
+
+    /// These logs use independent frozen slots and disjoint destinations.
+    /// A worker that runs out of partitions can move on immediately, while
+    /// the worker finishing each row appends it to that log in epoch order.
+    fn reduce_summaries(
+        &self,
+        epoch: u64,
+        daily: &DailySummaryExchange,
+        genotype: &SummaryExchange,
+        regional: &RegionalResistanceExchange,
+    ) {
+        if self.daily.drain(self.parties, |owner| daily.reduce(owner)) {
+            daily.commit(epoch);
+            self.summaries_committed.0.fetch_add(1, Ordering::AcqRel);
+        }
+        if self.genotype.drain(self.parties, |owner| {
+            genotype.reduce(owner);
+        }) {
+            genotype.commit(epoch);
+            self.summaries_committed.0.fetch_add(1, Ordering::AcqRel);
+        }
+        if self.regional.drain(self.parties, |owner| {
+            regional.reduce_partition(owner, epoch)
+        }) {
+            regional.commit_partitioned(epoch);
+            self.summaries_committed.0.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    fn wait_for_summaries(&self) {
+        spin_until_generation_reaches(
+            &self.summaries_committed.0,
+            Self::SUMMARY_COUNT,
+            &self.fault,
+            "pipelined exchange (summary)",
         );
     }
 
@@ -1398,10 +1485,65 @@ struct RegionalResistanceRow {
     sum_q: Vec<u64>,
 }
 
+enum RegionalWrite {
+    Counts(RegionalResistanceRow),
+    Fragments(u64, Vec<RegionalResistanceFragment>),
+}
+
+// The two pair planes share the same writes. Keep one marker per 32 pairs
+// so a sparse snapshot need not clear and transfer both entire planes.
+const REGIONAL_PAIR_BLOCK: usize = 32;
+
+struct RegionalWorkerSlot<'a> {
+    infected: &'a mut [u64],
+    positive: &'a mut [u64],
+    sum_q: &'a mut [u64],
+    touched: &'a [AtomicBool],
+}
+
+impl<'a> RegionalWorkerSlot<'a> {
+    fn reset(&mut self) {
+        self.infected.fill(0);
+        for (block, touched) in self.touched.iter().enumerate() {
+            if touched.load(Ordering::Relaxed) {
+                let start = block * REGIONAL_PAIR_BLOCK;
+                let end = (start + REGIONAL_PAIR_BLOCK).min(self.positive.len());
+                self.positive[start..end].fill(0);
+                self.sum_q[start..end].fill(0);
+                touched.store(false, Ordering::Relaxed);
+            }
+        }
+    }
+
+    #[inline]
+    fn add_pair(&mut self, index: usize, q: u64) {
+        self.touched[index / REGIONAL_PAIR_BLOCK].store(true, Ordering::Relaxed);
+        self.sum_q[index] = self.sum_q[index]
+            .checked_add(q)
+            .expect("regional resistance sum overflow");
+        self.positive[index] += 1;
+    }
+
+    #[cfg(test)]
+    fn dense(self) -> (&'a mut [u64], &'a mut [u64], &'a mut [u64]) {
+        // Fixtures that inject arbitrary values can write either plane.
+        for touched in self.touched {
+            touched.store(true, Ordering::Relaxed);
+        }
+        (self.infected, self.positive, self.sum_q)
+    }
+}
+
 struct RegionalResistanceSlots {
     infected: Vec<UnsafeCell<u64>>,
     positive: Vec<UnsafeCell<u64>>,
     sum_q: Vec<UnsafeCell<u64>>,
+    // The owner alone sets and clears its markers. The same publication
+    // and commit barriers as the values order their relaxed accesses.
+    touched: Vec<AtomicBool>,
+    // Each slot owns a consecutive range of complete region/bacteria groups.
+    // The final reducer transfers one row of validated bytes to the writer.
+    partitions: Vec<Mutex<Option<RegionalResistanceFragment>>>,
 }
 
 struct ScopedDeathRow {
@@ -1417,8 +1559,9 @@ struct RegionalResistanceExchange {
     worker_count: usize,
     infected_cells: usize,
     pair_cells: usize,
+    drug_count: usize,
     slots: OnceLock<RegionalResistanceSlots>,
-    sender: Mutex<Option<mpsc::SyncSender<RegionalResistanceRow>>>,
+    sender: Mutex<Option<mpsc::SyncSender<RegionalWrite>>>,
     writer: Mutex<Option<JoinHandle<Result<RegionalResistanceOutputAttestation, String>>>>,
     scoped_death_slots: OnceLock<ScopedDeathSlots>,
     scoped_death_sender: Mutex<Option<mpsc::SyncSender<ScopedDeathRow>>>,
@@ -1426,8 +1569,9 @@ struct RegionalResistanceExchange {
     scoped_death_error: Mutex<Option<String>>,
 }
 
-// Each worker exclusively writes its indexed slot. The global-last exchange
-// committer reads slots only after the publication barrier.
+// Each worker exclusively writes its indexed slot until publication. Reducers
+// read frozen slots only after publication and finish before commit releases
+// the workers. Only the committer reads and resets the scoped-death slots.
 unsafe impl Sync for RegionalResistanceSlots {}
 unsafe impl Sync for ScopedDeathSlots {}
 
@@ -1437,6 +1581,7 @@ impl RegionalResistanceExchange {
             worker_count,
             infected_cells: 6 * bacteria_count,
             pair_cells: 6 * bacteria_count * drug_count,
+            drug_count,
             slots: OnceLock::new(),
             sender: Mutex::new(None),
             writer: Mutex::new(None),
@@ -1459,9 +1604,13 @@ impl RegionalResistanceExchange {
                 infected: (0..slot_infected).map(|_| UnsafeCell::new(0)).collect(),
                 positive: (0..slot_pairs).map(|_| UnsafeCell::new(0)).collect(),
                 sum_q: (0..slot_pairs).map(|_| UnsafeCell::new(0)).collect(),
+                touched: (0..self.worker_count * self.pair_cells.div_ceil(REGIONAL_PAIR_BLOCK))
+                    .map(|_| AtomicBool::new(false))
+                    .collect(),
+                partitions: (0..self.worker_count).map(|_| Mutex::new(None)).collect(),
             })
             .unwrap_or_else(|_| panic!("regional resistance output may be enabled only once"));
-        let (sender, receiver) = mpsc::sync_channel::<RegionalResistanceRow>(1);
+        let (sender, receiver) = mpsc::sync_channel::<RegionalWrite>(1);
         let writer = thread::spawn(move || {
             let mut stream = match RegionalResistanceOutputStream::new(output, run_id) {
                 Ok(stream) => stream,
@@ -1474,9 +1623,18 @@ impl RegionalResistanceExchange {
             let mut first_error = None;
             for row in receiver {
                 if first_error.is_none() {
-                    if let Err(error) =
-                        stream.write_row(row.epoch, &row.infected, &row.positive, &row.sum_q)
-                    {
+                    let result = match row {
+                        RegionalWrite::Counts(counts) => stream.write_row(
+                            counts.epoch,
+                            &counts.infected,
+                            &counts.positive,
+                            &counts.sum_q,
+                        ),
+                        RegionalWrite::Fragments(epoch, parts) => {
+                            stream.write_fragments(epoch, &parts)
+                        }
+                    };
+                    if let Err(error) = result {
                         first_error = Some(error.to_string());
                     }
                 }
@@ -1586,60 +1744,199 @@ impl RegionalResistanceExchange {
         }
     }
 
-    unsafe fn slot_mut(&self, worker: usize) -> (&mut [u64], &mut [u64], &mut [u64]) {
+    unsafe fn slot_mut(&self, worker: usize) -> RegionalWorkerSlot<'_> {
+        assert!(worker < self.worker_count);
         let slots = self.slots.get().expect("regional slots enabled");
         let infected_start = worker * self.infected_cells;
         let pair_start = worker * self.pair_cells;
-        (
-            std::slice::from_raw_parts_mut(
+        let blocks = self.pair_cells.div_ceil(REGIONAL_PAIR_BLOCK);
+        RegionalWorkerSlot {
+            infected: std::slice::from_raw_parts_mut(
                 slots.infected.as_ptr().add(infected_start).cast::<u64>() as *mut u64,
                 self.infected_cells,
             ),
-            std::slice::from_raw_parts_mut(
+            positive: std::slice::from_raw_parts_mut(
                 slots.positive.as_ptr().add(pair_start).cast::<u64>() as *mut u64,
                 self.pair_cells,
             ),
-            std::slice::from_raw_parts_mut(
+            sum_q: std::slice::from_raw_parts_mut(
                 slots.sum_q.as_ptr().add(pair_start).cast::<u64>() as *mut u64,
                 self.pair_cells,
             ),
-        )
+            touched: &slots.touched[worker * blocks..(worker + 1) * blocks],
+        }
     }
 
-    fn commit(&self, epoch: u64) {
-        self.commit_regional_resistance(epoch);
-        self.commit_scoped_deaths(epoch);
-    }
-
-    fn commit_regional_resistance(&self, epoch: u64) {
+    fn reduce_partition(&self, owner: usize, epoch: u64) {
         let Some(slots) = self.slots.get() else {
             return;
         };
+        // With a single worker, keep formatting off the model thread.
+        if self.worker_count == 1 {
+            return;
+        }
+        // Format while the counts are local to the reducer. A failed reduction
+        // or validation leaves this slot empty so the original serial route
+        // reports the first error in worker and cell order.
+        let first = self.infected_cells * owner / self.worker_count;
+        let fragment = self
+            .reduce_range(slots, epoch, owner, self.worker_count)
+            .ok()
+            .and_then(|row| {
+                RegionalResistanceFragment::encode(
+                    epoch,
+                    first,
+                    &row.infected,
+                    &row.positive,
+                    &row.sum_q,
+                )
+                .ok()
+            });
+        *slots.partitions[owner]
+            .lock()
+            .expect("regional partition lock poisoned") = fragment;
+    }
+
+    fn take_partitions(
+        &self,
+        slots: &RegionalResistanceSlots,
+        epoch: u64,
+    ) -> Option<RegionalWrite> {
+        let mut parts = Vec::with_capacity(self.worker_count);
+        // Drain all slots even on failure, so replay cannot leave stale data.
+        for partition in &slots.partitions {
+            let Some(part) = partition
+                .lock()
+                .expect("regional partition lock poisoned")
+                .take()
+            else {
+                continue;
+            };
+            assert_eq!(part.epoch(), epoch, "stale regional partition");
+            parts.push(part);
+        }
+        (parts.len() == self.worker_count).then_some(RegionalWrite::Fragments(epoch, parts))
+    }
+
+    fn reduce_range(
+        &self,
+        slots: &RegionalResistanceSlots,
+        epoch: u64,
+        owner: usize,
+        owners: usize,
+    ) -> Result<RegionalResistanceRow, &'static str> {
+        let infected_start = self.infected_cells * owner / owners;
+        let infected_end = self.infected_cells * (owner + 1) / owners;
+        // Keep each denominator and all its drug pairs on the same reducer.
+        let pair_start = infected_start * self.drug_count;
+        let pair_end = infected_end * self.drug_count;
         let mut row = RegionalResistanceRow {
             epoch,
-            infected: vec![0; self.infected_cells],
-            positive: vec![0; self.pair_cells],
-            sum_q: vec![0; self.pair_cells],
+            infected: vec![0; infected_end - infected_start],
+            positive: vec![0; pair_end - pair_start],
+            sum_q: vec![0; pair_end - pair_start],
+        };
+        // SAFETY: all workers have published, and cannot reuse these slots
+        // until every reducer and the sole committer have finished reading.
+        let read = |cell: &UnsafeCell<u64>| unsafe { *cell.get() };
+        // Two operands below 2^63 always fit when added. OR the operands
+        // across the plane to keep the common loop to adds and bitwise ORs.
+        // A set high bit requests an exact check before the next worker.
+        let add_and_flag = |totals: &mut [u64], cells: &[UnsafeCell<u64>]| {
+            assert_eq!(totals.len(), cells.len());
+            let mut operands = 0u64;
+            for (total, cell) in totals.iter_mut().zip(cells) {
+                let value = read(cell);
+                operands |= *total | value;
+                *total = total.wrapping_add(value);
+            }
+            operands >> 63 != 0
         };
         for worker in 0..self.worker_count {
-            for cell in 0..self.infected_cells {
-                let value = unsafe { *slots.infected[worker * self.infected_cells + cell].get() };
-                row.infected[cell] = row.infected[cell]
-                    .checked_add(value)
-                    .expect("regional infected reduction overflow");
+            let start = worker * self.infected_cells;
+            let infected = &slots.infected[start + infected_start..start + infected_end];
+            // A wrapped unsigned sum is smaller than either addend.
+            if add_and_flag(&mut row.infected, infected) {
+                for (&sum, cell) in row.infected.iter().zip(infected) {
+                    if sum < read(cell) {
+                        return Err("regional infected reduction overflow");
+                    }
+                }
             }
-            for pair in 0..self.pair_cells {
-                let index = worker * self.pair_cells + pair;
-                let positive = unsafe { *slots.positive[index].get() };
-                let sum_q = unsafe { *slots.sum_q[index].get() };
-                row.positive[pair] = row.positive[pair]
-                    .checked_add(positive)
-                    .expect("regional positive reduction overflow");
-                row.sum_q[pair] = row.sum_q[pair]
-                    .checked_add(sum_q)
-                    .expect("regional sum reduction overflow");
+
+            let start = worker * self.pair_cells;
+            let blocks = self.pair_cells.div_ceil(REGIONAL_PAIR_BLOCK);
+            let touched = &slots.touched[worker * blocks..(worker + 1) * blocks];
+            let mut first = pair_start;
+            while first < pair_end {
+                // Keep the serial route and the overflow replay dense. A
+                // partition can start or end inside a marked block. Coalesce
+                // consecutive marked blocks for the existing vector loop.
+                let mut end = pair_end;
+                if owners != 1 {
+                    let block = first / REGIONAL_PAIR_BLOCK;
+                    end = ((block + 1) * REGIONAL_PAIR_BLOCK).min(pair_end);
+                    if !touched[block].load(Ordering::Relaxed) {
+                        first = end;
+                        continue;
+                    }
+                    while end < pair_end
+                        && touched[end / REGIONAL_PAIR_BLOCK].load(Ordering::Relaxed)
+                    {
+                        end = (end + REGIONAL_PAIR_BLOCK).min(pair_end);
+                    }
+                }
+                let positive = &slots.positive[start + first..start + end];
+                let sum_q = &slots.sum_q[start + first..start + end];
+                let out = first - pair_start..end - pair_start;
+                let positive_totals = &mut row.positive[out.clone()];
+                let sum_totals = &mut row.sum_q[out];
+                let check_positive = add_and_flag(positive_totals, positive);
+                let check_sum = add_and_flag(sum_totals, sum_q);
+                if check_positive || check_sum {
+                    // Check both planes in pair order to preserve the first error.
+                    for pair in 0..positive.len() {
+                        if positive_totals[pair] < read(&positive[pair]) {
+                            return Err("regional positive reduction overflow");
+                        }
+                        if sum_totals[pair] < read(&sum_q[pair]) {
+                            return Err("regional sum reduction overflow");
+                        }
+                    }
+                }
+                first = end;
             }
         }
+        Ok(row)
+    }
+
+    fn commit(&self, epoch: u64) {
+        self.commit_regional_resistance(epoch, false);
+        self.commit_scoped_deaths(epoch);
+    }
+
+    fn commit_partitioned(&self, epoch: u64) {
+        self.commit_regional_resistance(epoch, self.worker_count > 1);
+        self.commit_scoped_deaths(epoch);
+    }
+
+    fn commit_regional_resistance(&self, epoch: u64, partitioned: bool) {
+        let Some(slots) = self.slots.get() else {
+            return;
+        };
+        let row = if partitioned {
+            self.take_partitions(slots, epoch)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| {
+            // Serial schedules and replay share the original order of workers,
+            // infected counts, interleaved pair checks and writer validation.
+            RegionalWrite::Counts(
+                self.reduce_range(slots, epoch, 0, 1)
+                    .unwrap_or_else(|message| panic!("{message}")),
+            )
+        });
         self.sender
             .lock()
             .expect("regional sender lock poisoned")
@@ -1792,7 +2089,7 @@ mod regional_resistance_exchange_tests {
         assert_eq!(exchange.retained_u64_cells(), expected_cells);
         for epoch in 0..64 {
             for worker in 0..4 {
-                let (infected, positive, sum_q) = unsafe { exchange.slot_mut(worker) };
+                let (infected, positive, sum_q) = unsafe { exchange.slot_mut(worker) }.dense();
                 infected.fill(0);
                 positive.fill(0);
                 sum_q.fill(0);
@@ -1805,6 +2102,304 @@ mod regional_resistance_exchange_tests {
         assert_eq!(attestation.rows, 64);
         assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 65);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn regional_partitions_match_serial_rows_and_release_scratch() {
+        let exchange = RegionalResistanceExchange::new(48, 42, 62);
+        exchange.enable_writer(io::sink(), 1);
+        let mut expected = RegionalResistanceOutputStream::new(io::sink(), 1).unwrap();
+        let width = exchange.infected_cells + 2 * exchange.pair_cells;
+        for epoch in 0..4 {
+            for worker in 0..exchange.worker_count {
+                // SAFETY: all publishers run on this thread before the scoped reducers.
+                let mut slot = unsafe { exchange.slot_mut(worker) };
+                if epoch >= 2 {
+                    // Dense -> sparse -> empty. Compare with the dense serial read,
+                    // including the tail block and a split through a marked block.
+                    slot.reset();
+                    assert!(slot.infected.iter().all(|&v| v == 0));
+                    assert!(slot
+                        .positive
+                        .iter()
+                        .chain(slot.sum_q.iter())
+                        .all(|&v| v == 0));
+                    assert!(slot.touched.iter().all(|bit| !bit.load(Ordering::Relaxed)));
+                    if epoch == 2 && worker % 3 != 0 {
+                        slot.infected.fill(2);
+                        // A represented positive with zero sum in its own block.
+                        slot.add_pair(96, 0);
+                        // The first of 48 reducers owns 5 groups of 62 drugs.
+                        // Block 9 spans the boundary between pairs 309 and 310.
+                        for index in [0, 31, 32, 309, 310, 310, exchange.pair_cells - 1] {
+                            slot.add_pair(index, worker as u64 + 1);
+                        }
+                    }
+                    continue;
+                }
+                let (infected, positive, sum_q) = slot.dense();
+                for (index, count) in infected.iter_mut().enumerate() {
+                    *count = 8 + (index + worker) as u64 + epoch;
+                }
+                for pair in 0..positive.len() {
+                    positive[pair] = ((pair + worker) as u64 + epoch) % 8;
+                    sum_q[pair] = positive[pair] * (pair as u64 + 1);
+                }
+            }
+            let slots = exchange.slots.get().unwrap();
+            let serial = exchange.reduce_range(slots, epoch, 0, 1).unwrap();
+            if epoch == 2 {
+                assert_eq!((serial.positive[96], serial.sum_q[96]), (32, 0));
+                assert_eq!(&serial.positive[309..=310], &[32, 64]);
+                assert_eq!(&serial.sum_q[309..=310], &[800, 1600]);
+            }
+            expected
+                .write_row(epoch, &serial.infected, &serial.positive, &serial.sum_q)
+                .unwrap();
+            thread::scope(|scope| {
+                let shared = &exchange;
+                for owner in (0..shared.worker_count).rev() {
+                    scope.spawn(move || shared.reduce_partition(owner, epoch));
+                }
+            });
+            assert_eq!(exchange.retained_u64_cells(), exchange.worker_count * width);
+            assert!(slots
+                .partitions
+                .iter()
+                .all(|part| part.lock().unwrap().is_some()));
+            exchange.commit_partitioned(epoch);
+            assert!(slots
+                .partitions
+                .iter()
+                .all(|part| part.lock().unwrap().is_none()));
+            assert_eq!(exchange.retained_u64_cells(), exchange.worker_count * width);
+        }
+        assert_eq!(
+            exchange.finish().unwrap().unwrap(),
+            expected.finish().unwrap()
+        );
+    }
+
+    #[test]
+    fn regional_single_worker_keeps_serial_rows_without_fragments() {
+        let exchange = RegionalResistanceExchange::new(1, 42, 62);
+        exchange.enable_writer(io::sink(), 1);
+        let mut expected = RegionalResistanceOutputStream::new(io::sink(), 1).unwrap();
+        for epoch in 0..2 {
+            // SAFETY: the sole publisher finishes before reduction or commit.
+            let mut slot = unsafe { exchange.slot_mut(0) };
+            slot.reset();
+            if epoch == 0 {
+                slot.infected[4] = 1;
+                slot.add_pair(309, 13);
+            }
+            expected
+                .write_row(epoch, slot.infected, slot.positive, slot.sum_q)
+                .unwrap();
+            exchange.reduce_partition(0, epoch);
+            let slots = exchange.slots.get().unwrap();
+            assert!(slots.partitions[0].lock().unwrap().is_none());
+            exchange.commit_partitioned(epoch);
+        }
+        assert_eq!(
+            exchange.finish().unwrap().unwrap(),
+            expected.finish().unwrap()
+        );
+    }
+
+    #[test]
+    fn regional_fragment_validation_replays_in_pair_order_and_drains_the_writer() {
+        let exchange = RegionalResistanceExchange::new(3, 42, 62);
+        exchange.enable_writer(io::sink(), 1);
+        // SAFETY: this test owns the slots outside reduction and commit.
+        let (_, positive, sum_q) = unsafe { exchange.slot_mut(0) }.dense();
+        positive[0] = 1;
+        *sum_q.last_mut().unwrap() = 1;
+        for owner in (0..exchange.worker_count).rev() {
+            exchange.reduce_partition(owner, 17);
+        }
+        let slots = exchange.slots.get().unwrap();
+        assert!(slots.partitions[2].lock().unwrap().is_none());
+        assert!(slots.partitions[1].lock().unwrap().is_some());
+        assert!(slots.partitions[0].lock().unwrap().is_none());
+        exchange.commit_partitioned(17);
+        assert!(slots
+            .partitions
+            .iter()
+            .all(|part| part.lock().unwrap().is_none()));
+        // Later rows must not block or replace the first validation error.
+        // SAFETY: the previous commit has finished reading the slots.
+        let (_, positive, sum_q) = unsafe { exchange.slot_mut(0) }.dense();
+        positive[0] = 0;
+        *sum_q.last_mut().unwrap() = 0;
+        for epoch in 18..21 {
+            for owner in 0..exchange.worker_count {
+                exchange.reduce_partition(owner, epoch);
+            }
+            exchange.commit_partitioned(epoch);
+        }
+        assert_eq!(
+            exchange.finish().unwrap_err(),
+            "regional resistance row 17 positive count exceeds infected denominator"
+        );
+    }
+
+    #[test]
+    fn regional_fragment_write_zero_drains_later_rows_and_preserves_first_error() {
+        struct ZeroAfterHeader {
+            header_complete: bool,
+            attempted: Option<Sender<()>>,
+        }
+
+        impl Write for ZeroAfterHeader {
+            fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+                if !self.header_complete {
+                    self.header_complete = buffer.contains(&b'\n');
+                    return Ok(buffer.len());
+                }
+                assert!(!buffer.is_empty());
+                self.attempted
+                    .take()
+                    .expect("writer retried after WriteZero")
+                    .send(())
+                    .unwrap();
+                Ok(0)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        // Bound both the blocking sends on the one-row queue and the writer join.
+        let (done, result) = mpsc::channel();
+        let producer = thread::spawn(move || {
+            let (attempted, observed) = mpsc::channel();
+            let exchange = RegionalResistanceExchange::new(3, 42, 62);
+            exchange.enable_writer(
+                ZeroAfterHeader {
+                    header_complete: false,
+                    attempted: Some(attempted),
+                },
+                1,
+            );
+            let slots = exchange.slots.get().unwrap();
+            for epoch in 0..5 {
+                // Force serial validation replay on row 2 with a zero denominator.
+                // SAFETY: this thread owns the slots between commits.
+                let (_, positive, _) = unsafe { exchange.slot_mut(0) }.dense();
+                positive[0] = u64::from(epoch == 2);
+                for (owner, part) in slots.partitions.iter().enumerate() {
+                    exchange.reduce_partition(owner, epoch);
+                    assert_eq!(part.lock().unwrap().is_none(), epoch == 2 && owner == 0);
+                }
+                exchange.commit_partitioned(epoch);
+                assert!(slots
+                    .partitions
+                    .iter()
+                    .all(|part| part.lock().unwrap().is_none()));
+                if epoch == 0 {
+                    observed.recv().unwrap();
+                }
+            }
+            done.send(exchange.finish()).unwrap();
+        });
+        let outcome = result
+            .recv_timeout(Duration::from_secs(10))
+            .expect("regional producer or writer stalled or panicked");
+        producer.join().unwrap();
+
+        // The exchange exposes only the display text of the original I/O error.
+        let mut full: &mut [u8] = &mut [];
+        let expected = full.write_all(b"x").unwrap_err();
+        assert_eq!(expected.kind(), io::ErrorKind::WriteZero);
+        assert_eq!(outcome.unwrap_err(), expected.to_string());
+    }
+
+    #[test]
+    fn regional_high_bits_can_sum_to_max_without_overflow() {
+        let exchange = RegionalResistanceExchange::new(2, 42, 62);
+        exchange.enable_writer(io::sink(), 1);
+        for (worker, value) in [1 << 63, u64::MAX >> 1].into_iter().enumerate() {
+            // SAFETY: the test owns both slots and commits synchronously.
+            let (infected, positive, sum_q) = unsafe { exchange.slot_mut(worker) }.dense();
+            infected[0] = value;
+            positive[0] = value;
+            sum_q[0] = value;
+            positive[1] = 1;
+            sum_q[1] = 100 + worker as u64;
+        }
+        exchange.commit(0);
+        for owner in 0..exchange.worker_count {
+            exchange.reduce_partition(owner, 1);
+        }
+        exchange.commit_partitioned(1);
+
+        let mut expected = RegionalResistanceOutputStream::new(io::sink(), 1).unwrap();
+        let mut infected = vec![0; exchange.infected_cells];
+        let mut positive = vec![0; exchange.pair_cells];
+        let mut sum_q = vec![0; exchange.pair_cells];
+        infected[0] = u64::MAX;
+        positive[..2].copy_from_slice(&[u64::MAX, 2]);
+        sum_q[..2].copy_from_slice(&[u64::MAX, 201]);
+        expected.write_row(0, &infected, &positive, &sum_q).unwrap();
+        expected.write_row(1, &infected, &positive, &sum_q).unwrap();
+        assert_eq!(
+            exchange.finish().unwrap().unwrap(),
+            expected.finish().unwrap()
+        );
+    }
+
+    #[test]
+    fn regional_overflows_follow_worker_and_pair_order_before_sending() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let exchange = RegionalResistanceExchange::new(3, 42, 62);
+        exchange.enable_writer(io::sink(), 1);
+        let last = exchange.pair_cells - 1;
+        // Start at MAX, then add one on the specified worker for each plane.
+        for (infected_at, positive_at, sum_at, sum_pair, expected) in [
+            (1, 1, 1, 0, "regional infected reduction overflow"),
+            (2, 1, 1, 0, "regional sum reduction overflow"),
+            (2, 1, 1, last, "regional positive reduction overflow"),
+            (2, 1, 2, 0, "regional positive reduction overflow"),
+            (2, 2, 1, last, "regional sum reduction overflow"),
+        ] {
+            for worker in 0..3 {
+                // SAFETY: the test owns every slot and commits synchronously.
+                let (infected, positive, sum_q) = unsafe { exchange.slot_mut(worker) }.dense();
+                let value = |at: usize| match worker {
+                    0 => u64::MAX,
+                    _ => u64::from(worker == at),
+                };
+                *infected.last_mut().unwrap() = value(infected_at);
+                positive[last] = value(positive_at);
+                sum_q.fill(0);
+                sum_q[sum_pair] = value(sum_at);
+            }
+            for partitioned in [false, true] {
+                let panic = catch_unwind(AssertUnwindSafe(|| {
+                    if partitioned {
+                        for owner in (0..exchange.worker_count).rev() {
+                            exchange.reduce_partition(owner, 0);
+                        }
+                        let slots = exchange.slots.get().unwrap();
+                        assert!(slots.partitions[1].lock().unwrap().is_some());
+                        assert!(slots.partitions[2].lock().unwrap().is_none());
+                        exchange.commit_partitioned(0);
+                    } else {
+                        exchange.commit(0);
+                    }
+                }))
+                .unwrap_err();
+                let message = panic
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
+                assert_eq!(message, Some(expected));
+            }
+        }
+        assert_eq!(exchange.finish().unwrap().unwrap().rows, 0);
     }
 
     #[test]
@@ -2011,7 +2606,10 @@ struct SummaryExchange {
     reduced: EpochBarrier,
 }
 
-// Each slot has one writer. Global cells have one reducer between the two barriers.
+// SAFETY: each worker publishes one slot and keeps it frozen through commit.
+// Parallel reducers own disjoint ranges by worker ID or unique queue claim.
+// The barrier or final queue increment orders their writes before log commit.
+// In serial mode one claimant reduces and commits the entire row.
 unsafe impl Sync for SummaryExchange {}
 
 impl SummaryExchange {
@@ -2349,15 +2947,19 @@ impl SummaryExchange {
         }
     }
 
-    fn reduce(&self, worker_id: usize) -> u64 {
+    fn cell_range(&self, owner: usize) -> std::ops::Range<usize> {
+        let cells = self.global_sum.len();
+        cells * owner / self.worker_count..cells * (owner + 1) / self.worker_count
+    }
+
+    fn reduce(&self, owner: usize) -> u64 {
         let q_cells = self.global_sum_q.len();
         self.reduce_grid_sum_range(
-            q_cells * worker_id / self.worker_count,
-            q_cells * (worker_id + 1) / self.worker_count,
+            q_cells * owner / self.worker_count,
+            q_cells * (owner + 1) / self.worker_count,
         );
         let cell_count = self.global_sum.len();
-        let start = cell_count * worker_id / self.worker_count;
-        let end = cell_count * (worker_id + 1) / self.worker_count;
+        let std::ops::Range { start, end } = self.cell_range(owner);
         if self.native_reduce {
             native_summary_reduce(
                 &self.slot_sum,
@@ -2375,35 +2977,35 @@ impl SummaryExchange {
                 let mut positive = 0u64;
                 for worker in 0..self.worker_count {
                     let index = worker * cell_count + cell;
-                    // SAFETY: all row writers are held beyond `published`.
+                    // SAFETY: published slots stay frozen through commit.
                     sum += unsafe { *self.slot_sum[index].get() };
                     positive = positive.wrapping_add(unsafe { *self.slot_positive[index].get() });
                 }
-                // SAFETY: cell ranges are disjoint until every reducer reaches `reduced`.
+                // SAFETY: only this owner writes cells in start..end.
                 unsafe {
                     *self.global_sum[cell].get() = sum;
                     *self.global_positive[cell].get() = positive;
                 }
             }
         }
-        if worker_id == 0 {
+        if owner == 0 {
             for compartment in 0..2 {
                 let records = self.slot_records.iter().fold(0u64, |records, slot| {
-                    // SAFETY: all row writers are held beyond `published`.
+                    // SAFETY: published slots stay frozen through commit.
                     records.wrapping_add(unsafe { (&*slot.get())[compartment] })
                 });
                 self.global_records[compartment].store(records, Ordering::Relaxed);
             }
         }
         if self.collect_contextual_resistance || self.persist_resistance_summary {
-            self.reduce_infection_context_deltas(worker_id);
+            self.reduce_infection_context_deltas(owner);
         }
         if self.collect_genotype_detail {
-            self.reduce_mechanism_deltas(worker_id);
+            self.reduce_mechanism_deltas(owner);
         }
         let positive_record_cell_count = self.global_positive_records.len();
-        let positive_record_start = positive_record_cell_count * worker_id / self.worker_count;
-        let positive_record_end = positive_record_cell_count * (worker_id + 1) / self.worker_count;
+        let positive_record_start = positive_record_cell_count * owner / self.worker_count;
+        let positive_record_end = positive_record_cell_count * (owner + 1) / self.worker_count;
         self.reduce_positive_record_range(positive_record_start, positive_record_end);
         ((end - start) * self.worker_count) as u64
     }
@@ -2429,11 +3031,11 @@ impl SummaryExchange {
                 for worker in 0..self.worker_count {
                     let index = worker * cell_count + cell;
                     // SAFETY: every row was published before the coordinator released this
-                    // generation, and only the summary-state claimant executes this reduction.
+                    // generation, and only the serial claimant executes this reduction.
                     sum += unsafe { *self.slot_sum[index].get() };
                     positive = positive.wrapping_add(unsafe { *self.slot_positive[index].get() });
                 }
-                // SAFETY: the summary-state claimant is the sole global-cell writer.
+                // SAFETY: the serial claimant is the sole global-cell writer.
                 unsafe {
                     *self.global_sum[cell].get() = sum;
                     *self.global_positive[cell].get() = positive;
@@ -2628,8 +3230,8 @@ impl SummaryExchange {
                 .rotate_left(17);
         // Output-only detail planes must not perturb the canonical model checksum.
         for cell in 0..self.resistance_layout.cell_count() {
-            // SAFETY: the barrier or pipelined summary state establishes completion of every
-            // reducer before global cells are read.
+            // SAFETY: the barrier or the acquire of all summary commits
+            // establishes completion of every reducer before this read.
             let sum = unsafe { *self.global_sum[cell].get() };
             let positive = unsafe { *self.global_positive[cell].get() };
             checksum =
@@ -2669,7 +3271,7 @@ fn native_summary_reduce(
     global_sum: &[UnsafeCell<f64>],
     global_positive: &[UnsafeCell<u64>],
 ) {
-    // SAFETY: the exchange barriers hold all row writers and give this caller a
+    // SAFETY: the exchange freezes all input rows and gives this caller a
     // disjoint output range. The native kernel does not access outside these arrays.
     unsafe {
         amr_v3_reduce_genotype_summaries_avx512(
@@ -2764,6 +3366,22 @@ pub(crate) struct ExchangeModeOverride {
     /// outside tests.
     #[cfg(test)]
     pub ratchet_writer_moved_for_test: bool,
+}
+
+impl ExchangeModeOverride {
+    fn from_environment() -> Self {
+        let enabled = |name: &str| {
+            std::env::var(name)
+                .map(|value| !matches!(value.as_str(), "" | "0" | "false" | "off"))
+                .unwrap_or(true)
+        };
+        Self {
+            lookahead: enabled("AMR_V3_EPOCH_EXCHANGE_LOOKAHEAD"),
+            partitioned_summary: enabled("AMR_V3_PIPELINED_PARTITIONED_SUMMARY"),
+            #[cfg(test)]
+            ratchet_writer_moved_for_test: false,
+        }
+    }
 }
 
 pub struct GenotypeEpochRuntime {
@@ -3506,6 +4124,10 @@ impl GenotypeEpochRuntime {
         );
         let pipelined_epoch_exchange =
             Arc::new(PipelinedEpochExchange::new(config.worker_count).with_fault(fault.clone()));
+        // Serial and partitioned reducers write the same global cells. Resolve
+        // their mutually exclusive schedules once before starting any workers.
+        let exchange_mode =
+            exchange_mode_override.unwrap_or_else(ExchangeModeOverride::from_environment);
         let (ready_tx, ready_rx) = mpsc::channel();
         let mut workers = Vec::with_capacity(config.worker_count);
         for worker_id in 0..config.worker_count {
@@ -3529,7 +4151,7 @@ impl GenotypeEpochRuntime {
                 start,
                 end,
                 requested_cpu,
-                exchange_mode_override,
+                Some(exchange_mode),
                 config.clone(),
                 Arc::clone(&programs.program),
                 Arc::clone(&programs.acquisition),
@@ -5447,6 +6069,9 @@ impl GenotypeShard {
         pipelined_epoch_exchange: Arc<PipelinedEpochExchange>,
         exchange_mode_override: Option<ExchangeModeOverride>,
     ) -> Self {
+        // Direct shard fixtures can omit the runtime's resolved mode.
+        let exchange_mode =
+            exchange_mode_override.unwrap_or_else(ExchangeModeOverride::from_environment);
         let people = global_end.saturating_sub(global_start);
         let mut infection_genotypes =
             ResistanceGenotypeTable::new(&program, ResistanceCompartment::Infection);
@@ -6211,24 +6836,10 @@ impl GenotypeShard {
             deferred_carrier_reconciliation,
             native_carrier_reconciliation,
             native_carrier_min_records: native_carrier_reconciliation_min_records(),
-            epoch_exchange_lookahead: exchange_mode_override
-                .map(|mode| mode.lookahead)
-                .unwrap_or_else(|| {
-                    std::env::var("AMR_V3_EPOCH_EXCHANGE_LOOKAHEAD")
-                        .map(|value| !matches!(value.as_str(), "" | "0" | "false" | "off"))
-                        .unwrap_or(true)
-                }),
+            epoch_exchange_lookahead: exchange_mode.lookahead,
             #[cfg(test)]
-            ratchet_writer_moved_for_test: exchange_mode_override
-                .map(|mode| mode.ratchet_writer_moved_for_test)
-                .unwrap_or(false),
-            pipelined_partitioned_summary: exchange_mode_override
-                .map(|mode| mode.partitioned_summary)
-                .unwrap_or_else(|| {
-                    std::env::var("AMR_V3_PIPELINED_PARTITIONED_SUMMARY")
-                        .map(|value| !matches!(value.as_str(), "" | "0" | "false" | "off"))
-                        .unwrap_or(true)
-                }),
+            ratchet_writer_moved_for_test: exchange_mode.ratchet_writer_moved_for_test,
+            pipelined_partitioned_summary: exchange_mode.partitioned_summary,
             acquisition_clearance_lower_bound: std::env::var(
                 "AMR_V3_ACQUISITION_CLEARANCE_LOWER_BOUND",
             )
@@ -6962,32 +7573,21 @@ impl GenotypeShard {
 
     fn capture_post_rule_regional_resistance_snapshot(&mut self) {
         self.infection_genotypes
-            .collect_runtime_summary_into(&mut self.infection_summary);
+            .prepare_infection_snapshot(&mut self.infection_summary);
         self.infection_mechanism_tracker
             .drain_into(&mut self.infection_summary.mechanism_deltas);
-        self.infection_summary.sum_q_by_pair.fill(0);
-        self.infection_summary.positive_by_pair.fill(0);
-        self.infection_summary.positive_records_by_bacteria.fill(0);
-        self.infection_summary.mic_sum_by_pair.fill(0.0);
-        self.infection_summary.mic_lt2_by_pair.fill(0);
-        self.infection_summary
-            .hospital_acquired_sum_q_by_pair
-            .fill(0);
-        self.infection_summary.hospitalized_positive_by_pair.fill(0);
-        self.infection_summary.hospitalized_sum_q_by_pair.fill(0);
+        let detail = self.infection_summary.collects_detail();
+        let mut snapshot = InfectionSnapshot::new(&self.infection_genotypes, detail);
         self.schema6_context_snapshot.fill(0);
         let bacteria_count = self.infections.len();
         let drug_count = self.program.drug_count();
         // SAFETY: this worker exclusively owns its indexed slot until the
-        // exchange publication barrier; the global committer reads it only
-        // after every worker has arrived.
+        // exchange publication barrier. Reducers and the committer read
+        // it only after every worker has arrived.
         let mut regional = if self.regional_resistance_exchange.enabled() {
-            let (infected, positive, sum_q) =
-                unsafe { self.regional_resistance_exchange.slot_mut(self.worker_id) };
-            infected.fill(0);
-            positive.fill(0);
-            sum_q.fill(0);
-            Some((infected, positive, sum_q))
+            let mut slot = unsafe { self.regional_resistance_exchange.slot_mut(self.worker_id) };
+            slot.reset();
+            Some(slot)
         } else {
             None
         };
@@ -7015,46 +7615,37 @@ impl GenotypeShard {
                     [DailyInfectionContextStock::CurrentlyHospitalizedInfections as usize
                         * bacteria_count
                         + bacteria] += u64::from(hospitalized);
-                if let Some((infected, _, _)) = regional.as_mut() {
-                    infected[region * bacteria_count + bacteria] += 1;
+                if let Some(slot) = regional.as_mut() {
+                    slot.infected[region * bacteria_count + bacteria] += 1;
                 }
-                let profile = self
-                    .infection_genotypes
-                    .profile(bacteria, slab.profile[record]);
-                let mut any_positive = false;
-                for (drug, &value) in profile.iter().enumerate() {
-                    let q = u64::from(current_v1_resistance_numerator(value));
-                    let pair = bacteria * drug_count + drug;
+                let profile = snapshot.get(bacteria, slab.profile[record]);
+                let base = bacteria * drug_count;
+                if detail {
+                    profile.add_detail(
+                        &mut self.infection_summary.mic_sum_by_pair[base..base + drug_count],
+                        &mut self.infection_summary.mic_lt2_by_pair[base..base + drug_count],
+                    );
+                }
+                let mut positive_drugs = profile.positive;
+                let any_positive = positive_drugs != 0;
+                let acquired = slab.clinical_flags[record] & INFECTION_HOSPITAL_ACQUIRED != 0;
+                while positive_drugs != 0 {
+                    let drug = positive_drugs.trailing_zeros() as usize;
+                    positive_drugs &= positive_drugs - 1;
+                    let q = u64::from(profile.numerators[drug]);
+                    let pair = base + drug;
                     self.infection_summary.sum_q_by_pair[pair] += q;
-                    self.infection_summary.positive_by_pair[pair] += u64::from(q != 0);
-                    any_positive |= q != 0;
+                    self.infection_summary.positive_by_pair[pair] += 1;
                     if hospitalized {
-                        self.infection_summary.hospitalized_positive_by_pair[pair] +=
-                            u64::from(q != 0);
+                        self.infection_summary.hospitalized_positive_by_pair[pair] += 1;
                         self.infection_summary.hospitalized_sum_q_by_pair[pair] += q;
                     }
-                    if slab.clinical_flags[record] & INFECTION_HOSPITAL_ACQUIRED != 0 {
+                    if acquired {
                         self.infection_summary.hospital_acquired_sum_q_by_pair[pair] += q;
                     }
-                    if !self.infection_summary.mic_sum_by_pair.is_empty() {
-                        let mic = crate::engine_v3::genotype::standardized_mic(
-                            q as f64 / f64::from(u16::MAX),
-                            self.program.pair_potency()[pair],
-                        );
-                        self.infection_summary.mic_sum_by_pair[pair] += mic;
-                        let potency = self.program.pair_potency()[pair];
-                        self.infection_summary.mic_lt2_by_pair[pair] += u64::from(
-                            potency > 0.5
-                                && q as f64 / f64::from(u16::MAX)
-                                    < crate::engine_v3::genotype::mic_lt2_threshold(potency),
-                        );
-                    }
-                    if let Some((_, positive, sum_q)) = regional.as_mut() {
+                    if let Some(slot) = regional.as_mut() {
                         let index = (region * bacteria_count + bacteria) * drug_count + drug;
-                        sum_q[index] = sum_q[index]
-                            .checked_add(q)
-                            .expect("regional resistance sum overflow");
-                        positive[index] += u64::from(q != 0);
+                        slot.add_pair(index, q);
                     }
                 }
                 self.infection_summary.positive_records_by_bacteria[bacteria] +=
@@ -7074,7 +7665,6 @@ impl GenotypeShard {
                         + bacteria] += u64::from(any_positive && hospitalized);
             }
         }
-        self.infection_summary.context_deltas.clear();
         for pair in 0..self.program.pair_count() {
             let values = [
                 self.infection_summary.hospital_acquired_sum_q_by_pair[pair],
@@ -8939,7 +9529,9 @@ impl GenotypeShard {
             let mut saw_unknown = false;
             let mut due_courses = 0u64;
             let mut started_today = false;
-            for exposure in treatments.records_for_person(person) {
+            // Every current course is active, even at zero level. The active
+            // list also contains stopped courses with residual levels.
+            for exposure in treatments.active_records_for_person(person) {
                 if !exposure.is_current() {
                     continue;
                 }
@@ -9176,7 +9768,6 @@ impl GenotypeShard {
             DailyBacteriaCount::MicrobiomeResistantPresence,
             self.microbiome_genotypes
                 .stored_resistant_record_counts(&self.program)
-                .into_iter()
                 .enumerate()
                 .map(|(bacteria, count)| {
                     u64::from(self.program.has_microbiome_compartment(bacteria)) * count
@@ -9525,9 +10116,39 @@ impl GenotypeShard {
         coordinator.wait_until_ready(target_generation);
         completion.publish_barrier_elapsed = publish_wait_start.elapsed();
         completion.calibration_collects = u64::from(pending.collect_calibration);
+        if pending.collect_calibration && self.pipelined_partitioned_summary {
+            // Keep cell accounting per logical owner even when a different
+            // worker has already finished this partition during lookahead.
+            completion.reduced_cells = (self.summary_exchange.cell_range(self.worker_id).len()
+                * coordinator.parties) as u64;
+        }
 
         if coordinator.committed_generation.0.load(Ordering::Acquire) >= target_generation {
             return completion;
+        }
+
+        if pending.collect_calibration {
+            let stage_start = Instant::now();
+            if self.pipelined_partitioned_summary {
+                coordinator.reduce_summaries(
+                    pending.epoch,
+                    &self.daily_summary_exchange,
+                    &self.summary_exchange,
+                    &self.regional_resistance_exchange,
+                );
+            } else if coordinator.genotype.claim(1).is_some() {
+                // The serial reference route claims a single task for all logs.
+                completion.reduced_cells = self.summary_exchange.reduce_all();
+                self.daily_summary_exchange.reduce_all();
+                self.summary_exchange.commit(pending.epoch);
+                self.daily_summary_exchange.commit(pending.epoch);
+                self.regional_resistance_exchange.commit(pending.epoch);
+                coordinator
+                    .summaries_committed
+                    .0
+                    .store(PipelinedEpochExchange::SUMMARY_COUNT, Ordering::Release);
+            }
+            completion.calibration_elapsed = stage_start.elapsed();
         }
 
         if self.acquisition_events {
@@ -9537,9 +10158,9 @@ impl GenotypeShard {
             // observed this exchange's ready generation: every scratch
             // writer published, and the last publisher reset the dynamic
             // cursor and zeroed the pair-completion counter, before any
-            // merge for this generation. Each finished pair is published by
-            // its AcqRel increment; the full-pair-count Acquire wait and
-            // the committed-generation gate below exclude old-state readers
+            // merge for this generation. Each owner publishes its pairs by
+            // one AcqRel increment. The full-count Acquire wait and the
+            // committed-generation gate below exclude old-state readers
             // and the next phase before any reuse.
             unsafe {
                 self.profile_exchange.merge_worker_counted(
@@ -9554,43 +10175,6 @@ impl GenotypeShard {
             completion.profile_elapsed = stage_start.elapsed();
         }
 
-        if pending.collect_calibration {
-            if self.pipelined_partitioned_summary {
-                let stage_start = Instant::now();
-                completion.reduced_cells = self.summary_exchange.reduce(self.worker_id);
-                self.daily_summary_exchange.reduce(self.worker_id);
-                completion.calibration_elapsed = stage_start.elapsed();
-                if coordinator
-                    .summary_workers_completed
-                    .0
-                    .fetch_add(1, Ordering::AcqRel)
-                    + 1
-                    == coordinator.parties
-                {
-                    // The acquire half of the final RMW observes every reducer's release.
-                    // Publish completion only after the sole log writer has copied the row.
-                    self.summary_exchange.commit(pending.epoch);
-                    self.daily_summary_exchange.commit(pending.epoch);
-                    self.regional_resistance_exchange.commit(pending.epoch);
-                    coordinator.summary_state.0.store(2, Ordering::Release);
-                }
-            } else if coordinator
-                .summary_state
-                .0
-                .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-            {
-                let stage_start = Instant::now();
-                completion.reduced_cells = self.summary_exchange.reduce_all();
-                self.daily_summary_exchange.reduce_all();
-                self.summary_exchange.commit(pending.epoch);
-                self.daily_summary_exchange.commit(pending.epoch);
-                self.regional_resistance_exchange.commit(pending.epoch);
-                completion.calibration_elapsed = stage_start.elapsed();
-                coordinator.summary_state.0.store(2, Ordering::Release);
-            }
-        }
-
         let commit_wait_start = Instant::now();
         if self.acquisition_events {
             spin_until_generation_reaches(
@@ -9601,12 +10185,7 @@ impl GenotypeShard {
             );
         }
         if pending.collect_calibration {
-            spin_until_generation_reaches(
-                &coordinator.summary_state.0,
-                2,
-                &coordinator.fault,
-                "pipelined exchange (summary)",
-            );
+            coordinator.wait_for_summaries();
         }
 
         if coordinator
@@ -10804,6 +11383,15 @@ impl GenotypeShard {
         let insert_prefetch_distance = acquisition_insert_prefetch_distance();
         let insert_prefetch_occupancy = acquisition_insert_prefetch_occupancy_enabled();
         let poll_carrier_on_commit = !self.deferred_carrier_reconciliation;
+        // The resolved transaction is the fused direct commit without the
+        // carrier-flag poll. Only that commit takes it and its wider look-ahead:
+        // deferred, queued and polling commits keep the addressed commit, as do
+        // versioned pair events, whose schedules are owned by generation counters.
+        #[cfg(not(feature = "v3-versioned-pair-events"))]
+        let commit_resolved =
+            direct_microbiome_commit && fused_new_pair_resistance && !poll_carrier_on_commit;
+        #[cfg(feature = "v3-versioned-pair-events")]
+        let commit_resolved = false;
         // Program storage is immutable for the shard lifetime. Cache its current
         // bacteria row so each exposure needs only one lane address and load.
         let pair_potency = self.program.pair_potency().as_ptr();
@@ -10822,6 +11410,13 @@ impl GenotypeShard {
                     if insert_prefetch_occupancy {
                         self.microbiomes
                             .prefetch_insert_occupancy(prefetch_event.person as usize);
+                    }
+                    if commit_resolved {
+                        #[cfg(not(feature = "v3-versioned-pair-events"))]
+                        self.prefetch_new_microbiome_pair_resolved(
+                            prefetch_event.person as usize,
+                            prefetch_event.bacteria as usize,
+                        );
                     }
                 }
             }
@@ -11011,19 +11606,34 @@ impl GenotypeShard {
                 let profile =
                     self.microbiome_genotypes
                         .activate_mask(&self.program, bacteria_idx, mask);
-                self.commit_microbiome_acquisition(
-                    person,
-                    bacteria_idx,
-                    mask,
-                    profile,
-                    acquired_day,
-                    clearance_due,
-                    timestep,
-                    seed,
-                    poll_carrier_on_commit,
-                    fused_new_pair_resistance,
-                    prepared_acquisition_context.then_some(treated || context.in_hospital),
-                );
+                if commit_resolved {
+                    #[cfg(not(feature = "v3-versioned-pair-events"))]
+                    self.commit_new_microbiome_pair_resolved(
+                        person,
+                        bacteria_idx,
+                        mask,
+                        profile,
+                        acquired_day,
+                        clearance_due,
+                        timestep,
+                        seed,
+                        prepared_acquisition_context.then_some(treated || context.in_hospital),
+                    );
+                } else {
+                    self.commit_microbiome_acquisition(
+                        person,
+                        bacteria_idx,
+                        mask,
+                        profile,
+                        acquired_day,
+                        clearance_due,
+                        timestep,
+                        seed,
+                        poll_carrier_on_commit,
+                        fused_new_pair_resistance,
+                        prepared_acquisition_context.then_some(treated || context.in_hospital),
+                    );
+                }
                 // Only a completed carriage acquisition counts as incorporation.
                 if retained_persistence_sample.is_none() && from_local_persistence {
                     local_persistence_incorporations_carriage += 1;
@@ -11600,6 +12210,156 @@ impl GenotypeShard {
         } else {
             self.microbiome_new_pairs.push(pair);
         }
+    }
+
+    /// Look-ahead for one upcoming `commit_new_microbiome_pair_resolved`, beyond
+    /// the insert hints every route issues: the record's second line when it
+    /// straddles one, the episode word the writer rechecks, the presence and
+    /// blocked words the commit updates, and the treatment generation that
+    /// stamps the new pair's context. Each is a random access into shard-sized
+    /// state that the commit would otherwise wait for one event at a time.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[inline(always)]
+    fn prefetch_new_microbiome_pair_resolved(&self, person: usize, bacteria_idx: usize) {
+        self.microbiomes
+            .prefetch_insert_pair_tail(person, bacteria_idx);
+        self.acquisition_population
+            .prefetch_microbiome_commit(bacteria_idx, person);
+        self.treatments.prefetch_active_generation(person);
+    }
+
+    /// One brand-new carriage pair committed as a single resolved transaction.
+    ///
+    /// For every shard state this performs exactly the transitions of
+    /// `commit_microbiome_acquisition` with `poll_carrier_on_commit == false`
+    /// and `fused_new_pair_resistance == true`, including its
+    /// `initialize_new_microbiome_resistance`, in the same order and with the
+    /// same checks, draws and wheel insertions. It omits only work that
+    /// repeated what the transaction already holds:
+    ///
+    /// - the insertion resolves the pair's record once and the schedule fields
+    ///   are finished through that slot, not by resolving person × bacterium
+    ///   again for each field;
+    /// - the clearance due day the insertion stored is not stored a second time;
+    /// - the wheel pair id is derived once for both wheels;
+    /// - the presence read, presence write and blocked write share one resolved
+    ///   word and bit;
+    /// - a host-eligible mask leaves nothing for the stored-record repair to do,
+    ///   so the record just written is not read back. Any other mask takes the
+    ///   addressed initializer, which repairs it exactly as before.
+    ///
+    /// The carrier-flag poll and the queued new-pair route are the branches this
+    /// transaction does not carry; a commit that needs either keeps the
+    /// addressed commit.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn commit_new_microbiome_pair_resolved(
+        &mut self,
+        person: usize,
+        bacteria_idx: usize,
+        mask: u64,
+        profile: GenotypeProfileId,
+        acquired_day: u32,
+        clearance_due: u32,
+        timestep: u64,
+        seed: u64,
+        prepared_resistance_dynamic: Option<bool>,
+    ) {
+        let slot = self.microbiomes.insert_resolved(
+            person,
+            bacteria_idx,
+            mask,
+            profile,
+            acquired_day,
+            clearance_due,
+        );
+        if let Some(index) = self.hgt_donor_index.as_mut() {
+            if let Some(prepared) =
+                index.prepare_microbiome_transition(person, bacteria_idx, 0, mask)
+            {
+                let infection_present = self
+                    .acquisition_population
+                    .is_infected(bacteria_idx, person);
+                index.apply_prepared_microbiome_transition(prepared, infection_present);
+            }
+        }
+        let pair = microbiome_pair(person, bacteria_idx, self.program.bacteria_count());
+        if self.microbiome_clearance {
+            // `insert_resolved` stored this due day in the record already.
+            self.microbiome_clearance_wheel
+                .schedule(pair, clearance_due, timestep);
+        }
+        self.acquisition_population
+            .set_microbiome_acquired(bacteria_idx, person);
+        if mask & !self.program.host_eligible_mechanism_mask(bacteria_idx) != 0 {
+            self.initialize_host_ineligible_new_microbiome_resistance(
+                person,
+                bacteria_idx,
+                mask,
+                timestep,
+                seed,
+                prepared_resistance_dynamic,
+            );
+            return;
+        }
+        let dynamic = prepared_resistance_dynamic.unwrap_or_else(|| {
+            self.treatments.active_mask(person) != 0 || self.care_population.is_hospitalized(person)
+        });
+        if dynamic {
+            self.microbiomes
+                .set_resolved_resistance_context(slot, MICROBIOME_RESISTANCE_CONTEXT_UNSCHEDULED);
+            return;
+        }
+        let event_seed = microbiome_resistance_event_seed(
+            seed,
+            timestep,
+            self.global_start + person,
+            bacteria_idx,
+        );
+        let due = self
+            .resistance_program
+            .schedule_microbiome_transition_on_or_after(
+                bacteria_idx,
+                mask,
+                0,
+                false,
+                timestep,
+                event_seed,
+            );
+        self.microbiomes.set_resolved_resistance_schedule(
+            slot,
+            due,
+            microbiome_resistance_context(self.treatments.active_generation(person), false),
+        );
+        self.microbiome_resistance_wheel
+            .schedule(pair, due, timestep);
+    }
+
+    /// The addressed initializer for a new pair whose mask carries
+    /// host-ineligible bits, kept out of the resolved transaction's straight
+    /// line: its stored-record repair rewrites the record, the genotype count
+    /// and the HGT union before any schedule is computed.
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    #[cold]
+    #[inline(never)]
+    fn initialize_host_ineligible_new_microbiome_resistance(
+        &mut self,
+        person: usize,
+        bacteria: usize,
+        mask: u64,
+        timestep: u64,
+        seed: u64,
+        prepared_dynamic: Option<bool>,
+    ) {
+        self.initialize_new_microbiome_resistance(
+            person,
+            bacteria,
+            mask,
+            timestep,
+            seed,
+            prepared_dynamic,
+        );
     }
 
     #[inline]
@@ -12645,6 +13405,119 @@ impl GenotypeShard {
                 })
     }
 
+    /// The donor index stays frozen until the transaction closes. Resolve a
+    /// whole contiguous group once, then visit only nonempty paths in order.
+    /// All stream positions are local to their path and never feed other paths.
+    #[inline]
+    fn next_hgt_frontier_path(
+        &self,
+        cursor: &mut HgtFrontierCursor,
+        phase_seed: u64,
+    ) -> Option<HgtFrontierPath> {
+        let (groups, paths) = self.resistance_program.hgt_dispatch();
+        let index = self
+            .hgt_donor_index
+            .as_ref()
+            .expect("v3 HGT donor frontier requires its transition index");
+        while cursor.path < paths.len() {
+            if cursor.path == cursor.group_end {
+                let group = groups[cursor.group];
+                cursor.group += 1;
+                cursor.group_end = group.end;
+                cursor.donor_count =
+                    index.frontier_len(group.donor as usize, group.mechanism as usize);
+                if cursor.donor_count == 0 {
+                    cursor.path = group.end;
+                    continue;
+                }
+                cursor.group_seed = hgt_group_seed(phase_seed, group.donor, group.mechanism);
+            }
+            let path_idx = cursor.path;
+            cursor.path += 1;
+            let path = paths[path_idx];
+            let path_seed = hgt_path_seed(cursor.group_seed, path.recipient);
+            let streams = hgt_streams(path_seed);
+            let first = path.first_positions(&self.resistance_program, streams, cursor.donor_count);
+            if first.iter().any(|&ordinal| ordinal < cursor.donor_count) {
+                return Some(HgtFrontierPath {
+                    path_idx,
+                    path_seed,
+                    streams,
+                    first,
+                });
+            }
+        }
+        None
+    }
+
+    /// Whether `person` is under antibiotic pressure for HGT. Every HGT read of
+    /// pressure goes through here, and the ordinal filter loads its pressure
+    /// set by the same comparison.
+    #[inline(always)]
+    fn hgt_antibiotic_pressure(&self, person: usize) -> bool {
+        self.treatments
+            .activity_over_level(person, HGT_ANTIBIOTIC_PRESSURE_LEVEL)
+    }
+
+    /// Projects the hospitalized and antibiotic-pressure sets onto the donor
+    /// ordinals of the plane `filter` has entered. A correction stream asks for
+    /// this once the plane has discarded as many selects as the projection pass
+    /// costs. The phase's first projection loads both sets, by the predicates
+    /// the streams apply to a selected donor, from care and treatment state
+    /// that the HGT phase never mutates; later planes of the phase reuse them.
+    #[cold]
+    #[inline(never)]
+    fn project_hgt_ordinal_filter(&self, filter: &mut HgtDonorOrdinalFilter) {
+        let index = self
+            .hgt_donor_index
+            .as_ref()
+            .expect("v3 HGT donor frontier requires its transition index");
+        filter.project(index, |sets| {
+            // A stale activity snapshot no longer lines up with the active
+            // people, so the set could disagree with the exposures the
+            // streams read: the phase keeps resolving every ordinal instead.
+            if !self.treatments.activity_snapshot_is_current() {
+                return false;
+            }
+            for &person in self.care_population.hospitalized_people() {
+                sets.insert(HGT_FILTER_HOSPITALIZED, person as usize);
+            }
+            let pressured = self
+                .treatments
+                .activity_people_over_level(HGT_ANTIBIOTIC_PRESSURE_LEVEL);
+            for person in pressured {
+                sets.insert(HGT_FILTER_PRESSURE, person as usize);
+            }
+            true
+        });
+    }
+
+    /// Witness for a donor ordinal a correction stream rejected without a
+    /// select: the donor that select resolves must fail the stream's predicate.
+    #[cfg(any(test, debug_assertions))]
+    fn assert_hgt_ordinal_outside_set(
+        &self,
+        set: usize,
+        bacteria: usize,
+        mechanism: usize,
+        position: usize,
+    ) {
+        let index = self
+            .hgt_donor_index
+            .as_ref()
+            .expect("v3 HGT donor frontier requires its transition index");
+        let selected = index.select(bacteria, mechanism, position);
+        let person = selected.expect("v3 HGT donor rank/select count diverged") as usize;
+        let member = match set {
+            HGT_FILTER_HOSPITALIZED => self.care_population.is_hospitalized(person),
+            _ => self.hgt_antibiotic_pressure(person),
+        };
+        assert!(
+            !member,
+            "v3 HGT ordinal filter rejected donor {person} at ordinal {position} of set {set}"
+        );
+    }
+
     fn progress_hgt_uniform(&mut self, timestep: u64, seed: u64) -> (u64, u64, u64, u64) {
         #[cfg(any(test, debug_assertions))]
         if hgt_donor_index_validation_enabled() {
@@ -12668,7 +13541,38 @@ impl GenotypeShard {
         let freshen = self.hgt_live_donor_lookup_for_test;
         #[cfg(not(test))]
         let freshen = false;
-        for path_idx in 0..path_count {
+        let phase_seed = seed
+            ^ timestep.wrapping_mul(0xA24B_AED4_963E_E407)
+            ^ (self.global_start as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25);
+        let frontier_active = donor_frontier && !freshen;
+        let dispatch = frontier_active && compiled_geometric;
+        #[cfg(test)]
+        let dispatch = dispatch && self.hgt_forced_candidate_positions_for_test.is_empty();
+        let mut cursor = HgtFrontierCursor::default();
+        let mut candidates = std::mem::take(&mut self.hgt_candidate_people_scratch);
+        // Donor planes, hospital stays and treatment activity all stay frozen
+        // until the transaction closes, so a correction stream may reject a
+        // donor outside its set by ordinal instead of resolving it by select.
+        // The filter lives exactly this phase: it is returned to the index
+        // before the buffered transitions publish, and the next phase loads
+        // its sets afresh.
+        let mut ordinal_filter = match self.hgt_donor_index.as_mut() {
+            Some(index) => index.begin_ordinal_filter(),
+            None => HgtDonorOrdinalFilter::default(),
+        };
+        while cursor.path < path_count {
+            let launch = if dispatch {
+                let Some(next) = self.next_hgt_frontier_path(&mut cursor, phase_seed) else {
+                    break;
+                };
+                Some(next)
+            } else {
+                cursor.path += 1;
+                None
+            };
+            let path_idx = launch
+                .as_ref()
+                .map_or(cursor.path - 1, |work| work.path_idx);
             let path = self.resistance_program.hgt_envelope_paths()[path_idx];
             let donor_bacteria = path.donor_bacteria as usize;
             let recipient_bacteria = path.recipient_bacteria as usize;
@@ -12685,8 +13589,9 @@ impl GenotypeShard {
                 .any(|&(forced_path, _)| forced_path as usize == path_idx);
             #[cfg(not(test))]
             let forcing_active = false;
-            let frontier_active = donor_frontier && !freshen;
-            let donor_count = if frontier_active {
+            let donor_count = if launch.is_some() {
+                cursor.donor_count
+            } else if frontier_active {
                 let count = self
                     .hgt_donor_index
                     .as_ref()
@@ -12699,13 +13604,15 @@ impl GenotypeShard {
             } else {
                 0
             };
-            let path_seed = seed
-                ^ timestep.wrapping_mul(0xA24B_AED4_963E_E407)
-                ^ (self.global_start as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25)
-                ^ (donor_bacteria as u64).wrapping_mul(0xC13F_A9A9_02A6_328F)
-                ^ (recipient_bacteria as u64).wrapping_mul(0xD6E8_FD93_3C8D_4F13)
-                ^ (mechanism as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
-            let mut candidates = std::mem::take(&mut self.hgt_candidate_people_scratch);
+            let path_seed = launch.as_ref().map_or_else(
+                || {
+                    hgt_path_seed(
+                        hgt_group_seed(phase_seed, path.donor_bacteria, path.mechanism),
+                        path.recipient_bacteria,
+                    )
+                },
+                |work| work.path_seed,
+            );
             candidates.clear();
             if forcing_active {
                 // Tests force only geometric inclusion. The frontier selector still uses
@@ -12731,6 +13638,26 @@ impl GenotypeShard {
                     }
                 }
             } else if frontier_active {
+                let streams = launch
+                    .as_ref()
+                    .map_or_else(|| hgt_streams(path_seed), |x| x.streams);
+                let first = |i: usize, table, probability: f64, inverse| {
+                    if let Some(work) = &launch {
+                        work.first[i]
+                    } else if probability <= 0.0 {
+                        donor_count
+                    } else {
+                        hgt_geometric_failures(
+                            compiled_geometric,
+                            &self.resistance_program,
+                            table,
+                            streams[i],
+                            probability,
+                            inverse,
+                            donor_count,
+                        )
+                    }
+                };
                 append_hgt_donor_candidates(
                     &mut candidates,
                     self.hgt_donor_index
@@ -12743,30 +13670,53 @@ impl GenotypeShard {
                     path.baseline_probability,
                     path.baseline_inverse_log_failure,
                     compiled_geometric,
-                    splitmix64(path_seed ^ 0x243F_6A88_85A3_08D3),
+                    streams[0],
+                    first(
+                        0,
+                        path.baseline_geometric_table,
+                        path.baseline_probability,
+                        path.baseline_inverse_log_failure,
+                    ),
                     donor_count,
                 );
+                // Both correction streams keep only donors inside a small
+                // person-space set. Until this plane has discarded enough
+                // selects to pay for a projection the filter admits every
+                // ordinal; afterwards it rejects exactly the donors outside
+                // the set without resolving them, so only members reach
+                // select. Debug builds witness both decisions. Stream draws
+                // never depend on the filter.
+                ordinal_filter.enter_plane(donor_plane);
                 if path.hospital_correction_probability > 0.0 {
-                    let mut stream = splitmix64(path_seed ^ 0x1319_8A2E_0370_7344);
-                    let mut position = hgt_geometric_failures(
-                        compiled_geometric,
-                        &self.resistance_program,
+                    let mut stream = streams[1];
+                    let mut position = first(
+                        1,
                         path.hospital_correction_geometric_table,
-                        stream,
                         path.hospital_correction_probability,
                         path.hospital_correction_inverse_log_failure,
-                        donor_count,
                     );
                     while position < donor_count {
-                        let person = self
-                            .hgt_donor_index
-                            .as_ref()
-                            .expect("v3 HGT donor frontier requires its transition index")
-                            .select(donor_bacteria, mechanism, position)
-                            .expect("v3 HGT donor rank/select count diverged")
-                            as usize;
-                        if self.care_population.is_hospitalized(person) {
-                            candidates.push(person as u32);
+                        if ordinal_filter.may_contain(HGT_FILTER_HOSPITALIZED, position) {
+                            let person = self
+                                .hgt_donor_index
+                                .as_ref()
+                                .expect("v3 HGT donor frontier requires its transition index")
+                                .select(donor_bacteria, mechanism, position)
+                                .expect("v3 HGT donor rank/select count diverged")
+                                as usize;
+                            if self.care_population.is_hospitalized(person) {
+                                candidates.push(person as u32);
+                            } else if ordinal_filter.charge_discarded_select() {
+                                self.project_hgt_ordinal_filter(&mut ordinal_filter);
+                            }
+                        } else {
+                            #[cfg(any(test, debug_assertions))]
+                            self.assert_hgt_ordinal_outside_set(
+                                HGT_FILTER_HOSPITALIZED,
+                                donor_bacteria,
+                                mechanism,
+                                position,
+                            );
                         }
                         stream = splitmix64(stream);
                         position =
@@ -12784,44 +13734,48 @@ impl GenotypeShard {
                     }
                 }
                 if path.antibiotic_correction_max_probability > 0.0 {
-                    let mut stream = splitmix64(path_seed ^ 0xA409_3822_299F_31D0);
-                    let mut position = hgt_geometric_failures(
-                        compiled_geometric,
-                        &self.resistance_program,
+                    let mut stream = streams[2];
+                    let mut position = first(
+                        2,
                         path.antibiotic_correction_max_geometric_table,
-                        stream,
                         path.antibiotic_correction_max_probability,
                         path.antibiotic_correction_max_inverse_log_failure,
-                        donor_count,
                     );
                     while position < donor_count {
-                        let person = self
-                            .hgt_donor_index
-                            .as_ref()
-                            .expect("v3 HGT donor frontier requires its transition index")
-                            .select(donor_bacteria, mechanism, position)
-                            .expect("v3 HGT donor rank/select count diverged")
-                            as usize;
-                        let antibiotic_pressure = self
-                            .treatments
-                            .activity_exposures_for_person(person)
-                            .iter()
-                            .any(|exposure| exposure.level > 0.5);
-                        if antibiotic_pressure {
-                            let correction = if self.care_population.is_hospitalized(person) {
-                                path.hospital_antibiotic_correction_probability
-                            } else {
-                                path.antibiotic_correction_probability
-                            };
-                            let keep = correction >= path.antibiotic_correction_max_probability
-                                || unit_f64(splitmix64(
-                                    stream
-                                        ^ (person as u64).wrapping_mul(0x8EBC_6AF0_9C88_C6E3)
-                                        ^ 0x4528_21E6_38D0_1377,
-                                )) < correction / path.antibiotic_correction_max_probability;
-                            if keep {
-                                candidates.push(person as u32);
+                        if ordinal_filter.may_contain(HGT_FILTER_PRESSURE, position) {
+                            let person = self
+                                .hgt_donor_index
+                                .as_ref()
+                                .expect("v3 HGT donor frontier requires its transition index")
+                                .select(donor_bacteria, mechanism, position)
+                                .expect("v3 HGT donor rank/select count diverged")
+                                as usize;
+                            if self.hgt_antibiotic_pressure(person) {
+                                let correction = if self.care_population.is_hospitalized(person) {
+                                    path.hospital_antibiotic_correction_probability
+                                } else {
+                                    path.antibiotic_correction_probability
+                                };
+                                let keep = correction >= path.antibiotic_correction_max_probability
+                                    || unit_f64(splitmix64(
+                                        stream
+                                            ^ (person as u64).wrapping_mul(0x8EBC_6AF0_9C88_C6E3)
+                                            ^ 0x4528_21E6_38D0_1377,
+                                    )) < correction / path.antibiotic_correction_max_probability;
+                                if keep {
+                                    candidates.push(person as u32);
+                                }
+                            } else if ordinal_filter.charge_discarded_select() {
+                                self.project_hgt_ordinal_filter(&mut ordinal_filter);
                             }
+                        } else {
+                            #[cfg(any(test, debug_assertions))]
+                            self.assert_hgt_ordinal_outside_set(
+                                HGT_FILTER_PRESSURE,
+                                donor_bacteria,
+                                mechanism,
+                                position,
+                            );
                         }
                         stream = splitmix64(stream);
                         position =
@@ -12873,12 +13827,7 @@ impl GenotypeShard {
                     );
                     while position < active_people.len() {
                         let person = active_people[position] as usize;
-                        let antibiotic_pressure = self
-                            .treatments
-                            .activity_exposures_for_person(person)
-                            .iter()
-                            .any(|exposure| exposure.level > 0.5);
-                        if antibiotic_pressure {
+                        if self.hgt_antibiotic_pressure(person) {
                             let correction = if self.care_population.is_hospitalized(person) {
                                 path.hospital_antibiotic_correction_probability
                             } else {
@@ -13010,11 +13959,7 @@ impl GenotypeShard {
                     continue;
                 }
                 let hospitalized = self.care_population.is_hospitalized(person);
-                let antibiotic_pressure = self
-                    .treatments
-                    .activity_exposures_for_person(person)
-                    .iter()
-                    .any(|exposure| exposure.level > 0.5);
+                let antibiotic_pressure = self.hgt_antibiotic_pressure(person);
                 let envelope = match (hospitalized, antibiotic_pressure) {
                     (false, false) => path.baseline_probability,
                     (true, false) => path.hospital_envelope_probability,
@@ -13050,8 +13995,11 @@ impl GenotypeShard {
                         ^ bit.rotate_left(43);
                 }
             }
-            candidates.clear();
-            self.hgt_candidate_people_scratch = candidates;
+        }
+        candidates.clear();
+        self.hgt_candidate_people_scratch = candidates;
+        if let Some(index) = self.hgt_donor_index.as_mut() {
+            index.end_ordinal_filter(ordinal_filter);
         }
         // The phase transaction closes and the buffered transitions publish
         // only now: mechanisms received during the phase become
@@ -18786,6 +19734,51 @@ fn microbiome_resistance_context(active_generation: u32, hospitalized: bool) -> 
         | (u32::from(hospitalized) * MICROBIOME_RESISTANCE_HOSPITAL_BIT)
 }
 
+#[derive(Default)]
+struct HgtFrontierCursor {
+    group: usize,
+    group_end: usize,
+    group_seed: u64,
+    path: usize,
+    donor_count: usize,
+}
+
+struct HgtFrontierPath {
+    path_idx: usize,
+    path_seed: u64,
+    streams: [u64; 3],
+    first: [usize; 3],
+}
+
+/// Slots of the donor ordinal filter: the person-space sets that the hospital
+/// and antibiotic correction streams keep donors from.
+const HGT_FILTER_HOSPITALIZED: usize = 0;
+const HGT_FILTER_PRESSURE: usize = 1;
+
+/// HGT antibiotic pressure: some treatment exposure strictly above this level.
+const HGT_ANTIBIOTIC_PRESSURE_LEVEL: f64 = 0.5;
+
+#[inline]
+fn hgt_group_seed(phase_seed: u64, donor: u8, mechanism: u8) -> u64 {
+    phase_seed
+        ^ (donor as u64).wrapping_mul(0xC13F_A9A9_02A6_328F)
+        ^ (mechanism as u64).wrapping_mul(0x94D0_49BB_1331_11EB)
+}
+
+#[inline]
+fn hgt_path_seed(group_seed: u64, recipient: u8) -> u64 {
+    group_seed ^ (recipient as u64).wrapping_mul(0xD6E8_FD93_3C8D_4F13)
+}
+
+#[inline]
+fn hgt_streams(path_seed: u64) -> [u64; 3] {
+    [
+        splitmix64(path_seed ^ 0x243F_6A88_85A3_08D3),
+        splitmix64(path_seed ^ 0x1319_8A2E_0370_7344),
+        splitmix64(path_seed ^ 0xA409_3822_299F_31D0),
+    ]
+}
+
 #[inline(always)]
 fn hgt_geometric_failures(
     compiled: bool,
@@ -18908,20 +19901,9 @@ fn append_hgt_donor_candidates(
     inverse_log_failure: f64,
     compiled: bool,
     mut stream: u64,
+    mut position: usize,
     donor_count: usize,
 ) {
-    if probability <= 0.0 {
-        return;
-    }
-    let mut position = hgt_geometric_failures(
-        compiled,
-        program,
-        table_id,
-        stream,
-        probability,
-        inverse_log_failure,
-        donor_count,
-    );
     while position < donor_count {
         candidates.push(
             index
@@ -19739,6 +20721,15 @@ fn initial_microbiome_mask(draw: u64, bacteria_idx: usize, mechanism_count: usiz
     } else {
         first | second
     }
+}
+
+// Same production compiler as the default tree, with the reviewed input values.
+#[cfg(test)]
+pub(crate) fn reference_compiled_tree_for_test(
+) -> crate::engine_v3::compiled_identity::CompiledScientificProgramDigestTree {
+    let store = crate::config::reference_inputs_for_test();
+    CompiledScientificPrograms::from_store(store, 1, 0.5, 1)
+        .compiled_identity(store.matched_baseline_identity_sha256())
 }
 
 #[cfg(test)]

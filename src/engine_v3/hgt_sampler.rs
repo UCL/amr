@@ -117,11 +117,19 @@ impl HgtGeometricSampler {
         debug_assert!(maximum_failures <= self.maximum_failures);
         let table = &self.tables[table_id as usize];
         debug_assert_eq!(table.probability_bits, probability.to_bits());
-        table.failures_bounded(
+        self.table_gap(table_id, draw, maximum_failures)
+    }
+
+    /// The compiled dispatch already encodes the zero and certain cases.
+    /// Keep both routes on the identical bounded inverse-CDF implementation.
+    #[inline(always)]
+    pub(crate) fn table_gap(&self, table_id: u16, draw: u64, limit: usize) -> usize {
+        debug_assert!(limit <= self.maximum_failures);
+        self.tables[table_id as usize].failures_bounded(
             draw,
             self.approximate_index,
             self.piecewise_log,
-            maximum_failures,
+            limit,
         )
     }
 

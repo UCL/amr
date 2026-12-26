@@ -139,7 +139,7 @@ fn route_test_transferable_host_gap(program: &V3ScientificProgram) -> (usize, us
 
 #[test]
 fn hgt_envelope_paths_require_donor_host_eligibility() {
-    let (shard, program) = route_test_shard(4);
+    let (shard, program) = reference_route_test_shard(4);
     let (escherichia_coli, bla_z, bla_z_bit) = route_test_transferable_host_gap(&program);
     let staph_aureus = route_test_bacteria_idx("staphylococcus_aureus");
     let paths = shard.resistance_program.hgt_envelope_paths();
@@ -178,7 +178,7 @@ fn hgt_envelope_paths_require_donor_host_eligibility() {
 #[test]
 fn stored_infection_state_is_host_sanitized_before_activity_projection() {
     let people = 4usize;
-    let (mut shard, program) = route_test_shard(people);
+    let (mut shard, program) = reference_route_test_shard(people);
     reset_route_test_state(
         &mut shard,
         people,
@@ -1632,7 +1632,7 @@ fn equal_compartment_masks_repair_both_stored_states() {
     // eligible | transferable-host-ineligible (sanitized-equal); both
     // stored states and the auxiliaries must be repaired.
     let people = 4usize;
-    let (mut shard, program) = route_test_shard(people);
+    let (mut shard, program) = reference_route_test_shard(people);
     reset_route_test_state(
         &mut shard,
         people,
@@ -1703,7 +1703,7 @@ fn equal_compartment_masks_repair_both_stored_states() {
 #[test]
 fn compartment_draw_miss_repairs_both_stored_states() {
     let people = 4usize;
-    let (mut shard, program) = route_test_shard(people);
+    let (mut shard, program) = reference_route_test_shard(people);
     reset_route_test_state(
         &mut shard,
         people,
@@ -1805,7 +1805,7 @@ fn compartment_draw_miss_repairs_both_stored_states() {
 #[test]
 fn compartment_no_op_union_repairs_both_stored_states() {
     let people = 4usize;
-    let (mut shard, program) = route_test_shard(people);
+    let (mut shard, program) = reference_route_test_shard(people);
     reset_route_test_state(
         &mut shard,
         people,

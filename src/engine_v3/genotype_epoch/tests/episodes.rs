@@ -99,7 +99,12 @@ fn lingering_contract_failed_reacquisition_retains_state() {
     // walk group, so the generation-level block and the full top-level
     // transaction are both pinned without a seed scan.
     let people = 1usize;
-    let (mut shard, program) = route_test_shard(people);
+    let (mut shard, program) = route_test_shard_with_store_and_config(
+        crate::config::reference_inputs_for_test(),
+        route_test_config(people),
+        true,
+        true,
+    );
     reset_route_test_state(
         &mut shard,
         people,
@@ -1473,7 +1478,12 @@ fn lingering_contract_positive_episode_blocks_production_generation() {
     // 0.9999999999999999, event unit 0.000063813657724232087, above
     // the fixture ratio so the unblocked control emits).
     let people = 1usize;
-    let (mut shard, program) = route_test_shard(people);
+    let (mut shard, program) = route_test_shard_with_store_and_config(
+        crate::config::reference_inputs_for_test(),
+        route_test_config(people),
+        true,
+        true,
+    );
     reset_route_test_state(
         &mut shard,
         people,

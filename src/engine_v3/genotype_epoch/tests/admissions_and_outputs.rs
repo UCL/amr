@@ -2,16 +2,21 @@ use super::*;
 
 #[test]
 fn current_treatment_partition_and_day_five_failure_vector_are_exact() {
-    let (mut shard, program) = route_test_shard(3);
+    let (mut shard, program) = route_test_shard(4);
     reset_route_test_state(
         &mut shard,
-        3,
+        4,
         program.bacteria_count(),
         program.mechanism_count(),
     );
     shard.treatments.enable_context_tracking();
     let start_day = 100u32;
     let output_day = 105u64;
+    // Restart two courses from history, one before its first positive dose.
+    for drug in 0..6 {
+        shard.treatments.start(0, drug, start_day - 10, 0.0);
+        shard.treatments.stop(0, drug).unwrap();
+    }
     assert_eq!(
         shard
             .treatments
@@ -21,7 +26,7 @@ fn current_treatment_partition_and_day_five_failure_vector_are_exact() {
     assert_eq!(
         shard
             .treatments
-            .start_with_context(0, 1, start_day, 1.0, TreatmentUseContext::Targeted,),
+            .start_with_context(0, 1, start_day, 0.0, TreatmentUseContext::Targeted,),
         TreatmentStartOutcome::Started
     );
     assert_eq!(
@@ -46,6 +51,24 @@ fn current_treatment_partition_and_day_five_failure_vector_are_exact() {
             .start_with_context(2, 4, start_day, 1.0, TreatmentUseContext::Empiric,),
         TreatmentStartOutcome::Started
     );
+
+    // A stopped trace stays active. Suspension retains the history only.
+    shard.treatments.start(0, 5, start_day, 1.0);
+    shard.treatments.stop(0, 5).unwrap();
+    shard.treatments.start(3, 0, start_day, 1.0);
+    shard.treatments.suspend_person(3);
+    assert!(!shard.treatments.current_people().contains(&3));
+    for &person in shard.treatments.current_people() {
+        let expected = shard
+            .treatments
+            .records_for_person(person as usize)
+            .filter(|exposure| exposure.is_current());
+        assert!(shard
+            .treatments
+            .active_records_for_person(person as usize)
+            .filter(|exposure| exposure.is_current())
+            .eq(expected));
+    }
 
     let first_bacteria = 0usize;
     let second_bacteria = 1usize;
@@ -393,6 +416,99 @@ fn schema6_travel_then_death_preserves_output_tag_and_tears_down_live_region() {
     assert_eq!(row.deaths_sepsis_model_scope(), 1);
     assert_eq!(row.deaths_infection_non_sepsis_model_scope(), 1);
     assert_eq!(row.regional_deaths(1, DailyDeathCause::Background), 0);
+}
+
+#[test]
+fn infection_snapshot_matches_dense_oracle_across_collisions_and_repeated_rows() {
+    let people = 86;
+    let (mut shard, program) = route_test_shard(people);
+    let width = program.drug_count();
+    let bacteria_count = program.bacteria_count();
+    reset_route_test_state(
+        &mut shard,
+        people,
+        bacteria_count,
+        program.mechanism_count(),
+    );
+    reset_route_test_care(&mut shard, people);
+    shard.alive_by_person.fill(1);
+    let homes: Vec<_> = (0..people).map(|p| (p % 6) as u8).collect();
+    set_route_test_output_regions(&mut shard, &homes, &homes);
+    let mut infected = vec![0u64; 6 * bacteria_count];
+    let mut positive = vec![0u64; infected.len() * width];
+    let mut sums = vec![0u64; positive.len()];
+    for bacteria in [0, 1] {
+        for (person, &home) in homes.iter().enumerate() {
+            let record = push_route_test_infection(&mut shard, &program, person, bacteria, 0, 0);
+            let slab = &mut shard.infections[bacteria];
+            shard
+                .infection_genotypes
+                .deactivate(bacteria, slab.profile[record]);
+            // Repeats, more IDs than slots, and the same IDs across bacteria.
+            let variant = (person / 2) % 19;
+            let mut raw = vec![0.0; width];
+            if variant != 0 {
+                raw[0] = variant as f64 / 19.0;
+                raw[bacteria + 1] = (if variant % 2 == 0 { 0.4 } else { 0.5 }) / 65535.0;
+                raw[width - 1] = 1.0 - variant as f64 * 1e-7;
+            }
+            slab.profile[record] = shard.infection_genotypes.activate_profile(bacteria, &raw);
+            if person % 3 == 0 {
+                slab.clinical_flags[record] |= INFECTION_HOSPITAL_ACQUIRED;
+            }
+            let cell = home as usize * bacteria_count + bacteria;
+            infected[cell] += 1;
+            for (drug, value) in raw.into_iter().enumerate() {
+                let q = (value * 65535.0).round() as u64;
+                positive[cell * width + drug] += u64::from(q != 0);
+                sums[cell * width + drug] += q;
+            }
+        }
+    }
+    assert!(shard.care_population.admit(3, 25_550));
+    shard.set_person_infection_hospitalized(3, true);
+    shard
+        .regional_resistance_exchange
+        .enable_writer(std::io::sink(), 1);
+    for epoch in 0..2 {
+        shard.capture_post_rule_regional_resistance_snapshot();
+        let actual = &shard.infection_summary;
+        let expected = &shard.schema6_output_oracle.as_ref().unwrap().infection;
+        assert_eq!(actual.sum_q_by_pair, expected.sum_q_by_pair);
+        assert_eq!(actual.positive_by_pair, expected.positive_by_pair);
+        assert_eq!(
+            actual.positive_records_by_bacteria,
+            expected.positive_records_by_bacteria
+        );
+        assert_eq!(
+            actual.hospital_acquired_sum_q_by_pair,
+            expected.hospital_acquired_sum_q_by_pair
+        );
+        assert_eq!(
+            actual.hospitalized_positive_by_pair,
+            expected.hospitalized_positive_by_pair
+        );
+        assert_eq!(
+            actual.hospitalized_sum_q_by_pair,
+            expected.hospitalized_sum_q_by_pair
+        );
+        assert_eq!(actual.mic_lt2_by_pair, expected.mic_lt2_by_pair);
+        for (a, b) in actual.mic_sum_by_pair.iter().zip(&expected.mic_sum_by_pair) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        assert_eq!(actual.context_deltas.is_empty(), epoch != 0);
+        // SAFETY: the only shard has finished writing and commit has not begun.
+        let slot = unsafe { shard.regional_resistance_exchange.slot_mut(0) };
+        assert_eq!(slot.infected, infected.as_slice());
+        assert_eq!(slot.positive, positive.as_slice());
+        assert_eq!(slot.sum_q, sums.as_slice());
+        shard.regional_resistance_exchange.commit(epoch);
+    }
+    shard
+        .regional_resistance_exchange
+        .finish()
+        .unwrap()
+        .unwrap();
 }
 
 #[test]

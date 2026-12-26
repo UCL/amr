@@ -790,12 +790,14 @@ fn steady_state_replacement_covers_old_and_new_active_retained_matrix() {
         } else {
             retained_level
         };
-        let program = route_test_program_with_initial_level(bacteria, replacement_level);
+        let key = format!("{}_initial_infection_level", BACTERIA_LIST[bacteria]);
+        let store = crate::config::reference_inputs_for_test()
+            .with_numeric_overrides_for_test(&[(&key, replacement_level)]);
         let mut config = route_test_config(1);
         config.initialization =
             GenotypeEpochInitialization::CurrentDemography { seed: 0xC0DD_E5EED };
         let (mut shard, program) =
-            route_test_shard_with_program_and_config(program, config, true, true);
+            route_test_shard_with_store_and_config(&store, config, true, true);
         reset_route_test_state(
             &mut shard,
             1,

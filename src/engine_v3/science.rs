@@ -113,6 +113,9 @@ pub struct V3ScientificProgram {
     microbiome_resistance_selector_by_pair: AlignedColumn<u64>,
     microbiome_resistance_offset_by_pair: AlignedColumn<u32>,
     microbiome_resistance_values: AlignedColumn<f64>,
+    // Reporting-only derivative of this program's immutable lookup and scale.
+    // It is shared by readers and excluded from the compiled input identity.
+    stored_microbiome_numerators: std::sync::OnceLock<Box<[u16]>>,
     region_travel_multiplier_q20: AlignedColumn<u32>,
     region_cessation_multiplier_q20: AlignedColumn<u32>,
     region_mortality_log_odds_q20: AlignedColumn<i32>,
@@ -1103,6 +1106,7 @@ impl V3ScientificProgram {
             microbiome_resistance_selector_by_pair,
             microbiome_resistance_offset_by_pair,
             microbiome_resistance_values,
+            stored_microbiome_numerators: std::sync::OnceLock::new(),
             region_travel_multiplier_q20,
             region_cessation_multiplier_q20,
             region_mortality_log_odds_q20,
@@ -1623,6 +1627,20 @@ impl V3ScientificProgram {
             self.microbiome_resistance_offset_by_pair.as_slice(),
             self.microbiome_resistance_values.as_slice(),
         )
+    }
+
+    pub(crate) fn stored_microbiome_numerators(&self) -> &[u16] {
+        self.stored_microbiome_numerators.get_or_init(|| {
+            self.microbiome_resistance_values
+                .as_slice()
+                .iter()
+                .map(|&value| {
+                    crate::engine_v3::genotype::current_v1_resistance_numerator(
+                        value * self.max_resistance_level,
+                    )
+                })
+                .collect()
+        })
     }
 
     #[inline]

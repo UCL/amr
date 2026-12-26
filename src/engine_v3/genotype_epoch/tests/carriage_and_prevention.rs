@@ -2334,38 +2334,33 @@ fn local_persistence_prevention_rejects_sampled_genotype_at_apply_seam() {
 #[test]
 fn local_persistence_config_path_binds_official_defaults_and_domain() {
     use crate::engine_v3::profile_reservoir::LocalPersistenceParams;
-    // Real default store: exact official defaults reach the typed
-    // program and the exchange.
-    let program = crate::engine_v3::acquisition::AcquisitionProgram::from_default_store();
+
+    // Project the edited inputs through the ordinary constructor.
+    let globals = &parameter_store().globals;
+    let expected = LocalPersistenceParams {
+        enabled: globals.local_mechanism_persistence_enabled,
+        virtual_profile_mass: globals.local_mechanism_persistence_virtual_profile_mass,
+        max_sampling_probability: globals.local_mechanism_persistence_max_sampling_probability,
+    };
+    let current = AcquisitionProgram::from_default_store();
+    assert_eq!(current.local_persistence_params(), expected);
+    let runtime = GenotypeEpochRuntime::new(route_test_config(64));
+    assert_eq!(
+        runtime.profile_exchange.local_persistence_params_for_test(),
+        expected
+    );
+    drop(runtime);
+
+    // Keep the exact official values and the positive case on the reference.
+    let reference = crate::config::reference_inputs_for_test();
+    let program = AcquisitionProgram::from_store(reference);
     assert_eq!(
         program.local_persistence_params(),
         LocalPersistenceParams::OFFICIAL_DEFAULT
     );
     assert!(program.local_persistence_active());
-    let runtime = GenotypeEpochRuntime::new(GenotypeEpochRuntimeConfig {
-        people: 64,
-        worker_count: 1,
-        initialization: GenotypeEpochInitialization::SyntheticStress,
-        carriage_stride: 5,
-        infection_stride: 1_024,
-        mechanism_event_stride: 64,
-        treatment_infection_stride: 4,
-        active_drugs_per_treatment: 2,
-        immune_clearance: true,
-        steady_state_clearance_replacement: true,
-        acquisition_events: false,
-        microbiome_clearance: true,
-        clinical_progression: true,
-        testing: true,
-        hospitalization: true,
-        acquisition_disruption_tier_width: 0.5,
-        acquisition_disruption_tier_count: 64,
-        profile_reclaim_stride: 8,
-        native_summary_reduce: false,
-        pin_workers: false,
-        worker_cpu_ids: None,
-        worker_population_weights: None,
-    });
+    let runtime =
+        GenotypeEpochRuntime::new_with_matched_baseline_inputs(route_test_config(64), reference);
     assert_eq!(
         runtime.profile_exchange.local_persistence_params_for_test(),
         LocalPersistenceParams::OFFICIAL_DEFAULT,
@@ -2374,7 +2369,10 @@ fn local_persistence_config_path_binds_official_defaults_and_domain() {
     // Parse domain through the test seam: enable = value > 0.5, mass
     // `.max(0.0)`, cap `.clamp(0.0, 1.0)` — exactly the official
     // `13e99a3` domain, including its NaN edge.
-    let base = crate::config::PARAMETERS.clone();
+    let base = crate::config::PARAMETERS
+        .keys()
+        .map(|key| (key.clone(), reference.required_numeric(key)))
+        .collect();
     let parsed = crate::config::global_scalars_from_map_for_test(&base);
     assert!(parsed.local_mechanism_persistence_enabled);
     assert_eq!(
@@ -2386,7 +2384,7 @@ fn local_persistence_config_path_binds_official_defaults_and_domain() {
         0.10
     );
     let with = |pairs: &[(&str, f64)]| {
-        let mut map = crate::config::PARAMETERS.clone();
+        let mut map = base.clone();
         for (key, value) in pairs {
             map.insert(key.to_string(), *value);
         }
@@ -2481,13 +2479,10 @@ fn local_persistence_route_guard_follows_exchange_state() {
         partitioned_summary: true,
         ratchet_writer_moved_for_test: false,
     };
-    let store_with = |pairs: &[(&str, f64)]| {
-        let mut map = crate::config::PARAMETERS.clone();
-        for (key, value) in pairs {
-            map.insert(key.to_string(), *value);
-        }
-        crate::config::parameter_store_from_map_for_test(&map)
-    };
+    let reference = crate::config::reference_inputs_for_test();
+    let store_with = |pairs: &[(&str, f64)]| reference.with_numeric_overrides_for_test(pairs);
+    let enabled_runtime =
+        |config| GenotypeEpochRuntime::new_with_acquisition_store_for_test(config, mode, reference);
     // Disabled at the configuration source: production-representable,
     // program and exchange must agree, and native full evaluation must
     // actually be entered where the feature and hardware allow it.
@@ -2517,12 +2512,11 @@ fn local_persistence_route_guard_follows_exchange_state() {
     } else {
         assert_eq!(report.acquisition_native_full_evaluation_applies, 0);
     }
-    // Official-default enabled: the retained scalar route, with the
-    // production default-store construction path.
-    let mut runtime = GenotypeEpochRuntime::new_with_exchange_mode_for_test(base_config(), mode);
+    // The reference exercises the enabled route even if the current input disables it.
+    let mut runtime = enabled_runtime(base_config());
     assert_eq!(
         runtime.profile_exchange.local_persistence_params_for_test(),
-        crate::engine_v3::acquisition::AcquisitionProgram::from_default_store()
+        crate::engine_v3::acquisition::AcquisitionProgram::from_store(reference)
             .local_persistence_params(),
         "exchange parameters must equal the compiled program parameters (official default)"
     );
@@ -2552,7 +2546,7 @@ fn local_persistence_route_guard_follows_exchange_state() {
         passes: 10,
         ..run_config()
     };
-    let mut runtime = GenotypeEpochRuntime::new_with_exchange_mode_for_test(empty_config(), mode);
+    let mut runtime = enabled_runtime(empty_config());
     let startup_census = runtime.profile_exchange.coverage_census();
     assert_eq!(
         startup_census.established_mechanism_cells, 0,
@@ -2578,7 +2572,7 @@ fn local_persistence_route_guard_follows_exchange_state() {
     );
     // Enabled and populated at startup: the same scalar route, still
     // observed from the actual-route counter.
-    let mut runtime = GenotypeEpochRuntime::new_with_exchange_mode_for_test(base_config(), mode);
+    let mut runtime = enabled_runtime(base_config());
     let phase = crate::engine_v3::profile_reservoir::ProfileExchangePhase {
         fresh_seed: 0xAC41_5EED_00D1_5EA5,
         retention_key: 0xAC41_5EED_00D1_5EA5,

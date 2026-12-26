@@ -276,7 +276,7 @@ fn retired_hospital_microbiome_boost_is_absent() {
 }
 
 #[test]
-fn retained_pathway_sensitivity_controls_are_explicit_and_neutral() {
+fn retained_pathway_sensitivity_controls_match_the_configured_inputs() {
     for key in [
         RUN_PATHWAY_INFECTION_DE_NOVO_MULTIPLIER_KEY,
         RUN_PATHWAY_REVERSION_RATE_MULTIPLIER_KEY,
@@ -286,8 +286,8 @@ fn retained_pathway_sensitivity_controls_are_explicit_and_neutral() {
     ] {
         assert_eq!(
             PARAMETERS.get(key).map(|value| value.to_bits()),
-            Some(1.0_f64.to_bits()),
-            "pathway sensitivity control should be present and neutral: {key}"
+            Some(parameter_store().required_numeric(key).to_bits()),
+            "pathway sensitivity control must reach the store unchanged: {key}"
         );
     }
 }

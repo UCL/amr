@@ -181,6 +181,30 @@ fn compiled_scientific_program_digest_tree_is_complete_and_mechanics_independent
     let different_mechanics = CompiledScientificPrograms::from_store(store, 1024, 2.0, 128)
         .compiled_identity(store.matched_baseline_identity_sha256());
     assert_eq!(first, different_mechanics);
+    // A saved input with independent native exports gives this test an oracle
+    // beyond agreement between two invocations of the same compiler.
+    use sha2::{Digest, Sha256};
+    let snapshot = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/inputs/amr-config.toml"
+    ));
+    let normalized = snapshot.replace("\r\n", "\n");
+    // The two snapshots differ only in the guidance comments in the configuration file.
+    if matches!(
+        format!("{:x}", Sha256::digest(normalized.as_bytes())).as_str(),
+        "c3235466cad3e41c49b5259aa00cb6b99d658545f91b9d048a29605a3e51611c"
+            | "a18ab0ff84dab8cb2ed6bf34c625482aa80692364299d47cd15229e956e5fb94"
+    ) {
+        assert_eq!(
+            store.matched_baseline_identity_sha256_hex(),
+            "cda8dfb42f94b5d517976268839d02d50cb02e993afa2e0504434ed920663e9d"
+        );
+        assert_eq!(
+            first.root_sha256_hex(),
+            "5a7a79e2838781fd7584637ace83cf710391429e3611a9fca6c1e306fac0798f"
+        );
+    }
+
     assert_eq!(
         first,
         matched_baseline_compiled_scientific_program_digest_tree()
@@ -231,6 +255,37 @@ fn compiled_scientific_program_digest_tree_is_complete_and_mechanics_independent
             );
         }
     }
+
+    if let Some(output) = std::env::var_os("AMR_K3_051_EXPORT_DIR") {
+        first.write_new_artifact_directory_for_test(std::path::Path::new(&output));
+    }
+}
+
+#[test]
+fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
+    // On the EQ-01 inputs the contributor change adds flucloxacillin
+    // to the allergy mask. Pin the actual compiled tree and treatment
+    // leaf from the independently checked 2d84909 export first.
+    let current = reference_compiled_tree_for_test();
+    assert_eq!(current.root_sha256_hex(), REFERENCE_COMPILED_ROOT);
+    let treatment = current
+        .leaves()
+        .iter()
+        .find(|leaf| leaf.component() == "treatment")
+        .unwrap();
+    assert_eq!(
+        treatment.sha256_hex(),
+        "007adfd2b09815d3382545bfb14a91430d89abe5ba76f80fd3de811dd7482616"
+    );
+
+    // Reverse just that named bit in a copy of the canonical record.
+    // Require a byte-for-byte round trip and every original pin below.
+    const BEFORE: u64 = 0x0078_0000_0000_003e;
+    const AFTER: u64 = BEFORE | (1 << 58);
+    assert_eq!(DRUG_SHORT_NAMES[58], "flucloxacillin");
+    let first = current.with_test_allergy_mask(AFTER, BEFORE);
+    assert_eq!(first.with_test_allergy_mask(BEFORE, AFTER), current);
+
     // The root depends on every leaf in order. Community mechanism
     // reversion changed only resistance dynamics. Community resistance
     // dilution changed only acquisition. The unaccepted D9 candidate
@@ -357,10 +412,6 @@ fn compiled_scientific_program_digest_tree_is_complete_and_mechanics_independent
             ),
         ]
     );
-
-    if let Some(output) = std::env::var_os("AMR_K3_051_EXPORT_DIR") {
-        first.write_new_artifact_directory_for_test(std::path::Path::new(&output));
-    }
 }
 
 #[test]
@@ -546,7 +597,7 @@ fn full_compiled_stack_consumes_one_source_bound_matched_baseline_artifact() {
 
 #[test]
 fn oracle_t5_diagnostic_slot_lifecycle_cells() {
-    let testing = TestingProgram::from_default_store();
+    let testing = TestingProgram::from_store(crate::config::reference_inputs_for_test());
     let mut diagnostics = DiagnosticStore::default();
 
     // (a) Identify then clear before any initiation: release returns no

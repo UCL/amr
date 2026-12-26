@@ -1114,7 +1114,7 @@ fn hgt_donor_union_distinguishes_band_exclusion_from_carriage_eligibility() {
     // strict EPS to the infection contribution while allowing carriage.
     // Check both decisions because the index alone cannot show eligibility.
     let people = 1usize;
-    let (mut shard, program) = route_test_shard(people);
+    let (mut shard, program) = reference_route_test_shard(people);
     reset_route_test_state(
         &mut shard,
         people,
@@ -1398,7 +1398,7 @@ fn testing_stocks_follow_production_identification_and_strip() {
     // the level crosses downward and reclamation of the diagnostic
     // result profile.
     let people = 1usize;
-    let (mut shard, program) = route_test_shard(people);
+    let (mut shard, program) = reference_route_test_shard(people);
     reset_route_test_state(
         &mut shard,
         people,
@@ -1612,7 +1612,7 @@ fn testing_stocks_use_same_day_post_rule_boundary() {
     // daily rules: an identification made during day t is absent from
     // row t and present only from row t+1.
     let people = 1usize;
-    let (mut shard, program) = route_test_shard(people);
+    let (mut shard, program) = reference_route_test_shard(people);
     reset_route_test_state(
         &mut shard,
         people,
