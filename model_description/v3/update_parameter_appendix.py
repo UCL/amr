@@ -1,4 +1,4 @@
-"""Refresh the V3 parameter tables from the matching Rust source tree."""
+"""Refresh the AMR parameter tables from the matching Rust source tree."""
 
 from __future__ import annotations
 

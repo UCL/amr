@@ -1,6 +1,6 @@
-# AMR Simulation — V3 Technical Model Description
+# AMR Simulation — Technical Model Description
 
-For a new run, see the [run guide](../../README.md). For results from the earlier model, see the [V1 description](../MODEL_DESCRIPTION.md).
+This manual explains how AMR follows people through infection, treatment and recovery or death. Start with [one simulated day](#11-framework-structure) to see how events affect one another. To run the model, see the [run guide](../../README.md).
 
 ## Contents
 
@@ -36,7 +36,7 @@ For a new run, see the [run guide](../../README.md). For results from the earlie
     - [D.1 Reading the dictionary](#d1-reading-the-dictionary)
     - [D.2 State and observations](#d2-state-and-observations)
     - [D.3 Daily update rules](#d3-daily-update-rules)
-    - [D.4 Finding a V1 variable in V3](#d4-finding-a-v1-variable-in-v3)
+    - [D.4 Looking up an earlier variable name](#d4-looking-up-an-earlier-variable-name)
 - [References](#references)
 
 ---
@@ -45,16 +45,16 @@ For a new run, see the [run guide](../../README.md). For results from the earlie
 
 ## 1. Overview
 
-**Implementation scope.** This manual describes the V3 base model (`v3_full_horizon`). The ordinary run uses policy 0. V1 options for policy branches, checkpoints and individual journey logs are outside this workflow. In this checkout, `executable_amr` prints guidance and exits. To replay a V1 run, check out its original Git revision.
+**Implementation scope.** This manual describes the AMR base model, run by the program `v3_full_horizon`. The ordinary run uses policy 0. The earlier engine also offered policy branches, checkpoints and individual journey logs. Those options are outside this workflow. In this checkout, `executable_amr` prints guidance and exits. To replay a run from the earlier engine, check out its [original Git revision](../../README.md#runs-from-the-earlier-engine).
 
-**What changed from final V1.** The comparison here is with the [final V1 manual](../MODEL_DESCRIPTION.md) at `c437b67`. Earlier revision identifiers in the text identify specific rules checked during development.
+**Interpreting earlier results.** The table compares the current rules with the last revision of the earlier engine, `c437b67`. Other revision identifiers in this manual identify the rules checked at particular points in development. For a specific run, use the [records for its revision](../README.md#records-for-earlier-runs).
 
-| Area | How to interpret V3 |
+| Area | How to interpret current runs |
 |---|---|
-| Prescribing (§6.1) | V3 drops the extra initiation incentive when only one to four drugs are available. An empty formulary still prevents a start. |
-| Profile sampling (§3.4) | Both versions distinguish current circulation from a local archive. V3 uses random priorities for the daily sample and a direct probability calculation for hospital enrichment. Draws and individual trajectories can differ even when the intended probabilities agree. |
+| Prescribing (§6.1) | The earlier engine gave an extra incentive to start treatment when only one to four drugs were available. The model no longer does this. An empty formulary still prevents a start. |
+| Profile sampling (§3.4) | Both engines distinguish current circulation from a local archive. The current one uses random priorities for the daily sample and a direct probability calculation for hospital enrichment. Draws and individual trajectories can differ even when the intended probabilities agree. |
 | State and timing (§4 and Appendix D) | Workers store a person's infections, carriage and drug exposures separately. A fading infection can still own the episode after leaving active clinical counts. |
-| Reporting (Appendix C) | Full output retains the whole requested time series and measures 210 columns that final V1 left at zero. The current comparison set uses the final V1 targets (§12.1). |
+| Reporting (Appendix C) | Full output retains the whole requested time series and measures 210 columns that the earlier engine left at zero. The current comparison set uses the targets from that engine's last revision (§12.1). |
 
 ### 1.1 Framework structure
 
@@ -78,18 +78,40 @@ The simulation advances in discrete daily steps. Each simulated day, every livin
 - Resistance emergence via de novo mutation or horizontal gene transfer
 - Mortality from infection, sepsis, or drug toxicity
 
-**One simulated day.** The order below describes when a change can first affect another decision. [Appendix D](#d3-daily-update-rules) connects each stage to its state and implementation.
+**One simulated day.** The model applies the steps below in the same order every day, so an earlier step can change what happens later that day. [Appendix D](#d3-daily-update-rules) describes each rule in more detail. The step numbers here refer to the order of events within a single day.
 
-1. Capture the opening observations, including the profiles to be considered at the next library refresh. Apply vaccination to the entering birth cohort and update age and immune status.
-2. Evaluate hospital care and travel. Clear carried sepsis flags that are due to expire, then assess new sepsis.
-3. Check ordinary antibiotic stopping and update drug levels. Observe all due response and restart decisions. Failure replacement or abandonment takes precedence over a successful restart, then routine initiation or refresh. Each person has at most one such action. An unsuccessful restart can leave routine initiation available.
-4. Process toxicity, mortality and sepsis recovery. Rebuild the drug exposure snapshot for survivors.
-5. Evaluate candidate infections and carriage updates. Apply activity to eligible infections (D16). For each organism, assess testing and immune clearance (D17), then update the infection level, symptoms and episode status (D18). A new infection can progress on its acquisition day. Ordinary D16 activity begins on the next eligible day (§4.2).
-6. Reconcile clinical episode observations after D18, then process horizontal gene transfer, due follow-up observations and births. Refresh the circulating library from the opening records. Different output families observe different stages (§C.2).
+- *Episode*: an infection of one person with one bacterium. It is *active* while its level is above 0.001. At or below that level, but above zero, it is *fading*, also called a retained low-level episode (§4.2). A fading infection has no symptoms or test results, but it can grow again (§4.2).
+- *Carriage*: the person carries a bacterium without being ill from it (§8).
+- *Mechanism*: a property that protects a bacterium from certain drugs (§7.1). A *profile* is a set of mechanisms found together.
+- *Main strain*: the predominant strain of an infection, also called the majority strain (§§3.4 and 7). A mechanism can also be present in only a minority of the infecting bacteria (§7.3).
+
+The steps are:
+
+1. **Opening record.** Before anything changes, the model notes the main-strain profile of each active infection, with the person's current region and care setting. Step 12 uses these notes.
+2. **Vaccination, age and immune state.** People who joined the population at the end of the previous day can be vaccinated. Everyone becomes one day older. Immunodeficiency can then begin or end.
+3. **Hospital and travel.** People can be admitted to hospital or discharged. Trips can then start or end.
+4. **New sepsis.** Sepsis ends in infections that faded on the previous day. Each active infection without sepsis can then become septic.
+5. **Ordinary stops and drug levels.** Each current drug can be stopped under the ordinary stopping rule (§6.2). A drug that is still being taken then returns to its starting level, and the level of a stopped drug falls (§6.3).
+6. **Treatment decisions.** All checks of treatment response and restart that are due are made first. Each person then has at most one treatment action. Replacing or ending treatment after a failure comes first, then a restart, then a routine start or refresh. A refresh means that a current drug is chosen again. If a failure leads to no change, or a restart does not go ahead, the routine decision stays open.
+7. **Toxicity and microbiome disruption.** Both are updated from the new drug levels. If the risk of death from toxicity is above the stopping threshold, the current drug with the most accumulated toxicity is stopped (§6.7).
+8. **Death and recovery from sepsis.** Causes of death are checked in the order sepsis, drug toxicity, infection without sepsis and background (§10). The first that applies is the only cause, and the person takes no further part in the day. Survivors can then recover from sepsis.
+9. **Carriage and new infections.** For each bacterium without an episode in the person, carriage can begin, change or end, and a new infection can begin. The chance of infection depends on carriage as it was before this step. A possible infection first receives its profile (§3.4). Current drugs can then prevent it (§6.8). Otherwise the episode begins.
+10. **Resistance and drug effect.** This step applies to episodes that began before today. Mechanisms can pass between the infection and carriage of the same bacterium (§8.2). New mechanisms can emerge, and mechanisms can spread to the main strain (§7.3). The effect of the drugs on the infection is then calculated.
+11. **Testing and course of infection.** This step applies to every episode, including one that began today. Testing comes first, followed by the chance that the immune system clears the infection. The main strain can then lose mechanisms that no drug favours (§7.4). Finally the infection level changes, symptoms can begin, and the episode can fade or end.
+12. **Gene transfer and end of the day.** Mechanisms can pass between different bacteria in the same person (§9). Follow-up checks that are due are recorded. People due to be born join the population and follow the rules from tomorrow. The library of circulating profiles (§3.4) is refreshed from the notes made in step 1, and the day's results are completed.
+
+This order has four consequences:
+
+- A new infection goes through step 11 on the day it begins. It reaches steps 4 and 10 on the next day. One treatment term for MDR tuberculosis already applies on the first day (§4.2).
+- A test result that becomes ready in step 11 can first influence treatment on the next day.
+- The chance of developing sepsis uses the person's care before today's treatment decisions. The chance of dying from sepsis uses their care after those decisions (§10.2).
+- A new infection, or a change in the main strain, is first noted in step 1 of the next day. It can enter the library at the end of that day.
+
+Results are counted at different points of the day (§C.2).
 
 **Stochastic processes.** The model samples events such as infection, testing, treatment and death. A different seed or worker count can change the trajectory. For a replay, retain the exact Git revision, effective seed, actual worker count, model inputs, configuration and run manifest. A single trajectory cannot quantify variability between runs or uncertainty in the parameters, evidence and model structure.
 
-**Calibration and validation status.** V3 has never undergone scientific calibration. The configuration specifies one value for each of thousands of parameters. If V3 inherits a default from an earlier version, that tells us where the value came from. It does not establish how well V3 reproduces observations.
+**Calibration and validation status.** The AMR model has never undergone scientific calibration. The configuration specifies one value for each of thousands of parameters. If the model inherits a default from an earlier version, that tells us where the value came from. It does not establish how well the model reproduces observations.
 
 **Evidence and uncertainty.** Selected values and target families were informed by antibiotic-consumption evidence, resistance surveillance, burden estimates and derived calibration anchors, including WHO GLASS, ECDC EARS-Net, CDC AR Threats and GRAM/GBD. Section 12.1 distinguishes reported observations, published estimates, derived anchors and placeholders and records their main interpretation limits. This description does not establish independent validation or suitability for a policy application. Parameter uncertainty is often substantial. A single configuration cannot quantify it. Future policy work would need to explain how it assesses uncertainty in the parameters, random variation, evidence and model structure.
 
@@ -111,7 +133,10 @@ The document is organised to follow the progression of an individual through the
 | **10. Mortality** | Case fatality rates, sepsis mortality |
 | **11. Potential future model uses** | Prospective research applications and their current status |
 | **12. Limitations** | What the framework does not capture / caveats for interpretation |
-| **Appendices** | Organism and drug catalogues, selected parameter defaults, output definitions and an individual-level variable dictionary |
+| **Appendix A** | Lists of bacteria, drugs and resistance mechanisms |
+| **Appendix B** | Parameter tables and a [complete list of settings and values in the shared configuration](#b12-complete-amr-configuration-inventory) (B.12) |
+| **Appendix C** | What the output files contain and when the model counts each result |
+| **Appendix D** | What the model records about each person and how those records change |
 
 
 Each section describes the modelling choices, their rationale, and the specific rules and parameter values.
@@ -144,7 +169,7 @@ Where a table in this document includes a **Citation / source** column, that cit
 | South America | 5.3% | 5.8% |
 | Oceania | 0.6% | 1.3% |
 
-*UN DESA Population Division (2024) provides the demographic context. The percentages use the configured sampling weights. References to `775ab76` identify an earlier V1 comparison snapshot. Use the Git revision recorded for each run to identify its actual inputs.*
+*UN DESA Population Division (2024) provides the demographic context. The percentages use the configured sampling weights. References to `775ab76` identify a comparison snapshot of the earlier engine. Use the Git revision recorded for each run to identify its actual inputs.*
 
 These are model sampling weights, not a literal census reconstruction of any single year. The difference between the two columns arises because the configured negative-age weights also shape future births over the simulation horizon. Their broad regional ordering is informed by the United Nations World Population Prospects 2024 (UN DESA Population Division, 2024). The table describes initial sampling probabilities, not achieved regional population shares or age profiles among survivors in later years.
 
@@ -349,7 +374,7 @@ For bacterium $b$, the daily probability is the logistic transform of the additi
 
 #### Vaccination
 
-V3 stores a vaccination flag for each person and organism. On the first active day of an entering cohort, the model uses that year's rollout probability for each available vaccine before acquisition. Protection applies to infection and carriage. The model does not simulate waning, boosters or catch-up campaigns.
+The model stores a vaccination flag for each person and organism. On the first active day of an entering cohort, it uses that year's rollout probability for each available vaccine before acquisition. Protection applies to infection and carriage. The model does not simulate waning, boosters or catch-up campaigns.
 
 The vaccine layer currently supports four bacterial vaccines:
 
@@ -373,7 +398,7 @@ Under the current default parameter map, vaccination is active rather than dorma
 
 #### Age and region interactions
 
-The six age bands in §2.2 enter the [acquisition calculation](../../src/engine_v3/acquisition.rs) through **additive log-odds**. V3 adds an organism-age term and a regional age term to the organism and region baselines. Where an organism-specific regional age value exists, it replaces the regional age term. There is no extra syndrome multiplier in this calculation. The syndrome is sampled only after a candidate passes prevention.
+The six age bands in §2.2 enter the [acquisition calculation](../../src/engine_v3/acquisition.rs) through **additive log-odds**. The model adds an organism-age term and a regional age term to the organism and region baselines. Where an organism-specific regional age value exists, it replaces the regional age term. There is no extra syndrome multiplier in this calculation. The syndrome is sampled only after a candidate passes prevention.
 
 The baseline is shared by infection and carriage acquisition. Separate terms distinguish the two outcomes (§3.1 and §4.4). For that reason the acquisition intercept in Appendix B.3 cannot, on its own, be read as the observed annual infection incidence. See [Appendix B.6](#b6-age-dependent-parameters) for the resolved age terms.
 
@@ -446,23 +471,23 @@ A draw under §3.1 creates a **candidate**. The model assembles the incoming pro
 
 **Step 1 — Stored library of circulating resistance profiles and prevalence tracking**
 
-The [profile reservoir](../../src/engine_v3/profile_reservoir.rs) has a separate library for each effective region, current care setting and organism. V3 records the opening state of active infections above `INFECTION_EPS` before the day's clinical updates. Each contributes its majority profile, including an empty profile where appropriate. A continuing infection can contribute on successive days. The sample therefore represents infection-days. A new infection can contribute only at a later opening snapshot.
+The [profile reservoir](../../src/engine_v3/profile_reservoir.rs) has a separate library for each effective region, current care setting and organism. The model records the opening state of active infections above `INFECTION_EPS` before the day's clinical updates. Each contributes its majority profile, including an empty profile where appropriate. A continuing infection can contribute on successive days. The sample therefore represents infection-days. A new infection can contribute only at a later opening snapshot.
 
-Final V1 merged worker samples using hypergeometric draws. V3 gives each fresh observation a keyed random priority and retains the highest priorities across workers, up to 1,000 per stratum. This samples observations across the whole stratum without giving each worker an equal quota. The two implementations need not select identical records.
+The model gives each fresh observation a keyed random priority and retains the highest priorities across workers, up to 1,000 per stratum. This samples observations across the whole stratum without giving each worker an equal quota. The earlier engine merged worker samples using hypergeometric draws. The two engines need not select identical records.
 
-At refresh, V3 stochastically rounds the number of old entries to retain, selects survivors uniformly and fills vacancies from the merged fresh sample. Both retention settings are 0.999. That gives an existing entry a marginal half-life of about 693 refreshes. This describes memory in the library, separate from the duration of carriage in a person.
+At refresh, the model stochastically rounds the number of old entries to retain, selects survivors uniformly and fills vacancies from the merged fresh sample. Both retention settings are 0.999. That gives an existing entry a marginal half-life of about 693 refreshes. This describes memory in the library, separate from the duration of carriage in a person.
 
 ![Daily refresh of the circulating profile library and its separate archive](../resistance_profile_library_lifecycle.svg)
 
 *Figure 3b. Library refresh.* Reading from left to right, the day's collection uses opening observations. The archive sees the merged fresh sample before retention can discard any of those entries. Only the current library supplies the prevalence used in prescribing.
 
-**Local persistence.** For each region, organism and setting, V3 remembers the first complete profile in the merged fresh sample to represent each previously unrecorded mechanism. It stores distinct profiles once. When several first observations coincide, their priority order decides which one is recorded. This also works when the current library is full. The archive can supply a later draw even after all current profiles have disappeared.
+**Local persistence.** For each region, organism and setting, the model remembers the first complete profile in the merged fresh sample to represent each previously unrecorded mechanism. It stores distinct profiles once. When several first observations coincide, their priority order decides which one is recorded. This also works when the current library is full. The archive can supply a later draw even after all current profiles have disappeared.
 
-At a profile request, V3 consults the archive of the **requested** setting first. For a non-empty archive and enabled sampling, its probability is `min(v / (n + v), cap)`, where `n` counts the active candidates selected under Step 3 before weighting. The defaults are `v = 10` and `cap = 0.10`. A successful draw returns one uniformly chosen distinct archived profile. Otherwise the model tries the current library. The archive itself contributes no entries to current prevalence estimates.
+At a profile request, the model consults the archive of the **requested** setting first. For a non-empty archive and enabled sampling, its probability is `min(v / (n + v), cap)`, where `n` counts the active candidates selected under Step 3 before weighting. The defaults are `v = 10` and `cap = 0.10`. A successful draw returns one uniformly chosen distinct archived profile. Otherwise the model tries the current library. The archive itself contributes no entries to current prevalence estimates.
 
 Because the stored profile library includes both resistant and susceptible profiles, the **prevalence** of resistance to any given drug can be estimated directly from it: for each stored profile, the model checks whether at least one recorded mechanism would affect that drug, and the resistant fraction across all stored profiles gives the current prevalence estimate. The same stored profile library therefore supplies both the profiles sampled at acquisition and the prevalence estimates used later by prescribing logic (Section 6).
 
-**Hospital sampling.** Hospital enrichment changes the weights of existing profiles in the active candidate pool. Let `R` and `S` denote counts with and without a represented mechanism, and let `p` be `hospital_resistance_prune_susceptible_percent` divided by 100. When `R > 0`, the probability of selecting a profile with a mechanism is `R / (R + (1 − p)S)`. For 10 such profiles, 90 empty profiles and `p = 0.5`, this is 10/55. V3 samples the category directly, then a profile within that category. Final V1 obtained the same weighting by repeated proposals and rejection. If all profiles are empty the draw is uniform, including at 100% pruning.
+**Hospital sampling.** Hospital enrichment changes the weights of existing profiles in the active candidate pool. Let `R` and `S` denote counts with and without a represented mechanism, and let `p` be `hospital_resistance_prune_susceptible_percent` divided by 100. When `R > 0`, the probability of selecting a profile with a mechanism is `R / (R + (1 − p)S)`. For 10 such profiles, 90 empty profiles and `p = 0.5`, this is 10/55. The model samples the category directly, then a profile within that category. The earlier engine obtained the same weighting by repeated proposals and rejection. If all profiles are empty the draw is uniform, including at 100% pruning.
 
 **Step 2 — Community dilution**
 
@@ -494,7 +519,7 @@ Profiles preserve the co-occurrence of mechanisms within a sampled record. The a
 
 If neither active pool has an entry and the archive supplies none, this route contributes an empty profile. Subsequent candidate assembly can still use the person's existing carriage.
 
-**Policy scope.** V3 runs the baseline with `counterfactual_resistance_multiplier` fixed at 1.0 and makes no extra sampling draw for this gate. Descriptions of alternative multiplier values and policy branches refer to the earlier V1 framework. They are outside the V3 run settings.
+**Policy scope.** The model runs the baseline with `counterfactual_resistance_multiplier` fixed at 1.0 and makes no extra sampling draw for this gate. Descriptions of alternative multiplier values and policy branches refer to the earlier engine. They are outside the current run settings.
 
 
 **Step 4 — Alternative community source**
@@ -505,17 +530,17 @@ $$\text{effective floor} = \max(\text{environmental floor}, \text{ratchet floor}
 
 The **environmental floor** is configured only for selected bacteria-mechanism pairs and represents resistance maintained outside the local human circulating pool, for example in agricultural, food-chain, wastewater, or other exogenous reservoirs (see Section 7.7). The **ratchet floor** is dynamic and is derived from stepped historical peak values in the acquiring region's stored community profile library (see Section 7.8). Despite the word “floor,” both values are Bernoulli mechanism-assignment probabilities on each exogenous acquisition. They provide reseeding pressure but do not mathematically guarantee that resistance prevalence across all infections remains above the same percentage.
 
-V3 has no universal reseeding guard or automatic *S. aureus* lineage-completion step. The historical controls for those rules are absent from the committed inputs.
+The model has no universal reseeding guard or automatic *S. aureus* lineage-completion step. The historical controls for those rules are absent from the committed inputs.
 
 **Step 5 — Complete the candidate**
 
 For the model's MDR/RR-TB stratum from 1966, the configured rifampicin rule applies to the prospective profile. A positive setting enables the rule. The value 0.90 is an enable condition in the implementation, not a separate 90% draw. See §5.4 for the scope of this stratum.
 
-V3 then evaluates the same-person carriage contribution in §3.3. For a drug, the combined model effect of the applicable mechanisms in the full profile is
+The model then evaluates the same-person carriage contribution in §3.3. For a drug, the combined model effect of the applicable mechanisms in the full profile is
 
 $$\text{any\_r} = 1 - \prod_{m : \text{mechanism\_any}_m = \text{true}} (1 - e_m)$$
 
-where each term is the applicable enhancement for that drug (§7.2). The symbols in this equation describe logical membership. V3 represents the set with a mask and shares derived drug values through a profile identifier ([Appendix D](#d2-state-and-observations)).
+where each term is the applicable enhancement for that drug (§7.2). The symbols in this equation describe logical membership. The program represents the set with a mask and shares derived drug values through a profile identifier ([Appendix D](#d2-state-and-observations)).
 
 **Step 6 — Prevention and establishment**
 
@@ -523,7 +548,7 @@ Existing treatment is assessed against the completed incoming profile (§6.8). I
 
 #### Resistance appearance and expression summary
 
-The full infection set (`mechanism_any`), majority subset (`mechanism_majority`) and carriage set (`mechanism_microbiome`) are the conceptual labels used in this table. The full infection set determines `any_r`, while the majority subset supplies a profile to the daily sample. [Appendix D](#d4-finding-a-v1-variable-in-v3) maps these V1 labels to the V3 stores.
+The full infection set (`mechanism_any`), majority subset (`mechanism_majority`) and carriage set (`mechanism_microbiome`) are the conceptual labels used in this table. The full infection set determines `any_r`, while the majority subset supplies a profile to the daily sample. [Appendix D](#d4-looking-up-an-earlier-variable-name) maps these labels, which come from the earlier engine, to the current records.
 
 | Pathway | When it runs | What changes in the model | Interpretation |
 |---------|--------------|---------------|----------------|
@@ -661,14 +686,14 @@ To reflect the continuum from initial infection to sepsis, the model tracks a nu
   - *Acquisition day.* The bonus also applies on the day an infection is acquired, because the level update runs on that day too. A new infection's stored drug activity is still zero on that day (its explicit activity is first computed on the next day), while the qualifying test reads current drug levels and resistance. A qualifying new MDR-TB infection therefore receives only the era-scaled background term on its acquisition day.
   - *Where it does not apply.* The bonus is not added to per-drug or per-bacterium activity outputs, to carriage clearance, or to resistance-emergence or selection calculations. It does count towards the drug-assisted resolution test in Section 4.4.
 
-  V3 follows the qualifying rule recorded in V1 revision `775ab76`. Earlier V3 revisions omitted this bonus.
+  The model follows the qualifying rule recorded in the earlier engine at `775ab76`. Earlier revisions of the current engine omitted this bonus.
 - **Symptom onset**: Symptoms are stochastic and organism-specific. An active episode is ineligible until its configured minimum duration and burden threshold are reached (defaults: 1 day and level 0.5). On each eligible day until symptoms latch, the model draws from a logistic probability with default base log-odds −1.73 and adds 0.5 log-odds for each burden unit above the threshold; organism overrides replace these defaults. The value 3.0 is instead the separate hospital-admission severity threshold and does not deterministically trigger symptoms.
 
 The current *H. pylori* symptom-onset base log-odds override is −2.0. This setting is a model input. It does not provide a direct empirical estimate of the daily probability of symptomatic disease. Its per-cell scientific provenance and adequacy have not been independently established; this uncertainty does not by itself show that the implemented stochastic symptom-onset mechanism is wrong.
 
 This mechanism matters for AMR because there is a window between acquiring an infection and becoming symptomatic during which bacteria can replicate before treatment is initiated.
 
-Within the late infection stage, D17 testing and the infection-clearance draw use the resident pre-update episode. D18 majority-mechanism reversion then runs before the level update for every resident episode, including a newly acquired episode whose D16 activity is deferred until the next day. Reversion changes majority state without deleting the retained mechanism-presence state. Level progression, symptom onset, threshold-transition cleanup and physical retirement follow; HGT occurs later.
+**Order within step 11 of the day (§1.1).** Testing and the chance of immune clearance use the infection as it was before that day's change in level. The main strain can then lose mechanisms that no drug favours strongly enough at the site of infection. This can happen even on the day an infection is acquired, although the ordinary effect of drugs starts on the next day. A mechanism lost from the main strain stays in the infection's full set, so resistance to drugs does not fall. The level then changes, symptoms can begin, and the episode can fade or end. Gene transfer between bacteria follows in step 12.
 
 
 ### 4.3 Sepsis
@@ -698,7 +723,7 @@ The logistic transform gives the daily probability for an eligible infection. Se
 
 Testing reads each organism before its own later level update. The carried sepsis flag preserves the person's testing context when a level fades. The clinical observer reconciles surviving episodes after the level update. An owned low-level infection can still receive a recalculated treatment effect even when it contributes no active-infection activity observation. This is why an output of zero need not mean the progression rule ignored the episode.
 
-**How to count sepsis.** The headline measure (`sepsis_episode_onset_people_count`) counts a person when their number of septic infections rises from zero to one. A second organism becoming septic during an existing episode adds an organism onset but no additional person onset. If sepsis resolves while an infection persists, another onset can count on a later day. Consequently a person can contribute more than once during the four-year comparison window.
+**How to count sepsis.** The headline measure (`sepsis_episode_onset_people_count`) counts a person when their number of septic infections rises from zero to one. A second organism becoming septic during an existing episode adds an organism onset but no additional person onset. If sepsis resolves while an infection persists, another onset can count on a later day. Consequently a person can contribute more than once during the four-year comparison window. In the table, codes such as B07 name groups of output columns (§C.3).
 
 | Question | Observation |
 |---|---|
@@ -714,7 +739,7 @@ Testing reads each organism before its own later level update. The carried sepsi
 
 This part of the model contains two related but distinct processes:
 
-**When carriage is updated.** Ordinary carriage acquisition, clearance, mechanism emergence and mechanism reversion for a bacterium are evaluated only on days when the person has no infection episode of that bacterium. An episode means an infection record with a positive level, including a fading level at or below `INFECTION_EPS`. While an episode exists, this carriage work and its scheduling are suspended. The carriage acquisition date is unchanged, so elapsed carriage duration still includes the suspended days. When the episode retires (level exactly zero, or an immune-clearance event), surviving carriage resumes ordinary updates from the following day; there is no ordinary carriage draw on the retirement day itself. Two processes can still change carriage mechanisms during an episode: the infection–carriage exchange (Section 8.2) and HGT (Section 9). Drug-assisted infection resolution has its own carriage-clearance draw, described below. On a day without an episode, carriage acquisition is evaluated before ordinary clearance, so a new carriage episode can clear on the day it is acquired. In v3 this is implemented by `infection_episode_blocks_carriage` and `resume_carriage_after_infection_episode` (`src/engine_v3/genotype_epoch.rs`). This rule matches the V1 comparison at `775ab76`.
+**When carriage is updated.** Ordinary carriage acquisition, clearance, mechanism emergence and mechanism reversion for a bacterium are evaluated only on days when the person has no infection episode of that bacterium. An episode means an infection record with a positive level, including a fading level at or below `INFECTION_EPS`. While an episode exists, this carriage work and its scheduling are suspended. The carriage acquisition date is unchanged, so elapsed carriage duration still includes the suspended days. When the episode retires (level exactly zero, or an immune-clearance event), surviving carriage resumes ordinary updates from the following day; there is no ordinary carriage draw on the retirement day itself. Two processes can still change carriage mechanisms during an episode: the infection–carriage exchange (Section 8.2) and HGT (Section 9). Drug-assisted infection resolution has its own carriage-clearance draw, described below. On a day without an episode, carriage acquisition is evaluated before ordinary clearance, so a new carriage episode can clear on the day it is acquired. In the program this is implemented by `infection_episode_blocks_carriage` and `resume_carriage_after_infection_episode` (`src/engine_v3/genotype_epoch.rs`). This rule matches the earlier engine at `775ab76`.
 
 - **Microbiome or carriage clearance**: `default_microbiome_clearance_probability_per_day` = 0.01 is the default daily chance of losing asymptomatic carriage from the microbiome reservoir, with bacteria-specific overrides for organisms that are known to persist much longer or clear more quickly. This baseline 1% per-day clearance corresponds to an average carriage duration of ~100 days before spontaneous clearance, though many pathogens are configured with longer duration times.
 - **Duration penalty on carriage clearance**: `carriage_duration_log_odds_coefficient` = −0.01 per day, capped by `carriage_duration_max_log_odds_effect` = −2.0, applies to microbiome carriage. The rationale is that long-established colonization becomes harder to dislodge because organisms have had time to occupy a stable niche, form biofilms, and adapt to the host environment (Trampuz A et al., 2005), reflecting that a bacterium that has been carried for 200 days is substantially harder to clear spontaneously than one only acquired 1 day ago.
@@ -724,7 +749,7 @@ This part of the model contains two related but distinct processes:
   - the previous infection level was above 0 and the new level is 0 or below;
   - the adjusted antibiotic effect exceeds 1e-6. That effect is the summed drug activity plus any MDR-TB multidrug bonus (Section 4.2), multiplied by the episode's response multiplier and by min(previous level, 1).
 
-  A successful draw clears carriage presence, the carriage acquisition date, the carriage mechanisms and `microbiome_r`, and counts as a carriage clearance on that day. Otherwise carriage resumes ordinary updates from the next day. The 0.80 is therefore a conditional probability per drug-assisted resolution in a carrier of the same bacterium. It does not mean that 80% of all treated infections clear carriage. Immune-clearance resolutions, and resolutions whose final drug effect is 1e-6 or less, get no extra carriage draw. The draw follows the V1 comparison at `775ab76`. Earlier V3 revisions resumed carriage without it.
+  A successful draw clears carriage presence, the carriage acquisition date, the carriage mechanisms and `microbiome_r`, and counts as a carriage clearance on that day. Otherwise carriage resumes ordinary updates from the next day. The 0.80 is therefore a conditional probability per drug-assisted resolution in a carrier of the same bacterium. It does not mean that 80% of all treated infections clear carriage. Immune-clearance resolutions, and resolutions whose final drug effect is 1e-6 or less, get no extra carriage draw. The draw follows the earlier engine at `775ab76`. Earlier revisions of the current engine resumed carriage without it.
 - **Carriage reporting.** The reporting split for new carriage uses the exposure snapshot above 0.1. The clearance split uses current treatment membership. These two counts can classify residual drug exposure differently. See [the reporting reference](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences).
 
 **Infection resolution.** Infection level changes each day according to the additive update in §4.2. Before that update, the model samples an immune-clearance event from a logistic hazard whose log-odds combine the configured base, bacterium, age, immunodeficiency and level terms with `0.25 × stored episode-duration days`. This duration is the infection episode's progression counter, not time on treatment. The current level term is `clearance_level_log_odds_per_unit × max(level, 0)` (default coefficient −0.3).
@@ -820,7 +845,7 @@ As with the admission and travel modifiers above, these testing multipliers shou
 
 ### 5.4 Serious resistance marker drugs
 
-V3 uses an organism-specific marker drug to classify serious resistance. The [Rust marker lookup](../../src/engine_v3/testing.rs) assigns at most one marker to each organism. Organisms absent from the table have no marker. Two observations use this mapping.
+The model uses an organism-specific marker drug to classify serious resistance. The [Rust marker lookup](../../src/engine_v3/testing.rs) assigns at most one marker to each organism. Organisms absent from the table have no marker. Two observations use this mapping.
 
 1. **Acquisition burden outputs.** The daily acquisition outputs `infection_acquisition_people_serious_r_marker_eligible_count` and `infection_acquisition_people_with_serious_r_count` (B17) classify each accepted infection acquisition from the stored modelled resistance value for the marker drug at acquisition. Diagnostic testing is not involved.
 2. **Care input.** When a completed AST panel reports the marker drug as resistant (after the reporting-error model of Section 5.2), the infection carries a serious-resistance flag. While the flag is present, `hospitalization_log_odds_serious_resistance_test_positive` (+2.0) is added to the daily hospital-admission log-odds (Section 2.4).
@@ -843,7 +868,7 @@ The marker is not a clinical breakpoint system and not a complete MDR/XDR or pri
 | *H. pylori* | `clarithromycin` |
 
 **MDR-TB exclusion.** The baseline rule in §3.4, Step 5 makes rifampicin resistance part of this model stratum from 1966 onward. MDR-TB therefore has no serious-resistance marker in the B17 counts or the test-positive care flag. This exclusion leaves the underlying profile, any reported AST result and the any-resistance counts intact.
-The V3 classification follows the V1 exclusion recorded at `95c9a51`.
+The classification follows the exclusion recorded in the earlier engine at `95c9a51`.
 
 
 **Python analysis.** The [calibration summary](../../amr_simulation_output_analysis/calibration_summary.py) also excludes MDR-TB from the hospital and community marker comparison. The displayed hospital-to-community reference ratio concerns any resistance and provides context only. There is no independent marker-specific target for that table.
@@ -879,7 +904,7 @@ The model makes a daily decision about starting or refreshing treatment separate
 | Already on an antibiotic | +0.18 | ~1.2× more likely | People taking an antibiotic may be started on an additional agent (combination therapy) |
 
 
-**Syndrome antibiotic-initiation odds ratios.** For the observed symptomatic syndromes, V3 takes the largest applicable `syndrome_<id>_initiation_multiplier` and adds its natural logarithm to the initiation log-odds. It uses this increment once even when several infections share a syndrome. An asymptomatic infection does not by itself supply a visible syndrome. These multipliers affect the decision to initiate treatment.
+**Syndrome antibiotic-initiation odds ratios.** For the observed symptomatic syndromes, the model takes the largest applicable `syndrome_<id>_initiation_multiplier` and adds its natural logarithm to the initiation log-odds. It uses this increment once even when several infections share a syndrome. An asymptomatic infection does not by itself supply a visible syndrome. These multipliers affect the decision to initiate treatment.
 
 | Syndrome parameter | Live value | Log-odds contribution | Interpretation |
 |--------------------|------------|----------------------|----------------|
@@ -901,7 +926,7 @@ For a 65-year-old immunosuppressed inpatient with a symptomatic *E. coli* UTI an
 
 No person can start another course through this daily initiation decision while already taking three current drugs, and no start is possible when the current region-and-era formulary is empty. For any nonempty formulary, the probability of the start-any-antibiotic decision is independent of the raw number of available drugs. Availability and patient-specific eligibility still determine whether selection can produce a viable drug after a start draw is accepted. Forced failure-replacement and restart actions remain separate from this routine initiation draw.
 
-The V1 comparison snapshot `775ab76` added `ln(5 / available_drug_count)` to routine initiation log-odds for raw counts one through four. V3 omits that adjustment. The empty-formulary and capacity guards, other initiation inputs, downstream selection rules and forced routes still apply. This modelling choice does not establish clinical validity.
+The earlier engine at `775ab76` added `ln(5 / available_drug_count)` to routine initiation log-odds for raw counts one through four. The model no longer makes that adjustment. The empty-formulary and capacity guards, other initiation inputs, downstream selection rules and forced routes still apply. This modelling choice does not establish clinical validity.
 
 **Regional variation in antibiotic access:**
 
@@ -1034,7 +1059,7 @@ The assessment-day value counts completed daily infection-response updates since
 
 A failure can stop the current regimen without immediate replacement. Otherwise the selector attempts a switch using the information then available, excluding the failing regimen and recently used drugs. This decision bypasses the routine initiation draw. The outcome can depend on identification even if AST is still pending.
 
-**Restart.** An ordinary stop with a tracked level above 0.1 records that level, the drug and the day. The model makes one assessment on the first eligible subsequent day within the five-day window. The level must still exceed 0.1 and either reach 1.5 times the cessation level or exceed 2.0. The return probability is 0.30. Restart requires no current course and uses the ordinary selection rules, with preference for the stopped drug only if eligible. The five-day window does not imply five independent return draws.
+**Restart.** An ordinary stop or a toxicity stop with a tracked level above 0.1 records that level, the drug and the day. The model makes one assessment on the first eligible subsequent day within the five-day window. The level must still exceed 0.1 and either reach 1.5 times the cessation level or exceed 2.0. The return probability is 0.30. Restart requires no current course and uses the ordinary selection rules, with preference for the stopped drug only if eligible. The five-day window does not imply five independent return draws.
 
 The early failure check is a trigger for a treatment decision. For comparison, the retrospective CACTUS study of multidrug-resistant *P. aeruginosa* pneumonia or bacteraemia defined clinical success at day 30 using survival, resolution of signs and symptoms and absence of recurrence ([Shields RK et al., 2025](https://doi.org/10.1016/S1473-3099%2824%2900648-0)). Counting simulated switches after the early check would miss later deaths and recurrences.
 
@@ -1373,7 +1398,7 @@ Prevention is evaluated before syndrome assignment and episode incorporation, so
 
 This section describes how the model represents the biology of resistance emergence and spread. The model tracks resistance at the level of individual **mechanisms**. This matters because the same phenotype (e.g., "carbapenem-resistant *K. pneumoniae*") can arise from very different mechanisms (KPC, NDM, OXA-48), each with different implications for treatment, spread, and even which novel drugs might still work.
 
-**Mechanism-centred architecture.** V3 stores an infection's full mechanism set, its majority subset and the separate carriage profile. Drug effects are derived from these sets. Section 3.4 describes how the [circulating profile library](../../src/engine_v3/profile_reservoir.rs) separates current prevalence from historical observations. [Appendix D](#d2-state-and-observations) describes the corresponding records.
+**Mechanism-centred architecture.** The model stores an infection's full mechanism set, its majority subset and the separate carriage profile. Drug effects are derived from these sets. Section 3.4 describes how the [circulating profile library](../../src/engine_v3/profile_reservoir.rs) separates current prevalence from historical observations. [Appendix D](#d2-state-and-observations) describes the corresponding records.
 
 The architecture is primarily mechanism-by-mechanism for **de novo** emergence under active drug pressure.
 
@@ -1551,7 +1576,7 @@ The additional terms do distinct jobs:
 
 **Site-level exposure rule (revised).** The drug-exposure terms above are evaluated at the standardized site level `x = level x penetration / initial_level` (clamped to [0, 10]; `x = 0` whenever the level, the normalization level, or the syndrome penetration is non-positive), so a drug that does not reach the infection site exerts no selection. The selection-window factor is `F(x) = 0` for `x <= 0`, and otherwise the Gaussian window multiplied by the continuous low-exposure gate `x/(x + 0.05)` normalised by its value at the peak and clamped to [0, 1]. Consequently the factor declines continuously toward zero as `x -> 0+` (there is no discontinuous distant-exposure floor at small positive exposure), peaks at exactly 1.0 at `x = 0.5`, and is identical to the unmodified Gaussian window on the whole region `x >= 0.5` (the clamped gate saturates there); the revised and prior rules differ only for `0 < x < 0.5`.
 
-Three further boundaries of the same rule apply. A drug counts as a protective combination component for the multi-drug penalty only when its remaining site activity after pre-existing resistance, `potency x x x (1 - normalized resistance)`, reaches 0.15 (inclusive), so a fully resisted drug no longer counts. Minority-to-majority promotion and infection-side reversion blocking are gated by infection-site pressure `potency x x >= 0.05` (inclusive): a drug with zero effective site exposure neither promotes nor blocks reversion. The adopted rule also places this gate on cleanup of residual resistance fields when no mechanism remains, but the audited v3 route has no independent mechanismless resistance field or cleanup transition: its per-drug resistance values are derived from genotype profiles. The cleanup gate therefore has no v3 state on which to act; it remains an obligation if such independent residual state is introduced later. The values 0.05 (half-saturation, `resistance_emergence_low_exposure_half_saturation`), 0.15 (counting, `resistance_combination_minimum_site_effective_activity`), and 0.05 (selection, `resistance_local_selection_minimum_site_activity`) are rule-structure values with author-specified defaults - part of the rule's semantics, not calibration targets. V3 reads these parameters from the shared configuration. Earlier V3 revisions used constants with the same values.
+Three further boundaries of the same rule apply. A drug counts as a protective combination component for the multi-drug penalty only when its remaining site activity after pre-existing resistance, `potency x x x (1 - normalized resistance)`, reaches 0.15 (inclusive), so a fully resisted drug no longer counts. Minority-to-majority promotion and infection-side reversion blocking are gated by infection-site pressure `potency x x >= 0.05` (inclusive): a drug with zero effective site exposure neither promotes nor blocks reversion. The adopted rule also places this gate on cleanup of residual resistance fields when no mechanism remains, but the audited current engine has no independent mechanismless resistance field or cleanup transition: its per-drug resistance values are derived from genotype profiles. The cleanup gate therefore has no state on which to act; it remains an obligation if such independent residual state is introduced later. The values 0.05 (half-saturation, `resistance_emergence_low_exposure_half_saturation`), 0.15 (counting, `resistance_combination_minimum_site_effective_activity`), and 0.05 (selection, `resistance_local_selection_minimum_site_activity`) are rule-structure values with author-specified defaults - part of the rule's semantics, not calibration targets. The model reads these parameters from the shared configuration. Earlier revisions of the current engine used constants with the same values.
 
 
 
@@ -1563,7 +1588,7 @@ Population realism is distributed across three parts of the model: organism-spec
 
 These parameters should therefore be read as **effective emergence hazards** rather than literal mutation-rate measurements. The organism-mechanism parameters reflect assumptions about biology and treatment ecology as well as the intended targets. There is no separate incidence-band layer.
 
-**Run-level pathway multipliers.** The baseline run uses a small set of `run_pathway_*` multipliers as neutral sensitivity-analysis controls (defaults all 1.0) without rewriting organism-specific baselines. Five are retained: `run_pathway_infection_de_novo_multiplier` scales de novo emergence during active infection; `run_pathway_hgt_multiplier` scales horizontal gene transfer; `run_pathway_reversion_rate_multiplier` scales mechanism loss in infection and carriage; `run_pathway_microbiome_acquisition_multiplier` gates resistance-profile inheritance when new carriage is acquired; and `run_pathway_ratchet_enabled` toggles the dynamic ratchet. The former microbiome de-novo, carrier-inheritance, community-dilution, and microbiome-disruption pathway multipliers, and the plain global `infection_de_novo_multiplier`, `microbiome_de_novo_multiplier`, and `hgt_multiplier`, have been removed as redundant neutral controls. [The configuration](../../inputs/amr-config.toml) sets each of the five controls to `1.0` by default. V3 requires all five entries. The removed names have no remaining effect. The V1 counterfactual branch is outside the V3 base run (§3.4).
+**Run-level pathway multipliers.** The baseline run uses a small set of `run_pathway_*` multipliers as neutral sensitivity-analysis controls (defaults all 1.0) without rewriting organism-specific baselines. Five are retained: `run_pathway_infection_de_novo_multiplier` scales de novo emergence during active infection; `run_pathway_hgt_multiplier` scales horizontal gene transfer; `run_pathway_reversion_rate_multiplier` scales mechanism loss in infection and carriage; `run_pathway_microbiome_acquisition_multiplier` gates resistance-profile inheritance when new carriage is acquired; and `run_pathway_ratchet_enabled` toggles the dynamic ratchet. The former microbiome de-novo, carrier-inheritance, community-dilution, and microbiome-disruption pathway multipliers, and the plain global `infection_de_novo_multiplier`, `microbiome_de_novo_multiplier`, and `hgt_multiplier`, have been removed as redundant neutral controls. [The configuration](../../inputs/amr-config.toml) sets each of the five controls to `1.0` by default. The model requires all five entries. The removed names have no remaining effect. The counterfactual branch of the earlier engine is outside the base run (§3.4).
 
 
 
@@ -1730,7 +1755,7 @@ So while the original motivation was agricultural resistance ecology, the live i
 
 **Design principle.** The dynamic ratchet uses *the simulation's own sampled history*. Within each region, it records the highest annually sampled community prevalence of each mechanism in the retained profile cache, rounds that peak down to a 10-percentage-point step, and uses the result as a mechanism-assignment probability on subsequent exogenous acquisitions in the same region. It does not prevent active-infection, carriage, or population prevalence from falling below the recorded percentage. The biological motivation is that low-effective-cost mechanisms can remain available for reseeding through persistent lineages, co-selection, HGT, and reservoirs after use of the originally selecting drug declines. Integron-borne *sul1* and gonococcal *gyrA* mutations are motivating examples, but the implemented ratchet is a deliberately simplified population-level approximation of those processes.
 
-**Implementation.** Once per simulated year, after that day's profile-cache update, the model computes the marginal cache prevalence of each (bacteria, mechanism) pair separately in every region's retained community-profile stratum. Hospital profiles are excluded because the ratchet acts only on exogenous community acquisitions. A region × bacterium stratum must hold at least 100 retained community profiles before that annual observation can increase its permanent peak. Evidence from different regions is never pooled to meet this threshold, and below it the existing peak is left unchanged. Every retained entry in a qualifying regional stratum contributes equally to this statistic. The `peak_mechanism_prevalence[region][bacteria][mechanism]` table is updated upward-only from qualifying annual snapshots: once a regional sampled peak has been recorded, it is not allowed to fall. Exogenous acquisition reads only the peak of the region where the acquisition occurs, so another region's history never contributes. Genuinely global importation must be represented by an explicit static exogenous probability (Section 7.7), not inferred from another region's history. In the v3 code the table is `ProfileReservoirExchange::peak_mechanism_prevalence`, updated by `update_peak_marginal_prevalences` (`src/engine_v3/profile_reservoir.rs`). This matches the V1 comparison at `775ab76`.
+**Implementation.** Once per simulated year, after that day's profile-cache update, the model computes the marginal cache prevalence of each (bacteria, mechanism) pair separately in every region's retained community-profile stratum. Hospital profiles are excluded because the ratchet acts only on exogenous community acquisitions. A region × bacterium stratum must hold at least 100 retained community profiles before that annual observation can increase its permanent peak. Evidence from different regions is never pooled to meet this threshold, and below it the existing peak is left unchanged. Every retained entry in a qualifying regional stratum contributes equally to this statistic. The `peak_mechanism_prevalence[region][bacteria][mechanism]` table is updated upward-only from qualifying annual snapshots: once a regional sampled peak has been recorded, it is not allowed to fall. Exogenous acquisition reads only the peak of the region where the acquisition occurs, so another region's history never contributes. Genuinely global importation must be represented by an explicit static exogenous probability (Section 7.7), not inferred from another region's history. In the program the table is `ProfileReservoirExchange::peak_mechanism_prevalence`, updated by `update_peak_marginal_prevalences` (`src/engine_v3/profile_reservoir.rs`). This matches the earlier engine at `775ab76`.
 
 In the exogenous acquisition path (`!from_human_reservoir`), the effective floor for each mechanism is:
 
@@ -1794,7 +1819,7 @@ As throughout the model, the microbiome layer is intentionally simplified. We re
 
 ### 8.1 Carriage compartments
 
-The ecological labels below group organisms for the model. A label in the catalogue does not by itself establish that the organism has a separate carriage record. V3 excludes *H. pylori* from that record, even though its anatomical label is gut.
+The ecological labels below group organisms for the model. A label in the catalogue does not by itself establish that the organism has a separate carriage record. The model excludes *H. pylori* from that record, even though its anatomical label is gut.
 
 | Compartment | Example bacteria | Clinical relevance |
 |-------------|-----------------|-------------------|
@@ -2111,7 +2136,7 @@ The table labels each target family by its evidential role: reported observation
 | Drug-class shares | Drug-use and class-share targets | Browne AJ et al., 2021; Klein EY et al., 2018; van Boeckel TP et al., 2014; ECDC ESAC-Net, 2024; World Health Organization GLASS-AMU report, 2025 | Derived consumption anchor | Sales and DDD/1000/day data inform relative exposure but do not map one-to-one to active simulated users or syndrome-specific prescribing decisions. |
 | Bacteria/drug resistance targets | Infection prevalence and mean resistance level among positives | Reviewed resistance_targets_v2 and its source register | Mixed references and model assumptions | The two components have separate eligibility flags. An unassigned target is distinct from a zero prior. |
 
-The current reference definition `amr.v3.summary.v2` restores the final V1 comparisons. It includes reviewed targets for 1,161 prevalence pairs and 1,043 conditional resistance pairs before checks for available observations. A component can be excluded even when its reference is numeric. The [review](../../data/RESISTANCE_TARGETS_V2_REVIEW.md) records 15 withdrawn prevalence targets and three explicit zero priors. A withdrawal leaves a missing reference. A zero prior participates in an eligible comparison.
+The current reference definition `amr.v3.summary.v2` restores the comparisons from the last revision of the earlier engine. It includes reviewed targets for 1,161 prevalence pairs and 1,043 conditional resistance pairs before checks for available observations. A component can be excluded even when its reference is numeric. The [review](../../data/RESISTANCE_TARGETS_V2_REVIEW.md) records 15 withdrawn prevalence targets and three explicit zero priors. A withdrawal leaves a missing reference. A zero prior participates in an eligible comparison.
 
 The [manifest](../../data/v3/v3_summary_references_v2.json) binds the reference files. The [158 ranges](../../data/v3/calibration_target_ranges_v1.csv) describe reference uncertainty for display only. They do not enter the score or measure variation between simulated runs. Compare snapshots within the same reference definition. See the [report guide](../../docs/V3_REPORTS.md#reference-sets-and-reporting-windows) for revision and replay instructions.
 
@@ -2367,7 +2392,7 @@ The [population module](../../src/simulation/population.rs) defines the followin
 | `AgeCategory` | `Prenatal`, `Age0To1`, `Age1To5`, `Age5To18`, `Age18To50`, `Age50To70`, `Age70Plus` |
 | `Region` | `NorthAmerica`, `SouthAmerica`, `Africa`, `Asia`, `Europe`, `Oceania`, `Home`. The last value refers to residence. |
 
-Other categories are stored as flags, integer codes or observation records. The following names describe the V3 representation.
+Other categories are stored as flags, integer codes or observation records. The following names describe how the program represents them.
 
 | Concept | Representation |
 |---|---|
@@ -2376,7 +2401,7 @@ Other categories are stored as flags, integer codes or observation records. The 
 | Death cause | No cause (0), background (1), sepsis (2), non-sepsis infection (3), drug toxicity (4). These numbers encode the outcome. See §10.1 for the decision order. |
 | Treatment context | `TreatmentUseContext` records `None`, `Empiric`, `Targeted`, `Prophylaxis`, `OtherNoActiveModelledInfection` or `OtherActiveAsymptomaticModelledInfection`. Optional prophylaxis telemetry also reserves `Other`. |
 | Course action | `TreatmentStartOutcome` distinguishes `Started`, `Refreshed` and `AtCapacity`. Only a genuine new course can count as a targeted start in the diagnostic cascade. |
-| Resistance source and resolution | Acquisition, prevention, clearance and death have separate events or counters. V3 has no general per-drug `ResistanceAcquisitionType` history or persistent `InfectionResolutionType` per infection. |
+| Resistance source and resolution | Acquisition, prevention, clearance and death have separate events or counters. The model has no general per-drug `ResistanceAcquisitionType` history or persistent `InfectionResolutionType` per infection. |
 | Carriage resistance | An occupied carriage record references a profile. The model derives a value for each drug. Legacy categorical reporting fields do not imply a stored `MicrobiomeResistanceLevel` enum. |
 
 ---
@@ -9472,7 +9497,7 @@ The top-level format version is separate from the settings in `[run]`.
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `format_version` | `2` | Version of the input file format read by V3 and Job Runner. |
+| `format_version` | `2` | Version of the input file format that AMR and Job Runner read. |
 
 ##### `[run]`
 
@@ -11145,7 +11170,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `acinetobacter_baumannii_microbiome_clearance_probability_per_day` | `0.1` | Daily baseline probability that carriage of this organism ends. |
 | `acinetobacter_baumannii_sepsis_baseline_log_odds` | `-0.8` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `acinetobacter_baumannii_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
-| `acinetobacter_baumannii_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `acinetobacter_baumannii_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `acinetobacter_baumannii_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_bacteroides_fragilis]`
@@ -11162,7 +11187,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `bacteroides_fragilis_microbiome_clearance_probability_per_day` | `0.004` | Daily baseline probability that carriage of this organism ends. |
 | `bacteroides_fragilis_non_sepsis_infection_death_log_odds` | `1.5` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `bacteroides_fragilis_symptom_onset_base_log_odds` | `-0.2` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `bacteroides_fragilis_symptom_onset_delay_days` | `2.0` | Minimum infection duration before symptoms can start. V3 uses 2 whole model days. |
+| `bacteroides_fragilis_symptom_onset_delay_days` | `2.0` | Minimum infection duration before symptoms can start. The model counts 2 whole days. |
 | `bacteroides_fragilis_symptom_onset_threshold_level` | `1.2` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_bordetella_pertussis]`
@@ -11182,7 +11207,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `bordetella_pertussis_non_sepsis_infection_death_log_odds` | `1.0` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `bordetella_pertussis_sepsis_baseline_log_odds` | `-6.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `bordetella_pertussis_symptom_onset_base_log_odds` | `-0.6` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `bordetella_pertussis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `bordetella_pertussis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `bordetella_pertussis_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_burkholderia_cepacia_complex]`
@@ -11198,7 +11223,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `burkholderia_cepacia_complex_log_odds_hospital_acquired` | `5.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `burkholderia_cepacia_complex_log_odds_microbiome_vs_infection` | `0.5` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `burkholderia_cepacia_complex_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
-| `burkholderia_cepacia_complex_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `burkholderia_cepacia_complex_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `burkholderia_cepacia_complex_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_campylobacter_jejuni]`
@@ -11224,7 +11249,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `campylobacter_jejuni_non_sepsis_infection_death_log_odds` | `-0.5` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `campylobacter_jejuni_sepsis_baseline_log_odds` | `-19.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `campylobacter_jejuni_symptom_onset_base_log_odds` | `0.0` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `campylobacter_jejuni_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `campylobacter_jejuni_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `campylobacter_jejuni_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_chlamydia_trachomatis]`
@@ -11249,7 +11274,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `chlamydia_trachomatis_non_sepsis_infection_death_log_odds` | `-5.0` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `chlamydia_trachomatis_sepsis_baseline_log_odds` | `-17.1` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `chlamydia_trachomatis_symptom_onset_base_log_odds` | `-3.5` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `chlamydia_trachomatis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `chlamydia_trachomatis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `chlamydia_trachomatis_symptom_onset_threshold_level` | `0.8` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_citrobacter_spp]`
@@ -11266,7 +11291,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `citrobacter_spp._max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `citrobacter_spp._microbiome_clearance_probability_per_day` | `0.08` | Daily baseline probability that carriage of this organism ends. |
 | `citrobacter_spp._sepsis_baseline_log_odds` | `-4.8` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `citrobacter_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `citrobacter_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `citrobacter_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_clostridioides_difficile]`
@@ -11291,7 +11316,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `clostridioides_difficile_microbiome_clearance_probability_per_day` | `0.02` | Daily baseline probability that carriage of this organism ends. |
 | `clostridioides_difficile_non_sepsis_infection_death_log_odds` | `2.0` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `clostridioides_difficile_sepsis_baseline_log_odds` | `-8.6` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `clostridioides_difficile_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `clostridioides_difficile_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `clostridioides_difficile_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_enterobacter_cloacae]`
@@ -11308,7 +11333,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `enterobacter_cloacae_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `enterobacter_cloacae_microbiome_clearance_probability_per_day` | `0.04` | Daily baseline probability that carriage of this organism ends. |
 | `enterobacter_cloacae_sepsis_baseline_log_odds` | `-2.2` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `enterobacter_cloacae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `enterobacter_cloacae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `enterobacter_cloacae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_enterobacter_spp]`
@@ -11326,7 +11351,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `enterobacter_spp._microbiome_clearance_probability_per_day` | `0.07` | Daily baseline probability that carriage of this organism ends. |
 | `enterobacter_spp._sepsis_baseline_log_odds` | `-1.3` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `enterobacter_spp._sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
-| `enterobacter_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `enterobacter_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `enterobacter_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_enterococcus_faecalis]`
@@ -11346,7 +11371,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `enterococcus_faecalis_neonatal_sepsis_log_odds` | `0.0` | Extra sepsis onset log-odds for this organism through day 28, added to the general age term. |
 | `enterococcus_faecalis_sepsis_baseline_log_odds` | `-0.8` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `enterococcus_faecalis_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
-| `enterococcus_faecalis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `enterococcus_faecalis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `enterococcus_faecalis_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_enterococcus_faecium]`
@@ -11367,7 +11392,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `enterococcus_faecium_microbiome_clearance_probability_per_day` | `0.008` | Daily baseline probability that carriage of this organism ends. |
 | `enterococcus_faecium_sepsis_baseline_log_odds` | `-0.8` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `enterococcus_faecium_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
-| `enterococcus_faecium_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `enterococcus_faecium_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `enterococcus_faecium_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_escherichia_coli]`
@@ -11392,7 +11417,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `escherichia_coli_microbiome_clearance_probability_per_day` | `0.005` | Daily baseline probability that carriage of this organism ends. |
 | `escherichia_coli_neonatal_sepsis_log_odds` | `0.511` | Extra sepsis onset log-odds for this organism through day 28, added to the general age term. |
 | `escherichia_coli_sepsis_baseline_log_odds` | `-9.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `escherichia_coli_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `escherichia_coli_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `escherichia_coli_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_haemophilus_influenzae]`
@@ -11429,7 +11454,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `haemophilus_influenzae_north_america_log_odds_school` | `0.1` | Replaces the North America acquisition age term for the school group for this organism. |
 | `haemophilus_influenzae_pediatric_sepsis_log_odds` | `0.734` | Extra sepsis onset log-odds for this organism after day 28 through age 18, added to the general age term. |
 | `haemophilus_influenzae_sepsis_baseline_log_odds` | `-10.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `haemophilus_influenzae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `haemophilus_influenzae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `haemophilus_influenzae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_helicobacter_pylori]`
@@ -11454,7 +11479,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `helicobacter_pylori_non_sepsis_infection_death_log_odds` | `0.2` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `helicobacter_pylori_sepsis_baseline_log_odds` | `-500.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `helicobacter_pylori_symptom_onset_base_log_odds` | `-2.0` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `helicobacter_pylori_symptom_onset_delay_days` | `30.0` | Minimum infection duration before symptoms can start. V3 uses 30 whole model days. |
+| `helicobacter_pylori_symptom_onset_delay_days` | `30.0` | Minimum infection duration before symptoms can start. The model counts 30 whole days. |
 | `helicobacter_pylori_symptom_onset_threshold_level` | `1.5` | Minimum infection level for the symptom onset draw. |
 | `helicobacter_pylori_treatment_failure_no_second_line_probability` | `0.8` | Chance of stopping after failure without an immediate replacement course for this organism. |
 
@@ -11472,7 +11497,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `invasive_non-typhoidal_salmonella_spp._max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `invasive_non-typhoidal_salmonella_spp._microbiome_clearance_probability_per_day` | `0.12` | Daily baseline probability that carriage of this organism ends. |
 | `invasive_non-typhoidal_salmonella_spp._sepsis_baseline_log_odds` | `-6.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `invasive_non-typhoidal_salmonella_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `invasive_non-typhoidal_salmonella_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `invasive_non-typhoidal_salmonella_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_klebsiella_pneumoniae]`
@@ -11491,7 +11516,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `klebsiella_pneumoniae_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `klebsiella_pneumoniae_microbiome_clearance_probability_per_day` | `0.03` | Daily baseline probability that carriage of this organism ends. |
 | `klebsiella_pneumoniae_sepsis_baseline_log_odds` | `-5.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `klebsiella_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `klebsiella_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `klebsiella_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_legionella_pneumophila]`
@@ -11507,7 +11532,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `legionella_pneumophila_log_odds_microbiome_vs_infection` | `-3.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `legionella_pneumophila_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `legionella_pneumophila_sepsis_baseline_log_odds` | `-7.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `legionella_pneumophila_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `legionella_pneumophila_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `legionella_pneumophila_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_listeria_monocytogenes]`
@@ -11530,7 +11555,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `listeria_monocytogenes_microbiome_clearance_probability_per_day` | `0.1` | Daily baseline probability that carriage of this organism ends. |
 | `listeria_monocytogenes_neonatal_sepsis_log_odds` | `0.693` | Extra sepsis onset log-odds for this organism through day 28, added to the general age term. |
 | `listeria_monocytogenes_sepsis_baseline_log_odds` | `-5.4` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `listeria_monocytogenes_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `listeria_monocytogenes_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `listeria_monocytogenes_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_mdr_mycobacterium_tuberculosis]`
@@ -11552,7 +11577,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `mdr_mycobacterium_tuberculosis_multi_drug_synergy_threshold` | `2.0` | Minimum count of qualifying drugs for the MDR-TB combination rule. |
 | `mdr_mycobacterium_tuberculosis_sepsis_baseline_log_odds` | `-37.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `mdr_mycobacterium_tuberculosis_symptom_onset_base_log_odds` | `-6.9` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `mdr_mycobacterium_tuberculosis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `mdr_mycobacterium_tuberculosis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `mdr_mycobacterium_tuberculosis_symptom_onset_threshold_level` | `2.0` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_moraxella_catarrhalis]`
@@ -11575,7 +11600,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `moraxella_catarrhalis_microbiome_clearance_probability_per_day` | `0.05` | Daily baseline probability that carriage of this organism ends. |
 | `moraxella_catarrhalis_sepsis_baseline_log_odds` | `-12.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `moraxella_catarrhalis_symptom_onset_base_log_odds` | `-2.9` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `moraxella_catarrhalis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `moraxella_catarrhalis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `moraxella_catarrhalis_symptom_onset_threshold_level` | `2.0` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_morganella_spp]`
@@ -11592,7 +11617,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `morganella_spp._max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `morganella_spp._microbiome_clearance_probability_per_day` | `0.1` | Daily baseline probability that carriage of this organism ends. |
 | `morganella_spp._sepsis_baseline_log_odds` | `-5.9` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `morganella_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `morganella_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `morganella_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_mycoplasma_genitalium]`
@@ -11609,7 +11634,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `mycoplasma_genitalium_microbiome_clearance_probability_per_day` | `0.18` | Daily baseline probability that carriage of this organism ends. |
 | `mycoplasma_genitalium_non_sepsis_infection_death_log_odds` | `-4.5` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `mycoplasma_genitalium_symptom_onset_base_log_odds` | `-2.0` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `mycoplasma_genitalium_symptom_onset_delay_days` | `5.0` | Minimum infection duration before symptoms can start. V3 uses 5 whole model days. |
+| `mycoplasma_genitalium_symptom_onset_delay_days` | `5.0` | Minimum infection duration before symptoms can start. The model counts 5 whole days. |
 | `mycoplasma_genitalium_symptom_onset_threshold_level` | `0.9` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_mycoplasma_pneumoniae]`
@@ -11626,7 +11651,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `mycoplasma_pneumoniae_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `mycoplasma_pneumoniae_non_sepsis_infection_death_log_odds` | `-0.7` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `mycoplasma_pneumoniae_sepsis_baseline_log_odds` | `-16.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `mycoplasma_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `mycoplasma_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `mycoplasma_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_neisseria_gonorrhoeae]`
@@ -11654,7 +11679,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `neisseria_gonorrhoeae_pre_2000_acquisition_multiplier` | `5.0` | Acquisition probability multiplier for 1980–1999. |
 | `neisseria_gonorrhoeae_sepsis_baseline_log_odds` | `-50.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `neisseria_gonorrhoeae_symptom_onset_base_log_odds` | `-1.1` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `neisseria_gonorrhoeae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `neisseria_gonorrhoeae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `neisseria_gonorrhoeae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_neisseria_meningitidis]`
@@ -11691,7 +11716,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `neisseria_meningitidis_sepsis_baseline_log_odds` | `-3.2` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `neisseria_meningitidis_sepsis_death_log_odds_override` | `1.0` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `neisseria_meningitidis_symptom_onset_base_log_odds` | `-1.1` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `neisseria_meningitidis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `neisseria_meningitidis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `neisseria_meningitidis_symptom_onset_threshold_level` | `3.0` | Minimum infection level for the symptom onset draw. |
 | `neisseria_meningitidis_young_adult_sepsis_log_odds` | `0.336` | Extra sepsis onset log-odds for this organism after age 18 through age 65, added to the general age term. |
 
@@ -11709,7 +11734,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `p_stuartii_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `p_stuartii_microbiome_clearance_probability_per_day` | `0.09` | Daily baseline probability that carriage of this organism ends. |
 | `p_stuartii_symptom_onset_base_log_odds` | `0.2` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `p_stuartii_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `p_stuartii_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `p_stuartii_symptom_onset_threshold_level` | `0.75` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_proteus_spp]`
@@ -11726,7 +11751,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `proteus_spp._max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `proteus_spp._microbiome_clearance_probability_per_day` | `0.08` | Daily baseline probability that carriage of this organism ends. |
 | `proteus_spp._sepsis_baseline_log_odds` | `-5.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `proteus_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `proteus_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `proteus_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_pseudomonas_aeruginosa]`
@@ -11747,7 +11772,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `pseudomonas_aeruginosa_sepsis_baseline_log_odds` | `-1.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `pseudomonas_aeruginosa_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `pseudomonas_aeruginosa_symptom_onset_base_log_odds` | `-1.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `pseudomonas_aeruginosa_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `pseudomonas_aeruginosa_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `pseudomonas_aeruginosa_symptom_onset_threshold_level` | `0.8` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_salmonella_enterica_serovar_paratyphi_a]`
@@ -11765,7 +11790,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `salmonella_enterica_serovar_paratyphi_a_microbiome_clearance_probability_per_day` | `0.15` | Daily baseline probability that carriage of this organism ends. |
 | `salmonella_enterica_serovar_paratyphi_a_sepsis_baseline_log_odds` | `-7.9` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `salmonella_enterica_serovar_paratyphi_a_symptom_onset_base_log_odds` | `-0.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `salmonella_enterica_serovar_paratyphi_a_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `salmonella_enterica_serovar_paratyphi_a_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `salmonella_enterica_serovar_paratyphi_a_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_salmonella_enterica_serovar_typhi]`
@@ -11805,7 +11830,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `salmonella_enterica_serovar_typhi_north_america_log_odds_young_adult` | `0.5` | Replaces the North America acquisition age term for the young adult group for this organism. |
 | `salmonella_enterica_serovar_typhi_sepsis_baseline_log_odds` | `-5.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `salmonella_enterica_serovar_typhi_symptom_onset_base_log_odds` | `-0.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `salmonella_enterica_serovar_typhi_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `salmonella_enterica_serovar_typhi_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `salmonella_enterica_serovar_typhi_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_serratia_spp]`
@@ -11822,7 +11847,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `serratia_spp._max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `serratia_spp._microbiome_clearance_probability_per_day` | `0.1` | Daily baseline probability that carriage of this organism ends. |
 | `serratia_spp._sepsis_baseline_log_odds` | `-1.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `serratia_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `serratia_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `serratia_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_shigella_spp]`
@@ -11864,7 +11889,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `shigella_spp._non_sepsis_infection_death_log_odds` | `-0.5` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `shigella_spp._sepsis_baseline_log_odds` | `-27.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `shigella_spp._symptom_onset_base_log_odds` | `0.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `shigella_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `shigella_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `shigella_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_staphylococcus_aureus]`
@@ -11886,7 +11911,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `staphylococcus_aureus_pediatric_sepsis_log_odds` | `0.511` | Extra sepsis onset log-odds for this organism after day 28 through age 18, added to the general age term. |
 | `staphylococcus_aureus_sepsis_baseline_log_odds` | `-7.7` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `staphylococcus_aureus_symptom_onset_base_log_odds` | `0.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `staphylococcus_aureus_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `staphylococcus_aureus_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `staphylococcus_aureus_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 | `staphylococcus_aureus_young_adult_sepsis_log_odds` | `0.588` | Extra sepsis onset log-odds for this organism after age 18 through age 65, added to the general age term. |
 
@@ -11908,7 +11933,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `staphylococcus_epidermidis_non_sepsis_infection_death_log_odds` | `-6.0` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `staphylococcus_epidermidis_sepsis_baseline_log_odds` | `-6.3` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `staphylococcus_epidermidis_symptom_onset_base_log_odds` | `-1.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `staphylococcus_epidermidis_symptom_onset_delay_days` | `3.0` | Minimum infection duration before symptoms can start. V3 uses 3 whole model days. |
+| `staphylococcus_epidermidis_symptom_onset_delay_days` | `3.0` | Minimum infection duration before symptoms can start. The model counts 3 whole days. |
 | `staphylococcus_epidermidis_symptom_onset_threshold_level` | `1.0` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_stenotrophomonas_maltophilia]`
@@ -11930,7 +11955,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `stenotrophomonas_maltophilia_non_sepsis_infection_death_log_odds` | `-4.0` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `stenotrophomonas_maltophilia_sepsis_baseline_log_odds` | `-6.1` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `stenotrophomonas_maltophilia_symptom_onset_base_log_odds` | `-0.6` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `stenotrophomonas_maltophilia_symptom_onset_delay_days` | `2.5` | Minimum infection duration before symptoms can start. V3 uses 2 whole model days. |
+| `stenotrophomonas_maltophilia_symptom_onset_delay_days` | `2.5` | Minimum infection duration before symptoms can start. The model counts 2 whole days. |
 | `stenotrophomonas_maltophilia_symptom_onset_threshold_level` | `0.9` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_streptococcus_agalactiae]`
@@ -11949,7 +11974,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_agalactiae_neonatal_sepsis_log_odds` | `0.981` | Extra sepsis onset log-odds for this organism through day 28, added to the general age term. |
 | `streptococcus_agalactiae_sepsis_baseline_log_odds` | `-2.1` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `streptococcus_agalactiae_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
-| `streptococcus_agalactiae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `streptococcus_agalactiae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `streptococcus_agalactiae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_streptococcus_pneumoniae]`
@@ -11976,7 +12001,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_pneumoniae_pediatric_sepsis_log_odds` | `0.9` | Extra sepsis onset log-odds for this organism after day 28 through age 18, added to the general age term. |
 | `streptococcus_pneumoniae_sepsis_baseline_log_odds` | `-8.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `streptococcus_pneumoniae_symptom_onset_base_log_odds` | `1.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `streptococcus_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `streptococcus_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `streptococcus_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_streptococcus_pyogenes]`
@@ -11995,7 +12020,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_pyogenes_non_sepsis_infection_death_log_odds` | `1.0` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `streptococcus_pyogenes_sepsis_baseline_log_odds` | `-4.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `streptococcus_pyogenes_symptom_onset_base_log_odds` | `0.85` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `streptococcus_pyogenes_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `streptococcus_pyogenes_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `streptococcus_pyogenes_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_treponema_pallidum]`
@@ -12019,7 +12044,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `treponema_pallidum_non_sepsis_infection_death_log_odds` | `3.5` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `treponema_pallidum_sepsis_baseline_log_odds` | `-9.1` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `treponema_pallidum_symptom_onset_base_log_odds` | `-2.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `treponema_pallidum_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `treponema_pallidum_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `treponema_pallidum_symptom_onset_threshold_level` | `0.6` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_vibrio_cholerae]`
@@ -12054,7 +12079,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `vibrio_cholerae_north_america_log_odds_young_adult` | `-1.2` | Replaces the North America acquisition age term for the young adult group for this organism. |
 | `vibrio_cholerae_sepsis_baseline_log_odds` | `-5.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `vibrio_cholerae_symptom_onset_base_log_odds` | `0.0` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
-| `vibrio_cholerae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `vibrio_cholerae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `vibrio_cholerae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 ##### `[parameters.organism_yersinia_enterocolitica]`
@@ -12070,7 +12095,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `yersinia_enterocolitica_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `yersinia_enterocolitica_microbiome_clearance_probability_per_day` | `0.25` | Daily baseline probability that carriage of this organism ends. |
 | `yersinia_enterocolitica_sepsis_baseline_log_odds` | `-7.6` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
-| `yersinia_enterocolitica_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. V3 uses 1 whole model days. |
+| `yersinia_enterocolitica_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `yersinia_enterocolitica_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
 
 [Back to the inventory](#b12-complete-amr-configuration-inventory)
@@ -22675,50 +22700,50 @@ These entries are retained for reproducibility. The current configuration treats
 | `community_human_reservoir_profile_probability` | `0.3` | Fallback only. All 42 organisms supply their own value. |
 | `log_odds_hospital_acquired` | `2.0` | Fallback only. All 42 organisms supply their own value. |
 | `log_odds_microbiome_vs_infection` | `2.0` | Fallback only. All 42 organisms supply their own value. |
-| `acinetobacter_baumannii_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `bacteroides_fragilis_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `bordetella_pertussis_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `burkholderia_cepacia_complex_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `campylobacter_jejuni_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `chlamydia_trachomatis_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `citrobacter_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `clostridioides_difficile_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `enterobacter_cloacae_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `enterobacter_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `enterococcus_faecalis_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `enterococcus_faecium_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `escherichia_coli_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `haemophilus_influenzae_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `helicobacter_pylori_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `invasive_non-typhoidal_salmonella_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `klebsiella_pneumoniae_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `legionella_pneumophila_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `listeria_monocytogenes_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `mdr_mycobacterium_tuberculosis_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `moraxella_catarrhalis_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `morganella_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `mycoplasma_genitalium_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `mycoplasma_pneumoniae_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `neisseria_gonorrhoeae_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `neisseria_meningitidis_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `p_stuartii_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `proteus_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `pseudomonas_aeruginosa_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `salmonella_enterica_serovar_paratyphi_a_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `salmonella_enterica_serovar_typhi_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `serratia_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `shigella_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `staphylococcus_aureus_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `staphylococcus_epidermidis_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `stenotrophomonas_maltophilia_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `streptococcus_agalactiae_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `streptococcus_pneumoniae_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `streptococcus_pyogenes_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `treponema_pallidum_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `vibrio_cholerae_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `yersinia_enterocolitica_mechanismless_resistance_reversion_rate` | `0.0004` | Legacy clearance setting for a resistance state that V3 does not store. |
-| `debug_seed_hospital_cache_resistant_profiles` | `0.0` | Legacy diagnostic switch with no corresponding path in the V3 base run. |
+| `acinetobacter_baumannii_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `bacteroides_fragilis_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `bordetella_pertussis_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `burkholderia_cepacia_complex_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `campylobacter_jejuni_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `chlamydia_trachomatis_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `citrobacter_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `clostridioides_difficile_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `enterobacter_cloacae_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `enterobacter_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `enterococcus_faecalis_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `enterococcus_faecium_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `escherichia_coli_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `haemophilus_influenzae_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `helicobacter_pylori_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `invasive_non-typhoidal_salmonella_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `klebsiella_pneumoniae_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `legionella_pneumophila_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `listeria_monocytogenes_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `mdr_mycobacterium_tuberculosis_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `moraxella_catarrhalis_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `morganella_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `mycoplasma_genitalium_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `mycoplasma_pneumoniae_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `neisseria_gonorrhoeae_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `neisseria_meningitidis_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `p_stuartii_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `proteus_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `pseudomonas_aeruginosa_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `salmonella_enterica_serovar_paratyphi_a_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `salmonella_enterica_serovar_typhi_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `serratia_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `shigella_spp._mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `staphylococcus_aureus_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `staphylococcus_epidermidis_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `stenotrophomonas_maltophilia_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `streptococcus_agalactiae_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `streptococcus_pneumoniae_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `streptococcus_pyogenes_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `treponema_pallidum_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `vibrio_cholerae_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `yersinia_enterocolitica_mechanismless_resistance_reversion_rate` | `0.0004` | Unused clearance setting for a resistance state that the model does not store. |
+| `debug_seed_hospital_cache_resistant_profiles` | `0.0` | Diagnostic switch that has no effect in a standard run. |
 | `resistance_mechanism_efflux_mtr_cde_enhancement_other` | `0.0` | No configured drug belongs to the Other class. |
 | `resistance_mechanism_enzyme_fos_enhancement_other` | `0.8` | No configured drug belongs to the Other class. |
 | `resistance_mechanism_mutation_liafsr_cls_enhancement_other` | `0.75` | No configured drug belongs to the Other class. |
@@ -22727,231 +22752,231 @@ These entries are retained for reproducibility. The current configuration treats
 | `resistance_mechanism_mutation_pbp_mosaic_enhancement_other` | `0.0` | No configured drug belongs to the Other class. |
 | `resistance_mechanism_mutation_rpo_b_enhancement_other` | `0.95` | No configured drug belongs to the Other class. |
 | `resistance_mechanism_protection_fus_b_enhancement_other` | `0.7` | No configured drug belongs to the Other class. |
-| `mechanism_assignment_probability_on_any_r_gain` | `0.8` | Recorded for comparison across versions. The simulation does not use this probability. |
+| `mechanism_assignment_probability_on_any_r_gain` | `0.8` | Probability kept for comparison with earlier settings. The simulation does not use it. |
 
 ##### `[inactive.numeric]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
 | `acinetobacter_baumannii_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `acinetobacter_baumannii_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `acinetobacter_baumannii_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `bacterial_testing_adoption_rate_per_year` | `0.025` | Unused annual testing uptake term. V3 uses a calendar adoption curve. |
+| `acinetobacter_baumannii_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `acinetobacter_baumannii_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `bacterial_testing_adoption_rate_per_year` | `0.025` | Unused annual testing uptake term. The model uses a curve to describe how testing spreads over time. |
 | `bacteroides_fragilis_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `bacteroides_fragilis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `bacteroides_fragilis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `bacteroides_fragilis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `bacteroides_fragilis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `bordetella_pertussis_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `bordetella_pertussis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `bordetella_pertussis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `bordetella_pertussis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `bordetella_pertussis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `burkholderia_cepacia_complex_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `burkholderia_cepacia_complex_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `burkholderia_cepacia_complex_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `burkholderia_cepacia_complex_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `burkholderia_cepacia_complex_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `campylobacter_jejuni_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `campylobacter_jejuni_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `campylobacter_jejuni_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `campylobacter_jejuni_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `campylobacter_jejuni_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `chlamydia_trachomatis_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `chlamydia_trachomatis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `chlamydia_trachomatis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `chlamydia_trachomatis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `chlamydia_trachomatis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `citrobacter_spp._age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `citrobacter_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `citrobacter_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `citrobacter_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `citrobacter_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `clostridioides_difficile_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `clostridioides_difficile_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `clostridioides_difficile_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `clostridioides_difficile_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `clostridioides_difficile_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `drug_cefotaxime_for_bacteria_neisseria_meningitidis_initiation_multiplier` | `28.0` | Unused prescribing weight. Cefotaxime has no separate entry in the model drug list. |
-| `drug_decay_per_day` | `1.0` | Unused daily decay input. V3 derives drug decay from half-lives. |
-| `drug_level_multiplier_azithromycin_when_coadministered_with_rifampicin` | `0.8` | Historical co-prescription adjustment to drug level. Inactive in V3. |
-| `drug_level_multiplier_ciprofloxacin_when_coadministered_with_amoxicillin_clavulanate` | `0.85` | Historical co-prescription adjustment to drug level. Inactive in V3. |
-| `drug_level_multiplier_ciprofloxacin_when_coadministered_with_erythromycin` | `0.85` | Historical co-prescription adjustment to drug level. Inactive in V3. |
-| `drug_level_multiplier_clarithromycin_when_coadministered_with_rifampicin` | `0.6` | Historical co-prescription adjustment to drug level. Inactive in V3. |
-| `drug_level_multiplier_levofloxacin_when_coadministered_with_amoxicillin_clavulanate` | `0.9` | Historical co-prescription adjustment to drug level. Inactive in V3. |
-| `drug_level_multiplier_levofloxacin_when_coadministered_with_azithromycin` | `0.9` | Historical co-prescription adjustment to drug level. Inactive in V3. |
-| `drug_level_multiplier_levofloxacin_when_coadministered_with_rifampicin` | `0.7` | Historical co-prescription adjustment to drug level. Inactive in V3. |
-| `drug_level_multiplier_moxifloxacin_when_coadministered_with_rifampicin` | `0.8` | Historical co-prescription adjustment to drug level. Inactive in V3. |
+| `drug_decay_per_day` | `1.0` | Unused daily decay setting. The model calculates drug decay from each drug’s half-life. |
+| `drug_level_multiplier_azithromycin_when_coadministered_with_rifampicin` | `0.8` | Inactive adjustment to the drug level when two drugs are prescribed together. |
+| `drug_level_multiplier_ciprofloxacin_when_coadministered_with_amoxicillin_clavulanate` | `0.85` | Inactive adjustment to the drug level when two drugs are prescribed together. |
+| `drug_level_multiplier_ciprofloxacin_when_coadministered_with_erythromycin` | `0.85` | Inactive adjustment to the drug level when two drugs are prescribed together. |
+| `drug_level_multiplier_clarithromycin_when_coadministered_with_rifampicin` | `0.6` | Inactive adjustment to the drug level when two drugs are prescribed together. |
+| `drug_level_multiplier_levofloxacin_when_coadministered_with_amoxicillin_clavulanate` | `0.9` | Inactive adjustment to the drug level when two drugs are prescribed together. |
+| `drug_level_multiplier_levofloxacin_when_coadministered_with_azithromycin` | `0.9` | Inactive adjustment to the drug level when two drugs are prescribed together. |
+| `drug_level_multiplier_levofloxacin_when_coadministered_with_rifampicin` | `0.7` | Inactive adjustment to the drug level when two drugs are prescribed together. |
+| `drug_level_multiplier_moxifloxacin_when_coadministered_with_rifampicin` | `0.8` | Inactive adjustment to the drug level when two drugs are prescribed together. |
 | `enterobacter_cloacae_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `enterobacter_cloacae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `enterobacter_cloacae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `enterobacter_cloacae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `enterobacter_cloacae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `enterobacter_spp._age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `enterobacter_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `enterobacter_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `enterobacter_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `enterobacter_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `enterococcus_faecalis_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `enterococcus_faecalis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `enterococcus_faecalis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `enterococcus_faecalis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `enterococcus_faecalis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `enterococcus_faecium_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `enterococcus_faecium_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `enterococcus_faecium_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `enterococcus_faecium_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `enterococcus_faecium_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `escherichia_coli_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `escherichia_coli_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `escherichia_coli_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `escherichia_coli_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `escherichia_coli_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `haemophilus_influenzae_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `haemophilus_influenzae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `haemophilus_influenzae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `haemophilus_influenzae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `haemophilus_influenzae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `helicobacter_pylori_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `helicobacter_pylori_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `helicobacter_pylori_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `helicobacter_pylori_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `helicobacter_pylori_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `invasive_non-typhoidal_salmonella_spp._age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `invasive_non-typhoidal_salmonella_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `invasive_non-typhoidal_salmonella_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `invasive_non-typhoidal_salmonella_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `invasive_non-typhoidal_salmonella_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `klebsiella_pneumoniae_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `klebsiella_pneumoniae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `klebsiella_pneumoniae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `klebsiella_pneumoniae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `klebsiella_pneumoniae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `legionella_pneumophila_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `legionella_pneumophila_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `legionella_pneumophila_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `legionella_pneumophila_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `legionella_pneumophila_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `listeria_monocytogenes_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `listeria_monocytogenes_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `listeria_monocytogenes_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `log_odds_sepsis_region_a` | `-0.5` | Unused regional sepsis term. V3 uses the named geographical regions. |
-| `log_odds_sepsis_region_b` | `0.0` | Unused regional sepsis term. V3 uses the named geographical regions. |
+| `listeria_monocytogenes_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `listeria_monocytogenes_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `log_odds_sepsis_region_a` | `-0.5` | Unused regional sepsis term. The model uses named geographical regions. |
+| `log_odds_sepsis_region_b` | `0.0` | Unused regional sepsis term. The model uses named geographical regions. |
 | `majority_r_freeze_at_last_positive` | `0.0` | Unused setting for historical resistance summaries over a moving time window. |
 | `majority_r_min_total_samples` | `10.0` | Unused setting for historical resistance summaries over a moving time window. |
 | `majority_r_window_days` | `100.0` | Unused setting for historical resistance summaries over a moving time window. |
 | `mdr_mycobacterium_tuberculosis_africa_adherence_modifier` | `0.8` | Unused regional adjustment for adherence to MDR-TB treatment. |
 | `mdr_mycobacterium_tuberculosis_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
 | `mdr_mycobacterium_tuberculosis_asia_adherence_modifier` | `0.6` | Unused regional adjustment for adherence to MDR-TB treatment. |
-| `mdr_mycobacterium_tuberculosis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `mdr_mycobacterium_tuberculosis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `mdr_mycobacterium_tuberculosis_europe_adherence_modifier` | `0.3` | Unused regional adjustment for adherence to MDR-TB treatment. |
 | `mdr_mycobacterium_tuberculosis_north_america_adherence_modifier` | `0.4` | Unused regional adjustment for adherence to MDR-TB treatment. |
 | `mdr_mycobacterium_tuberculosis_oceania_adherence_modifier` | `0.4` | Unused regional adjustment for adherence to MDR-TB treatment. |
 | `mdr_mycobacterium_tuberculosis_south_america_adherence_modifier` | `0.7` | Unused regional adjustment for adherence to MDR-TB treatment. |
-| `mdr_mycobacterium_tuberculosis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `mdr_mycobacterium_tuberculosis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `mdr_tb_ineffective_treatment_mortality_multiplier` | `2.5` | Unused MDR-TB mortality adjustment. |
 | `mdr_tb_pre_antibiotic_mortality_multiplier` | `3.0` | Unused MDR-TB mortality adjustment. |
 | `moraxella_catarrhalis_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `moraxella_catarrhalis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `moraxella_catarrhalis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `moraxella_catarrhalis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `moraxella_catarrhalis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `morganella_spp._age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `morganella_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `morganella_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `morganella_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `morganella_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `mycoplasma_genitalium_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `mycoplasma_genitalium_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `mycoplasma_genitalium_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `mycoplasma_genitalium_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `mycoplasma_genitalium_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `mycoplasma_pneumoniae_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `mycoplasma_pneumoniae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `mycoplasma_pneumoniae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `mycoplasma_pneumoniae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `mycoplasma_pneumoniae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `neisseria_gonorrhoeae_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `neisseria_gonorrhoeae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `neisseria_gonorrhoeae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `neisseria_gonorrhoeae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `neisseria_gonorrhoeae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `neisseria_meningitidis_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `neisseria_meningitidis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `neisseria_meningitidis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `neisseria_meningitidis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `neisseria_meningitidis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `p_stuartii_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `p_stuartii_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `p_stuartii_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `p_stuartii_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `p_stuartii_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `prob_test_r_done` | `0.95` | Unused test probability. See the active identification and susceptibility testing settings. |
 | `proteus_spp._age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `proteus_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `proteus_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `proteus_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `proteus_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `pseudomonas_aeruginosa_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `pseudomonas_aeruginosa_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `pseudomonas_aeruginosa_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `resistance_testing_adoption_rate_per_year` | `0.015` | Unused annual testing uptake term. V3 uses a calendar adoption curve. |
+| `pseudomonas_aeruginosa_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `pseudomonas_aeruginosa_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `resistance_testing_adoption_rate_per_year` | `0.015` | Unused annual testing uptake term. The model uses a curve to describe how testing spreads over time. |
 | `salmonella_enterica_serovar_paratyphi_a_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `salmonella_enterica_serovar_paratyphi_a_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `salmonella_enterica_serovar_paratyphi_a_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `salmonella_enterica_serovar_paratyphi_a_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `salmonella_enterica_serovar_paratyphi_a_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `salmonella_enterica_serovar_typhi_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `salmonella_enterica_serovar_typhi_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `salmonella_enterica_serovar_typhi_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `salmonella_enterica_serovar_typhi_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `salmonella_enterica_serovar_typhi_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `salmonella_enteritidis_drug_cessation_probability` | `0.0105` | Inactive alternative organism name for a treatment stopping probability. |
 | `serratia_spp._age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `serratia_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `serratia_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `serratia_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `serratia_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `shigella_spp._age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `shigella_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `shigella_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `shigella_spp._daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `shigella_spp._symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `shigella_spp_drug_cessation_probability` | `0.0105` | Inactive alternative organism name for a treatment stopping probability. |
 | `staphylococcus_aureus_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `staphylococcus_aureus_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `staphylococcus_aureus_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `staphylococcus_aureus_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `staphylococcus_aureus_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `staphylococcus_epidermidis_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `staphylococcus_epidermidis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `staphylococcus_epidermidis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `staphylococcus_epidermidis_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `staphylococcus_epidermidis_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `stenotrophomonas_maltophilia_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `stenotrophomonas_maltophilia_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `stenotrophomonas_maltophilia_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `stenotrophomonas_maltophilia_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `stenotrophomonas_maltophilia_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `streptococcus_agalactiae_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `streptococcus_agalactiae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `streptococcus_agalactiae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `streptococcus_agalactiae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `streptococcus_agalactiae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `streptococcus_pneumoniae_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `streptococcus_pneumoniae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `streptococcus_pneumoniae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `streptococcus_pneumoniae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `streptococcus_pneumoniae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `streptococcus_pyogenes_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `streptococcus_pyogenes_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `streptococcus_pyogenes_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `streptococcus_pyogenes_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `streptococcus_pyogenes_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `test_rate_per_day` | `0.2` | Unused test probability. See the active identification and susceptibility testing settings. |
-| `toxicity_death_base_log_odds` | `-8.0` | Unused mortality term. V3 accumulates toxicity from drug levels. |
-| `toxicity_death_log_odds_age_adult` | `0.0` | Unused mortality term. V3 accumulates toxicity from drug levels. |
-| `toxicity_death_log_odds_age_child` | `0.2` | Unused mortality term. V3 accumulates toxicity from drug levels. |
-| `toxicity_death_log_odds_age_elderly` | `0.8` | Unused mortality term. V3 accumulates toxicity from drug levels. |
-| `toxicity_death_log_odds_age_infant` | `0.6` | Unused mortality term. V3 accumulates toxicity from drug levels. |
-| `toxicity_death_log_odds_hospitalized` | `0.25` | Unused mortality term. V3 accumulates toxicity from drug levels. |
-| `toxicity_death_log_odds_immunosuppressed` | `0.9` | Unused mortality term. V3 accumulates toxicity from drug levels. |
-| `toxicity_death_log_odds_per_reservoir_unit` | `2.0` | Unused mortality term. V3 accumulates toxicity from drug levels. |
+| `toxicity_death_base_log_odds` | `-8.0` | Unused mortality term. The model calculates cumulative toxicity from drug levels. |
+| `toxicity_death_log_odds_age_adult` | `0.0` | Unused mortality term. The model calculates cumulative toxicity from drug levels. |
+| `toxicity_death_log_odds_age_child` | `0.2` | Unused mortality term. The model calculates cumulative toxicity from drug levels. |
+| `toxicity_death_log_odds_age_elderly` | `0.8` | Unused mortality term. The model calculates cumulative toxicity from drug levels. |
+| `toxicity_death_log_odds_age_infant` | `0.6` | Unused mortality term. The model calculates cumulative toxicity from drug levels. |
+| `toxicity_death_log_odds_hospitalized` | `0.25` | Unused mortality term. The model calculates cumulative toxicity from drug levels. |
+| `toxicity_death_log_odds_immunosuppressed` | `0.9` | Unused mortality term. The model calculates cumulative toxicity from drug levels. |
+| `toxicity_death_log_odds_per_reservoir_unit` | `2.0` | Unused mortality term. The model calculates cumulative toxicity from drug levels. |
 | `treponema_pallidum_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `treponema_pallidum_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `treponema_pallidum_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `treponema_pallidum_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `treponema_pallidum_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `vibrio_cholerae_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `vibrio_cholerae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `vibrio_cholerae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `vibrio_cholerae_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `vibrio_cholerae_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 | `yersinia_enterocolitica_age_effect_scaling` | `1.0` | Unused age-scaling factor. See the current age-group terms. |
-| `yersinia_enterocolitica_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
-| `yersinia_enterocolitica_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. V3 uses a delay, level threshold and log-odds rule. |
+| `yersinia_enterocolitica_daily_symptom_onset_probability` | `0.15` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
+| `yersinia_enterocolitica_symptom_onset_level_multiplier` | `1.0` | Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule. |
 
 ##### `[inactive.text]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `acinetobac_bau_age_risk_template` | `"bloodstream"` | Historical age-risk template. V3 uses numeric age effects. |
-| `acinetobacter_baumannii_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `bacteroides_fragilis_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `bordetella_pertussis_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `burkholderia_cepacia_complex_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `campylobacter_jejuni_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `chlamydia_trachomatis_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `citrobacter_spp._age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `clostridioides_difficile_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `enterobacter_cloacae_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `enterobacter_spp._age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `enterococcus_faecalis_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `enterococcus_faecium_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `esch_coli_age_risk_template` | `"urogenital"` | Historical age-risk template. V3 uses numeric age effects. |
-| `escherichia_coli_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `haem_infl_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `haemophilus_influenzae_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `helicobacter_pylori_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `invasive_non-typhoidal_salmonella_spp._age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `klebsiella_pneumoniae_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `legionella_pneumophila_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `listeria_monocytogenes_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `mdr_mycobacterium_tuberculosis_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `moraxella_catarrhalis_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `morganella_spp._age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `mycoplasma_genitalium_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `mycoplasma_pneumoniae_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `n_gonorrhoeae_age_risk_template` | `"sexually_transmitted"` | Historical age-risk template. V3 uses numeric age effects. |
-| `neisseria_gonorrhoeae_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `neisseria_meningitidis_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `p_stuartii_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `proteus_spp._age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `pseud_aerug_age_risk_template` | `"bloodstream"` | Historical age-risk template. V3 uses numeric age effects. |
-| `pseudomonas_aeruginosa_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `salm_typhi_age_risk_template` | `"gastrointestinal"` | Historical age-risk template. V3 uses numeric age effects. |
-| `salmonella_enterica_serovar_paratyphi_a_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `salmonella_enterica_serovar_typhi_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `serratia_spp._age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `shigella_spp._age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `staph_aureus_age_risk_template` | `"skin_soft_tissue"` | Historical age-risk template. V3 uses numeric age effects. |
-| `staph_epidermidis_age_risk_template` | `"bloodstream"` | Historical age-risk template. V3 uses numeric age effects. |
-| `staphylococcus_aureus_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `staphylococcus_epidermidis_age_risk_template` | `"bloodstream"` | Historical age-risk template. V3 uses numeric age effects. |
-| `stenotrophomonas_maltophilia_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `strep_pneu_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `streptococcus_agalactiae_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `streptococcus_pneumoniae_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `streptococcus_pyogenes_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `treponema_pallidum_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `vibrio_cholerae_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
-| `yersinia_enterocolitica_age_risk_template` | `"respiratory"` | Historical age-risk template. V3 uses numeric age effects. |
+| `acinetobac_bau_age_risk_template` | `"bloodstream"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `acinetobacter_baumannii_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `bacteroides_fragilis_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `bordetella_pertussis_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `burkholderia_cepacia_complex_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `campylobacter_jejuni_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `chlamydia_trachomatis_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `citrobacter_spp._age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `clostridioides_difficile_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `enterobacter_cloacae_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `enterobacter_spp._age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `enterococcus_faecalis_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `enterococcus_faecium_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `esch_coli_age_risk_template` | `"urogenital"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `escherichia_coli_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `haem_infl_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `haemophilus_influenzae_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `helicobacter_pylori_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `invasive_non-typhoidal_salmonella_spp._age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `klebsiella_pneumoniae_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `legionella_pneumophila_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `listeria_monocytogenes_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `mdr_mycobacterium_tuberculosis_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `moraxella_catarrhalis_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `morganella_spp._age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `mycoplasma_genitalium_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `mycoplasma_pneumoniae_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `n_gonorrhoeae_age_risk_template` | `"sexually_transmitted"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `neisseria_gonorrhoeae_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `neisseria_meningitidis_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `p_stuartii_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `proteus_spp._age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `pseud_aerug_age_risk_template` | `"bloodstream"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `pseudomonas_aeruginosa_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `salm_typhi_age_risk_template` | `"gastrointestinal"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `salmonella_enterica_serovar_paratyphi_a_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `salmonella_enterica_serovar_typhi_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `serratia_spp._age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `shigella_spp._age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `staph_aureus_age_risk_template` | `"skin_soft_tissue"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `staph_epidermidis_age_risk_template` | `"bloodstream"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `staphylococcus_aureus_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `staphylococcus_epidermidis_age_risk_template` | `"bloodstream"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `stenotrophomonas_maltophilia_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `strep_pneu_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `streptococcus_agalactiae_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `streptococcus_pneumoniae_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `streptococcus_pyogenes_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `treponema_pallidum_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `vibrio_cholerae_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
+| `yersinia_enterocolitica_age_risk_template` | `"respiratory"` | Unused template for risk by age. The model uses numerical values for age effects. |
 
 [Back to the inventory](#b12-complete-amr-configuration-inventory)
 
@@ -22974,7 +22999,7 @@ run_manifest_<id>.json
 amr-v3-effective-config_<id>.json
 ```
 
-The main CSV becomes available in **Running** after transfer and verification. For [standalone analysis](../../README.md#reports-from-a-job-runner-raw-zip), keep the complete raw ZIP and its matching Git commit. The manifest identifies the producer. The matching field mapping distinguishes measured values from compatibility placeholders. The companion CSV provides regional resistance observations. For a direct V3 run, `--config` and `--settings` derive filenames from the run ID. Only the explicit-flag Full command requires `--output`.
+The main CSV becomes available in **Running** after transfer and verification. For [standalone analysis](../../README.md#reports-from-a-job-runner-raw-zip), keep the complete raw ZIP and its matching Git commit. The manifest identifies the producer. The matching field mapping distinguishes measured values from compatibility placeholders. The companion CSV provides regional resistance observations. For a direct run of the program, `--config` and `--settings` derive filenames from the run ID. Only the explicit-flag Full command requires `--output`.
 
 For standalone runs with committed inputs, keep `amr-config_<id>.toml` alongside the output. A run with an override records `amr-run-settings_<id>.json` instead. Use the manifest to identify the actual filenames, selected outputs, effective seed and worker count for a particular run.
 
@@ -22984,9 +23009,19 @@ For standalone runs with committed inputs, keep `amr-config_<id>.toml` alongside
 
 Each row represents one completed model step. `time_step` starts at zero. `time_in_years` reports elapsed model time (`time_step / 365.0`) to three decimal places. Use the integer step to select exact calendar boundaries.
 
-V3 Full retains every requested step. A day-zero run of 35,040 steps therefore has 35,040 data rows. The default 2022–2025 calibration window selects steps 33,580 through 35,039 inclusive. The earlier V1 Full export retained only those 1,460 rows for the same horizon. V3 does not insert missing days as zero rows.
+Full output retains every requested step. A day-zero run of 35,040 steps therefore has 35,040 data rows. The default 2022–2025 calibration window selects steps 33,580 through 35,039 inclusive. The Full export of the earlier engine retained only those 1,460 rows for the same horizon. The model does not insert missing days as zero rows.
 
-A row combines D01 pre-rule stocks, daily transition flows, D21 post-rule stocks, D22 deterministic owner reduction, D23 deferred publication/backpatches, and D24 rolling-window derivation. The exact boundary and multiplicity are field-specific; “one row per day” does not make every field a post-rule distinct-person count.
+A row combines counts taken at the start of the day, events counted during the day and counts taken at the end of the day. The counts of the parallel workers are added together. Results that follow a testing or sepsis episode are added to the row of the day on which that episode began. Past-year totals are calculated from the retained daily rows. The field mapping gives the timing and unit of each column. One row per day does not mean that every value counts different people at the end of the day.
+
+The field mapping and the reporting reference mark some points of the day with short codes. These codes are unrelated to the section numbers of Appendix D.
+
+| Code | Meaning |
+|---|---|
+| D01 | Start of the day, before any rule |
+| D17 | First part of step 11 of the day (§1.1), with testing and the chance of immune clearance |
+| D18 | Second part of step 11, in which the main strain can lose mechanisms, the infection level changes and the episode can fade or end |
+| D22 | Adding together the counts of the parallel workers |
+| D24 | Calculating past-year totals |
 
 For the current compatible adapter, a row is identified within its artifact by `simulation_summary_schema_version`, `policy_option`, `run_id`, and `time_step`. The native Full adapter emits schema version 7 and policy option 0, with one run identifier for the artifact. `policy_option` is therefore a reported identity field on this route, not evidence that multiple policy histories occur in one file or that policy-comparison functionality has been validated. A run identifier distinguishes the declared output identity only when interpreted with the separate source/configuration record described above.
 
@@ -22995,6 +23030,8 @@ For the current compatible adapter, a row is identified within its artifact by `
 ### C.3 Column Categories
 
 
+
+Codes such as B07 and S89 name groups of related columns. They are the `record_id` values in the last column of the [field mapping](../../docs/v1_current_v3_full_field_mapping.tsv). B codes are used within the first 89 columns and S codes for the groups after them.
 
 The compatibility surface starts with 89 base columns (including `diagnostic_cascade_collection_enabled`), followed by families S02-S98 and the regional-resistance collection flag and block. It contains scalar integer and floating cells plus 32 semicolon-delimited 42-bacterium vector cells. Its main semantic classes are:
 
@@ -23015,7 +23052,7 @@ The only ratio family is S89, the 30 region-by-age proportions. Its denominator 
 
 **30-day case fatality (Figure 15).** For each of the 23 resistance groups in
 [WHO BPPL 2024, Annex 2, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43),
-V3 records two groups of newly acquired episodes. The resistant group has
+the model records two groups of newly acquired episodes. The resistant group has
 a stored resistance value above 0.001 for the specified marker drug at
 acquisition. The susceptible group contains the remaining episodes.
 These are model proxies. They use the underlying profile independently of
@@ -23034,9 +23071,9 @@ provide context for the resistant group. See the [reporting rules](../../docs/v3
 
 ### C.4 Total Column Count
 
-The V3 main CSV layout is schema version 7 with exactly **64,796 columns** and header-line SHA-256 `8d61b26aff815230dd34ec9e6c9aa87411c8545c2e84b7b254c3d625f0965a36`. Expanding all semicolon vectors yields **66,108 numeric elements**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
+The main CSV layout is schema version 7 with exactly **64,796 columns** and header-line SHA-256 `8d61b26aff815230dd34ec9e6c9aa87411c8545c2e84b7b254c3d625f0965a36`. Expanding all semicolon vectors yields **66,108 numeric elements**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
 
-Every retained row has every column. There is no blank, `NA`, null, or sentinel cell. Non-finite floats fail the write. The diagnostic and regional collection flags are 1 for every production Full row; missing or misaligned required data fail the write instead of becoming zeros. The V1 `Full` comparison at `775ab76` defines 4,495 fixed-zero columns; V3 intentionally populates 210 of them (S03 and S35-S38) because that projection suppresses real counters. The native writer therefore emits 60,511 populated or derived columns and 4,285 fixed compatibility zeros. A compatibility zero, an observed numeric zero, and S89's defined empty-denominator zero have different meanings. Regional resistance uses a bounded streamed merge, post-rule active records classified by home region, and the same reporting grid as the global and care-setting resistance fields. The reporting projection does not alter native model resistance state.
+Every retained row has every column. There is no blank, `NA`, null, or sentinel cell. Non-finite floats fail the write. The diagnostic and regional collection flags are 1 for every production Full row; missing or misaligned required data fail the write instead of becoming zeros. The `Full` output of the earlier engine at `775ab76` defines 4,495 fixed-zero columns; the model intentionally populates 210 of them (S03 and S35-S38) because that projection suppresses real counters. The native writer therefore emits 60,511 populated or derived columns and 4,285 fixed compatibility zeros. A compatibility zero, an observed numeric zero, and S89's defined empty-denominator zero have different meanings. Regional resistance uses a bounded streamed merge, post-rule active records classified by home region, and the same reporting grid as the global and care-setting resistance fields. The reporting projection does not alter native model resistance state.
 
 **Reading the compatibility columns.** An internal event can affect the trajectory even when its historical CSV column is fixed at zero. For example, the count of drugs currently used by a person enters the prescribing rules, but the B27 columns for one, two or three or more drugs are placeholders. Similarly, the follow-up store tracks the drug-use check described in Appendix D even though the S71–S80 block is unmeasured. Check the [field classifications](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences) before interpreting a zero.
 
@@ -23044,7 +23081,7 @@ Every retained row has every column. There is no blank, `NA`, null, or sentinel 
 
 ### C.5 Infection Journey Logs
 
-Individual `infection_journeys/` files belong to the legacy V1 logging option. A V3 base run produces aggregate daily files. Those rows cannot reconstruct an individual infection history.
+Individual `infection_journeys/` files belong to a logging option of the earlier engine. A base run produces aggregate daily files. Those rows cannot reconstruct an individual infection history.
 
 ---
 
@@ -23052,229 +23089,244 @@ Individual `infection_journeys/` files belong to the legacy V1 logging option. A
 
 ---
 
+<a name="appendix-d-individual-level-variable-dictionary"></a>
+
 ## Appendix D — Individual-level variable dictionary
 
 ### D.1 Reading the dictionary
 
-To follow one person through a day, start with [the update rules](#d3-daily-update-rules). To look up a name from the earlier model, use [the V1 cross-reference](#d4-finding-a-v1-variable-in-v3). The tables below describe the ordinary V3 baseline. A worker owns a subset of people and stores their attributes in columns. Clinical records can be created, moved and removed independently. A position in an infection table is therefore a poor identifier for following someone over time.
+This appendix lists what the model records about each person in a standard run, and the rules that change these records. Use it to look up a single item. Sections 2 to 10 give the reasons for the rules.
 
-- **Indices.** `p` identifies a person within a worker, `b` an organism, `d` a drug and `m` a mechanism. The dictionary describes each repeated group once. A row for a person and organism can have several drug values.
-- **Storage.** `u8`, `u16`, `u32` and `u64` are unsigned integers of the indicated bit width. `i8` and `i32` are signed integers. `f64` is a floating-point value. A mask is an integer whose bits record membership. A profile identifier refers to a shared set of values.
-- **Time.** A step is one day. Day 0 is a valid date. An absent record, a missing date, a zero measurement and an output column reserved for compatibility have different meanings. A field is meaningful only while its record is valid. The tables name the usual missing markers where these distinguish states.
-- **Measurements.** A daily observation can outlive the person or episode from which it came. An output-only record cannot affect a later decision. See [Appendix C](#appendix-c-output-specification) for the aggregate file and [the field mapping](../../docs/v1_current_v3_full_field_mapping.tsv) for units and observation times.
+- To follow one person through a day, use [the daily rules](#d3-daily-update-rules). The step numbers come from [§1.1](#11-framework-structure).
+- To look up a recorded quantity, use [the tables of state and observations](#d2-state-and-observations).
+- To look up a name from the earlier engine, use [the list of earlier names](#d4-looking-up-an-earlier-variable-name).
 
-**Example.** If a person's only infection falls to a small positive level at or below `INFECTION_EPS`, they can have one owned infection record, zero clinically active infections and one sepsis flag at the end of that step. At the next hospital assessment the flag still matters. It clears before the next onset and mortality decisions if the episode is still fading. A later rebound uses the same record. It does not add a new acquisition.
+The tables use these conventions:
+
+- **Program names.** The last column gives the name used in the program. It helps to find a quantity in the linked source files. Other readers can ignore it. In these names, *mask* means a set, such as the drugs a person is taking, and *anchor* means a reference day.
+- **Repeated quantities.** Some quantities have one value for each person. Others have a separate value for each infection, bacterium or drug. The text above each table explains this.
+- **Missing and zero.** A missing value, a measured zero and an output column that is always zero mean different things (§C.4). Day 0 is a valid date.
+- **Observations.** Some records are kept only for the results and never affect a person. They can remain after an episode has ended or a person has died. [Appendix C](#appendix-c-output-specification) describes the output files. [The field mapping](../../docs/v1_current_v3_full_field_mapping.tsv) gives the unit and timing of each column.
+
+**Example.** A person's only infection is septic. During step 11 its level falls to 0.001 or below, but not to zero. At the end of that day the person has one episode, no active infection and still has sepsis. On the next day this sepsis still counts when hospital care is decided in step 3. It ends at the start of step 4, before new sepsis and death are considered. If the infection grows again, the same episode continues and no new infection is counted.
 
 ### D.2 State and observations
 
+A person can have infections with several bacteria at the same time, but only one episode with each bacterium. Infection and carriage with the same bacterium are recorded separately. A course of treatment belongs to the person and can act on all of that person's infections.
+
 #### Person, time and location
 
-The [worker's person columns](../../src/engine_v3/genotype_epoch.rs), [initial population](../../src/engine_v3/demography.rs), [life events](../../src/engine_v3/lifecycle.rs) and [care records](../../src/engine_v3/care.rs) jointly describe each person.
+Each quantity has one value for each person. Vaccination has one for each person and bacterium. The program divides the people among parallel workers. The source files are the [main program](../../src/engine_v3/genotype_epoch.rs), the [initial population](../../src/engine_v3/demography.rs), [life events](../../src/engine_v3/lifecycle.rs) and [care](../../src/engine_v3/care.rs).
 
-| Quantity and V3 name | Representation | Initialisation and subsequent changes |
-|---|---|---|
-| Identity, `global_start` plus local index | `usize` global position, local links generally `u32` | Assigned by the population partition. The same local index on a different worker identifies a different person. No individual identifier is exported in the daily summary. |
-| Age, `age_days_at_anchor_by_person` and `age_anchor_day` | Signed `i32` days and optional `u64` epoch | Initial age is sampled jointly with region. The worker derives age from the anchor and elapsed days. Negative initial ages schedule future births. |
-| Age transitions, `AgeTransitionScheduler` | Next threshold and due day per person | Contexts are refreshed at the relevant boundaries. The clinical and reporting age bands differ (§2.2). |
-| Life state, `alive_by_person` | `u8` flag | Initially true for those already born. Birth activates a person and death removes them from the live population. A false flag alone does not distinguish an unborn person from someone who died. |
-| Death day and cause, `death_day_by_person`, `death_cause_by_person` | `u32` day and `u8` cause | Initially `u32::MAX` and 0. Only one cause is assigned. The model records the context before removing the person's live episodes. |
-| Sex at birth, `male_by_person` | `u8` flag | Sampled once with equal probabilities. A fixed input to background mortality. |
-| Reported allergy, `perceived_penicillin_allergy_by_person` | `u8` flag | Sampled once with probability 0.08. The drug selector applies the allergy exclusion. |
-| Residence, `region_living_by_person` | `u8` region code | Sampled at initialisation. Remains the home region when the person travels. |
-| Location, `TravelPopulation.current_region` and `return_due_day` | Region code and `u32` day | The home marker resolves to residence. A trip changes the effective region until return. Elapsed visit time follows from the schedule. |
-| Admission, `hospitalized_at_activation_by_person` and `CarePopulation.hospitalized_by_person` | Initial designation and current `u8` membership | The initial designation uses probability 0.00005. Later admission or discharge changes current membership. A new admission records its day. |
-| Length of stay, `admission_day_by_person`, `discharge_eligible_by_person`, `discharge_due_day_by_person` | Two `u32` dates and a flag | Eligibility determines whether a scheduled discharge can occur. A change can invalidate a pending date. Day 30 is a fallback for eligible patients (§2.4). |
-| Immune state, `immunodeficient_by_person` and `ImmunodeficiencyScheduler` | `u8` state and scheduled transition | Starts in the none, temporary or chronic category. The scheduler uses onset rates when unaffected and the corresponding recovery rate otherwise. See §2.3. |
-| Vaccination, `AcquisitionPopulation.vaccinated` | Bit for each person and organism | The birth-cohort rule sets protection once for eligible organisms. There is no subsequent waning. |
-| Acquisition context, `AcquisitionPopulation.context` | Effective region, age bucket and hospital flag | Refreshed when host circumstances change. Residence and current location have different roles in the rules. |
+| Quantity | Meaning | When it is set and changes | Program name |
+|---|---|---|---|
+| Identity | The person's place in the whole simulated population. It does not appear in the daily results. | Set when the population is created and never changes. | `global_start` plus the position within one worker |
+| Life state | Whether the person is alive. If not, the person may not be born yet or may have died. The day of death tells the two apart. | Set at the start of the run, at birth in step 12 and at death in step 8. | `alive_by_person` |
+| Age | Age in days. A value below zero counts the days until birth. | Drawn together with the home region when the population is created. It rises by one day in step 2. The program stores the age on a reference day and adds the days since then. | `age_days_at_anchor_by_person`, `age_anchor_day` |
+| Age group | The age bands used by the rules. The bands in the results are different (§2.2). | Changes when the person reaches the next band. | `AgeTransitionScheduler` |
+| Day and cause of death | The single cause is sepsis, drug toxicity, infection without sepsis or background (§10). | Set in step 8. A missing day means that the person has not died. | `death_day_by_person`, `death_cause_by_person` |
+| Sex | Male or female. It affects the background risk of death (§10.1). | Drawn once, with equal probability. | `male_by_person` |
+| Reported penicillin allergy | Whether the person is recorded as allergic to penicillin. §6.2 lists the drugs that this excludes. | Drawn once, with probability 0.08. | `perceived_penicillin_allergy_by_person` |
+| Home region | The region where the person lives. The rules for admission, sepsis and background death use it, even during a trip. | Drawn together with the age and never changes. | `region_living_by_person` |
+| Current region and day of return | Where the person is now. The rules for infection, carriage, testing, ordinary stops, available drugs and local resistance use it. | A trip starts in step 3, from home and outside hospital, and lasts 30 days (§2.5). A missing day of return means that the person is not on a trip. | `TravelPopulation.current_region`, `return_due_day` |
+| Hospital status | Whether the person is in hospital now. | The status at the start of the run or at birth is drawn with probability 0.00005. It changes in step 3. A start or refresh of treatment in step 6 can also lead to admission. | `hospitalized_at_activation_by_person`, `CarePopulation.hospitalized_by_person` |
+| Hospital stay | The day of admission, whether discharge is allowed and the planned day of discharge (§2.4). | The planned day is set when discharge becomes allowed and is removed when it is no longer allowed. The earliest discharge is on the day after admission. From day 30, the person leaves as soon as discharge is allowed. | `admission_day_by_person`, `discharge_eligible_by_person`, `discharge_due_day_by_person` |
+| Immunodeficiency | None, temporary or chronic (§2.3). | Drawn when the population is created, also for people born later. It can begin or end in step 2. | `immunodeficient_by_person`, `ImmunodeficiencyScheduler` |
+| Vaccination | Whether the person is vaccinated against a bacterium for which the model has a vaccine (§3.1). | Decided once for each newborn, in step 2 of the first day on which that person follows the rules. It does not wear off. | `AcquisitionPopulation.vaccinated` |
+| Circumstances for infection risk | The current region, age group and hospital status, combined for the chances of infection and carriage (§3). | Updated when one of them changes. | `AcquisitionPopulation.context` |
 
 #### Infection and clinical state
 
-An [infection index](../../src/engine_v3/person_infection.rs) links each person to records in the organism-specific `InfectionSlab`. In a production run these records are absent at initialisation. The same person can own records for several different organisms.
+These quantities have one value for each infection, except the counts, which have one value for each person. No one is infected when a standard run begins. An [index](../../src/engine_v3/person_infection.rs) links each person to their infections.
 
-| Quantity and V3 name | Representation | Initialisation and subsequent changes |
-|---|---|---|
-| Episode identity, `person`, `person_link` and `stream` | Local person and link (`u32`), random stream key (`u64`) | Assigned at acceptance. Moving a record updates the link. The record ends on physical resolution or death. |
-| Onset and activity timing, `resistance_activity_eligible_day` | `u32` day | Set to the day after acquisition for ordinary D16 activity. The start date can be recovered from this boundary. The follow-up store also retains a start date. |
-| Infection level, `level` | `f64` model units | Starts at the organism's initial level. A positive value owns the pair. A value strictly above 0.001 also qualifies as active. See §4.2. |
-| Clinical presentation, `syndrome` | `u8` category | The engine samples a syndrome on acceptance. A visible syndrome for prescribing also requires an active symptomatic infection. Zero is a technical or background value. |
-| Growth and clearance, `baseline_change`, `clearance_base_log_odds` | `f64` per-step change and log-odds | Set on acquisition and refreshed for changes in relevant host context. Duration, level and treatment enter later calculations. |
-| Time in episode, `clearance_duration_days` | `u16` days | Starts at zero and advances with the episode. Separate from time on treatment and time with sepsis. |
-| Episode flags, `clinical_flags` | Eight bits in one `u8` | Includes symptomatic, severe symptomatic, septic, serious resistance reported, AST ready, acquired in hospital, any resistance and carrier status. The acquisition setting stays fixed when care changes. |
-| Positive records, `active_infections_by_person` | `u8` count | Includes every occupied positive episode, including fading records. |
-| Above-threshold records, `active_above_eps_infections_by_person` | `u8` count | Includes all organisms strictly above the threshold. Used for discharge and the sole-active-infection check in §4.3. |
-| Reporting count, `active_clinical_infections_by_person` | `u8` count | Applies the general clinical reporting scope, which excludes *H. pylori*. It cannot substitute for either count above. |
-| Symptoms and severity, `symptomatic_infections_by_person` and `severe_symptomatic_infections_by_person` | `u8` counts | Track the corresponding memberships across infections. Symptoms can first appear at the level update. Fading removes active symptom membership. |
-| Sepsis, `sepsis_duration_days` and `sepsis_infections_by_person` | `u16` days per record and `u8` count per person | Onset starts the duration at zero. Persistent sepsis advances it. Recovery clears the flag and decrements the count. A new transition from no sepsis to any sepsis starts a person episode. |
-| Delayed flag clearing, `pending_lingering_sepsis_clears` | List of person–organism keys | A positive down-crossing can queue a sepsis flag for the next onset stage. The worker checks the record again before clearing it. |
-| Identification, `diagnostic_slot` and `identified_infections_by_person` | `u32` slot, `u8` count | No slot initially (`u32::MAX`). Identification allocates one. Loss of active status releases it. |
-| AST order and panel, `DiagnosticStore.initiated_day`, `result_profile`, `result_error_mask` | `u32` day, profile ID and `u64` drug mask | The slot starts without an order date or valid result. A request sets the date. Completion stores the profile at testing and reporting errors. A valid panel may have no positive result. |
-| Serious reported resistance, `serious_resistance_infections_by_person` | `u8` count | Maintained from the reported marker result. The marker observation at acquisition is a separate event (§5.4). |
+| Quantity | Meaning | When it is set and changes | Program name |
+|---|---|---|---|
+| Episode | One infection of one person with one bacterium. | Begins in step 9. Ends in step 11, when the level reaches zero or the immune system clears the infection, or when the person dies. | `person`, `person_link` and `stream` (a key for random draws) |
+| First day of drug effect | The first day on which step 10 applies to the infection. It is always the day after the infection began, so it also gives the starting day. | Set when the episode begins. | `resistance_activity_eligible_day` |
+| Level | The amount of bacteria, in model units. The infection is active above 0.001 and fading at or below it (§4.2). | Starts at the initial level for the bacterium and changes in step 11. | `level` |
+| Syndrome | The site or type of illness, one of ten (§4.1). | Drawn when the episode begins. It influences prescribing only while the infection is active and has symptoms. | `syndrome` |
+| Growth and clearance | The basic daily change in the level without treatment, and the basic chance that the immune system clears the infection. | Set when the episode begins. Updated when the person's age group or immunodeficiency changes. | `baseline_change`, `clearance_base_log_odds` |
+| Length of the episode | The number of days in the episode. Days of treatment and days of sepsis are counted separately. | Starts at zero and rises by one each day. | `clearance_duration_days` |
+| Yes-or-no facts | Symptoms, severe symptoms, sepsis, reported serious resistance, susceptibility result ready, acquired in hospital, resistance to any drug, and carriage of the same bacterium. | Each follows its own rule. The place where the infection was acquired stays the same if the person later enters or leaves hospital. | `clinical_flags` |
+| Number of episodes | All episodes of the person, active and fading. | Changes when an episode begins or ends. | `active_infections_by_person` |
+| Number of active infections | Infections with a level above 0.001. The rules for discharge (§2.4) and for *H. pylori* and sepsis (§4.3) use it. | Changes when an infection becomes active, fades or ends. | `active_above_eps_infections_by_person` |
+| Active infections in the results | The same count without *H. pylori*, for the general clinical results. It cannot replace either count above. | Changes with the number of active infections. | `active_clinical_infections_by_person` |
+| Infections with symptoms | The number with symptoms and the number with severe symptoms. Symptoms are severe while the level is above 3.0 (§2.4). | Symptoms can begin in step 11. They end when the infection fades or ends. | `symptomatic_infections_by_person`, `severe_symptomatic_infections_by_person` |
+| Sepsis | The number of days with sepsis for each infection, and the number of septic infections of the person. A sepsis episode of the person begins when this number rises from zero to one. | Begins in step 4 with zero days. It ends with recovery in step 8, at the start of step 4 after the infection has faded, or when the infection ends. | `sepsis_duration_days`, `sepsis_infections_by_person` |
+| Sepsis about to end | Septic infections that have faded. | Noted in step 11. The sepsis ends at the start of step 4 on the next day, after a check that the infection is still fading. | `pending_lingering_sepsis_clears` |
+| Identification | Whether a test has identified the bacterium. A missing value means that it has not been identified. It does not mean a negative test. | Can be set in step 11. Removed when the infection fades or ends. | `diagnostic_slot`, `identified_infections_by_person` |
+| Susceptibility test (AST) | The day of the order, the result and its reporting errors. A result without any resistance is still a result. | Ordered and completed in step 11, after identification. The result reflects the infection on the day of completion and is not updated later. Removed when the infection fades or ends. | `DiagnosticStore.initiated_day`, `result_profile`, `result_error_mask` |
+| Reported serious resistance | The number of infections with a positive reported result for the marker drug (§5.4). Resistance to the marker drug when the infection begins is a separate observation. | Changes when a result is completed or removed. | `serious_resistance_infections_by_person` |
 
 #### Treatment, toxicity and follow-up
 
-The [treatment store](../../src/engine_v3/treatment.rs) retains history by person and drug. Treatment response and restart tracking belong to individual infection records. A course is person-wide and can affect several infections.
+Current drugs, drug levels and toxicity are recorded for each person and drug. The response to treatment and a possible restart are recorded for each infection. See [drug and toxicity records](../../src/engine_v3/treatment.rs) and [records for each infection](../../src/engine_v3/genotype_epoch.rs).
 
-| Quantity and V3 name | Representation | Initialisation and subsequent changes |
-|---|---|---|
-| Course membership, `current_mask_by_person` | `u64` drug mask | No current drugs initially. Starting or stopping changes membership. Counting set bits gives the number of current drugs. |
-| Residual exposure, `active_mask_by_person` and `record_level` | Drug mask and `f64` level | Active records include current courses and residual levels. Current drugs are refilled during the daily update. A stopped drug can retain a decaying level. |
-| Start history, `record_current_start_day` and `record_last_start_day` | `u32` dates, missing marker `u32::MAX` | A start or refresh updates both dates. Stopping clears the current date while the last date survives. A recorded last start indicates past use. |
-| Course context, `record_context` | Optional `TreatmentUseContext` | Captured for reporting at a new start. A refresh retains the original course context even if more information has arrived. |
-| Discharge restriction, `discharge_blocking_drugs_by_person` | `u8` indicator | Tracks whether any current drug blocks discharge. A drug that can trigger admission need not block discharge. |
-| Response reference, `level_at_treatment_start` and `days_on_treatment` | `f64` level, `i32` days | The untracked markers are `NaN` and −1. A successful regimen action records each existing infection's own level and resets its clock. |
-| Response and assessment, `response_multiplier` and `treatment_failure_assessed` | `f64` multiplier and `u8` flag | The response multiplier scales treatment effect. The assessment flag limits each tracked interval to one failure assessment. |
-| Failure memory, `TreatmentFailureHistory.entry_bacteria` and `entry_day` | Sparse organism and day | A failure records its date by person and organism. History can survive clearance. The selector checks both the memory window and current activity of that organism. |
-| Restart observation, `drug_stopped_with_infection_day`, `level_at_drug_cessation`, `stopped_drug`, `restart_window_assessed` | `i32` day, `f64` level, drug code and flag | No pending stop initially. Missing day, level and drug use `i32::MIN`, `NaN` and `u8::MAX`. A qualifying cessation starts a single assessment opportunity (§6.2). |
-| Treatment effect, `antibiotic_effect` | `f64` per infection | Recomputed at the activity stage. The later level calculation uses the episode response and previous level. Reporting has its own observation thresholds. |
-| Toxicity, `record_toxicity_reservoir` and `record_toxicity_anchor_day` | `f64` cumulative hazard and `u32` day | Each contribution decays from its reference day. Current exposure adds to the reservoir. The person-level aggregate feeds the toxicity decision. |
-| Toxicity avoidance, `record_toxicity_stop_day` and `toxicity_avoid_mask_by_person` | Day and drug mask | A toxicity stop records the drug and starts the configured avoidance interval. Expiry removes the temporary penalty. |
-| Follow-up, `PostInfectionEvaluationStore` | Person–organism record, `u32` start day and `i8` result | A new start replaces the pair's pending follow-up. At the scheduled delay, the observer checks for a drug start or refresh since infection onset for a surviving person. The result is −1 pending, 0 no, 1 yes. See [post_infection.rs](../../src/engine_v3/post_infection.rs). |
+| Quantity | Meaning | When it is set and changes | Program name |
+|---|---|---|---|
+| Current drugs | The drugs the person is taking, up to three at a time. | None at the start of the run. A drug can start in step 6 and stop in steps 5, 6 and 7. | `current_mask_by_person` |
+| Drugs in the body and their levels | The current drugs, and stopped drugs that have not yet left the body. A level below 0.001 counts as zero. | A start or refresh sets the level in step 6. Levels change every day in step 5. | `active_mask_by_person`, `record_level` |
+| Day of the latest start | The latest day on which the drug was started or refreshed. The program keeps it twice, for the current course and as a record of past use. | A start or refresh sets both. When the drug stops, only the record of past use remains. | `record_current_start_day`, `record_last_start_day` |
+| Reason for the course | Targeted, empiric, prophylaxis or one of two other groups (§6.2). It is used only in the results. | Set when the drug starts. A refresh does not change it, even if more is known by then. | `record_context` |
+| Need for hospital care | Whether a current drug prevents discharge. Some drugs can lead to admission without preventing discharge (§6.2). | Updated when a drug starts or stops. | `discharge_blocking_drugs_by_person` |
+| Reference for the response | The infection level at the latest start or refresh, and the number of days since then. A missing value means that the response is not being followed. | Set at each start or refresh, for every infection the person has. Removed when any drug is stopped. | `level_at_treatment_start`, `days_on_treatment` |
+| Strength of the response, and check for failure | How strongly the infection responds to the drugs, and whether the response has been checked. | The strength is drawn again at each start or refresh. It returns to its standard value when any drug is stopped. Each start or refresh leads to at most one check. | `response_multiplier`, `treatment_failure_assessed` |
+| Latest treatment failure | The day of the latest failure for each person and bacterium. | Set in step 6 and kept after the infection ends. It affects prescribing only while the same bacterium is active and the failure is recent (§6.2). | `TreatmentFailureHistory.entry_bacteria`, `entry_day` |
+| Stopped drug | The drug that was stopped, the day and the infection level at that time. | Set by an ordinary stop or a toxicity stop, if the response was being followed and the level is above 0.1. A restart is considered once, on the next day, if the person is then taking no drug. | `drug_stopped_with_infection_day`, `level_at_drug_cessation`, `stopped_drug`, `restart_window_assessed` |
+| Drug effect | The combined effect of all drugs in the body on the infection. | Calculated in step 10, from the day after the infection began. §4.2 describes the exception for MDR tuberculosis. | `antibiotic_effect` |
+| Accumulated toxicity | The toxicity built up by each drug. | In step 7 it falls with time and rises with the drug level. It returns to zero if toxicity stops the drug. | `record_toxicity_reservoir`, `record_toxicity_anchor_day` |
+| Drugs avoided after toxicity | Drugs that toxicity has stopped. The model is much less likely to choose them again for a set time (§6.7). | A drug is added in step 7 and removed when the set time is over. | `record_toxicity_stop_day`, `toxicity_avoid_mask_by_person` |
+| Follow-up after infection | Whether any antibiotic was started or refreshed from the day the infection began until a check, seven days later by default. The result is pending until the check, then yes or no. | Planned when the infection begins and checked in step 12 if the person is alive. A new infection with the same bacterium replaces a check that is still due. The result is not measured in the main CSV (§C.4). | [`PostInfectionEvaluationStore`](../../src/engine_v3/post_infection.rs) |
 
 #### Carriage and profile state
 
-The [carriage store](../../src/engine_v3/microbiome_store.rs) and [infection and carriage profiles](../../src/engine_v3/genotype.rs) share identifiers across equal profiles. The state for one infection is separate from the library sampled across people.
+Carriage and its mechanisms are recorded for each person and bacterium. Microbiome disruption has one value for each person. The last row describes information that is shared by a whole region. The source files are [microbiome_store.rs](../../src/engine_v3/microbiome_store.rs) for carriage and [genotype.rs](../../src/engine_v3/genotype.rs) for mechanisms.
 
-| Quantity and V3 name | Representation | Initialisation and subsequent changes |
-|---|---|---|
-| Carriage, `DenseMicrobiomeStore.contains` and `microbiome_present` | Occupancy and a person–organism bit | Initially absent. Acquisition sets the membership and clearance removes it. Inspect occupancy before reading a record. An empty mechanism set can still represent carriage. |
-| Availability for acquisition, `infection_present` and `microbiome_acquisition_blocked` | Two person–organism bit matrices | A positive infection blocks another infection of the same organism. Carriage acquisition is blocked by existing carriage or a positive infection. |
-| Carriage start, `acquired_day` | Logical `u32` day | Set at acquisition. Day zero is valid. For an occupied record the missing marker is `u32::MAX`. The compact layout can encode it as `u16::MAX`. A cleared pair has no logical date. |
-| Disruption, `AcquisitionPopulation.disruption` | `f64` by person | The production cohort begins without drug exposure. Daily drug inputs and decay update the reservoir. This state can persist after a course stops. |
-| Carriage event schedules, `microbiome_clearance_wheel` and `microbiome_resistance_wheel` | Due events by person and organism | Store future work. A changed context can invalidate an event. Ordinary updates pause during infection and resume after retirement without restarting the carriage date. |
-| Infection profile, `any_mask`, `majority_mask` and `profile` | Two `u64` sets and `GenotypeProfileId` | Created on acceptance. The majority set is a subset of the full set. The full set supplies drug-specific values. A change of majority alone can change the next circulating sample without changing current drug values. |
-| Carriage profile, `mask_profile` | Packed state with mask and profile accessors | Read through the carriage store. Removing carriage does not erase the corresponding infection. |
-| Drug-specific values, `ResistanceGenotypeTable` and `CanonicalMicrobiomeGenotypeTable` | Shared drug values addressed by organism and profile | V3 resolves the values from the relevant profile. The reported quantities use the precision rules in Appendix C. A change of profile does not rewrite an already completed AST panel. |
-| Opening profiles, `pre_rule_profile_observations` | Temporary records of region, bacterium, hospital flag and majority mask | Frozen at the opening of the day. Each worker contributes to the subsequent shared refresh. These are sampled observations, separate from an individual's persistent state. |
-| Circulating profiles, archive and historical peaks | Shared state by region and organism, also by care setting for the library and archive | The [profile exchange](../../src/engine_v3/profile_reservoir.rs) keeps the current sample separate from historical records. Community peaks are regional. None of these structures identifies a specific source person for a new infection. |
+| Quantity | Meaning | When it is set and changes | Program name |
+|---|---|---|---|
+| Carriage | Whether the person carries the bacterium. Carriage without any resistance mechanism also counts. | None at the start of a standard run. Begins and ends in step 9. It can also end in step 11, when drugs have ended an infection with the same bacterium (§4.4). | `DenseMicrobiomeStore.contains`, `microbiome_present` |
+| Whether infection or carriage can begin | An episode, active or fading, prevents a new infection and new carriage with the same bacterium. Existing carriage prevents only new carriage. | Updated when an episode or carriage begins or ends. | `infection_present`, `microbiome_acquisition_blocked` |
+| Start of carriage | The day on which carriage began. | Set when carriage begins. An infection with the same bacterium does not change it. | `acquired_day` |
+| Microbiome disruption | How strongly recent drugs have disturbed the person's normal bacteria (§3.3 and §6.3). | Starts at zero and is updated in step 7. It can remain after treatment has ended. | `AcquisitionPopulation.disruption` |
+| Planned changes in carriage | The days on which carriage is due to end, or to gain or lose a mechanism. | Planned in advance and planned again when circumstances change. An infection with the same bacterium interrupts the plan. A new plan starts on the day after the infection ends. | `microbiome_clearance_wheel`, `microbiome_resistance_wheel` |
+| Mechanisms in the infection | The full set of mechanisms, and those in the main strain. The full set determines resistance to each drug. The main strain supplies the profile for the library (§3.4). | Both are set when the episode begins. The full set can only grow during the episode. The main strain can gain mechanisms in step 10 and lose them in step 11. | `any_mask`, `majority_mask`, `profile` |
+| Mechanisms in carriage | The mechanisms of the carried bacteria. The infection keeps its own mechanisms when carriage ends. | Set when carriage begins. They can change in step 9, through exchange with an infection in step 10 and through gene transfer in step 12. | `mask_profile` |
+| Resistance to each drug | Worked out from the mechanisms, separately for the infection and for carriage (§7.2). Results follow the precision rules in Appendix C. | Changes with the mechanisms. A completed test result does not change with it. | `ResistanceGenotypeTable`, `CanonicalMicrobiomeGenotypeTable` |
+| Opening record | The main-strain profile of each active infection, with the bacterium, the person's current region and the care setting. | Made in step 1 and used in step 12. It is not kept for the next day. | `pre_rule_profile_observations` |
+| Library, archive and historical peaks | The library holds circulating profiles, and the archive holds profiles seen earlier. Both are kept for each region, care setting and bacterium. The peaks are the highest past shares of each mechanism in a region's community library. None of these shows which person was the source of an infection. | The library and archive are updated in step 12 (§3.4). The peaks are updated once a year (§7.8). | [profile_reservoir.rs](../../src/engine_v3/profile_reservoir.rs) |
 
 #### Reporting state
 
-The [clinical episode observer](../../src/engine_v3/clinical_episode.rs) tracks events for retained rows. These records explain why a count attributed to an earlier day can depend on a later observation. They do not feed back into care or treatment.
+These records are used only for the results. They never affect care or treatment. Testing and sepsis are [followed as episodes](../../src/engine_v3/clinical_episode.rs), and later events are added to the day on which the episode began. The counts for a day can therefore still change after that day.
 
-| Quantity and V3 name | Representation | Meaning at observation |
-|---|---|---|
-| Diagnostic episode, `DiagnosticEpisode` | Entry day, person, organism, flags and a `u8` set of recorded stages | The entry flag preserves the care setting. Identification, panel readiness, targeted start and effective targeted treatment are each recorded at most once. A later stage does not manufacture an earlier one. |
-| Sepsis episode, `SepsisEpisode` | Onset day, person, organism and flags | The onset context is counted at entry. The open record tracks whether the first effective observation has already been counted. It does not retain a complete individual time series. |
-| Treatment context at sepsis onset, `sepsis_onset_field` | Derived category | Uses current courses with priority for targeted, then empiric, then other or prophylactic use. No current course is a separate category. A later start cannot change the recorded onset context. |
-| Effective therapy, `output_effective_drug_mask` | Optional `u64` mask on the infection record | The retained-output path records drugs meeting the applied-activity threshold of 0.5. A course can be present without meeting it. The efficacy observer uses the relevant current drug set. |
-| First effective observation, `record_effective` | Delay category and recorded flag | Distinguishes effective at onset, later the same day, one day later, two to three days later and four or more days later. A terminal event without an effective observation is classified by recovery, death or censoring. |
-| Earlier-row updates, `DailyClinicalEpisodePatch` | Origin day, field and count | Attribute diagnostic events to entry and sepsis context or outcomes to onset. At the horizon the observer closes unresolved episodes according to the censoring rules. |
-| Reporting memberships, `CurrentStatePersonTracker` | Per-person counts and primary syndrome | [Current-state accounting](../../src/engine_v3/current_state.rs) updates totals when memberships change. Its output age bands are 0–5, 6–14, 15–49, 50–79 and 80+ years. |
-| Classification tags, `schema6_classification_tags` | Sparse effective-region and hospital tags | Preserve opening classifications for the fields that require them when a person's location or care changes. Regional resistance instead uses residence. |
-| Daily events and totals, `WorkerDailySummary` | Per-worker counters, combined by day | [Daily summaries](../../src/engine_v3/daily_summary.rs) record events and memberships at their defined boundaries. A sum of organism counts need not equal a count of people. |
+| Quantity | Meaning | When it is set and changes | Program name |
+|---|---|---|---|
+| Testing episode | Follows one infection through four stages: bacterium identified, susceptibility result ready, targeted treatment started, and targeted treatment effective. | Begins when the infection first qualifies for testing. The care setting on that day is kept. Each stage is counted at most once, and a later stage does not fill in an earlier one. Ends when the infection is no longer active or the person dies. | `DiagnosticEpisode` |
+| Sepsis episode of an infection | The day of onset, and whether a first effective drug has been counted. It is not a daily history of the person. | Begins in step 4. Ends when sepsis ends, when the person dies or at the end of the run. | `SepsisEpisode` |
+| Treatment at the onset of sepsis | The group of the person's current drugs at onset: targeted, empiric or other, which includes prophylaxis. If several apply, the first in this order counts. No treatment is a separate group. | Set at onset. Treatment that starts later does not change it. | `sepsis_onset_field` |
+| Effective drugs | Drugs with an activity of at least 0.5 against the infection. A person can be treated without having an effective drug. Only drugs still being taken count as effective treatment. | Calculated in step 10. | `output_effective_drug_mask` |
+| First effective treatment of sepsis | The time from onset to the first effective drug: at onset, later the same day, one day, two to three days, or four or more days. | Counted once. If there was no effective drug, the episode is counted by how it ended: recovery, death or the end of the run. | `record_effective` |
+| Additions to earlier days | Counts that belong to the day on which an episode began. | Testing stages are added to the first day of the testing episode. Sepsis outcomes are added to the day of onset. | `DailyClinicalEpisodePatch` |
+| Follow-up for 30-day case fatality | For selected bacteria, whether a new infection was resistant to a chosen drug, and whether the person died from any cause within 30 days (§C.3). | Noted when the infection begins, from 2022 onwards. Counted 30 days later, after the deaths in step 8. It continues if the infection ends earlier. | [`CaseFatality`](../../src/engine_v3/resistant_case_fatality.rs) |
+| Courses on day five | Pairs of an infection, active or fading, and a drug that is still being taken five days after its latest start or refresh. The name of the result column suggests drug failure, but this count does not use the check for treatment failure (§6.2). | Counted for each bacterium at the end of the day. | `DailyBacteriaCount::DrugFailures`, `drug_failure_count_by_bacteria` |
+| Groups for the daily counts | For each person, the number of active infections, the number of these with resistance, and the syndrome under which the person is counted. The age groups in the results are 0–5, 6–14, 15–49, 50–79 and 80+ years. | Updated when one of these changes. | [`CurrentStatePersonTracker`](../../src/engine_v3/current_state.rs) |
+| Region and care setting at the start of the day | Some results use the current region and care setting from before the day's changes. Regional resistance uses the home region. | Noted when either one changes during the day. | `schema6_classification_tags` |
+| Daily totals | Counts of events, and of people or infections in each group. A total over all bacteria can exceed the number of people, because one person can have several infections. | Each worker counts its own people. The counts are added together for each day. | [`WorkerDailySummary`](../../src/engine_v3/daily_summary.rs) |
 
 ### D.3 Daily update rules
 
-The [worker loop](../../src/engine_v3/genotype_epoch.rs) coordinates these stages. Routine calculations can be scheduled or grouped. A daily probability describes the model's event law even when the engine avoids visiting each person separately every day. Rule names below are searchable in the linked source files.
+The tables use the step numbers of the day in [§1.1](#11-framework-structure). To save work, the program can plan events in advance or handle similar people together. Each person's daily chances stay the same. The steps are carried out in the [main program](../../src/engine_v3/genotype_epoch.rs), which contains the rules without another link in the last column.
 
 #### Host and care
 
-| Rule | Inputs and timing | Result and implementation |
-|---|---|---|
-| Entry, age and vaccination | Age at the anchor, day, residence, rollout and coverage (§2.1 and §3.1). | `progress_births` activates the scheduled cohort at the close of the day. `progress_birth_vaccinations` processes those due at the next opening. `refresh_person_host_context` updates clinical inputs when the context changes. |
-| Immune transition | Current state selects an onset or recovery rate. The age band determines the type of a new episode. | [Lifecycle](../../src/engine_v3/lifecycle.rs), `immunodeficiency_transition_rate` and `chronic_probability`. The unaffected state's onset rate is the sum of the two configured onset rates. |
-| Admission and discharge | Age, residence, symptoms, sepsis and reported marker result. Discharge also reads active infections and blocking treatments. | [Care](../../src/engine_v3/care.rs), `discharge_allowed` and `set_discharge_eligibility`. Later successful treatment actions can also cause admission. |
-| Travel | Current hospital and travel status, residence and regional travel multiplier. | `progress_travel` updates location and scheduled return. Residence stays fixed. |
-| Onset | Current active infections, organism, level, duration, age, syndrome, residence, immune state and care before today's treatment (§4.3). | `progress_sepsis_onset` checks pending clears first. It records organism onsets separately from the transition to any sepsis in a person. |
+| Rule | Step | Depends on | What happens | Program name |
+|---|---|---|---|---|
+| Ageing, birth and vaccination | 2 and 12 | Age, calendar year and the coverage of each vaccine (§2.1 and §3.1). | In step 2, people born at the end of the previous day can be vaccinated, and everyone becomes one day older. In step 12, people due to be born join the population. | `progress_birth_vaccinations`, `refresh_person_host_context`, `progress_births` |
+| Immunodeficiency | 2 | The current state. For a new immunodeficiency, age affects whether it is temporary or chronic (§2.3). | Immunodeficiency can begin or end. | [lifecycle.rs](../../src/engine_v3/lifecycle.rs): `immunodeficiency_transition_rate`, `chronic_probability` |
+| Admission and discharge | 3 | For admission: age, home region, severe symptoms, sepsis and reported serious resistance. For discharge: active infections, sepsis and drugs that need hospital care (§2.4). | A person can enter or leave hospital. The rule uses infections as they were at the end of the previous day. Treatment in step 6 can also lead to admission. | [care.rs](../../src/engine_v3/care.rs): `discharge_allowed`, `set_discharge_eligibility` |
+| Travel | 3 | Being at home and outside hospital, and the home region (§2.5). | A trip can start, or end after 30 days. The home region stays the same. | `progress_travel` |
+| New sepsis | 4 | The bacterium, level and length of the infection, syndrome, age, home region, immunodeficiency, hospital status and care before today's treatment decisions (§4.3). | Sepsis first ends in infections that have faded. Each active infection without sepsis can then become septic. The results count onsets in infections separately from sepsis episodes of people. | `progress_sepsis_onset` |
 
 #### Treatment and survival
 
-| Rule | Inputs and timing | Result and implementation |
-|---|---|---|
-| Ordinary cessation | Current start dates, positive infection records, baseline potency, current region and syndrome (§6.2). | `primary_cessation_infection` and `progress_treatment_cessation` select the applicable stopping probability per current course. Stopped courses may retain exposure. |
-| Drug levels | Previous level, current start date, initial dose and half-life. | [Treatment](../../src/engine_v3/treatment.rs), `decay_and_refill`. Current courses refill to the initial level. Residual levels decay until dropped. |
-| Response assessment | Tracked level, reference level, elapsed updates, organism and syndrome. | `progress_treatment_tracking` observes due records before a regimen change. `process_treatment_failure` can end treatment or attempt a forced switch. |
-| Restart | Cessation baseline, current level, elapsed days, previous drug and current courses. | `process_treatment_restart` can prefer an eligible stopped drug. A successful forced action suppresses routine selection for that person that day. |
-| Initiation and scoring | Current course count, available drugs, symptoms, identification, AST results, observed syndromes, immune state, care, allergy and recent history. | `initiation_probability` and `choose_drug` separate the start draw from candidate selection. Scores are temporary. `start_with_context` distinguishes a new course from a refresh. |
-| Toxicity and disruption | Drug levels, toxicity inputs and decay, treatment history, host vulnerability and drug-specific disruption terms. | `progress_toxicity` updates the two reservoirs separately. Toxicity can stop treatment before mortality. |
-| Death | Exposure to eligible acute causes, age and host context after treatment, background demographic risk (§10). | `progress_mortality` checks sepsis, toxicity, non-sepsis infection and background in order. The first accepted cause wins. [Mortality](../../src/engine_v3/mortality.rs) combines competing infection records at person level. |
-| Sepsis recovery | Each surviving septic record, level, duration, age, hospital status, immune state and residence. | `progress_sepsis_recovery` clears recovered records' sepsis flags. The infection can remain active. The exposure snapshot is rebuilt for the remaining rules. |
+| Rule | Step | Depends on | What happens | Program name |
+|---|---|---|---|---|
+| Ordinary stop | 5 | The infection with the highest level among those the drug can normally treat, its syndrome and the current region. Without such an infection, a fixed chance applies (§6.2). | Each current drug can be stopped, except on the day after its start or refresh. A stopped drug can remain in the body. | `primary_cessation_infection`, `progress_treatment_cessation` |
+| Drug levels | 5 | Whether the drug is still being taken, its level and its half-life (§6.3). | A current drug returns to its starting level. The level of a stopped drug falls until it counts as zero. | [treatment.rs](../../src/engine_v3/treatment.rs): `decay_and_refill` |
+| Response to treatment | 6 | The infection level now and at the latest start or refresh, the days since then, the bacterium and the syndrome (§6.2). | All checks that are due are made before any treatment changes. After a failure, the drugs can be replaced, ended without replacement or left unchanged. | `progress_treatment_tracking`, `process_treatment_failure` |
+| Restart | 6 | The infection level now and when the drug was stopped, and whether the person takes any drug (§6.2). | Considered once, on the day after an ordinary stop or a toxicity stop. The stopped drug is preferred if it is still suitable. A successful restart rules out a routine start on that day. | `process_treatment_restart` |
+| Routine start and choice of drug | 6 | Current and available drugs, symptoms, syndromes, identification, test results, immunodeficiency, care, allergy and earlier treatment (§6.1 and §6.2). | The model first decides whether treatment starts, and then which drug is chosen. Choosing a current drug again is a refresh, not a new course. | [treatment.rs](../../src/engine_v3/treatment.rs): `initiation_probability`, `choose_drug`, `start_with_context` |
+| Toxicity and microbiome disruption | 7 | Drug levels and earlier values. The risk from toxicity also depends on age, immunodeficiency and hospital status (§6.3 and §6.7). | The two are updated separately. Toxicity can stop one drug per person each day, before deaths are decided. | `progress_toxicity` |
+| Death | 8 | Sepsis, toxicity and other active infections, age, immunodeficiency, home region and care after today's treatment decisions (§10). | The causes are checked in the order sepsis, drug toxicity, infection without sepsis and background. The first that applies is the only cause. | `progress_mortality`, with the risks in [mortality.rs](../../src/engine_v3/mortality.rs) |
+| Recovery from sepsis | 8 | The infection level, age, hospital status, immunodeficiency and home region (§4.3). | From the day after onset, a survivor can recover from sepsis. The infection itself can continue. | `progress_sepsis_recovery` |
 
 #### Infection and observation
 
-| Rule | Inputs and timing | Result and implementation |
-|---|---|---|
-| Candidate generation | Eligibility, effective region, age, hospital status, vaccination, carriage and calendar terms (§3). | [Acquisition](../../src/engine_v3/acquisition.rs), `infection_probability` and `microbiome_probability`. A candidate is distinct from an accepted episode. |
-| Acceptance | Existing episode ownership, incoming profile, current drug courses and treatment activity. | `apply_acquisition_events_internal` checks prevention before sampling the syndrome and inserting a record. A prevented event contributes no acquisition. |
-| Carriage | Occupancy, carriage age, disruption, treatment and episode ownership (§4.4). | `progress_microbiomes` and `resume_carriage_after_infection_episode` handle ordinary updates. `clear_carriage_after_drug_assisted_resolution` is a separate resolution event. |
-| Activity and profile updates | Retained episode, current profile, drug exposure, syndrome and eligibility day (§4.2, §6 and §7). | `apply_activity` computes the episode effect. Active-observation thresholds determine which values contribute to the report. The exposure and effect denominators can differ on the acquisition day. |
-| Identification and AST | Active symptom flag, infection age, service availability, host context and any existing order. | [Testing](../../src/engine_v3/testing.rs), `identification_eligible`, `result_due` and `result_value`. A completed result becomes available after the day's prescribing decisions. |
-| Clearance, level and symptoms | Current level, duration, host-adjusted terms, immune-clearance outcome and treatment effect. | `progress_infections` applies the clinical updates in §4. A fall to a small positive level and physical retirement have different consequences. |
-| Outcome observation | Surviving records after progression, stored output activity and active treatment. Deaths use the observation immediately before removal. | `observe_clinical_effective_therapy` and `reconcile_recovered_clinical_episodes` account for surviving episodes. `observe_clinical_death_day` handles death-day observations. |
-| Later events and reporting | Updated compartment membership, scheduled follow-up, births and opening profile observations. | The worker processes §9, evaluates due follow-up, activates births and publishes its daily contributions. [Full output](../../src/engine_v3/full_output.rs) projects the combined observations to the schema described in Appendix C. |
+| Rule | Step | Depends on | What happens | Program name |
+|---|---|---|---|---|
+| Chance of a new infection | 9 | The current region, age, hospital status, vaccination, calendar year and carriage before this step. For *C. difficile*, also microbiome disruption (§3). | A possible infection can arise. It becomes an episode only if the next rule does not prevent it. | [acquisition.rs](../../src/engine_v3/acquisition.rs): `infection_probability` |
+| Profile and prevention | 9 | The care setting, the library, carriage of the same bacterium and current drugs (§3.4 and §6.8). | The possible infection receives its mechanisms. Some can come from carriage, as it is after today's carriage changes. If current drugs prevent the infection, no episode begins and no new infection is counted. Otherwise the syndrome is drawn and the episode begins. | `apply_acquisition_events_internal` |
+| Carriage | 9 and 11 | For a new start: the current region, age, hospital status, vaccination, calendar year and microbiome disruption. For its end: how long it has lasted, and drugs (§4.4). For its mechanisms: drugs and hospital status (§8.2). | Carriage can begin, end, or gain or lose mechanisms. An infection with the same bacterium interrupts these changes until the day after it ends. When drugs end that infection in step 11, a separate chance decides whether carriage ends too. | [acquisition.rs](../../src/engine_v3/acquisition.rs): `microbiome_probability`. Main program: `progress_microbiomes`, `resume_carriage_after_infection_episode`, `clear_carriage_after_drug_assisted_resolution` |
+| Resistance and drug effect | 10 | The mechanisms in the infection and in carriage, the drugs in the body and the syndrome (§6, §7 and §8.2). | This applies to infections that began before today. Mechanisms can pass between infection and carriage, new ones can emerge, and mechanisms can spread to the main strain. A mechanism that emerges today can already spread today. The drug effect is calculated last. On the day an infection begins, the results can therefore count its exposure to drugs but not yet an effect. | `apply_activity` |
+| Testing | 11 | Symptoms, the length of the infection, whether tests are available at that time, the current region, hospital status, immunodeficiency and sepsis (§5). | The bacterium can be identified, a susceptibility test can be ordered, and a result that is due becomes ready. These can first influence treatment on the next day. | [testing.rs](../../src/engine_v3/testing.rs): `identification_eligible`, `result_due`, `result_value` |
+| Clearance, level and symptoms | 11 | The level and length of the infection, age, immunodeficiency, syndrome and drug effect (§4.2 and §4.4). | The immune system can clear the infection. Otherwise the main strain can lose mechanisms (§7.4), the level changes and symptoms can begin. A fading infection remains an episode. An infection that reaches zero ends. | `progress_infections` |
+| Observation of treatment and recovery | After 11 | The drug effect from step 10, current drugs and sepsis. | The first effective treatment of sepsis is counted, and sepsis episodes that have ended are closed. For a person who dies in step 8, this is done just before death. | `observe_clinical_effective_therapy`, `reconcile_recovered_clinical_episodes`, `observe_clinical_death_day` |
+| Gene transfer | 12 | The bacteria present in the person, their mechanisms, current care and drugs (§9). | Mechanisms can pass to another bacterium in an infection or in carriage. A mechanism received today can be passed on from the next day. | `progress_hgt_uniform` |
+| End of the day | 12 | Follow-up checks and births that are due, and the opening record from step 1. | Follow-up is recorded, people are born, the library is refreshed and the results of the day are completed. | [full_output.rs](../../src/engine_v3/full_output.rs) writes the results described in Appendix C |
 
-### D.4 Finding a V1 variable in V3
+<a name="d4-finding-a-v1-variable-in-v3"></a>
 
-The left column retains the names in [final V1 Appendix D](../MODEL_DESCRIPTION.md#appendix-d-individual-level-variable-dictionary), including temporary calculations. Use it to find a familiar variable, then consult [D.2](#d2-state-and-observations) for the V3 storage or [D.3](#d3-daily-update-rules) for the calculation. Several former fields now describe one observation or a quantity derived only when needed.
+### D.4 Looking up an earlier variable name
 
-| Earlier name or calculation | V3 equivalent or interpretation |
+If you are reading results from the earlier engine, find the name in the left column and read across to see how AMR represents it today. The names come from the [archived variable dictionary](../MODEL_DESCRIPTION.html#appendix-d-individual-level-variable-dictionary) and include temporary calculations. In these names, `[b]` stands for a bacterium, `[d]` for a drug and `[m]` for a mechanism. [D.2](#d2-state-and-observations) explains the recorded quantities and [D.3](#d3-daily-update-rules) explains the rules. Some earlier names now share one record, and some values are worked out only when they are needed.
+
+| Earlier name or calculation | Present equivalent |
 |---|---|
-| `id` | Global person position within the run. Local links can move. |
-| `age` | Age in days derived from the anchor and the step. |
-| `sex_at_birth`, `perceived_penicillin_allergy` | Two fixed per-person flags for sex and perceived allergy. |
-| `region_living`, `region_cur_in`, `days_visiting` | Residence, travel destination and return schedule. |
-| `hospital_status`, `days_hospitalized` | Hospital membership and admission day. Elapsed stay is derived. |
-| `date_last_infected[b]`, `date_last_infected_keep[b]` | Episode timing is represented by the first eligible activity day and the separate follow-up start day. |
-| `infectious_syndrome[b]`, `level[b]` | The syndrome and level columns of the current infection record. |
-| `predicted_infection_risk[b]`, `clearance_hazard[b]`, `clearance_ready_day[b]` | Daily acquisition and clearance calculations use current context and the episode counter. There is no separate stored infection clearance-ready date. |
-| `sepsis[b]`, `sepsis_onset_day[b]` | Sepsis flag and elapsed duration. The output observer also records the onset day. |
-| `sepsis_episode_open[b]`, `sepsis_episode_context_at_onset[b]` | Membership of the open sepsis observer and an onset-context counter. |
-| `sepsis_episode_best_activity_at_onset[b]`, `sepsis_episode_effective_at_onset[b]` | Effective-drug mask and current courses give the onset classification. The observer does not retain a continuous best-activity history. |
-| `sepsis_episode_first_effective_day[b]`, `sepsis_episode_delay_bucket_recorded[b]` | The observer records a first-effective delay category once and marks it as recorded. |
-| `sepsis_episode_region_at_onset[b]`, `sepsis_episode_hospitalized_at_onset[b]`, `sepsis_episode_age_group_at_onset[b]` | The V3 sepsis observer does not store these three separate onset demographics. Do not reconstruct them from later hospital or death records. |
-| `diagnostic_cascade_open[b]`, `diagnostic_cascade_entry_time_step[b]`, `diagnostic_cascade_entry_hospitalized[b]` | Open diagnostic observer with entry day and entry care setting. |
-| `diagnostic_cascade_bacterial_identification_recorded[b]`, `diagnostic_cascade_resistance_testing_recorded[b]`, `diagnostic_cascade_targeted_treatment_recorded[b]`, `diagnostic_cascade_effective_targeted_treatment_recorded[b]` | Four recorded-stage bits on the diagnostic episode. |
-| `infection_prevented_by_drug[b]` | Prevention is a daily event. It does not create an infection record. |
-| `presence_microbiome[b]`, `microbiome_disruption_level`, `date_microbiome_acquired[b]` | Carriage occupancy, person-level disruption and the logical acquisition date. |
-| `microbiome_acquired_today[b]`, `microbiome_acquired_on_drug_today[b]`, `microbiome_cleared_today[b]`, `cleared_any_r_microbiome_categories[b][category]` | Carriage acquisition and clearance contribute daily observations. The V1 individual flags and category arrays are not a V3 event history. See the field mapping for fixed-zero categories. |
-| `vaccination_status[b]` | Vaccination membership by person and bacterium. |
-| `infection_has_caused_symptoms[b]` | A symptom flag on the owned infection, cleared on loss of clinical activity. |
-| `test_identified_infection[b]`, `test_for_resistance[b]`, `resistance_test_initiated_day[b]` | Diagnostic slot, result-ready state and order day. Distinguish a request from a ready panel. |
-| `cur_use_drug[d]`, `drug_use_context[d]`, `cur_level_drug[d]` | Current membership, optional course-start context and drug level. |
-| `date_drug_initiated[d]`, `date_drug_initiated_keep[d]`, `ever_taken_drug[d]` | Current and retained last start dates. History can remain after exposure has decayed to zero. |
-| `current_infection_related_death_risk`, `background_all_cause_mortality_rate` | Non-sepsis survival product and a separate background probability calculated when needed. |
-| `infection_hospital_acquired[b]` | Hospital acquisition flag on the infection. It is independent of later changes in hospital membership. |
-| `drug_toxicity_reservoir[d]`, `current_toxicity_hazard`, `mortality_risk_current_toxicity` | Drug-specific accumulated toxicity, the aggregate hazard and the daily vulnerability-adjusted probability. |
-| `resistances[b][d].microbiome_r` | Derived from the occupied carriage profile. |
-| `resistances[b][d].test_r` | A result profile and the error mask define the reported panel. |
-| `resistances[b][d].activity_r` | Per-drug activity is calculated during the update. The episode keeps its aggregate effect and, when requested, an output mask. |
-| `resistances[b][d].any_r` | Derived from the full infection profile. Reporting uses the declared observation precision. |
-| `mechanism_any[b]`, `mechanism_majority[b]`, `mechanism_microbiome[b]` | The full infection mask, its majority subset and the occupied carriage mask. |
-| `how_resistance_acquired[b][d]` | No complete per-person, per-drug source history is retained. Some events have direct aggregate observations. |
-| `infection_resolution_this_timestep[b][resolution]` | Resolution and death accounting use separate event paths. Consult the field mapping before using a legacy column. |
-| `day_7_since_last_infection_drug_used[b]` | Scheduled follow-up of starts since acquisition. The default delay is seven days. |
-| `date_of_death`, `cause_of_death` | Person-level day and single assigned cause of death. |
-| `immunodeficiency_type` | Three-state immune code and a scheduled next transition. |
-| `bacteria_level_at_drug_start[b]`, `days_on_current_treatment[b]`, `treatment_failure_assessed[b]`, `drug_activity_response_multiplier[b]` | Per-record treatment reference, clock, assessment flag and response multiplier. |
-| `drug_stopped_with_infection_day[b]`, `bacteria_level_at_drug_cessation[b]` | Cessation day and level on the tracked infection. |
-| `bacteria_on_selection_day`, `drug_score_on_selection_day[d]` | Temporary selection context and candidate scores. No persistent selection-day table is kept for each person. |
-| `stopped_drug_index[b]`, `restart_window_assessed[b]` | Stopped-drug identifier and restart assessment state. |
-| `date_last_drug_failure[b]` | Sparse failure history retained across episodes. |
-| `toxicity_stopped_drug_day[d]` | Per-drug toxicity stop date and timed avoidance mask. |
-| `current_number_of_drugs` | Count of set bits in the current course mask. |
-| `active_symptomatic_syndromes` | Distinct visible syndromes gathered for the decision. |
-| `under_medical_care` | Care predicate evaluated separately before treatment for onset and after treatment for mortality. |
-| `severe_symptomatic_infection`, `serious_resistance_test_positive` | Person-level counts of records meeting the severe symptom and reported marker conditions. |
-| `immunodeficiency_transition_probability`, `hospitalization_probability`, `travel_probability` | Host transition, admission and travel calculations in the life event and care programs. |
-| `sepsis_onset_probability[b]` | Onset calculation for one eligible infection (§4.3). |
-| `antibiotic_initiation_probability`, `drug_cessation_probability[d]`, `drug_selection_score[d]` | Initiation, ordinary stopping and conditional drug selection (§6). |
-| `toxicity_death_probability`, `background_death_probability`, `non_sepsis_infection_death_probability`, `sepsis_death_probability`, `sepsis_recovery_probability[b]` | Separate competing death probabilities (§10) and a recovery probability for each surviving septic infection (§4.3). |
-| `microbiome_acquisition_probability[b]`, `local_profile_sampling_probability[b]`, `microbiome_clearance_probability[b]` | Carriage acquisition and clearance probabilities and a conditional profile draw (§3.4 and §4.4). |
-| `infection_acquisition_probability[b]`, `incoming_infection_mechanism_mask[b]`, `existing_therapy_prevention_probability[b]` | The candidate draw, proposed profile and prevention decision occur before the infection is accepted. |
-| `de_novo_emergence_probability[b,m]`, `minority_promotion_probability[b,m]`, `mechanism_reversion_probability[b,m]`, `hgt_probability[recipient_b,m]` | Temporary profile transitions (§7–§9). Their outcomes update the relevant records. There is no persistent probability array per person. |
-| `new_bacteria_level[b]`, `symptom_onset_probability[b]` | Updated level and the symptom draw in the later infection update. |
-| `bacterial_identification_probability[b]`, `resistance_testing_probability[b]` | Separate probabilities of identification and requesting a susceptibility panel. Panel completion uses its own delay. |
-| `infection_resolution_type[b]` | A classification at resolution rather than a stored lifetime property. |
-| `effective_carriage_activity[b,d]` | A temporary input to ordinary carriage clearance, separate from the infection effect. |
-| `applied_activity_observation[b]` | Activity observations use their own thresholds and are reduced into daily counters. |
-| `restart_treatment_eligibility[b]`, `treatment_failure_indicator[b]` | One-off decisions for tracked intervals, with separate conditions for restart and failure. |
+| `id` | The person's place in the whole simulated population. |
+| `age` | Age in days, worked out from a stored age and the days since then. |
+| `sex_at_birth`, `perceived_penicillin_allergy` | Sex and reported penicillin allergy. Neither changes. |
+| `region_living`, `region_cur_in`, `days_visiting` | Home region, current region and planned day of return. |
+| `hospital_status`, `days_hospitalized` | Hospital status and day of admission. The length of stay is worked out from that day. |
+| `date_last_infected[b]`, `date_last_infected_keep[b]` | The starting day, worked out from the first day of drug effect. The follow-up record keeps the starting day of the latest infection. |
+| `infectious_syndrome[b]`, `level[b]` | Syndrome and level of the infection. |
+| `predicted_infection_risk[b]`, `clearance_hazard[b]`, `clearance_ready_day[b]` | The chances of infection and clearance, worked out when they are needed. No first day for clearance is stored. |
+| `sepsis[b]`, `sepsis_onset_day[b]` | Sepsis and its number of days. The reporting state also keeps the day of onset. |
+| `sepsis_episode_open[b]`, `sepsis_episode_context_at_onset[b]` | The open sepsis episode in the reporting state, and a count for the treatment group at onset. |
+| `sepsis_episode_best_activity_at_onset[b]`, `sepsis_episode_effective_at_onset[b]` | Whether a current drug was effective at onset. The highest activity itself is not kept. |
+| `sepsis_episode_first_effective_day[b]`, `sepsis_episode_delay_bucket_recorded[b]` | The time to the first effective treatment, counted once in the groups described in D.2. |
+| `sepsis_episode_region_at_onset[b]`, `sepsis_episode_hospitalized_at_onset[b]`, `sepsis_episode_age_group_at_onset[b]` | These three facts about the person at onset are not stored. Do not reconstruct them from later hospital or death records. |
+| `diagnostic_cascade_open[b]`, `diagnostic_cascade_entry_time_step[b]`, `diagnostic_cascade_entry_hospitalized[b]` | The open testing episode, with its first day and the care setting on that day. |
+| `diagnostic_cascade_bacterial_identification_recorded[b]`, `diagnostic_cascade_resistance_testing_recorded[b]`, `diagnostic_cascade_targeted_treatment_recorded[b]`, `diagnostic_cascade_effective_targeted_treatment_recorded[b]` | The four stages of the testing episode. |
+| `infection_prevented_by_drug[b]` | Prevention is an event in step 9. No episode begins. |
+| `presence_microbiome[b]`, `microbiome_disruption_level`, `date_microbiome_acquired[b]` | Carriage, microbiome disruption and the day on which carriage began. |
+| `microbiome_acquired_today[b]`, `microbiome_acquired_on_drug_today[b]`, `microbiome_cleared_today[b]`, `cleared_any_r_microbiome_categories[b][category]` | The beginning and end of carriage are counted each day. These values are not kept for each person. The field mapping shows which categories are always zero in the results. |
+| `vaccination_status[b]` | Vaccination for each person and bacterium. |
+| `infection_has_caused_symptoms[b]` | Symptoms of the infection. They end when it fades or ends. |
+| `test_identified_infection[b]`, `test_for_resistance[b]`, `resistance_test_initiated_day[b]` | Identification, whether the susceptibility result is ready, and the day of the order. An order is not yet a result. |
+| `cur_use_drug[d]`, `drug_use_context[d]`, `cur_level_drug[d]` | Current drugs, the reason for the course and the drug level. |
+| `date_drug_initiated[d]`, `date_drug_initiated_keep[d]`, `ever_taken_drug[d]` | The day of the latest start, for the current course and as a record of past use. The record remains after the drug has left the body. |
+| `current_infection_related_death_risk`, `background_all_cause_mortality_rate` | The risk of death from infection without sepsis, and the background risk. Both are worked out when they are needed. |
+| `infection_hospital_acquired[b]` | Whether the infection was acquired in hospital. Later admission or discharge does not change it. |
+| `drug_toxicity_reservoir[d]`, `current_toxicity_hazard`, `mortality_risk_current_toxicity` | Accumulated toxicity of each drug, the total for the person, and the daily risk of death from it (§6.7). |
+| `resistances[b][d].microbiome_r` | Worked out from the mechanisms in carriage. |
+| `resistances[b][d].test_r` | Worked out from the stored test result and its reporting errors. |
+| `resistances[b][d].activity_r` | The activity of each drug, worked out in step 10. The infection keeps the combined effect and, for the results, the set of effective drugs. |
+| `resistances[b][d].any_r` | Worked out from the full set of mechanisms in the infection. Results follow the precision rules in Appendix C. |
+| `mechanism_any[b]`, `mechanism_majority[b]`, `mechanism_microbiome[b]` | All mechanisms in the infection, those in the main strain, and those in carriage. |
+| `how_resistance_acquired[b][d]` | Not kept. No history of the source of resistance is stored for each person and drug. Some of these events are counted in the daily totals. |
+| `infection_resolution_this_timestep[b][resolution]` | Infections that end without death are counted together for each bacterium. Deaths are counted separately. The result columns for each type of ending are always zero. |
+| `day_7_since_last_infection_drug_used[b]` | Follow-up after infection, seven days later by default. |
+| `date_of_death`, `cause_of_death` | Day and single cause of death. |
+| `immunodeficiency_type` | None, temporary or chronic, with the planned day of the next change. |
+| `bacteria_level_at_drug_start[b]`, `days_on_current_treatment[b]`, `treatment_failure_assessed[b]`, `drug_activity_response_multiplier[b]` | For each infection, the reference for the response, the days since then, whether the response has been checked, and the strength of the response. |
+| `drug_stopped_with_infection_day[b]`, `bacteria_level_at_drug_cessation[b]` | The day of the stop and the infection level at that time. |
+| `bacteria_on_selection_day`, `drug_score_on_selection_day[d]` | Information used only while a drug is chosen. It is not kept. |
+| `stopped_drug_index[b]`, `restart_window_assessed[b]` | The stopped drug, and whether a restart has been considered. |
+| `date_last_drug_failure[b]` | The day of the latest treatment failure, kept after the infection ends. |
+| `toxicity_stopped_drug_day[d]` | The day on which toxicity stopped the drug, and the drugs that are avoided for a set time. |
+| `current_number_of_drugs` | Counted from the current drugs. |
+| `active_symptomatic_syndromes` | The different syndromes of active infections with symptoms, collected for the treatment decision. |
+| `under_medical_care` | Worked out before today's treatment decisions for new sepsis, and after them for death. |
+| `severe_symptomatic_infection`, `serious_resistance_test_positive` | The number of the person's infections with severe symptoms, and the number with reported serious resistance. |
+| `immunodeficiency_transition_probability`, `hospitalization_probability`, `travel_probability` | Worked out in the rules for immunodeficiency, admission and travel. |
+| `sepsis_onset_probability[b]` | Worked out for each active infection without sepsis (§4.3). |
+| `antibiotic_initiation_probability`, `drug_cessation_probability[d]`, `drug_selection_score[d]` | Worked out for the start, the ordinary stop and the choice of a drug (§6). |
+| `toxicity_death_probability`, `background_death_probability`, `non_sepsis_infection_death_probability`, `sepsis_death_probability`, `sepsis_recovery_probability[b]` | A separate chance for each cause of death (§10), and a chance of recovery for each septic infection of a survivor (§4.3). |
+| `microbiome_acquisition_probability[b]`, `local_profile_sampling_probability[b]`, `microbiome_clearance_probability[b]` | The chances that carriage begins or ends (§4.4), and that a profile comes from the local library or archive (§3.4). |
+| `infection_acquisition_probability[b]`, `incoming_infection_mechanism_mask[b]`, `existing_therapy_prevention_probability[b]` | The chance of infection, the incoming mechanisms and the chance of prevention, all worked out in step 9 before an episode begins. |
+| `de_novo_emergence_probability[b,m]`, `minority_promotion_probability[b,m]`, `mechanism_reversion_probability[b,m]`, `hgt_probability[recipient_b,m]` | The chances that mechanisms emerge, spread to the main strain, are lost or are transferred (§7–§9). The changes are recorded, but the chances are not kept. |
+| `new_bacteria_level[b]`, `symptom_onset_probability[b]` | The new level and the chance of symptoms, both worked out in step 11. |
+| `bacterial_identification_probability[b]`, `resistance_testing_probability[b]` | Separate chances of identifying the bacterium and of ordering a susceptibility test. The result follows after a delay. |
+| `infection_resolution_type[b]` | Whether drugs or the immune system ended the infection. It is used on that day for carriage (§4.4) and is not kept. |
+| `effective_carriage_activity[b,d]` | Drug activity used for the ordinary end of carriage (§4.4). It is separate from the effect on an infection and is not kept. |
+| `applied_activity_observation[b]` | Activity is added to the daily totals. Only the set of effective drugs is kept with the infection. |
+| `restart_treatment_eligibility[b]`, `treatment_failure_indicator[b]` | Each is decided once: a restart after a stop, and a failure after a start or refresh. |
 
 ---
 
 ## References
 
-This bibliography includes the sources cited in the text and background reading retained from the final V1 manual. The [reference manifest](../../data/v3/v3_summary_references_v2.json) identifies the numerical inputs used for the current comparisons. A literature citation alone does not establish the numerical value of a model parameter.
+This bibliography includes the sources cited in the text and background reading retained from the earlier manual. The [reference manifest](../../data/v3/v3_summary_references_v2.json) identifies the numerical inputs used for the current comparisons. A literature citation alone does not establish the numerical value of a model parameter.
 
 - Ali M, Nelson AR, Lopez AL, Sack DA. Updated global burden of cholera in endemic countries. *PLoS Negl Trop Dis.* 2015;9(6):e0003832. doi:10.1371/journal.pntd.0003832
 

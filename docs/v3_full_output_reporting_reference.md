@@ -1,4 +1,6 @@
-# V3 Full output reporting reference
+<a name="v3-full-output-reporting-reference"></a>
+
+# AMR Full output reporting reference
 
 This is the current native Full CSV contract. It describes output shape and
 meaning, not equality of biological trajectories with another model. The
@@ -142,8 +144,9 @@ records per dead person and must not be summed as distinct people.
 `toxicity_drug_course_stop_events` counts courses stopped by the toxicity check
 when the stop executes, including a stop followed by death later that day. It
 is neither survivor-only nor cumulative and excludes ordinary cessation,
-replacement and retirement after death. The pinned V1 reference has the same
-event timing; the older survivor-only note is historical, not a current gap.
+replacement and retirement after death. The reference revision of the earlier
+engine counts the event at the same point. The older description of a count
+limited to survivors is obsolete.
 
 ## 30-day case fatality
 
@@ -180,13 +183,14 @@ zero have separate meanings from a compatibility placeholder.
 
 The following differences from the historical reference above are intentional.
 
-- Keep every requested native row. The V1 Full retention filter and V1
-  launcher naming rules do not apply to v3.
+- AMR keeps every requested row. The earlier engine filtered Full output
+  and used different rules for naming files.
 - Populate S03 and S35-S38 (210 columns) with real native prevention,
   microbiome acquisition and clearance event counts; upstream Full suppresses
   those counters. Their units remain per-event, not distinct people.
 
-The B17 serious-resistance definition matches the audited V1 reference. MDR-TB is
+The B17 serious-resistance definition matches the audited reference for
+the earlier engine. MDR-TB is
 excluded from marker eligibility because rifampicin resistance is part of
 the definition of MDR-TB (upstream `95c9a51`; DR-08, aligned 19 October
 2026).

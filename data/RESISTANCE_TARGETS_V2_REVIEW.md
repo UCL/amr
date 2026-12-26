@@ -1,6 +1,6 @@
 # Resistance reference review: resistance_targets_v2
 
-> **Historical V1 reference review.** The [V3 resistance score](../docs/V3_REPORTS.md#interpreting-the-resistance-score)
+> **Historical reference review.** The [current resistance score](../docs/V3_REPORTS.md#interpreting-the-resistance-score)
 > now includes these revisions under `amr.v3.summary.v2`.
 
 The review of 28 September 2026 covered `resistance_targets_v2`.
@@ -147,7 +147,7 @@ CSVs are generated companions. The manifest covers all version-bound inputs, the
 these outputs, and the current projections. The production loader verifies this contract
 without relaxing v1 verification.
 
-The V1 checkout at `c437b672` included the following refresh command.
+The repository at `c437b672` included the following refresh command.
 See [Replay an earlier run](../README.md#replay-an-earlier-run) for the matching environment.
 
 ```powershell

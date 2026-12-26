@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Inside the V3 simulation | AMR source guide</title>
+<title>Inside the AMR simulation | AMR source guide</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#173245;--muted:#50677a;--teal:#006865;--light:#e4f4f0;--line:#d7e3e6;--paper:#fff;--back:#f3f7f8;--mono:ui-monospace,Consolas,'Liberation Mono',monospace}
@@ -122,8 +122,8 @@ footer{margin:25px 0;padding:16px 0;border-top:1px solid var(--line);display:fle
 <body id="top">
 <header>
   <div>
-    <div class="eyebrow">AMR &nbsp; / &nbsp; Source guide <span>V3 &nbsp; · &nbsp; 71 files &nbsp; · &nbsp; Revision daed9c2</span></div>
-    <h1>Inside the V3 simulation</h1>
+    <div class="eyebrow">AMR &nbsp; / &nbsp; Source guide <span>71 files</span></div>
+    <h1>Inside the AMR simulation</h1>
     <p>The simulation logic is in <code>src/</code>. The model reads its settings from
     <a href="inputs/amr-config.toml" target="_blank" rel="noopener">inputs/amr-config.toml</a>. After the run, Python scripts turn the output into reports and figures.</p>
   </div>
@@ -134,23 +134,23 @@ footer{margin:25px 0;padding:16px 0;border-top:1px solid var(--line);display:fle
     <ol class="steps">
       <li><div class="step"><span class="num">1</span><h3>Start the program</h3></div>
         <a href="src/bin/v3_full_horizon.rs" target="_blank" rel="noopener">v3_full_horizon.rs</a>
-        <p>Start here for the V3 command. The file <code>src/main.rs</code> only responds to the old command.</p></li>
+        <p>Find <code>run</code> to see how AMR reads the command line. The file <code>src/main.rs</code> only responds to the old command.</p></li>
       <li><div class="step"><span class="num">2</span><h3>Set up a run</h3></div>
         <a href="src/engine_v3/full_horizon.rs" target="_blank" rel="noopener">full_horizon.rs</a>
         <p>Find <code>execute_full_horizon</code> to see how the program runs the model and saves the results.</p></li>
       <li><div class="step"><span class="num">3</span><h3>Follow one day</h3></div>
         <a href="src/engine_v3/genotype_epoch.rs" target="_blank" rel="noopener">genotype_epoch.rs</a>
-        <p>Go to line 7947 in VS Code. The loop starting with <code>for pass in 0..config.passes</code> runs once per simulated day.</p></li>
+        <p>Find <code>for pass in 0..config.passes</code>. This loop runs once per simulated day.</p></li>
     </ol>
   </nav>
   <details>
     <summary>Where do I find incidence, sepsis, antibiotic choice and Figure 15?</summary>
     <div>
-      <p>Use <strong>Ctrl+P</strong> in VS Code to open a file by name, then <strong>Ctrl+G</strong> to go to the line. These line numbers refer to revision <code>daed9c2</code>.</p>
+      <p>Use <strong>Ctrl+P</strong> in VS Code to open a file by name, then <strong>Ctrl+F</strong> to find the function by name.</p>
       <ol>
-        <li><strong>Infection incidence.</strong> <a href="src/engine_v3/acquisition.rs" target="_blank" rel="noopener">acquisition.rs</a> calculates infection risk in <code>infection_probability</code> (line 675). <a href="src/engine_v3/genotype_epoch.rs" target="_blank" rel="noopener">genotype_epoch.rs</a> applies new acquisitions in <code>apply_acquisition_events_internal</code> (line 10429).</li>
-        <li><strong>Sepsis and deaths.</strong> <a href="src/engine_v3/clinical.rs" target="_blank" rel="noopener">clinical.rs</a> calculates sepsis onset and recovery (lines 282 and 342). <a href="src/engine_v3/mortality.rs" target="_blank" rel="noopener">mortality.rs</a> calculates the risk of death with sepsis (line 325).</li>
-        <li><strong>Antibiotic choice.</strong> <a href="src/engine_v3/treatment.rs" target="_blank" rel="noopener">treatment.rs</a> separates whether to start treatment (<code>initiation_probability</code>, line 1963) from which drug to use (<code>choose_drug</code>, line 2060).</li>
+        <li><strong>Infection incidence.</strong> <a href="src/engine_v3/acquisition.rs" target="_blank" rel="noopener">acquisition.rs</a> calculates infection risk in <code>infection_probability</code>. <a href="src/engine_v3/genotype_epoch.rs" target="_blank" rel="noopener">genotype_epoch.rs</a> applies new acquisitions in <code>apply_acquisition_events_internal</code>.</li>
+        <li><strong>Sepsis and deaths.</strong> <a href="src/engine_v3/clinical.rs" target="_blank" rel="noopener">clinical.rs</a> calculates the probabilities of sepsis onset and recovery in <code>sepsis_onset_probability</code> and <code>sepsis_recovery_probability</code>. <a href="src/engine_v3/mortality.rs" target="_blank" rel="noopener">mortality.rs</a> calculates the risk of death with sepsis in <code>sepsis_probability</code>.</li>
+        <li><strong>Antibiotic choice.</strong> <a href="src/engine_v3/treatment.rs" target="_blank" rel="noopener">treatment.rs</a> uses <code>initiation_probability</code> to calculate the probability of starting treatment and <code>choose_drug</code> to select the antibiotic.</li>
         <li><strong>Figure 15.</strong> <a href="src/engine_v3/resistant_case_fatality.rs" target="_blank" rel="noopener">resistant_case_fatality.rs</a> records the initial resistance group and checks survival 30 days later. <a href="src/engine_v3/full_output.rs" target="_blank" rel="noopener">full_output.rs</a> writes the counts. <a href="amr_simulation_output_analysis/make_paper_tables.py" target="_blank" rel="noopener">make_paper_tables.py</a> draws the comparison with WHO mortality bands.</li>
       </ol>
     </div>
@@ -160,7 +160,7 @@ footer{margin:25px 0;padding:16px 0;border-top:1px solid var(--line);display:fle
     <div>
       <p><a href="Cargo.toml" target="_blank" rel="noopener">Cargo.toml</a> selects the default program and lists its dependencies. <a href="Cargo.lock" target="_blank" rel="noopener">Cargo.lock</a> records their exact versions. <a href="build.rs" target="_blank" rel="noopener">build.rs</a> checks the source revision when requested and compiles the optional C routines when enabled.</p>
       <p>The build includes <a href="inputs/amr-config.toml" target="_blank" rel="noopener">inputs/amr-config.toml</a> and <a href="inputs/full-output-header.csv" target="_blank" rel="noopener">inputs/full-output-header.csv</a>. The first supplies model settings and the second fixes the names and order of the main CSV columns. A run can also receive specific settings at launch.</p>
-      <p>Job Runner allocates resources and launches the program. The Python code in <a href="amr_simulation_output_analysis/" target="_blank" rel="noopener">amr_simulation_output_analysis/</a> analyses completed runs. See the <a href="docs/V3_REPORTS.md" target="_blank" rel="noopener">V3 reporting guide</a> for the outputs.</p>
+      <p>Job Runner allocates resources and launches the program. The Python code in <a href="amr_simulation_output_analysis/" target="_blank" rel="noopener">amr_simulation_output_analysis/</a> analyses completed runs. See the <a href="docs/V3_REPORTS.md" target="_blank" rel="noopener">reporting guide</a> for the outputs.</p>
     </div>
   </details>
   <div class="toolbar" role="search" aria-label="Filter the file guide" hidden>
@@ -185,10 +185,10 @@ footer{margin:25px 0;padding:16px 0;border-top:1px solid var(--line);display:fle
     <h2 id="h-run">Starting a run <span>src/</span></h2>
     <p>A worker is a part of the program that looks after a share of the simulated population. The workers exchange their results as the run proceeds.</p>
     <table aria-labelledby="h-run"><tbody>
-      <tr data-hints="start cli command defaults"><th scope="row"><a class="file" href="src/bin/v3_full_horizon.rs" target="_blank" rel="noopener"><span class="parent">bin/</span>v3_full_horizon.rs</a></th><td>Starts V3. It reads the run instructions, checks the settings and either shows a preview or starts the simulation.</td></tr>
+      <tr data-hints="start cli command defaults"><th scope="row"><a class="file" href="src/bin/v3_full_horizon.rs" target="_blank" rel="noopener"><span class="parent">bin/</span>v3_full_horizon.rs</a></th><td>Reads the run instructions, checks the settings and either shows a preview or starts the simulation.</td></tr>
       <tr data-hints="run_id file csv seed output"><th scope="row"><a class="file" href="src/engine_v3/full_horizon.rs" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>full_horizon.rs</a></th><td>Sets up the workers, runs the requested number of days and organises the results, progress messages and run manifest.</td></tr>
       <tr data-hints="loop infection acquisition sepsis onset deaths mortality treatment antibiotics resistance figure 15 30-day follow-up vaccination"><th scope="row"><a class="file" href="src/engine_v3/genotype_epoch.rs" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>genotype_epoch.rs</a></th><td>Runs each simulated day. It applies the rules in order, updates each person’s records and combines results across workers.</td></tr>
-      <tr data-hints="library"><th scope="row"><a class="file" href="src/lib.rs" target="_blank" rel="noopener">lib.rs</a></th><td>Makes the configuration, shared definitions, rules and V3 engine available to the Rust programs.</td></tr>
+      <tr data-hints="library"><th scope="row"><a class="file" href="src/lib.rs" target="_blank" rel="noopener">lib.rs</a></th><td>Makes the configuration, shared definitions, rules and simulation engine available to the Rust programs.</td></tr>
       <tr data-hints="parallel threads"><th scope="row"><a class="file" href="src/engine_v3/mod.rs" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>mod.rs</a></th><td>Lists the parts of the engine and alerts other workers if a worker fails.</td></tr>
     </tbody></table>
   </section>
@@ -223,7 +223,7 @@ footer{margin:25px 0;padding:16px 0;border-top:1px solid var(--line);display:fle
   </section>
   <section id="carriage" class="directory" aria-labelledby="h-carriage">
     <h2 id="h-carriage">Carriage and resistance <span>src/engine_v3/</span></h2>
-    <p>Carriage means a person harbours a bacterium, possibly without an active infection. V3 keeps separate records for carriage and infection.</p>
+    <p>Carriage means a person harbours a bacterium, possibly without an active infection. AMR keeps separate records for carriage and infection.</p>
     <table aria-labelledby="h-carriage"><tbody>
       <tr data-hints="colonisation colonization microbiome"><th scope="row"><a class="file" href="src/engine_v3/microbiome_store.rs" target="_blank" rel="noopener">microbiome_store.rs</a></th><td>Records which bacteria each person carries, when carriage began and what resistance is present.</td></tr>
       <tr data-hints="colonisation colonization clearance microbiome"><th scope="row"><a class="file" href="src/engine_v3/microbiome_lifecycle.rs" target="_blank" rel="noopener">microbiome_lifecycle.rs</a></th><td>Calculates the chance that carriage ends and schedules when carriage records need to be checked again.</td></tr>
@@ -264,7 +264,7 @@ footer{margin:25px 0;padding:16px 0;border-top:1px solid var(--line);display:fle
     <h2 id="h-other">Other programs and optional features <span>src/</span></h2>
     <p>The first two files are separate programs. The diagnostic and four C files are optional. The C routines can speed up a run on compatible processors when enabled at build time.</p>
     <table aria-labelledby="h-other"><tbody>
-      <tr data-hints="retired compatibility entry point"><th scope="row"><a class="file" href="src/main.rs" target="_blank" rel="noopener">main.rs</a></th><td>Handles the old executable name. It explains how to run V3 or replay V1, then exits.</td></tr>
+      <tr data-hints="retired compatibility entry point"><th scope="row"><a class="file" href="src/main.rs" target="_blank" rel="noopener">main.rs</a></th><td>Handles the old executable name. It explains how to start a new run or replay a run from the earlier engine, then exits.</td></tr>
       <tr data-hints="documentation helper"><th scope="row"><a class="file" href="src/bin/dump_parameter_appendix.rs" target="_blank" rel="noopener"><span class="parent">bin/</span>dump_parameter_appendix.rs</a></th><td>Prints the configured parameter tables for Appendix B of the model description.</td></tr>
       <tr data-hints="B17 testing"><th scope="row"><a class="file" href="src/engine_v3/b17_mode_observer.rs" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>b17_mode_observer.rs</a></th><td>An optional diagnostic that compares selected resistance counts across reporting modes, including the penicillin marker for pneumococcal infection.</td></tr>
       <tr data-hints="microbiome native C AVX-512"><th scope="row"><a class="file" href="src/engine_v3/acquisition_avx512.c" target="_blank" rel="noopener"><span class="parent">engine_v3/</span>acquisition_avx512.c</a></th><td>Speeds up parts of the calculation for new bacterial carriage by processing several candidates together.</td></tr>

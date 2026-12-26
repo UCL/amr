@@ -1,4 +1,10 @@
-# AMR report compatibility
+# AMR report guide
+
+This guide explains the plots, the calibration snapshot and the paper pages.
+For the model itself, read the
+[model description](../model_description/v3/MODEL_DESCRIPTION.md). The
+[field definitions](v3_full_output_reporting_reference.md) describe the
+columns of the main CSV.
 
 ## What the comparisons mean
 
@@ -16,7 +22,7 @@ makes the relevant check incomplete even when the average looks good.
 ## Reproduce one run
 
 Keep the full Git revision, the original raw ZIP and the files it contains
-together. In Job Runner, choose **History → Outputs → Download raw run outputs**.
+together. In Job Runner, open the run and choose **Download raw run outputs**.
 For standalone analysis, follow [Python setup](../README.md#python-setup)
 and [raw ZIP verification](../README.md#reports-from-a-job-runner-raw-zip).
 Use a new output directory and pass the verified summary CSV explicitly.
@@ -32,23 +38,28 @@ are not required when you share a run.
 
 Use the same two arguments with `amr_simulation_output_analysis.calibration_summary`
 for the snapshot alone. Both standalone commands require `--simulation-csv`.
-Older scripts could select a fixed sample run if the path was omitted. Job
-Runner supplies its own `--csv`, selection and cache directory automatically.
+Job Runner supplies its own `--csv`, selection and cache directory
+automatically.
 
-The standard Git run produces a 64,796-column summary and a 31,504-column
-regional resistance CSV. A direct run with flat settings can omit the
-regional companion. Keep the native manifest beside the summary. The plot
-reader uses it to exclude unmeasured compatibility fields. A zero in one
-of those fields cannot establish that an event never occurred.
+A run with the committed defaults produces a 64,796-column main CSV
+(`simulation_summary_<id>.csv`) and a 31,504-column regional resistance CSV.
+A local run from a settings JSON omits the regional file. Keep the run
+manifest (`run_manifest_<id>.json`) beside the main CSV. The plot reader uses
+it to exclude fields that the model does not measure. A zero in one of those
+fields cannot establish that an event never occurred.
 
 For published results, keep the original file names and use the verified
-raw ZIP. The reader checks the native run ID, repeat and declared companion
-files when the original manifest is present. Older runs can have the same CSV header.
-Without a matching manifest, plots hide any of the 4,285 fields the current model leaves
-unmeasured, even in a file with fewer columns. This lets you preview the other fields without mistaking a
-placeholder for a measurement. Use the original download to verify the report. For a file known to use that earlier format, add `--legacy-v1` to the standalone command
-to include its measurements, including genuine zeros. This option cannot
-override a verified run manifest. The raw CSV and snapshot inputs stay intact.
+raw ZIP. When the original run manifest is present, the reader checks the
+run ID, repeat and declared companion files. Older CSVs share column names
+with current runs. Without a matching manifest, plots hide any of the 4,285
+fields the current model leaves unmeasured, even in a file with fewer
+columns. This lets you preview the other fields without mistaking a
+placeholder for a measurement. Use the original download to verify the
+report. If you know that a CSV came from the
+[earlier engine](../README.md#runs-from-the-earlier-engine), add `--legacy-v1`
+to the plot command above to include its measurements, including genuine
+zeros. This option cannot override a verified run manifest. The raw CSV and
+snapshot inputs stay intact.
 
 ## Reports from Job Runner and the command line
 
@@ -74,33 +85,31 @@ Paper reports depend on where you run them.
   attempts the full set. Its index works offline. It marks items with missing
   data as unavailable or partial, and failed items as errors.
 
-Replace sample filenames in historical examples with the actual snapshot
-from your run. Use a new directory, separate from any archived paper output.
-
 ## Activity plots that read scientific inputs
 
 The optional global activity calculation checks the scientific inputs in
-`inputs/amr-config.toml` against the original native run manifest. Use
-the matching checkout and keep the manifest beside the summary. This plot
+`inputs/amr-config.toml` against the original run manifest. Use the
+matching checkout and keep the manifest beside the main CSV. This plot
 is unavailable if the input identity cannot be established. Other supported
 CSV-only workflows can still run. A different scientific configuration must
 never be substituted for the one that produced the data.
 
 ## Reference sets and reporting windows
 
-The current Full output retains daily observations through the complete configured run.
+The main CSV retains daily observations through the complete configured run.
 The default 35,040 days include the 2022–2025 calibration window at steps
 33,580–35,039. A short run can produce plots while lacking the observations
-for a snapshot. The [earlier reader](../README.md#replay-an-earlier-run) was designed
-for a different output contract, with a shorter Full reporting window and
-a long-form resistance target set.
+for a snapshot. The [earlier engine](../README.md#runs-from-the-earlier-engine)
+wrote a different output format with a shorter reporting window. Use the
+reader from its own revision for its reports.
 
-The current definition **amr.v3.summary.v2** uses the final V1 targets from
-commit `c437b6721039a0a21d61745ce94d68e81a767003` with V3 measurements.
-The [manifest](../data/v3/v3_summary_references_v2.json) pins all eleven files
-in `data/v3/` by size and SHA-256. Updating the set requires a new definition,
-a new manifest and a review. The [earlier wide set](../data/v3/wide_v1/v3_summary_references_v1.json)
-is archived for reproducibility. Use the original checkout for its reports.
+The current definition, `amr.v3.summary.v2`, takes its targets from commit
+`c437b6721039a0a21d61745ce94d68e81a767003` and compares them with current
+model output. The [reference manifest](../data/v3/v3_summary_references_v2.json)
+pins eleven reference files in `data/v3/` by size and SHA-256. Updating the
+set requires a new definition, a new manifest and a review. The
+[earlier wide set](../data/v3/wide_v1/v3_summary_references_v1.json) is
+archived for reproducibility. Use the original checkout for its reports.
 Do not combine snapshots or compare scores across definitions.
 
 | Annual or daily comparison | Point | Display range |
@@ -116,8 +125,9 @@ the headline. The organism mortality score also excludes these two rows.
 The infection and carriage comparisons retain them. The sepsis point and
 range are assumptions about the bacterial subset of all-cause sepsis.
 The [range registry](../data/v3/calibration_target_ranges_v1.csv) records
-which intervals come from studies and which are derived.
-The seven historical overlay CSVs remain disabled.
+which intervals come from studies and which are derived. The seven
+[historical overlay CSVs](../data/empirical/OVERLAY_PROVENANCE.md) remain
+disabled.
 
 ### Interpreting the resistance score
 
@@ -141,8 +151,8 @@ otherwise eligible pair can still make the tail check unavailable.
 
 ## Paper tables and figures
 
-Use the paper command in the [user guide](../README.md#paper-tables-and-figures)
-and open `index.html` first. It lists the pages in the order below and marks any
+Run the [paper command](../README.md#paper-tables-and-figures) and open
+`index.html` first. It lists the pages in the order below and marks any
 that are unavailable or partial. An unavailable page means that the data were
 missing. It does not mean that the value was zero. Each available figure has a web
 page with PNG and SVG copies. A complete baseline run with its daily CSV can
@@ -202,9 +212,9 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   structure. A report on one run shows no such range.
 - **Figure 3** counts current drug-days across all 62 modelled antibiotics.
   A person on two drugs for one day contributes two drug-days. Nalidixic acid
-  counts towards both quinolones (J01M) and the denominator. V3 applies this
-  grouping when it reads the frozen V1 targets, preserving the numerical
-  targets and their original keys. The resistance comparisons retain their
+  counts towards both quinolones (J01M) and the denominator. The report
+  applies this grouping when it reads the pinned targets, preserving their
+  numerical values and original keys. The resistance comparisons retain their
   61-drug benchmark list. The internal reserve share uses the same drug-day
   units and the 17 drugs flagged by the model. That group overlaps several
   classes and does not add another bar to Figure 3.
@@ -249,12 +259,14 @@ CSV is missing, pages that use only the snapshot remain available.
 Snapshots combined in one report must all cover 2025 and use the same
 reference set. Keep the verified files unchanged until the report is finished.
 
-The reports in `paper_tables/` are archived. The
+The checkout's reports in `paper_tables/` and
+`paper_tables_resistance_targets_v2/` are archived. The
 [resistance reference review](../RESISTANCE_REFERENCE_CORRECTION_REPORT.md)
-has its own comparison report. Both keep their original values and definitions,
-and the paper command does not change them. Earlier reports can use the same
-number for a different figure, so match figures by title. To reproduce historical
-results, use the Git commit that produced them.
+explains the second set. Both keep their original values and definitions, and
+the paper command does not change them. Earlier reports can use the same
+number for a different figure, so match figures by title. To reproduce
+historical results or run scripts written for them, use the Git commit that
+produced them.
 
 ### Add a page of antibiotic exposure
 
@@ -284,12 +296,6 @@ The command stops if the two files disagree. The page is saved in the report
 directory as `supplementary/Calibration_target_plausible_ranges.html`. The
 [range definitions](../data/CALIBRATION_TARGET_RANGES.md) explain what each kind
 of range means.
-
-### Earlier paper scripts
-
-The paper command is the supported standalone entry point. Older scripts that
-imported unused T2–T6, S1–S4 or F-series builders directly need the original
-checkout.
 
 ## Comparing runs
 
@@ -354,21 +360,22 @@ scope. Background and toxicity counts have broader coverage. The combined
 curve adds the reported causes. It does not estimate regional all-cause
 mortality. The same distinction applies to the regional age charts.
 
-The calibration snapshot and paper Figure 14 can use the native schema-7
-summary without the optional scoped-death CSV. Keep its matching run manifest.
-The reader checks the summary digest, run and repeat, ordered header, source
+The calibration snapshot and paper Figure 14 can use the schema-7 main CSV
+without the optional scoped-death CSV. Keep its matching run manifest.
+The reader checks the main CSV digest, run and repeat, ordered header, source
 commit and executable identity. Each day, age counts must sum to their region
 and regions must sum to the corresponding headline total, separately for sepsis
 and other infection deaths. If the companion is present its identity and every
 count must agree. A detached CSV cannot establish this scope.
 
-The snapshot records the Full CSV digest and any companion digest separately.
-Older versioned companion reports remain readable. Both panels count the same
-people by effective region and age at death. Annual counts use the population
-scale once. Age-specific rates use the sum of daily regional population times
-the matching age share, divided by 365 for person-years. No exposure gives an
-undefined rate. Zero observed deaths with positive exposure give a zero rate.
-The separate bacterium and home-region report counts overlapping associations.
+The snapshot records the main CSV digest, labelled “Full CSV SHA-256”, and any
+companion digest separately. Older versioned companion reports remain readable.
+Both panels count the same people by effective region and age at death. Annual
+counts use the population scale once. Age-specific rates use the sum of daily
+regional population times the matching age share, divided by 365 for
+person-years. No exposure gives an undefined rate. Zero observed deaths with
+positive exposure give a zero rate. The separate bacterium and home-region
+report counts overlapping associations.
 
 ### Grouped Figure 12 and the calibration snapshot
 
@@ -388,9 +395,9 @@ window for every pair. The plotted mean and the summary headline can differ.
 ## Performance and repeat reads
 
 Default reporting reads the wide daily CSV in batches of 2,048 rows. It keeps
-the columns required for the requested figures and summary. Only a verified,
-ordered native schema with the default selection can omit the hospital sums
-already covered by the separate count columns. Custom selections that need
+the columns required for the requested figures and summary. Only a verified
+current run with the default selection can omit the hospital sums already
+covered by the separate count columns. Custom selections that need
 these sums, earlier formats and unverified files retain their applicable
 columns. Ambiguous mixed input falls back to the original parser.
 
@@ -399,8 +406,6 @@ A count read as a floating-point value at or above 2⁵³ may already have lost 
 unit of precision. Such values are rejected. Exact integer counts are checked
 as integers. Missing and non-finite observations remain invalid.
 
-Cache entries are specific to the source and column selection. Keep the CSV,
-its native manifest and any companion files together. A new output directory
-keeps a replay separate from earlier results. The adapter can pass its already
-verified activity rows directly to Supplementary Figure S1 during a single run.
-Older approved renderers still use their original file interface.
+Cache entries are specific to the source and column selection. Keep the main
+CSV, its run manifest and any companion files together. A new output directory
+keeps a replay separate from earlier results.

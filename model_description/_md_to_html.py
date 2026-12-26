@@ -1,9 +1,12 @@
-"""Convert MODEL_DESCRIPTION.md to MODEL_DESCRIPTION.html with styling."""
-import markdown
+"""Preview the archived manual without replacing the saved HTML."""
+from pathlib import Path
 import re
 
-with open("MODEL_DESCRIPTION.md", encoding="utf-8") as f:
-    md_text = f.read()
+import markdown
+
+source = Path(__file__).with_name("MODEL_DESCRIPTION.md")
+preview = source.with_suffix(".rebuilt.html")
+md_text = source.read_text(encoding="utf-8")
 
 # Convert markdown to HTML body
 body = markdown.markdown(
@@ -22,7 +25,7 @@ html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>AMR Simulation — Model Description</title>
+<title>Archived AMR model description</title>
 <style>
 body {{
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -61,7 +64,5 @@ a:hover {{ text-decoration: underline; }}
 </html>
 """
 
-with open("MODEL_DESCRIPTION.html", "w", encoding="utf-8") as f:
-    f.write(html)
-
-print("MODEL_DESCRIPTION.html generated successfully.")
+preview.write_text(html, encoding="utf-8")
+print(f"Generated {preview}")

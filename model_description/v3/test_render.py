@@ -126,6 +126,17 @@ class ManualTests(unittest.TestCase):
         self.assertEqual(updated.count(CONTENTS_ITEM), 1)
         self.assertEqual(replace_appendix_block(updated, block), updated)
 
+    def test_archive_points_to_current_manual(self):
+        archive = SOURCE.parent.parent / SOURCE.name
+        target = SOURCE.relative_to(archive.parent).as_posix()
+        intro = archive.read_text(encoding="utf-8").partition("## Contents")[0]
+        saved = archive.with_suffix(".html").read_text(encoding="utf-8").partition("<h2")[0]
+        heading = intro.splitlines()[0].removeprefix("# ").strip()
+        self.assertIn("archived", heading.casefold())
+        self.assertIn(f">{heading}</h1>", saved)
+        self.assertIn(f"]({target})", intro)
+        self.assertIn(f'href="{target}"', saved)
+
     def test_current_offline_render(self):
         source = SOURCE.read_text(encoding="utf-8")
         html = OUTPUT.read_text(encoding="utf-8")

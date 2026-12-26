@@ -1,6 +1,6 @@
-# AMR Simulation — Technical Model Description
+# Archived AMR model description
 
-
+<a id="amr-simulation-technical-model-description"></a>This document describes the earlier engine. For new runs, read the [current AMR manual](v3/MODEL_DESCRIPTION.md).
 
 ## Contents
 

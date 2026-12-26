@@ -1,4 +1,4 @@
-"""Descriptions for the V3 configuration inventory. These describe simulation quantities.
+"""Descriptions of simulation quantities in the AMR configuration inventory.
 
 Use the short family tables only inside their own TOML sections. Unknown
 settings stop regeneration so they can be reviewed before publication.
@@ -9,7 +9,7 @@ import re
 
 # See config/committed.rs, lifecycle.rs, care.rs, mortality.rs and clinical.rs.
 SETTINGS = {
-    "format_version": "Version of the input file format read by V3 and Job Runner.",
+    "format_version": "Version of the input file format that AMR and Job Runner read.",
     "population_size": "Number of people represented over the run, including future births.",
     "time_steps": "Number of simulated days from the start of 1930. Each year has 365 days.",
     "base_seed": "Starting random seed. The random option chooses a fresh seed for each new run.",
@@ -311,18 +311,18 @@ def period(year: str | None) -> str:
 
 def inactive_description(section: str, key: str) -> str:
     if section == "inactive.text":
-        return "Historical age-risk template. V3 uses numeric age effects."
+        return "Unused template for risk by age. The model uses numerical values for age effects."
     if section == "inactive.numeric":
         if key.endswith("_age_effect_scaling"):
             return "Unused age-scaling factor. See the current age-group terms."
         if key.endswith(("_daily_symptom_onset_probability", "_symptom_onset_level_multiplier")):
-            return "Unused symptom setting. V3 uses a delay, level threshold and log-odds rule."
+            return "Unused symptom setting. The model uses a delay, a level threshold and a log-odds rule."
         if key.startswith("toxicity_death_"):
-            return "Unused mortality term. V3 accumulates toxicity from drug levels."
+            return "Unused mortality term. The model calculates cumulative toxicity from drug levels."
         if key.startswith("drug_level_multiplier_"):
-            return "Historical co-prescription adjustment to drug level. Inactive in V3."
+            return "Inactive adjustment to the drug level when two drugs are prescribed together."
         if key.endswith("_testing_adoption_rate_per_year"):
-            return "Unused annual testing uptake term. V3 uses a calendar adoption curve."
+            return "Unused annual testing uptake term. The model uses a curve to describe how testing spreads over time."
         if key.startswith("majority_r_"):
             return "Unused setting for historical resistance summaries over a moving time window."
         if key.endswith("_adherence_modifier"):
@@ -330,24 +330,24 @@ def inactive_description(section: str, key: str) -> str:
         if key.startswith("mdr_tb_") and key.endswith("_mortality_multiplier"):
             return "Unused MDR-TB mortality adjustment."
         if key.startswith("log_odds_sepsis_region_"):
-            return "Unused regional sepsis term. V3 uses the named geographical regions."
+            return "Unused regional sepsis term. The model uses named geographical regions."
         if key.endswith("_drug_cessation_probability"):
             return "Inactive alternative organism name for a treatment stopping probability."
         if key in {"prob_test_r_done", "test_rate_per_day"}:
             return "Unused test probability. See the active identification and susceptibility testing settings."
         if key == "drug_decay_per_day":
-            return "Unused daily decay input. V3 derives drug decay from half-lives."
+            return "Unused daily decay setting. The model calculates drug decay from each drug’s half-life."
         if key == "drug_cefotaxime_for_bacteria_neisseria_meningitidis_initiation_multiplier":
             return "Unused prescribing weight. Cefotaxime has no separate entry in the model drug list."
     if section == "inactive.conditional":
         if key.endswith("mechanismless_resistance_reversion_rate"):
-            return "Legacy clearance setting for a resistance state that V3 does not store."
+            return "Unused clearance setting for a resistance state that the model does not store."
         if key.endswith("_enhancement_other"):
             return "No configured drug belongs to the Other class."
         if key.startswith("debug_"):
-            return "Legacy diagnostic switch with no corresponding path in the V3 base run."
+            return "Diagnostic switch that has no effect in a standard run."
         if key == "mechanism_assignment_probability_on_any_r_gain":
-            return "Recorded for comparison across versions. The simulation does not use this probability."
+            return "Probability kept for comparison with earlier settings. The simulation does not use it."
         if key in ORGANISM:
             return "Fallback only. All 42 organisms supply their own value."
     raise ValueError(f"Unrecognised historical setting {section}.{key}")
@@ -391,7 +391,9 @@ def describe(section: str, key: str, value: int | float | str) -> str:
         slug = group.removeprefix("organism_")
         local = key.replace("-", "_").replace(".", "").removeprefix(slug + "_")
         if local == "symptom_onset_delay_days":
-            return f"Minimum infection duration before symptoms can start. V3 uses {int(value)} whole model days."
+            days = int(value)
+            unit = "day" if days == 1 else "days"
+            return f"Minimum infection duration before symptoms can start. The model counts {days} whole {unit}."
         if local in ORGANISM:
             return ORGANISM[local]
     elif group.startswith("drug_"):

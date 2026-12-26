@@ -1,4 +1,4 @@
-# V3 model description
+# AMR model description
 
 Read the [Markdown manual](MODEL_DESCRIPTION.md) directly or generate an
 offline HTML copy. The renderer converts equations to MathML and includes
@@ -21,7 +21,7 @@ py=.venv-docs/bin/python
 
 The renderer writes `model_description/v3/MODEL_DESCRIPTION.html`. The
 `--check` command compares bytes and fails if the HTML is missing or stale.
-Commit the Markdown source and leave the generated V3 page local.
+Commit the Markdown source and leave the generated page local.
 
 The tests check the document digest, heading links, equations and file links.
 The earlier paper pages display their original SVGs where no PNG was published.

@@ -1,7 +1,9 @@
-# Checking the v3 syndrome table
+<a name="checking-the-v3-syndrome-table"></a>
 
-This record compares the [published table](../model_description/v3/MODEL_DESCRIPTION.md)
-with the weights in the [v3 source](../src/engine_v3/syndrome.rs).
+# Checking the AMR syndrome table
+
+This record compares the [published table](../model_description/v3/MODEL_DESCRIPTION.md#41-syndrome-assignment)
+with the weights in the [source code](../src/engine_v3/syndrome.rs).
 It covers the transcription and order of the weights. It does not evaluate
 their clinical validity.
 
@@ -65,7 +67,14 @@ The working parent was `a398aa6abf16d2bf8e6331f82f5f27fe94c8f212`. The unchanged
 - `src/engine_v3/syndrome.rs`: Git blob `1d51437c3d59c04a913c8d9e6bdf91040a09374b`, raw SHA-256 `5adb9add8773800f205d832c27ea5a19e9f0875187d10eaaf424269bc676d798`.
 - `src/simulation/population.rs`: Git blob `aff5261a8ba6ed2040b470dd3966bcb6b2d3cdeb`, raw SHA-256 `ad43d8a2967df3d66365b19e012a9d5108a60e734d84c306808629b70915d220`.
 
-The syndrome source blob is identical to audited-v3 `d937d9425d966a0aa89a2352e64f51b537cec8e6`, so the prior independently reviewed comparison remains applicable at its exact scope: against the pinned offline official-v1 snapshot `61d0b0d00d44803ee2b5566c59cc05a637d2ba90`, the 220 ordered tuples (210 named-row tuples plus 10 fallback tuples) were value-and-order identical at integer-percent granularity. That prior source audit was static and did not scientifically validate the weights or establish RNG-stream identity.
+The syndrome source file is unchanged since the audited revision
+`d937d9425d966a0aa89a2352e64f51b537cec8e6`. The independently reviewed
+comparison with the saved official snapshot of the earlier engine
+(`61d0b0d00d44803ee2b5566c59cc05a637d2ba90`) therefore still applies.
+All 220 pairs matched in both value and order at whole-percentage precision
+(210 named-row pairs plus 10 fallback pairs). The review compared source
+files only. It did not establish the scientific validity of the weights or
+whether the earlier and current code draw the same sequence of random numbers.
 
 The source comparison covered 42 rows, 210 ordered entries and all ten
 fallback entries. Each named row summed to 100. The earlier review corrected

@@ -13,9 +13,19 @@ incidence is parameterised. The model does not simulate person-to-person
 transmission or measure laboratory MICs. A single trajectory cannot
 establish a policy effect or quantify uncertainty.
 
-Read the [model description](model_description/v3/MODEL_DESCRIPTION.md)
-for assumptions and limitations. You can [build an offline HTML
-copy](model_description/v3/README.md) from the Markdown source.
+## Documentation
+
+Start with the [AMR manual](model_description/v3/MODEL_DESCRIPTION.md).
+It follows simulated people through infection, treatment and recovery or
+death. The [overview](model_description/v3/MODEL_DESCRIPTION.md#11-framework-structure)
+walks through one day and explains why the order of events matters.
+You can also [make an offline copy](model_description/v3/README.md).
+
+- [Repository guide](REPOSITORY_GUIDE.md) for a reading order and [searchable file inventory](REPOSITORY_GUIDE.html)
+- [Source guide](V3_SOURCE_GUIDE.html) to follow a simulated day in the code
+- [Report guide](docs/V3_REPORTS.md) for plots, calibration snapshots and paper pages
+- [Field definitions](docs/v3_full_output_reporting_reference.md) for the main CSV
+- [Model configuration](inputs/amr-config.toml) for the shared settings and parameters
 
 ## Run from Job Runner
 
@@ -24,7 +34,7 @@ copy](model_description/v3/README.md) from the Markdown source.
    [the model configuration](inputs/amr-config.toml). Leave **Default** analysis selected
    for the usual plots, summary and eligible tables.
 3. Choose **Add to queue**. The runner assigns resources. You do not need
-   to choose a model version or upload settings.
+   to upload settings.
 4. Open the run to get the raw output as soon as it is available. Analysis
    can continue after the simulation finishes. Check the status of each
    report before using it.
@@ -35,6 +45,11 @@ commit and push, then pull the revision in Job Runner. Check that the
 review shows your new commit before submitting. In this TOML file you can
 group digits with underscores, for example `50_000_000` or `0.123_456`.
 Place each underscore between two digits. Use plain numbers in JSON files.
+
+The committed population is a default, not a maximum. A larger population
+needs more memory and may need more workers. For a single submission,
+**Use different settings** accepts another population and duration with an
+optional fixed seed. It does not change the scientific inputs.
 
 The default setting `base_seed = "random"` gives each new submission
 a fresh base seed. To repeat a single run, set a numeric seed in the
@@ -72,8 +87,8 @@ The build checks the revision and tracked file bytes, including line endings.
 )
 ```
 
-The preview does not start the simulation. Check the memory and disk
-available for the full run. The main CSV has 64,796 columns and one row
+The preview does not start the simulation or measure free memory. Check the
+memory and disk available for the full run. The main CSV has 64,796 columns and one row
 per day. Schema 7 includes 92 counts for 30-day case fatality (Figure 15)
 at the end of the main CSV. A run with the defaults also writes the regional resistance
 CSV, the TOML, effective configuration and a run manifest. Wait for a
@@ -97,8 +112,8 @@ the checkout to override the population and duration. To fix the seed,
 use `fixed_seed_value` in that file or `--seed` on both commands.
 If you omit both, the committed seed setting applies. A preview of a random
 seed shows a sample value. The run chooses and records its own value.
-Use a new output directory for every run. See `"$model" --help` for explicit
-outputs and the optional scoped-death file.
+Use a new output directory for every run. `"$model" --help` lists the other
+modes, explicit outputs and the optional scoped-death file.
 
 If the preview identifies an inherited engine override, unset the named
 environment variable and preview again. An old development switch can
@@ -158,12 +173,13 @@ window. Keep [the verified reference files](data/v3/v3_summary_references_v2.jso
 together. Distinguish measured data from transformed targets and
 expert assumptions. Compare scores within the same report definition.
 
-Older CSVs can have the same header as a current run. Without a matching manifest, plots hide the
-4,285 fields the current model leaves unmeasured. A placeholder zero provides no evidence
-that an event was absent. For a CSV known to use the earlier format, add `--legacy-v1` to the
-standalone plot command to include those measurements. The option cannot
-override a verified run manifest. See [report limitations](docs/V3_REPORTS.md)
-and the [field definitions](docs/v3_full_output_reporting_reference.md).
+Older CSVs share column names with current runs. Without a matching manifest,
+plots hide the 4,285 fields the current model leaves unmeasured. A placeholder
+zero provides no evidence that an event was absent. If you know that a CSV came
+from the [earlier engine](#runs-from-the-earlier-engine), add `--legacy-v1` to
+the plot command to include its measurements. The option cannot override a
+verified run manifest. See the [report guide](docs/V3_REPORTS.md) and the
+[field definitions](docs/v3_full_output_reporting_reference.md).
 
 ### Paper tables and figures
 
@@ -193,7 +209,7 @@ and the command exits with status 1.
 Without `--out-dir`, the command updates `paper_tables_v3/`. It replaces or removes
 the files of an earlier report and keeps unrelated ones. If an item fails and an
 earlier report is there, that report stays as it was and nothing new is saved.
-The command does not change the archived reports in `paper_tables/`.
+The command does not change the archived reports in the checkout's `paper_tables/`.
 
 Paper figures have their own numbers, separate from the grouped plots. The
 [report guide](docs/V3_REPORTS.md#paper-tables-and-figures) lists them and explains
@@ -214,12 +230,13 @@ cargo run --locked --example export_resistance_reachability_matrix -- "$work/rea
 
 ## Replay an earlier run
 
-For replay, retain the exact source commit, binary, build settings, inputs,
-effective seed, worker count and analysis environment. Changing workers
-can change a seeded trajectory. Use the matching executable and the
-`amr-v3-effective-config_<id>.json` file named by the original run
-manifest. This is the resolved configuration. A separate
-`amr-v3-run-config_<id>.json` can also be present for a standalone run.
+Replay a run from the revision recorded for it. Retain the exact source
+commit, binary, build settings, inputs, effective seed, worker count and
+analysis environment. Changing workers can change a seeded trajectory. Use
+the matching executable and the `amr-v3-effective-config_<id>.json` file
+named by the original run manifest. This is the resolved configuration.
+A separate `amr-v3-run-config_<id>.json` can also be present for a
+standalone run.
 
 ```bash
 (
@@ -239,13 +256,16 @@ standard relative output directory `.`. Inspect the destination in the
 preview before starting. Compare the new data file hashes with the original
 manifest. Metadata such as elapsed time can vary.
 
-For an earlier run, use its recorded revision. The last V1 revision was
-`c437b6721039a0a21d61745ce94d68e81a767003`. If the run used that
-revision, create a separate checkout from a repository containing it.
+### Runs from the earlier engine
+
+Some earlier runs used a different engine with its own output format. The last
+revision with that engine was `c437b6721039a0a21d61745ce94d68e81a767003`. If the
+run used that revision, create a separate checkout from a repository
+containing it.
 
 ```bash
 mkdir -p "$HOME/.local/share/amr"
-git worktree add --detach "$HOME/.local/share/amr/replay-v1" \
+git worktree add --detach "$HOME/.local/share/amr/replay-earlier" \
   c437b6721039a0a21d61745ce94d68e81a767003
 ```
 
@@ -254,24 +274,14 @@ Use the original Rust toolchain and Cargo lock, source settings, seed
 validation records, data and Python environment. That revision specifies
 Python 3.11.9 with package lower bounds. Recover the package versions
 actually used. If records are incomplete, describe the result as a new
-analysis. The earlier Full output retained the last 1,460 days. Policy branches, checkpoints
-and individual journeys belong to the [earlier workflow](model_description/README.md).
+analysis. The earlier Full output retained the last 1,460 days.
+
+Use `model_description/MODEL_DESCRIPTION.md` from the run's own revision
+for its policy branches, checkpoints and individual journeys. The
+[archived material](model_description/README.md#records-for-earlier-runs)
+can help you interpret old files. To match an old variable name to a current
+one, see [Appendix D.4](model_description/v3/MODEL_DESCRIPTION.md#d4-looking-up-an-earlier-variable-name).
 The current checkout's `executable_amr` exits with guidance.
-
-## Build the offline manual
-
-From the checkout root, use a separate environment for the renderer.
-
-```bash
-python3.13 -m venv .venv-docs
-.venv-docs/bin/python -m pip install --require-hashes -r model_description/v3/requirements-docs.txt
-.venv-docs/bin/python model_description/v3/_md_to_html.py
-.venv-docs/bin/python model_description/v3/_md_to_html.py --check
-```
-
-Open `model_description/v3/MODEL_DESCRIPTION.html` locally. See the
-[manual guide](model_description/v3/README.md) for equations, links and
-parameter table checks.
 
 ## Licence and attribution
 
