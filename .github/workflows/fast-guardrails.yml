@@ -1,4 +1,4 @@
-name: Portable V3 checks
+name: Portable AMR checks
 
 on:
   pull_request:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   rust:
-    name: V3 Rust and CLI
+    name: AMR Rust and CLI
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -36,7 +36,7 @@ jobs:
         run: cargo +1.85.1 fmt --all -- --check
 
   python:
-    name: V3 reports and raw archives
+    name: AMR reports and raw archives
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
