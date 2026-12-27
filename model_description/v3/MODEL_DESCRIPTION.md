@@ -48,7 +48,7 @@ This manual explains how AMR follows people through infection, treatment and rec
 
 ## 1. Overview
 
-**Implementation scope.** This manual describes the AMR base model, run by the program `v3_full_horizon`. The ordinary run uses policy 0. The earlier engine also offered policy branches, checkpoints and individual journey logs. Those options are outside this workflow. In this checkout, `executable_amr` prints guidance and exits. To replay a run from the earlier engine, check out its [original Git revision](../../README.md#runs-from-the-earlier-engine).
+**Implementation scope.** This manual describes the AMR base model, run by the program `v3_full_horizon`. The ordinary run uses policy 0. Policy branches and checkpoints from the earlier engine are outside this workflow. Local runs can optionally record individual [infection journeys](#c5-infection-journey-logs). In this checkout, `executable_amr` prints guidance and exits. To replay a run from the earlier engine, check out its [original Git revision](../../README.md#runs-from-the-earlier-engine).
 
 **Interpreting earlier results.** The table compares the current rules with the last revision of the earlier engine, `c437b67`. Other revision identifiers in this manual identify the rules checked at particular points in development. For a specific run, use the [records for its revision](../README.md#records-for-earlier-runs).
 
@@ -23167,7 +23167,21 @@ Every retained row has every column. There is no blank, `NA`, null, or sentinel 
 
 ### C.5 Infection Journey Logs
 
-Individual `infection_journeys/` files belong to a logging option of the earlier engine. A base run produces aggregate daily files. Those rows cannot reconstruct an individual infection history.
+**Optional local output.** A normal run produces aggregate files. To sample individual episodes, enable the [V3 journey logger](../../README.md#optional-v3-infection-journeys) before starting the simulation. Its separate CSV can be rendered as a self-contained HTML page. This is a new format. The V1 logs and the standard V3 summary CSV do not contain the observations required by this viewer.
+
+**Selection.** The default window covers acquisitions in the last four model years, or the entire run if shorter. Each accepted acquisition in scope gets a reproducible random priority using the run seed, global simulated person identifier, bacterium and acquisition day. Each worker retains its lowest priorities. The combined sample takes the lowest priorities across all workers, up to 100 by default. This does not consume model random draws. Eligibility is determined at acquisition, before duration, treatment or outcome are known. The same person can contribute several episodes. Filtering by bacterium or primary syndrome before sampling changes the eligible population.
+
+**Reading a journey.** Day 0 is acquisition day. Each record follows one bacterium and primary syndrome in one person. Its identity survives a fall into the fading band, a return of symptoms and a change in blood involvement. A new acquisition after complete clearance receives a new identifier if sampled. The default maximum is 60 infection days. A record still positive when observation stops is censored.
+
+| Observation | Timing and interpretation |
+|---|---|
+| Bacterial level and symptoms | The viewer plots the closing level after step 11. The daily detail gives the earlier level, immune-event probability and drug reduction. A successful immune event can lead to control or clearance. |
+| Consultation, sepsis and diagnosis | Contact is assessed in step 4. Sepsis reflects the status after the day's recovery check and before episode removal. Diagnostic results include the reported AST panel and its realised errors. A result arriving on a clearance day can appear here even when the aggregate cascade excludes it. Prescribing decisions precede those results. |
+| Treatment | Rows show all the person's current antibiotics, including courses for other conditions. A plus sign marks the recorded start. The reduction in bacterial level is specific to the episode and can include residual drug after treatment stops. |
+| Clearance | The logger records the model's clearance classification at retirement. Drug-assisted clearance alone cannot establish whether a course was necessary. Follow-up includes up to seven additional days of person-level observations, with the original infection fields left empty. |
+| Death | The person’s recorded cause of death ends observation. A death before the day's progression uses the last available level. Death during follow-up leaves the original clearance outcome intact. |
+
+A blank general-course field for *H. pylori* or MDR-TB indicates an inapplicable rule. The viewer allows inspection of a random sample, a subset selected by clinical features or an illustrative individual case. Use the unfiltered sampling frame and account for censoring when interpreting frequencies. Individual plots cannot establish a treatment effect.
 
 **Clinical course summaries.** [Appendix D](#course-observations) describes counters held in each worker's Rust run report. They do not add columns to the main or regional CSV. The published syndrome counts still use the primary site. The daily files alone cannot give the proportion who recovered after mild symptoms without antibiotic exposure, the duration of residual infection or the number of secondary bloodstream events.
 

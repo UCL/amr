@@ -257,6 +257,57 @@ standard relative output directory `.`. Inspect the destination in the
 preview before starting. Compare the new data file hashes with the original
 manifest. Metadata such as elapsed time can vary.
 
+### Optional V3 infection journeys
+
+A local simulation can record a random sample of newly acquired infections
+for clinical review. **Logging is off by default.** Enabling it adds a separate
+CSV. The normal summary and regional output formats stay the same. Individual
+histories cannot be recovered from an earlier aggregate CSV.
+
+For a small stand-alone demonstration in PowerShell, run these commands
+from the repository root. Choose a fresh output name for each simulation.
+
+```powershell
+cargo run --locked --bin v3_full_horizon -- --journeys infection_journeys_demo.csv --journey-count 100 --population 30000 --passes 60 --epoch-start 33580 --seed 431772 --workers 2 --output-mode state-only
+python -B amr_simulation_output_analysis/infection_journeys.py infection_journeys_demo.csv
+```
+
+Open `infection_journeys_demo.html` locally. The page includes all the data
+it uses, with no network or Python dependency once generated. It can filter,
+step through days and print an individual case. Add `#journey-5` to a file URL
+to open case 5. The renderer uses Python 3.10 or later with the standard library.
+Use `-o new.html` to choose a different path. Replacing an existing page
+requires `--force`.
+
+The demonstration uses fresh population state at the start of 2022 and skips
+the preceding years. Use `--epoch-start 0` for a full historical trajectory.
+For other local runs, prefix the normal simulation arguments (including
+`--run-defaults`, `--settings`, `--config` or explicit run arguments) with
+`--journeys NEW.csv` and any of the options below. Run from an output directory
+that can accept new files. Use a distinct name for each repeat.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--journey-count` | 100 | Maximum sample across all workers, from 1 to 500 |
+| `--journey-from-day` | Last 1,460 days, or all of a shorter run | Earliest acquisition step to sample. Use 33580 for 2022–2025 in a standard full run |
+| `--journey-days` | 60 | Maximum days of the original infection, including acquisition day, from 1 to 180. Count × days must be at most 30,000 |
+| `--journey-bacterium` | All | Model name, for example `escherichia_coli` or `"Escherichia coli"` |
+| `--journey-syndrome` | All | Primary site number 1–10 from [§4.1](model_description/v3/MODEL_DESCRIPTION.md#41-syndrome-assignment) |
+
+The two optional filters are applied together before sampling. The observer
+keeps at most the requested number of candidate journeys per worker. The
+published sample is capped across workers. If no episodes match, the CSV
+contains only the header. Increase the window or relax the filters. The
+viewer cannot reconstruct a case from an empty sample.
+
+Journey files are local diagnostic outputs, outside the run manifest and
+the standard Job Runner download. Save the CSV and options separately for
+reproduction. To include them in a hosted job, the runner would need to pass
+the optional arguments to a build containing this feature, collect the CSV
+and optionally run the viewer. No runner change is required for existing jobs.
+See [Appendix C.5](model_description/v3/MODEL_DESCRIPTION.md#c5-infection-journey-logs)
+for timing, follow-up and interpretation.
+
 ### Runs from the earlier engine
 
 Some earlier runs used a different engine with its own output format. The last

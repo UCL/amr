@@ -451,6 +451,7 @@ pub struct Schema6DenominatorWitness {
 
 #[derive(Debug, Clone)]
 pub struct GenotypeEpochWorkerReport {
+    pub(crate) journeys: Option<Box<journeys::Sampler>>,
     /// Per-run general episode outcomes by primary syndrome (indices 1 to 10).
     /// The unresolved stock is measured at the end of the run.
     pub course_by_syndrome: Vec<CourseSummary>,
@@ -1084,6 +1085,7 @@ struct WorkerStartupReport {
 enum WorkerCommand {
     Run {
         config: GenotypeEpochRunConfig,
+        journeys: Option<journeys::Selection>,
         reply: Sender<GenotypeEpochWorkerReport>,
     },
     Stop,
@@ -4336,7 +4338,15 @@ impl GenotypeEpochRuntime {
     /// Worker exit guards and channel failures signal surviving workers to leave
     /// coordination waits. `Drop` signals the same flag before stopping and joining the
     /// workers. Joins still wait for workers to exit.
-    pub fn run(&mut self, mut config: GenotypeEpochRunConfig) -> GenotypeEpochRunReport {
+    pub fn run(&mut self, config: GenotypeEpochRunConfig) -> GenotypeEpochRunReport {
+        self.run_observed(config, None)
+    }
+
+    pub(crate) fn run_observed(
+        &mut self,
+        mut config: GenotypeEpochRunConfig,
+        journeys: Option<journeys::Selection>,
+    ) -> GenotypeEpochRunReport {
         assert!(
             !self.epoch_txn_open,
             "GenotypeEpochRuntime is poisoned: a previous `run` did not \
@@ -4422,6 +4432,7 @@ impl GenotypeEpochRuntime {
             // their coordination waits.
             if let Err(error) = worker.tx.send(WorkerCommand::Run {
                 config,
+                journeys,
                 reply: reply_tx.clone(),
             }) {
                 self.fault.set();
@@ -4833,6 +4844,7 @@ impl Drop for GenotypeEpochRuntime {
 }
 
 pub(super) mod course;
+pub mod journeys;
 pub use course::CourseSummary;
 
 #[derive(Default)]
@@ -5631,6 +5643,7 @@ struct SnapshotRebuildSites {
 }
 
 struct GenotypeShard {
+    journeys: Option<Box<journeys::Sampler>>,
     course_by_syndrome: Vec<CourseSummary>,
     worker_id: usize,
     affinity: CpuAffinity,
@@ -6705,6 +6718,7 @@ impl GenotypeShard {
             snapshot_rebuild_sites: SnapshotRebuildSites::default(),
             treatments,
             course_by_syndrome: vec![CourseSummary::default(); V1_OUTPUT_SYNDROME_COUNT + 1],
+            journeys: None,
             clinical_episode_outputs: None,
             schema6_classification_tags: BTreeMap::new(),
             schema6_targeted_starts: BTreeMap::new(),
@@ -8987,6 +9001,10 @@ impl GenotypeShard {
 
             let stage_start = Instant::now();
             let progression = self.progress_infections(epoch, seed);
+            if let Some(mut observer) = self.journeys.take() {
+                observer.follow_up(epoch as u32, self);
+                self.journeys = Some(observer);
+            }
             infection_updates = infection_updates.wrapping_add(progression.updates);
             mechanism_events = mechanism_events.wrapping_add(progression.mechanism_evaluations);
             clearance_candidates =
@@ -9238,6 +9256,7 @@ impl GenotypeShard {
             }
         }
         GenotypeEpochWorkerReport {
+            journeys: self.journeys.take(),
             course_by_syndrome,
             #[cfg(test)]
             schema6_output_oracle: self.schema6_output_oracle.clone(),
@@ -11972,6 +11991,20 @@ impl GenotypeShard {
             );
             // The prevention gate has accepted the sampled genotype. Count incorporation
             // at this push so prevented events contribute no completed acquisition.
+            if let Some(observer) = &mut self.journeys {
+                observer.acquire(
+                    timestep as u32,
+                    self.global_start + person,
+                    bacteria_idx,
+                    &self.infections[bacteria_idx],
+                    infection_record,
+                    age_days,
+                    self.male_by_person[person] != 0,
+                    self.region_living_by_person[person],
+                    self.clinical_program.onset_threshold(bacteria_idx),
+                    self.care_program.severe_symptom_level_threshold(),
+                );
+            }
             if sampled_from_local_persistence {
                 local_persistence_incorporations_infection += 1;
                 self.daily_summary
@@ -15937,6 +15970,21 @@ impl GenotypeShard {
         while let Some(reference) = self.person_infections.first_for_person(person) {
             let bacteria = reference.bacteria as usize;
             let inf = &self.infections[bacteria];
+            if let Some(observer) = &mut self.journeys {
+                observer.observe(
+                    bacteria,
+                    inf,
+                    reference.record as usize,
+                    &self.diagnostics,
+                    &self.infection_genotypes,
+                    &self.testing_program,
+                    &self.treatments,
+                    self.care_population.is_hospitalized(person),
+                    self.immunodeficient_by_person[person] != 0,
+                    None,
+                    Some(journeys::death(cause)),
+                );
+            }
             if inf.course_centre.is_some() {
                 let i = reference.record as usize;
                 let site = inf.syndrome[i] as usize;
@@ -18946,6 +18994,43 @@ impl GenotypeShard {
                         active_now,
                     );
                 }
+                // Snapshot after the clinical update but before physical retirement,
+                // while diagnostics and the actual clearance route are available.
+                if let Some(observer) = &mut self.journeys {
+                    let person = infection.person[infection_idx] as usize;
+                    if observer.watching(person, bacteria_idx) {
+                        let exit = if !clears {
+                            None
+                        } else if immune_clearance {
+                            Some("cleared_immune")
+                        } else if drug_assisted {
+                            Some("cleared_drug")
+                        } else {
+                            Some("cleared_zero")
+                        };
+                        observer.observe(
+                            bacteria_idx,
+                            infection,
+                            infection_idx,
+                            diagnostics,
+                            &self.infection_genotypes,
+                            testing_program,
+                            treatments,
+                            care_population.is_hospitalized(person),
+                            self.immunodeficient_by_person[person] != 0,
+                            Some((
+                                previous_level,
+                                hazard,
+                                adjusted_antibiotic_effect(
+                                    previous_level,
+                                    infection.antibiotic_effect[infection_idx],
+                                    infection.response_multiplier[infection_idx],
+                                ),
+                            )),
+                            exit,
+                        );
+                    }
+                }
                 infection.clearance_duration_days[infection_idx] =
                     infection.clearance_duration_days[infection_idx].saturating_add(1);
                 if clears {
@@ -20653,7 +20738,12 @@ fn worker_loop(
     let mut run_ordinal = 0usize;
     while let Ok(command) = rx.recv() {
         match command {
-            WorkerCommand::Run { config, reply } => {
+            WorkerCommand::Run {
+                config,
+                journeys,
+                reply,
+            } => {
+                shard.journeys = journeys.map(|s| Box::new(journeys::Sampler::new(s)));
                 #[cfg(test)]
                 {
                     run_ordinal += 1;

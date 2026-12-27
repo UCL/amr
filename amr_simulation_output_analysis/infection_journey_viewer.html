@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Infection journeys · AMR V3</title>
+<style>
+:root{--ink:#142f43;--soft:#516778;--teal:#006e69;--edge:#d4e1e6;--navy:#103346;--paper:#fff;--sky:#e9f5f6}
+*{box-sizing:border-box}
+body{margin:0;background:#eef3f5;color:var(--ink);font:15px/1.46 "Segoe UI",system-ui,Arial,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{max-width:1430px;width:96%;margin:auto}header{background:var(--navy);color:white;border-top:5px solid #58c8b5}
+header>div{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:17px 0 20px}
+.eyebrow,label,.stat small,dt{font-size:11px;letter-spacing:1.1px;text-transform:uppercase;font-weight:700;color:var(--soft)}
+header .eyebrow{color:#94e4d6}h1{font:normal 32px/1.1 Georgia,serif;margin:4px 0 0}h2{font-size:23px;line-height:1.25;letter-spacing:-.45px;margin:6px 0}h3{font-size:17px;margin:0}
+header p{font-size:14px;text-align:right;color:#d4e6ec;margin:0}header strong{font-size:16px;color:white}
+.panel{background:white;border-radius:12px;border:1px solid var(--edge);margin:14px 0;overflow:hidden}
+.filters,.controls,.case,.statbar,.dayhead,.footline{display:flex;align-items:center;gap:11px;flex-wrap:wrap}
+.filters{padding:13px 18px;align-items:flex-end;background:white}
+label{display:grid;gap:4px;flex:1;min-width:140px}label.wide{flex:1.4}
+select,input,button{border-radius:6px;border:1px solid #b7cad2;background:var(--paper);color:var(--ink);font:14px "Segoe UI",system-ui,sans-serif;min-width:0;max-width:100%;height:35px;padding:4px 9px}
+button{cursor:pointer;font-weight:600}button:hover{border-color:var(--teal);background:#ecf7f5}button:disabled{cursor:default;opacity:.45}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #40a699}
+.controls{border-top:1px solid var(--edge);padding:11px 18px;background:#f7fafb}.controls select{flex:1;max-width:630px}
+.primary{background:var(--teal);color:white;border-color:var(--teal)}.primary:hover{background:#055756}
+.push{margin-left:auto}#position{font-weight:600;min-width:78px}#empty{padding:24px}
+.case{padding:15px 20px;justify-content:space-between}.case .eyebrow{color:var(--teal)}
+.subtle,small{color:var(--soft);font-size:13px}.badge{display:inline-block;background:#e2f3ea;color:#126747;border-radius:6px;padding:6px 11px;font-weight:650;font-size:14px}
+.badge.wait{background:#f8efdd;color:#835013}.badge.died{background:#f9e3e3;color:#992c35}
+.statbar{border-top:1px solid var(--edge);border-bottom:1px solid var(--edge);gap:0;display:grid;grid-template-columns:repeat(5,1fr)}
+.stat{padding:9px 20px;border-left:1px solid var(--edge)}.stat:first-child{border:none}.stat b{display:block;color:var(--navy);font-size:16px}
+.plothead{display:flex;align-items:center;flex-wrap:wrap;gap:6px 19px;padding:14px 20px 6px}
+.plothead span{font-size:12px;color:var(--soft)}.line{display:inline-block;width:20px;border-top:3px solid #006c72;vertical-align:middle;margin-right:5px}
+.line.on{border-top:2px dashed #607c9e}.line.sv{border-top:2px dashed #bf5247}.line.cl{border-top:2px dashed #188660}
+#scroll{overflow-x:auto;padding:0 12px 5px}svg{display:block;max-width:none;user-select:none;touch-action:pan-x pan-y}svg text{font-family:"Segoe UI",Arial,sans-serif;font-size:13px;fill:#435b6b}
+svg text.rowlabel{font-weight:600;fill:var(--ink)}.hint{margin:0;padding:8px 20px;color:var(--soft);font-size:13px;background:#f6f9fa}
+.dayhead{background:#e4f2f1;padding:12px 17px}.dayhead h3{color:#025e5a}
+dl{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 24px;margin:16px 20px}
+dd{margin:3px 0;font-weight:550;font-size:14px;overflow-wrap:anywhere}dt{font-size:11px}
+.callout{padding:11px 20px;color:#435b6b;font-size:13px;border-top:1px solid var(--edge)}
+details{padding:12px 18px}summary{cursor:pointer;font-size:15px;font-weight:600;color:var(--teal)}
+details p{max-width:1050px;margin:12px 0}footer{margin:15px 0 25px;font-size:12px;color:var(--soft)}
+[hidden]{display:none!important}
+@media(max-width:760px){header>div{align-items:flex-start;flex-direction:column;gap:9px}header p{text-align:left}.statbar{grid-template-columns:repeat(2,1fr)}.stat{padding:8px 13px}.case{padding:14px}dl{grid-template-columns:repeat(2,1fr);margin:12px;gap:13px}.controls select{flex-basis:100%;order:-1}.filters,.controls{padding:10px}.plothead{padding-left:12px}.filters label{flex:1 1 45%}.filters label.wide{flex:1 1 100%}.push{margin-left:0}.dayhead{gap:5px}}
+@media print{@page{size:landscape;margin:8mm}body{background:#fff;font-size:12px;print-color-adjust:exact;-webkit-print-color-adjust:exact}main,header>div{width:100%}header>div{padding:7px 0}h1{font-size:22px}.panel{margin:6px 0}header,.dayhead{color:var(--ink);background:white}header p,header strong,header .eyebrow{color:var(--ink)}.tools,.hint,details,button,.dayhead .subtle,footer{display:none!important}#scroll{overflow:visible}svg{width:100%!important;height:auto!important;max-height:110mm}.case,.stat,.dayhead{padding:5px 12px}dl{margin:6px 12px;gap:5px}dd{font-size:12px}.callout{font-size:11px;padding:5px 12px}#cursor{display:none}}
+</style></head>
+<body><header><div><div><div class="eyebrow">AMR &nbsp; / &nbsp; V3 &nbsp; · &nbsp; Clinical review</div><h1>Infection journeys</h1></div><p id="run"></p></div></header>
+<main>
+<div class="panel tools">
+<div class="filters">
+<label class="wide">Bacterium<select id="bug"><option value="">All bacteria</option></select></label>
+<label>Primary syndrome<select id="site"><option value="">All sites</option></select></label>
+<label>Clinical feature<select id="feature">
+<option value="">Any history</option><option value="symptoms">Symptomatic</option><option value="mild">Non-severe, cleared without antibiotics</option>
+<option value="untreated">Consulted, cleared without antibiotics</option><option value="residual">Residual infection</option><option value="recurrence">Symptoms returned</option>
+<option value="blood">Bloodstream involvement</option><option value="sepsis">Sepsis</option><option value="hospital">Hospital care</option>
+<option value="ast">AST result available</option><option value="therapy">Current antibiotic recorded</option></select></label>
+<label>Episode outcome<select id="outcome"><option value="">All outcomes</option><option value="cleared_immune">Immune clearance</option><option value="cleared_drug">Drug-assisted clearance</option><option value="cleared_zero">Other clearance</option><option value="death">Death during episode</option><option value="open">Still present at last observation</option></select></label><button id="reset">Reset filters</button></div>
+<div class="controls"><span id="position" aria-live="polite"></span><button id="prev" aria-label="Previous journey">←</button><button id="next" aria-label="Next journey">→</button><select aria-label="Choose journey" id="choice"></select><button class="push" id="random">Random case</button><button id="print" class="primary">Print case</button></div>
+</div>
+<div id="empty" class="panel" hidden>No sampled journey matches. Clear a filter to see more cases.</div>
+<div id="body">
+<section class="panel"><div class="case"><div><div class="eyebrow" id="identity"></div><h2 id="title"></h2><div class="subtle" id="person"></div></div><div><div id="result"></div><div class="subtle" id="follow"></div></div></div>
+<div class="statbar" id="stats"></div>
+<div class="plothead"><h3>Clinical course</h3><span><i class="line"></i>Bacterial level</span><span><i class="line on"></i>Symptom onset threshold</span><span><i class="line sv"></i>Severe threshold</span><span><i class="line cl"></i>Clearance</span></div>
+<div id="scroll"><div id="plot"></div></div>
+<p class="hint">Select a day on the chart for its details. Use ← and → to step through days. Shading after clearance shows person-level follow-up.</p>
+</section>
+<section class="panel"><div class="dayhead"><h3 id="detailTitle"></h3><span id="date" class="subtle"></span><button id="earlier" class="push">← Day</button><button id="later">Day →</button></div><dl id="details"></dl><div class="callout" id="drugs"></div><div class="callout" id="panel" hidden></div></section>
+</div>
+<details class="panel"><summary>How to read these journeys and their limits</summary>
+<p>Each journey follows one newly acquired simulated infection. Day 0 is its acquisition day. Every eligible episode has the same chance of selection within the requested window and optional filters. Short and unresolved infections are included. Filtering this sample changes which cases you see.</p>
+<p>The chart shows the level after the daily update, except on death days when the last available state precedes removal. Symptoms can resolve while bacteria remain. The onset threshold permits a symptom draw. Passing it does not guarantee symptoms. Severe symptoms require current symptoms and a level above the case threshold.</p>
+<p>Care and prescribing happen before the day's tests and level update. A new result can guide prescribing from the next day. AST means antimicrobial susceptibility testing. ID marks the first recorded identification. A plus sign marks a recorded course start. Recorded clinical evidence of blood involvement can outlast the biological event. H. pylori and MDR-TB follow earlier rules. Their unavailable fields are marked as such.</p>
+<p>Antibiotics describe all current courses in the person, including those for other infections. Drug reduction is the contribution to this episode's level update. Residual drug may still act after a course stops. The model assigns the clearance route. Drug-assisted clearance alone cannot establish what would have happened without treatment.</p>
+<p>On a clearance day the graph shows zero closing level. Sepsis, contact and test observations are taken before the record is removed. Fading episodes can regain activity. Follow-up covers up to seven days after complete clearance, with no further measurements of the original infection. A death is the person's recorded outcome and may have a different cause. Follow-up never merges a fresh infection into the old one.</p>
+<p>Reported positive drugs refer to the frozen AST panel with the model’s reporting errors. This is a simulation flag, not a clinical breakpoint interpretation. A result first available on the clearance day may appear here even when the aggregate cascade has already closed the episode.</p><p id="provenance"></p>
+</details>
+<footer>Simulated histories for research review · AMR V3 · Standalone file</footer>
+</main>
+<script id="data" type="application/json">__JOURNEY_DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const {meta,cases}=JSON.parse($("data").textContent);
+const esc = s=>String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const nice=s=>s.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase());
+const sites=["","Urinary","Skin and soft tissue","Respiratory","Bloodstream","Intra-abdominal","Central nervous system","Gastrointestinal","Genital and STI","Bone and joint","Other"];
+const format=n=>n===null?"—":Number(n.toPrecision(3)).toString();
+const yes=v=>v==null?"—":v?"Yes":"No";
+const cal=step=>(1930+Math.floor(step/365))+" · day "+(step%365+1);
+const stateText={active:"Active infection",fading:"Fading",cleared_drug:"Drug-assisted clearance",cleared_immune:"Immune clearance",cleared_zero:"Other clearance",death_background:"Background death",death_sepsis:"Death from sepsis",death_infection:"Death from infection",death_toxicity:"Death from toxicity",follow_up:"Post-clearance follow-up"};
+const colors={teal:"#007875",blue:"#47659c",purple:"#74569f",red:"#b8404b",ochre:"#b76725",slate:"#728797"};
+function fill(id,list){for(const v of list)$(id).add(new Option(v,v))}
+for(const c of cases){
+  c.label=nice(c.bacterium);c.site=sites[c.syndrome];c.id=String(c.journey_id).padStart(3,"0");
+  c.episode=c.days.filter(d=>d.level!=null);
+  c.exit=c.episode.at(-1);c.last=c.days.at(-1);
+  c.out=c.exit.state.startsWith("death")?"death":c.exit.state.startsWith("cleared")?c.exit.state:"open";
+  let a=c.episode, any=k=>a.some(d=>d[k]);
+  const therapy=a.some(d=>d.current_drugs.length),consult=a.some(d=>d.contact==="first");
+  c.f={symptoms:any("symptomatic"),therapy,sepsis:any("sepsis"),residual:any("residual"),blood:any("blood"),hospital:any("hospital"),
+    ast:a.some(d=>d.ast==="ready"), untreated:consult&&!therapy&&c.out.startsWith("cleared"),
+    mild:any("symptomatic")&&!any("severe")&&!any("sepsis")&&!therapy&&c.out.startsWith("cleared"),
+    recurrence:a.filter((d,i)=>d.symptomatic&&!a[i-1]?.symptomatic).length>1};
+}
+$("run").innerHTML="<strong>Run "+esc(meta.run_id)+" · "+cases.length+" journeys</strong><br>"+cal(meta.window_start)+" to "+cal(meta.window_end)+" · "+meta.eligible.toLocaleString()+" eligible episodes"+(meta.simulation_start>0?"<br>Fresh population at "+cal(meta.simulation_start):"");
+$("provenance").textContent="Run "+meta.run_id+" · seed "+meta.seed+" · "+meta.workers+" worker(s) · sampling days "+meta.window_start+"–"+meta.window_end+" · schema "+meta.schema+" · maximum "+meta.maximum_days+" episode days · filter "+(meta.filter_bacterium==="all"?"all organisms":nice(meta.filter_bacterium))+" / "+(sites[meta.filter_syndrome]||"all sites")+". Dates use the model’s 365-day years.";
+fill("bug",[...new Set(cases.map(c=>c.label))].sort());
+fill("site",[...new Set(cases.map(c=>c.site))].sort());
+let filtered=cases, current, selected=0;
+function update(preferred){
+ const f=$("feature").value;
+ filtered=cases.filter(c=>(!$("bug").value||c.label===$("bug").value)&&(!$("site").value||c.site===$("site").value)&&(!$("outcome").value||c.out===$("outcome").value)&&(!f||c.f[f]));
+ $("choice").replaceChildren(...filtered.map(c=>new Option("#"+c.id+"   "+c.label+"  ·  "+c.site+"  ·  "+(c.out==="open"?"Ongoing":stateText[c.exit.state]),c.id)));
+ $("body").hidden=!filtered.length;$("empty").hidden=!!filtered.length;
+ $("prev").disabled=$("next").disabled=$("random").disabled=filtered.length<2;
+ $("choice").disabled=$("print").disabled=!filtered.length;
+ if(filtered.length)choose(filtered.find(c=>c.id===preferred)||filtered[0]);else $("position").textContent="0 cases";
+}
+function shift(n){choose(filtered[(filtered.indexOf(current)+n+filtered.length)%filtered.length])}
+function choose(c){
+ current=c;$("choice").value=c.id;$("position").textContent=(filtered.indexOf(c)+1)+" of "+filtered.length;
+ $("identity").textContent="Episode "+c.id+"    /    "+c.site+"    /    "+(c.hospital_acquired?"Hospital acquired":"Community acquired");
+ $("title").textContent=c.label;
+ $("person").textContent=["Person "+c.person_id,c.sex,(c.age_days/365).toFixed(1)+" years",c.region,"Acquired "+cal(c.acquisition_day)].join("  ·  ");
+ const ongoing=c.out==="open", died=c.out==="death";
+ const desc=ongoing?"Ongoing at day "+c.exit.day:stateText[c.exit.state]+" · day "+c.exit.day;
+ $("result").innerHTML='<span class="badge '+(died?"died":ongoing?"wait":"")+'">'+desc+'</span>';
+ const n=c.days.length-c.episode.length;
+ $("follow").textContent=(n?n+" days of follow-up · ":"")+({run_end:"Run ended",day_limit:"Observation limit",death:!died?"Death during follow-up":"Last observed day",follow_up_complete:"Follow-up complete"}[c.last.observation_end]||"");
+ const a=c.episode,first=k=>{const t=a.find(k);return t?"Day "+t.day:"None seen"};
+ const stat=(k,v)=>'<div class="stat"><small>'+k+'</small><b>'+v+'</b></div>';
+ $("stats").innerHTML=stat("Symptoms",a.filter(d=>d.symptomatic).length+" days")+stat("First contact",c.early_propensity===null?"Unavailable":first(d=>d.contact==="first"))+stat("Antibiotic use",a.filter(d=>d.current_drugs.length).length+" days")+stat("Organism identified",first(d=>d.identified))+stat("AST ready",first(d=>d.ast==="ready"));
+ $("scroll").scrollLeft=0;
+ selected=(a.find(d=>d.ast==="ready")||a.find(d=>d.sepsis)||a.find(d=>d.residual)||a.find(d=>d.contact==="first")||a[0]).day;
+ draw(c);detail(selected);
+}
+function draw(c){
+ const a=c.days, n=a.length, left=166, right=20;
+ const cell=Math.max(29,(Math.max($("scroll").clientWidth-24,730)-left-right)/Math.max(1,n));
+ const W=Math.ceil(left+n*cell+right),end=left+n*cell,levelMax=Math.max(5,Math.ceil(c.severe_threshold),...a.map(d=>Math.ceil(d.level||0)));
+ const top=25,base=174,x=i=>left+(i+.5)*cell,y=v=>base-(base-top)*v/levelMax;
+ const txt=(xx,yy,s,attr="")=>'<text x="'+xx+'" y="'+yy+'" '+attr+'>'+esc(s)+'</text>';
+ const rect=(x,y,w,h,col,extra="")=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+col+'" '+extra+'/>';
+ const line=(x1,y1,x2,y2,col,dash="",width=1)=>'<line x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'" stroke="'+col+'" stroke-width="'+width+'" stroke-dasharray="'+dash+'"/>';
+ const circle=(xx,yy,col,r=4)=>'<circle cx="'+xx+'" cy="'+yy+'" r="'+r+'" fill="'+col+'" stroke="white" stroke-width="1.2"/>';
+ const label=(yy,s)=>txt(7,yy,s,'class="rowlabel"');
+ let content=label(top+4,"Bacterial level");
+ for(let v=0;v<=levelMax;v+=Math.max(1,Math.ceil(levelMax/5)))content+=line(left,y(v),end,y(v),"#dde6ea")+txt(left-14,y(v)+4,v,'text-anchor="end"');
+ for(const [v,col] of [[c.onset_threshold,"#607c9e"],[c.severe_threshold,"#bf5247"]])content+=line(left,y(v),end,y(v),col,"5,4",1.6);
+ content+=label(base+25,"Day from acquisition");
+ const curve=c.episode.map(d=>x(d.day)+","+y(d.level)).join(" ");
+ content+='<polyline fill="none" stroke="#006d71" stroke-width="2.75" stroke-linejoin="round" points="'+curve+'"/>';
+ for(const d of c.episode)content+=circle(x(d.day),y(d.level),"#006d71",4.4);
+ let yy=217;
+ const lane=(name,pick)=>{
+   const band=rect(left,yy-12,n*cell,21,"#f2f6f8",'rx="4"');
+   content+=label(yy+3,name.length>22?name.slice(0,20)+"…":name)+band;
+   for(const d of a){
+      const mark=pick(d);if(!mark)continue;
+      const [col,s]=mark;
+      content+=rect(x(d.day)-cell/2+1,yy-12,cell-2,21,col,'rx="3"');
+      if(s)content+=txt(x(d.day),yy+3,cell<46?s.slice(0,1):s,'text-anchor="middle" style="fill:white;font-weight:600;font-size:11px"');
+   }
+   yy+=25;
+ };
+ const {teal,blue,red,purple,ochre,slate}=colors;
+ lane("Symptoms",d=>d.severe?[red,"Severe"]:d.symptomatic?[blue,"Yes"]:null);
+ if(c.early_propensity!=null){
+   lane("Clinical contact",d=>d.contact==="first"?[blue,"First"]:d.contact==="review"?[slate,"Review"]:null);
+   lane("Residual infection",d=>d.residual?[teal]:null);
+   if(c.episode.some(d=>d.controlled))lane("Immune control",d=>d.controlled?[teal]:null);
+ }
+ lane("Blood involvement",d=>d.blood?[ochre]:null);
+ if(c.episode.some(d=>d.blood_known))lane("Blood evidence",d=>d.blood_known?[ochre]:null);
+ lane("Sepsis",d=>d.sepsis?[red]:null);
+ lane("Hospital",d=>d.hospital?[blue]:null);
+ lane("Identification",d=>d.identified?[purple,a[d.day-1]?.identified?"":"ID"]:null);
+ lane("AST",d=>d.ast==="ready"?[purple,"Ready"]:d.ast==="pending"?[slate,"Wait"]:null);
+ const drugs=[...new Set(a.flatMap(d=>d.current_drugs.map(r=>r[0])))];
+ yy+=8;
+ if(!drugs.length)lane("No current drug",()=>null);
+ for(const name of drugs)lane(nice(name),d=>{const r=d.current_drugs.find(x=>x[0]===name);return r?[teal,r[3]===d.step?"+":""]:null});
+ const H=yy;
+ let back="",front="";
+ if(c.out.startsWith("cleared")){
+  const t=x(c.exit.day);
+  back+=rect(t+cell/2,0,end-t-cell/2,H,"#e3f1ed");
+  front+=line(t,18,t,H,"#188660","4,4",1.5)+txt(t,13,"Cleared",'text-anchor="middle" style="fill:#157555;font-weight:600"');
+ }
+ for(const d of a){
+    back+=line(x(d.day),top,x(d.day),base,"#e5edf0");
+    front+=txt(x(d.day),base+25,d.day,'text-anchor="middle"');
+ }
+ $("plot").innerHTML='<svg role="img" aria-label="Daily bacterial level, symptoms, clinical events and treatment" viewBox="0 0 '+W+' '+H+'" style="width:'+W+'px;height:'+H+'px">'+back+content+front+'<rect id="cursor" x="'+left+'" y="18" width="'+cell+'" height="'+(H-21)+'" rx="4" fill="#e7aa39" fill-opacity=".10" stroke="#cb8d23" stroke-width="1.5"/>'+rect(left,0,n*cell,H,"transparent",'id="hit" style="cursor:pointer"')+'</svg>';
+ const svg=$("plot").querySelector("svg");
+ $("hit").onclick=evt=>{
+   const box=svg.getBoundingClientRect();
+   detail(Math.floor(((evt.clientX-box.left)*W/box.width-left)/cell));
+ };
+ $("plot").dataset.cell=cell;$("plot").dataset.left=left;
+}
+function detail(day){
+ const c=current;selected=Math.min(c.days.length-1,Math.max(0,day));const d=c.days[selected];
+ const grid=$("plot").dataset, left=+grid.left+selected*grid.cell, area=$("scroll");
+ $("cursor").setAttribute("x",left);
+ if(left+Number(grid.cell)+26>area.scrollLeft+area.clientWidth)area.scrollLeft=left+Number(grid.cell)+26-area.clientWidth;
+ if(left<area.scrollLeft)area.scrollLeft=Math.max(0,left-grid.left);
+ $("earlier").disabled=selected===0;$("later").disabled=selected===c.days.length-1;
+ $("detailTitle").textContent="Day "+selected+" · "+stateText[d.state];
+ $("date").textContent=cal(d.step)+" · step "+d.step;
+ function entry(k,v){return "<div><dt>"+esc(k)+"</dt><dd>"+esc(v)+"</dd></div>"}
+ const follow=d.level==null;
+ const labels={none:"None",first:"First consultation",review:"Reassessment",pending:"Ordered, pending",ready:"Result ready"};
+ let values=entry("Hospital",yes(d.hospital))+entry("Immunodeficiency",yes(d.immunodeficient));
+ if(!follow){
+    values=entry("Level · before / after",format(d.opening_level)+" / "+format(d.level))+
+     entry("Symptom / severe thresholds",format(c.onset_threshold)+" / "+format(c.severe_threshold))+
+     entry("Drug reduction",format(d.drug_reduction))+
+     entry("Immune event probability",d.immune_probability==null?"—":format(d.immune_probability*100)+"%")+
+     entry("Symptoms",d.severe?"Severe":d.symptomatic?"Present":"Absent")+
+     entry("Residual / controlled",yes(d.residual)+" / "+yes(d.controlled))+
+     entry("Blood involvement / known",yes(d.blood)+" / "+yes(d.blood_known))+
+     entry("Sepsis",yes(d.sepsis))+
+     entry("Contact today",labels[d.contact]||"—")+
+     entry("Identification / AST",yes(d.identified)+" / "+(labels[d.ast]||"—"))+values+
+     entry("Higher early control propensity",yes(c.early_propensity))+entry("Ever assessed",yes(d.ever_contact));
+ }
+ $("details").innerHTML=values;
+ $("panel").hidden=d.ast!=="ready";
+ $("panel").textContent="AST · reported positive drugs · "+(d.reported_positive_drugs?.split("|").map(nice).join(", ")||"None");
+ const therapy=d.current_drugs.map(([drug,level,context,start])=>nice(drug)+" · level "+format(level)+(context==="None"?"":" · "+nice(context.replace(/([a-z])([A-Z])/g,"$1 $2")))+" · course start day "+(start-c.acquisition_day));
+ $("drugs").textContent=(follow?"The original infection has cleared. ":"")+
+  (follow&&d.state.startsWith("death")?"Treatment details unavailable after death.":therapy.length?"Current treatment · "+therapy.join("   |   "):"No current antibiotic recorded.")+
+  (d.state.startsWith("death")&&!follow?" Death preceded today's level update.":"");
+}
+for(const id of ["bug","site","feature","outcome"])$(id).onchange=()=>update(current?.id);
+$("choice").onchange=()=>choose(filtered.find(c=>c.id===$("choice").value));
+$("reset").onclick=()=>{for(const id of ["bug","site","feature","outcome"])$(id).value="";update(current?.id)};
+$("prev").onclick=()=>shift(-1);$("next").onclick=()=>shift(1);
+$("earlier").onclick=()=>detail(selected-1);$("later").onclick=()=>detail(selected+1);
+$("random").onclick=()=>shift(1+Math.floor(Math.random()*(filtered.length-1)));
+$("print").onclick=()=>window.print();
+document.addEventListener("keydown",e=>{
+ if(!filtered.length||e.altKey||e.ctrlKey||e.metaKey||e.target.tagName==="SELECT")return;
+ if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();detail(selected+(e.key==="ArrowLeft"?-1:1))}
+});
+window.addEventListener("resize",()=>{if(filtered.length){draw(current);detail(selected)}});
+function loadCase(){
+ const id=location.hash.match(/^#journey-([0-9]+)$/)?.[1];
+ update(id?.padStart(3,"0"));
+}
+window.addEventListener("hashchange",loadCase);
+loadCase();
+</script></body></html>

@@ -2752,6 +2752,19 @@ pub fn execute_full_horizon<W: Write>(
     config: &FullHorizonConfig,
     telemetry: &mut FullHorizonTelemetry<W>,
 ) -> Result<FullHorizonOutcome, Box<dyn Error>> {
+    execute_with_journeys(config, telemetry, None)
+}
+
+/// A separate, optional observation file. It never participates in model decisions
+/// or changes the configuration or schema of the two ordinary output files.
+pub fn execute_with_journeys<W: Write>(
+    config: &FullHorizonConfig,
+    telemetry: &mut FullHorizonTelemetry<W>,
+    journeys: Option<&super::genotype_epoch::journeys::JourneyRequest>,
+) -> Result<FullHorizonOutcome, Box<dyn Error>> {
+    let selection = journeys
+        .map(|j| j.selection(config.model_run_config()))
+        .transpose()?;
     check_replay_environment(config)?;
     config.check_worker_capacity(std::thread::available_parallelism()?)?;
     // Refuse a table that cannot be numbered or addressed before writing any file.
@@ -2781,6 +2794,24 @@ pub fn execute_full_horizon<W: Write>(
     // an existing final destination fails immediately while the final name
     // remains absent until successful publication.
     let output_reservation = telemetry.begin("output_reservation")?;
+    let mut journey_file = if let Some(j) = journeys {
+        for other in [full_output_path, regional_output_path, scoped_output_path] {
+            require_separate_outputs(
+                Some(&j.path),
+                other,
+                "journey output must have a separate path",
+            )?;
+        }
+        #[cfg(feature = "v3-b17-mode-observer")]
+        require_separate_outputs(
+            Some(&j.path),
+            config.b17_mode_output_path.as_deref(),
+            "journey and B17 outputs must have separate paths",
+        )?;
+        Some(OutputReservation::create(&j.path)?)
+    } else {
+        None
+    };
     let readback = native_provenance.is_some();
     let reserve_published_csv =
         |path: &Path| OutputReservation::create_with_readback(path, readback);
@@ -2868,7 +2899,7 @@ pub fn execute_full_horizon<W: Write>(
     telemetry.end(initialization)?;
 
     let model = telemetry.begin("model")?;
-    let report = runtime.run(config.model_run_config());
+    let report = runtime.run_observed(config.model_run_config(), selection);
     let regional_resistance_output = runtime
         .finish_regional_resistance_output()
         .map_err(|error| io::Error::new(io::ErrorKind::Other, error))?;
@@ -3031,6 +3062,13 @@ pub fn execute_full_horizon<W: Write>(
         let file = reservation.take_file();
         write_flush_sync(file, |writer| {
             observer.write_tsv(writer, identity)?;
+            Ok(())
+        })?;
+        reservation.publish()?;
+    }
+    if let (Some(reservation), Some(selection)) = (&mut journey_file, selection) {
+        write_flush_sync(reservation.take_file(), |writer| {
+            super::genotype_epoch::journeys::export(&report, selection, config.run_id, writer)?;
             Ok(())
         })?;
         reservation.publish()?;
@@ -3962,11 +4000,16 @@ mod tests {
             assert_eq!(fs::read(existing).unwrap(), b"existing");
             fs::remove_file(existing).unwrap();
 
-            for invalid in [
-                dir.0.join("simulation_summary_000042.csv"),
-                dir.0
-                    .join("nested/../simulation_summary_000042_repeat_3.csv"),
-            ] {
+            // Joining onto a canonical Windows verbatim path normalises ".."
+            // before the validator sees it. Preserve the literal test input.
+            let mut traversal = dir.0.join("nested").into_os_string();
+            traversal.push(std::path::MAIN_SEPARATOR_STR);
+            traversal.push("..");
+            traversal.push(std::path::MAIN_SEPARATOR_STR);
+            traversal.push("simulation_summary_000042_repeat_3.csv");
+            let traversal = PathBuf::from(traversal);
+            assert!(traversal.components().any(|p| p == Component::ParentDir));
+            for invalid in [dir.0.join("simulation_summary_000042.csv"), traversal] {
                 config.output_path = Some(invalid);
                 assert!(NativeRunPaths::new(&config, &request, artifact).is_err());
             }

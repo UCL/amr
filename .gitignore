@@ -42,6 +42,8 @@ Thumbs.db
 /amr_simulation_output_analysis_outputs/
 /output_graphs/
 /infection_journeys/
+/infection_journeys*.csv
+/infection_journeys*.html
 /amr_branch_checkpoints/
 /individuals_log.csv
 /simulation_run_log.csv
