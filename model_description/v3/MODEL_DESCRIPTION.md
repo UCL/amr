@@ -2,6 +2,8 @@
 
 This manual explains how AMR follows people through infection, treatment and recovery or death. Start with [one simulated day](#11-framework-structure) to see how events affect one another. To run the model, see the [run guide](../../README.md).
 
+**Clinical course in V3.** Start with [one example of symptom resolution and recurrence](#clinical-example), [the working assumptions](#episode-inputs) or [the individual-level variables](#episode-dictionary). These rules first appeared in revision `fc221cc`. The new probabilities are provisional and the calibration targets are unchanged.
+
 ## Contents
 
 1. [Overview](#1-overview)
@@ -35,6 +37,7 @@ This manual explains how AMR follows people through infection, treatment and rec
 - [Appendix D — Individual-level variable dictionary](#appendix-d-individual-level-variable-dictionary)
     - [D.1 Reading the dictionary](#d1-reading-the-dictionary)
     - [D.2 State and observations](#d2-state-and-observations)
+        - [Clinical episode variables and events](#episode-dictionary)
     - [D.3 Daily update rules](#d3-daily-update-rules)
     - [D.4 Looking up an earlier variable name](#d4-looking-up-an-earlier-variable-name)
 - [References](#references)
@@ -51,7 +54,8 @@ This manual explains how AMR follows people through infection, treatment and rec
 
 | Area | How to interpret current runs |
 |---|---|
-| Prescribing (§6.1) | The earlier engine gave an extra incentive to start treatment when only one to four drugs were available. The model no longer does this. An empty formulary still prevents a start. |
+| Infection and recovery (§4) | Clinical recovery can precede clearance. Bloodstream involvement can develop and resolve while the original infection continues. |
+| Consultation and prescribing (§§5–6) | A consultation can end without a prescription. Reassessment, diagnosis and selection of a drug are distinct events. The earlier incentive for a formulary of one to four antibiotics has been removed. An empty formulary still prevents a start. |
 | Profile sampling (§3.4) | Both engines distinguish current circulation from a local archive. The current one uses random priorities for the daily sample and a direct probability calculation for hospital enrichment. Draws and individual trajectories can differ even when the intended probabilities agree. |
 | State and timing (§4 and Appendix D) | Workers store a person's infections, carriage and drug exposures separately. A fading infection can still own the episode after leaving active clinical counts. |
 | Reporting (Appendix C) | Full output retains the whole requested time series and measures 210 columns that the earlier engine left at zero. The current comparison set uses the targets from that engine's last revision (§12.1). |
@@ -80,7 +84,9 @@ The simulation advances in discrete daily steps. Each simulated day, every livin
 
 **One simulated day.** The model applies the steps below in the same order every day, so an earlier step can change what happens later that day. [Appendix D](#d3-daily-update-rules) describes each rule in more detail. The step numbers here refer to the order of events within a single day.
 
-- *Episode*: an infection of one person with one bacterium. It is *active* while its level is above 0.001. At or below that level, but above zero, it is *fading*, also called a retained low-level episode (§4.2). A fading infection has no symptoms or test results, but it can grow again (§4.2).
+- **Infection episode.** Each person can have one episode of each bacterium at a time. Symptoms may come and go within that episode. Neither their return nor secondary bloodstream involvement counts as a new acquisition.
+- **Active or fading.** An episode is active above a bacterial level of 0.001 and fading at a positive level of 0.001 or less. A fading episode loses symptoms and diagnostic results but can rebound.
+- **Residual infection.** A previously symptomatic episode still has a positive bacterial level and currently has neither symptoms nor sepsis. It can be active or fading. An infection that has never caused symptoms is a separate case.
 - *Carriage*: the person carries a bacterium without being ill from it (§8).
 - *Mechanism*: a property that protects a bacterium from certain drugs (§7.1). A *profile* is a set of mechanisms found together.
 - *Main strain*: the predominant strain of an infection, also called the majority strain (§§3.4 and 7). A mechanism can also be present in only a minority of the infecting bacteria (§7.3).
@@ -90,7 +96,7 @@ The steps are:
 1. **Opening record.** Before anything changes, the model notes the main-strain profile of each active infection, with the person's current region and care setting. Step 12 uses these notes.
 2. **Vaccination, age and immune state.** People who joined the population at the end of the previous day can be vaccinated. Everyone becomes one day older. Immunodeficiency can then begin or end.
 3. **Hospital and travel.** People can be admitted to hospital or discharged. Trips can then start or end.
-4. **Medical contact and new sepsis.** Sepsis ends in infections that faded on the previous day. The model checks for a consultation or reassessment before checking sepsis onset. New sepsis can itself trigger an urgent assessment (§4.3).
+4. **Medical contact and new sepsis.** Sepsis ends in infections that faded on the preceding day. For each general episode the model checks for a consultation or reassessment before considering sepsis onset. New sepsis can prompt an urgent assessment that same day (§§4.3 and 6.1).
 5. **Ordinary stops and drug levels.** Each current drug can be stopped under the ordinary stopping rule (§6.2). A drug that is still being taken then returns to its starting level, and the level of a stopped drug falls (§6.3).
 6. **Treatment decisions.** All checks of treatment response and restart that are due are made first. Each person then has at most one treatment action. Replacing or ending treatment after a failure comes first, then a restart, then a routine start or refresh. A refresh means that a current drug is chosen again. If a failure leads to no change, or a restart does not go ahead, the routine decision stays open.
 7. **Toxicity and microbiome disruption.** Both are updated from the new drug levels. If the risk of death from toxicity is above the stopping threshold, the current drug with the most accumulated toxicity is stopped (§6.7).
@@ -104,7 +110,7 @@ This order has four consequences:
 
 - A new infection goes through step 11 on the day it begins. It reaches steps 4 and 10 on the next day. One treatment term for MDR tuberculosis already applies on the first day (§4.2).
 - A test result that becomes ready in step 11 can first influence treatment on the next day.
-- The chance of developing sepsis uses the person's care before today's treatment decisions. The chance of dying from sepsis uses their care after those decisions (§10.2).
+- An urgent consultation triggered by new sepsis can affect mortality that day. It cannot change the onset event that prompted it. Hospital admission after a treatment decision also enters the mortality assessment (§10.2).
 - A new infection, or a change in the main strain, is first noted in step 1 of the next day. It can enter the library at the end of that day.
 
 Results are counted at different points of the day (§C.2).
@@ -274,6 +280,8 @@ A successful treatment start or refresh can also lead to admission. The rule dis
 
 
 **Length of stay.** Discharge requires no infection above `INFECTION_EPS` and no current discharge-blocking drug. With the default sepsis safeguard, any remaining sepsis flag also blocks discharge. An eligible patient has a 0.28 daily discharge probability. The 30-day fallback applies only when eligible. For example, a patient still ineligible on day 30 can stay longer and will be discharged on the first subsequent eligible assessment. The approximate mean of 3.6 days applies only to the daily probability acting alone. Some drugs can trigger admission without blocking discharge (§6.2).
+
+A residual infection above 0.001 still prevents discharge, even if symptoms have resolved. For example, an episode under immune control at level 0.25 continues to count as active. This is a limitation of the current discharge rule.
 
 **Regional healthcare access:**
 
@@ -578,12 +586,12 @@ Once a person has acquired a bacterial infection, the model simulates the clinic
 
 ### 4.1 Syndrome assignment
 
-When a person develops an active infection, the model assigns an **anatomical syndrome**. This assignment is consequential because syndrome determines:
+At acquisition the model assigns a **primary syndrome**. The primary site affects the following processes.
 
 - **Empiric drug choice** (prescribing guidelines differ by site — see Section 6.2)
 - **Drug penetration** (varies by tissue — see Section 6.4)
-- **Replication rate** (e.g. bloodstream supports rapid growth; bone does not)
-- **Sepsis and mortality risk** (bloodstream infections are far more dangerous than skin infections)
+- **Bacterial level** (the site modifies the daily change in level before immune control).
+- **Sepsis** (current bloodstream involvement can replace the primary site in this calculation, as described in §4.3).
 
 The 10 syndromes correspond to the major infectious disease presentations encountered in clinical microbiology:
 
@@ -601,6 +609,8 @@ The 10 syndromes correspond to the major infectious disease presentations encoun
 | Other | 10 | Device-related infections, undifferentiated febrile illness |
 
 One syndrome is sampled once when a new infection episode is accepted. The integer values below are both the configured raw weights and percentages: every organism row sums to 100, so no further normalisation changes them. They are $P(\text{syndrome}\mid\text{organism})$, not weights for inferring an organism from a syndrome. Within each row, the displayed order is the configured order. The sampler maps its uniform 64-bit draw to an integer roll from 0 through 99 and selects the first cumulative weight strictly greater than that roll. Omitted syndrome cells therefore have probability zero. The selected syndrome remains attached to the episode until it clears.
+
+**How to read the bloodstream row.** These are the primary syndromes assigned by [the current sampler](../../src/engine_v3/syndrome.rs). For example, a urinary *E. coli* episode that later involves the blood still counts once as a urinary acquisition. It retains one level, one resistance profile and urinary drug penetration. The table and the daily counts by syndrome exclude secondary involvement from the primary bloodstream category. The alternative allocations examined in the incidence review have not been adopted.
 
 All 42 organisms in the live catalogue have an explicit row below. A name outside that catalogue would use the implementation's defensive fallback, syndromes 1 through 10 in index order at 10% each; the fallback is not used for any current catalogue organism. Syndrome index 0 is reserved for no active syndrome and is not a possible result of these presentation rows. The [syndrome table verification](../../docs/syndrome_table_verification.md) gives the exact catalogue identifiers, source blobs, comparison scope, and complete-surface verification.
 
@@ -653,10 +663,10 @@ All 42 organisms in the live catalogue have an explicit row below. A name outsid
 
 #### How syndromes affect disease behaviour
 
-Each syndrome modifies two key aspects of the infection:
+Two different uses of the syndrome are particularly important for interpreting this table.
 
-- **Syndrome antibiotic-initiation odds ratio** — how strongly symptoms at that site increase the odds of antibiotic initiation once the infection has become symptomatic. A patient with bacteraemia (×16) or meningitis (×14) is much more likely to start antibiotics than a patient with a simple UTI (×6).
-- **Bacterial growth rate multiplier** — how fast the bacteria replicate at that body site. Bacteria in the bloodstream (×1.4) multiply faster than bacteria embedded in bone (×0.85).
+- **Treatment candidates.** The model uses the largest initiation multiplier across the visible symptomatic syndromes. Recognised blood involvement during a symptomatic urinary episode adds bloodstream to the visible set. The multiplier is then 16, compared with 6 for urinary symptoms alone. A candidate must still meet the conditions for a prescribing opportunity and drug selection (§6.1).
+- **Change in level.** The primary site determines the growth multiplier throughout the episode. For example, the model applies 1.4 for a primary bloodstream infection and 0.85 for a bone or joint infection. Secondary blood involvement leaves the original multiplier in place.
 
 | Syndrome | Antibiotic-initiation odds ratio | Growth multiplier | Clinical rationale |
 |----------|-----------------------------|--------------------|-------------------|
@@ -675,10 +685,10 @@ Each syndrome modifies two key aspects of the infection:
 
 ### 4.2 Infection dynamics
 
-To reflect the continuum from initial infection to sepsis, the model tracks a numerical **infection level** — an abstract measure of bacterial burden — that rises and falls over time, rather than using only a binary infected/uninfected state. Physical episode ownership and active clinical infection are distinct: a person/bacterium episode continues to own its pair while its record exists, whereas active clinical membership requires a level strictly greater than `INFECTION_EPS` (0.001). A still-positive record at or below that threshold is a retained low-level episode; it blocks reacquisition but is excluded from active clinical, symptom and diagnostic memberships. A sepsis flag present at a positive down-crossing is retained until the next early sepsis-onset stage, as described in Section 4.3.
+The model follows a single **bacterial level** for each infection. The scale is dimensionless. The level affects symptom onset, severe symptoms, immune control and sepsis. A positive level of 0.001 or less is below the active threshold. The same episode still occupies the person–bacterium pair, preventing a new acquisition of that bacterium.
 
 - **Starting level**: When a person first acquires an infection, the bacterial load is low (`initial_infection_level` = 0.01).
-- **Daily level update**: The configured per-bacterium baseline level change is multiplied by the syndrome, age and current immunodeficiency growth multipliers. After immune control the baseline change is zero. The aggregated current antibiotic activity is multiplied by the episode's response multiplier and by `min(old_level, 1)`. The model then applies `new_level = clamp(old_level + adjusted_baseline_change - adjusted_antibiotic_effect, 0, bacterium_max_level)`. This is an abstract additive level update, not a claim of exponential within-host population growth.
+- **Daily level update.** The model multiplies baseline growth by the primary syndrome, age and immunodeficiency factors. Growth is zero under established immune control. The antibiotic reduction is total activity times the response multiplier times `min(old_level, 1)`. The tentative level is `clamp(old_level + growth − antibiotic_reduction, 0, maximum_level)`. The immune event drawn earlier in the day can then reduce this level or clear the episode (§4.4).
 - **MDR-TB multidrug bonus**: for MDR *M. tuberculosis* only, the daily antibiotic term is increased when enough concurrently used drugs each qualify on their own.
   - *Qualifying drug.* A drug with a positive current level qualifies when its baseline potency (`potency_when_no_r`), current level, initial level, syndrome penetration and the infection's current `any_r` for that drug are finite. Potency, levels, penetration and `max_resistance_level` must also be positive. Finally its site-effective activity, `potency × min(level × penetration / initial_level, 10) × (1 − clamp(any_r / max_resistance_level, 0, 1))`, must be above 0 and at least `resistance_combination_minimum_site_effective_activity` (0.15). That is the same threshold the protective-combination rule uses (Section 7.3).
   - *Bonus.* If at least `mdr_mycobacterium_tuberculosis_multi_drug_synergy_threshold` (2) drugs qualify, the bonus is the summed drug activity × (`mdr_mycobacterium_tuberculosis_multi_drug_synergy_multiplier` − 1), with multiplier 2.5, plus `mdr_mycobacterium_tuberculosis_background_drug_effectiveness` (0.8) × an era factor. The era factor is 0.01 before simulation year 1944, 0.3 from 1944 to before 1966, and 1.0 from 1966. Simulation year is 1930 + day/365.
@@ -687,20 +697,41 @@ To reflect the continuum from initial infection to sepsis, the model tracks a nu
   - *Where it does not apply.* The bonus is not added to per-drug or per-bacterium activity outputs, to carriage clearance, or to resistance-emergence or selection calculations. It does count towards the drug-assisted resolution test in Section 4.4.
 
   The model follows the qualifying rule recorded in the earlier engine at `775ab76`. Earlier revisions of the current engine omitted this bonus.
-- **Symptom onset**: Symptoms are stochastic and organism-specific. An active episode is ineligible until its configured minimum duration and burden threshold are reached (defaults: 1 day and level 0.5). On eligible days without symptoms the model draws from the configured logistic probability (default base log-odds −1.73 and 0.5 per unit above the threshold). Symptoms can recur in the same episode if bacterial levels rebound following antibiotic suppression.
+#### Symptoms, recovery and recurrence
 
-**Episode course (provisional).** The following structural assumptions apply to general infections. *H. pylori* and MDR-TB retain their previous direct rules. The working settings are grouped in [course.rs](../../src/engine_v3/genotype_epoch/course.rs) and recorded in the compiled clinical identity. They have not yet been fitted.
+**Scope.** The general rules apply to 40 of the 42 bacteria. *H. pylori* and MDR-TB retain their earlier direct rules for symptoms, immune clearance, testing, treatment opportunities and care. They retain the fixed configured severity threshold and do not acquire secondary bloodstream involvement through these rules. Concurrent illnesses can still affect the same person's treatment and hospital status.
 
-- Each episode receives a fixed severe-symptom threshold drawn uniformly around the configured admission threshold (currently 3.0 ± 0.75). Severe symptoms require current symptoms and a level above that episode's threshold. They subside when either condition ceases.
-- During a continuing active infection without sepsis, symptoms resolve at or below half the organism's onset threshold. A residual infection is a positive episode that previously caused symptoms and currently has neither symptoms nor sepsis. It can follow drug suppression or immune control. A never-symptomatic infection is distinct.
-- A primary bloodstream presentation starts with blood involvement. In other episodes above their severity threshold, a provisional 0.005 daily probability allows secondary involvement. Secondary involvement can resolve separately (0.5 per day, or on immune control or fading). It keeps the same acquisition, primary site, drug penetration and infection record. It replaces the primary syndrome term in the sepsis-onset equation with the bloodstream term while present.
-- Clinical evidence of bloodstream involvement is recorded separately. Identification of a primary blood infection supplies evidence. For secondary involvement, the provisional recognition probability is 0.5 with severe symptoms or sepsis at identification. A later clinical assessment can also provide evidence subject to testing access. This is a proxy in the absence of specimen information. Recorded evidence adds a systemic presentation for symptomatic prescribing, including the local UTI drug restriction. It persists as history if blood involvement resolves.
+**Symptom onset.** An active episode becomes eligible when both the minimum duration and the organism's onset threshold are reached. Defaults are one day and level 0.5. On eligible days without current symptoms or established immune control, the default log-odds are −1.73 plus 0.5 times the excess above the threshold. Organism-specific settings replace these defaults.
+
+**Severity.** Each general episode draws one threshold at acquisition and keeps it. Severe symptoms require both symptoms and a level strictly above that threshold. They can be present on the first symptomatic day. Falling to or below the severity threshold removes the severe classification even if symptoms continue. Admission is a separate decision at the next hospital assessment (§2.4).
+
+**Resolution.** In a continuing active episode without sepsis, symptoms resolve at or below half the organism's onset threshold. The person can improve through antibiotic activity or immune control. After drug suppression, a rising level can again permit the usual symptom draw. The new onset replaces the previous onset date and increments the count of recurrences. The acquisition date, bacterium and primary site remain unchanged. Complete clearance ends the episode. Fading below the active threshold follows the separate rule in §4.3.
+
+<a name="clinical-example"></a>
+
+**Example of one episode.** Suppose symptoms begin at level 1.2 and the onset threshold is 0.5. There is no sepsis. The levels below illustrate the rules and are not a simulated trajectory.
+
+| Observation | Level | Interpretation |
+|---|---:|---|
+| Symptoms begin | 1.20 | The model records the day. |
+| Improvement | 0.35 | Symptoms continue because the resolution threshold is 0.25. |
+| Further improvement | 0.20 | Symptoms resolve. The episode is both active and residual. The identification record can remain. |
+| Possible rebound after drug suppression | 0.60 | Symptoms may return through a new onset draw. The episode still counts as one acquisition. |
+| Complete clearance | 0 | The record ends. A later acquisition begins another episode. |
+
+Established immune control suppresses baseline growth. The rebound in this example requires an episode that remained outside that state.
+
+#### Bloodstream involvement and clinical evidence
+
+A primary bloodstream episode starts with blood involvement. For other primary sites, the model checks for secondary involvement after updating the level in step 11. This requires a continuing episode without immune control and a level above its own severity threshold. The draw can occur before symptoms. Existing secondary involvement may resolve while the local infection persists. Immune control or fading ends secondary involvement. Primary blood involvement lasts until the episode ends.
+
+The model distinguishes three facts. Current involvement affects sepsis risk at the next assessment. Recorded evidence can affect treatment selection. Sepsis has its own onset and recovery process. These facts can differ on the same day. Clinical evidence stays in the episode history after blood involvement resolves. The rules for recording that evidence are in §5.3.
 
 The current *H. pylori* symptom-onset base log-odds override is −2.0. This setting is a model input. It does not provide a direct empirical estimate of the daily probability of symptomatic disease. Its per-cell scientific provenance and adequacy have not been independently established; this uncertainty does not by itself show that the implemented stochastic symptom-onset mechanism is wrong.
 
 This mechanism matters for AMR because there is a window between acquiring an infection and becoming symptomatic during which bacteria can replicate before treatment is initiated.
 
-**Order within step 11 of the day (§1.1).** Testing and the chance of immune control or clearance use the infection as it was before that day's change in level. The main strain can then lose mechanisms that no drug favours strongly enough at the site of infection. This can happen even on the day an infection is acquired, although the ordinary effect of drugs starts on the next day. A mechanism lost from the main strain stays in the infection's full set, so resistance to drugs does not fall. The level then changes, symptoms can begin or resolve, and the episode can fade or end. Gene transfer between bacteria follows in step 12.
+**Order within step 11.** Testing and the draw for immune control or clearance use the previous level. The model next evaluates main-strain reversion (§7.4), updates the bacterial level and applies the immune event. It then updates secondary blood involvement and symptoms in continuing episodes. Clinical assessment and prescribing have already occurred. A change in severity at this stage can affect the next day's hospital and consultation decisions.
 
 
 ### 4.3 Sepsis
@@ -723,6 +754,8 @@ Each day, for each active infection that is not already septic, the model calcul
 | Special *H. pylori* handling | Hard-coded onset override in `ClinicalProgressionProgram::sepsis_onset_probability` plus `helicobacter_pylori_sepsis_baseline_log_odds` | If *H. pylori* is the only active infection, its daily sepsis-onset probability is forced to 0.0. Its baseline is also set to −500.0, so it has effectively no intrinsic sepsis propensity in normal model use. | Keeps *H. pylori* as a localized chronic disease/gastric-cancer organism rather than a classic invasive sepsis pathogen. Other active organisms in polymicrobial infection can still cause sepsis through their own calculations. |
 
 The logistic transform gives the daily probability for an eligible infection. See §10.2 for the separate mortality calculation. The configured intercepts are model assumptions.
+
+For a general episode the model substitutes the bloodstream term whenever blood is involved, even if the clinician is unaware of it. For example, the urinary term of −2.0 becomes +1.5 during secondary blood involvement. The model uses only one site term. It returns to the urinary term if blood involvement ends. An active residual infection can still develop sepsis. The duration contribution continues to count days since the original acquisition.
 
 **Sepsis recovery.** After mortality, each surviving septic infection is considered separately. If its level is at or below `INFECTION_EPS`, sepsis clears without a recovery draw. Otherwise, once sepsis has lasted at least one day, that infection receives the daily logistic recovery draw. Recovery log-odds are the sum of a 0.0 baseline, infection level × −0.3, +0.8 in hospital, an age term (infant −0.5, child +0.4, adult 0.0, older adult −0.7), −1.0 for immunodeficiency, and a home-region term: North America +0.4, Europe +0.4, Oceania +0.3, Asia +0.1, South America +0.1, Africa −0.7, or Home 0.0. The regional term uses the person's home region, including while travel changes the current region. The regional table in Appendix B.5 now labels this input explicitly. The table records the coefficients used in the calculation. It does not establish independent validation of each coefficient.
 
@@ -759,15 +792,35 @@ This part of the model contains two related but distinct processes:
   A successful draw clears carriage presence, the carriage acquisition date, the carriage mechanisms and `microbiome_r`, and counts as a carriage clearance on that day. Otherwise carriage resumes ordinary updates from the next day. The 0.80 is therefore a conditional probability per drug-assisted resolution in a carrier of the same bacterium. It does not mean that 80% of all treated infections clear carriage. Immune-clearance resolutions, and resolutions whose final drug effect is 1e-6 or less, get no extra carriage draw. The draw follows the earlier engine at `775ab76`. Earlier revisions of the current engine resumed carriage without it.
 - **Carriage reporting.** The reporting split for new carriage uses the exposure snapshot above 0.1. The clearance split uses current treatment membership. These two counts can classify residual drug exposure differently. See [the reporting reference](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences).
 
-**Infection resolution.** Infection level changes each day according to the additive update in §4.2. Before that update, the model computes a logistic hazard whose log-odds combine the configured base, bacterium, age, immunodeficiency and level terms with `0.25 × stored episode-duration days`. This duration is the infection episode's progression counter, not time on treatment. The current level term is `clearance_level_log_odds_per_unit × max(level, 0)` (default coefficient −0.3).
+**Immune action before control.** The daily draw uses the bacterial level at the start of step 11. The usual probability `p` is the logistic transform of the base, organism, age and immunodeficiency terms plus `clearance_level_log_odds_per_unit × max(level, 0)` (coefficient −0.3 by default) and `0.25 × d`, where `d` is the number of completed daily updates since acquisition. The duration term has no cap. An immune event may establish control or clear the infection completely.
 
-At acquisition the model assigns an increased propensity for early control with probabilities 0.80 for gastrointestinal infections, 0.10 for bloodstream, intra-abdominal, CNS and bone/joint infections, and 0.45 otherwise. This assignment is hidden from treatment and testing. During the first seven daily updates of a high-propensity episode the probability becomes `p + (1 − p) × 0.25 × (d + 1) / 7`, where `p` is the usual probability and `d` starts at zero. The opportunity includes presymptomatic days.
+The model assigns a higher propensity for early immune control once per episode. The assignment is hidden from prescribing and testing. For an episode with this propensity, the draw on updates `d = 0` through `6` uses `p + (1 − p) × 0.25 × (d + 1) / 7`. The additional opportunity begins on acquisition day and can precede symptoms. The last of these seven updates uses an extra chance of 0.25 conditional on escaping the usual event. This is separate from the daily clearance probability after control.
 
-If the event occurs while the updated level exceeds the symptom-resolution threshold, immune control reduces it to that threshold, provided the threshold exceeds 0.001. Otherwise the event clears the infection. Once controlled, an episode has a daily probability of complete immune clearance of 0.25, retains antibiotic activity and has no baseline regrowth. Full clearance remains possible in a single update. Complete clearance ends associated sepsis. The original duration effect has no cap.
+**Effect of a successful draw.** The model first computes the tentative level after growth and drug activity. For an uncontrolled general episode, if that level is above the symptom-resolution threshold and the threshold exceeds 0.001, the level falls to the threshold and the episode comes under immune control. Otherwise the event clears the episode. A drug-induced zero stays zero. Once under control, the infection has no baseline growth. Each subsequent day has a 0.25 chance of complete immune clearance, independent of when control began. Drug activity can still clear the infection. *H. pylori* and MDR-TB use the usual probability throughout and a successful immune draw clears the episode.
 
 Physical resolution occurs only when the updated level reaches exact zero or the immune event produces complete clearance. A positive level at or below `INFECTION_EPS` is instead a retained low-level episode: the physical owner and progression state remain, ordinary same-pair reacquisition stays blocked, and the episode may later grow above the active threshold again. On the down-crossing, active clinical, symptom and diagnostic state is removed; sepsis follows the next-onset-stage clear in Section 4.3. A rebound must earn those states again through the ordinary rules. This infection process is not controlled by `default_microbiome_clearance_probability_per_day`.
 
 Clinical studies can observe a different sequence of events. In a trial of treatment for *C. difficile* infection, initial clinical cure rates were similar between groups, yet recurrence was less frequent after fidaxomicin than after vancomycin ([Louie TJ et al., 2011](https://doi.org/10.1056/NEJMoa0910812)). Symptoms alone cannot distinguish a retained episode that becomes active again from a new acquisition after clearance.
+
+<a name="episode-inputs"></a>
+
+#### Provisional clinical settings
+
+These values are compiled in [course.rs](../../src/engine_v3/genotype_epoch/course.rs). They are included in the compiled clinical programme identity. [Appendix B](#b12-complete-amr-configuration-inventory) lists the separate TOML inputs. For a run, retain the code revision as well as its configuration. The probabilities below are working model assumptions awaiting calibration.
+
+| Decision | Working value | Unit and timing |
+|---|---|---|
+| Higher early-control propensity | 0.80 for gastrointestinal, 0.10 for bloodstream, intra-abdominal, CNS and bone/joint, 0.45 for the remaining sites | One draw at acquisition by primary syndrome |
+| Additional early control | Rises to 0.25 over 7 updates | Only for episodes with the higher propensity, starting at acquisition |
+| Complete clearance after immune control | 0.25 | Each subsequent day |
+| Symptom resolution | 0.5 × onset threshold | After the level update, with no current sepsis |
+| Severe-symptom threshold | Uniform around the configured centre, half-width 0.75 at the current centre of 3.0 | One draw per general episode, giving 2.25–3.75. The half-width cannot exceed a non-negative centre. |
+| Secondary blood involvement | 0.005 | Per day at a level above the episode's severity threshold, before immune control |
+| End of secondary blood involvement | 0.50 | Per day while present. Immune control or fading ends it directly. |
+| Recognition of secondary blood involvement | 0.50 | Conditional on testing opportunity, evidence of the organism, actual blood involvement and severe symptoms or sepsis (§5.3) |
+| First community contact | 0.20 with ordinary symptoms, 0.80 with severe symptoms or sepsis | Daily while there has been no contact for this episode |
+| Scheduled reassessment | Every 3 days from elapsed day 4 of persistent symptoms | After first contact, timed from the most recent symptom onset |
+| Access before consultation | 0.05 | Per eligible community episode among routine prescribing candidates without prior contact (§6.1) |
 
 This distinction matters for AMR because there can be a delay between infection acquisition and symptom-driven treatment. During that untreated interval, bacteria continue replicating, and resistant subclones can emerge or expand within the infecting population before antibiotics are started. Before treatment begins, the dominant process is therefore untreated growth and diversification rather than antibiotic selection.
 
@@ -802,7 +855,7 @@ After each technology becomes available, its base testing rate is multiplied by 
 
 ### 5.2 The testing process
 
-For general infections, new identification and AST initiation require a consultation or reassessment, in addition to the existing eligibility and availability rules. A pending AST can complete without another visit while the active episode persists. A retained result from a clinically recovered infection no longer directs prescribing for an unrelated infection. The diagnostic cascade keeps its original symptomatic eligibility denominator.
+For general episodes, new identification and new AST orders require a consultation or reassessment that day. An AST panel already ordered can be completed without further contact while the record is active. Symptoms may have resolved in the meantime. A retained identification or AST result guides current drug selection only if that general episode is above the activity threshold and symptomatic or septic.
 
 A successful identification draw records the organism immediately. There is no separate pending culture order. AST, by contrast, has an order date and a result date.
 
@@ -823,7 +876,9 @@ The schema-7 daily identified and resistance-tested output stocks (S50-S51) obse
 
 ### 5.3 Testing criteria and rates
 
-**Eligibility.** A new identification requires a symptomatic, active infection with no previous identification, sufficient elapsed time since acquisition and an available test. The model can first attempt to order AST on the same day that identification succeeds. A pending panel is checked for completion without another order draw. There is no routine asymptomatic screening pathway.
+**Eligibility and opportunity.** Identification requires an active symptomatic infection, no existing identification, sufficient days since acquisition and an available test. The cascade in the output counts eligible episodes even if nobody sought attention. In the general pathway, an assessment that day is an additional requirement for actually attempting identification or initiating AST. An AST order can follow successful identification on the same day. Pending orders proceed under the existing completion rule. There is no routine asymptomatic screening pathway.
+
+**Evidence of blood involvement.** Identification of a primary bloodstream infection establishes clinical evidence of blood involvement. For secondary involvement, the clinician can acquire that evidence at identification if the patient has severe symptoms or sepsis and the recognition draw succeeds. If an organism was already identified before systemic illness developed, a later assessment can supply evidence. This uses the identification timing and availability checks, the context-specific bacterial testing probability and the recognition draw. It leaves the original identification and acquisition counts unchanged. The model uses this approximation because it does not represent individual specimen types.
 
 For each eligible draw, the model multiplies the era-adjusted base probability by the applicable hospital, region, immunodeficiency and sepsis factors, with a ceiling of one. The base rates below are therefore conditional inputs.
 
@@ -903,25 +958,27 @@ The model aims to reproduce how antibiotics are prescribed in clinical practice 
 
 ### 6.1 Treatment initiation — deciding to start antibiotics
 
-**Medical attention.** Each general episode remembers whether the person has sought medical attention. An inpatient with symptoms or sepsis receives assessment. In the community, the provisional daily probability of first contact is 0.20 with ordinary symptoms and 0.80 with severe illness or sepsis. Ongoing symptoms allow reassessment at 4, 7, 10, … days after onset. Recurrence, deterioration or diagnostic results can also prompt reassessment. Contact today and prior contact are distinct. No clock measures days since a visit.
+**Consultation history and today's assessment.** For each general episode, step 4 first checks whether symptoms or sepsis are present. A hospitalised person receives an assessment for each such episode. In the community the first-contact draw uses 0.20 for ordinary symptoms and 0.80 for severe symptoms or sepsis. The first consultation sets a flag that remains true until the episode ends. This includes an inpatient's first assessment. The flag alone does not establish current supportive care.
 
-The daily candidate calculation below still applies. A community candidate with a symptomatic or septic episode needs an assessment that day or, before first contact, an additional 0.05 chance of access without consultation. This factor applies conditionally on entering the candidate pool. A consultation can therefore end without prescribing. Hospital, background prescribing, prophylaxis, treatment failure and restart retain their separate pathways. The regional terms in prescribing and testing still apply.
+**Reasons to reassess.** After first contact the model checks for a pending review or persistent symptoms. A new symptom onset, progression to severe symptoms, new sepsis, bacterial identification, evidence of bloodstream involvement or a completed AST result can trigger review. The person must still have symptoms or sepsis at assessment. Persistent symptoms prompt reassessment 4, 7, 10 and then every three elapsed days after their latest onset. A new sepsis event can prompt urgent assessment in step 4 itself, using the same first-contact draw if the person has yet to consult. The model keeps no date of last consultation.
 
-The model makes a daily decision about starting or refreshing treatment separately from the choice of drug. The following terms contribute to the routine initiation log-odds (§2.3).
+**From an opportunity to a prescription.** Among routine candidates in the community with symptoms or sepsis from general infections, at least one relevant episode must have a consultation or reassessment today or pass a 0.05 access draw before first contact. The latter route permits antibiotic use without a consultation. After a consultation at which antibiotics were withheld, the same episode must reach reassessment before another routine community opportunity. An independent illness can provide its own opportunity. A person can receive at most one routine action per day. Inpatient care, background prescribing, prophylaxis, failure and restart have their own rules. The general episode restriction also leaves the two deferred organisms' direct routes available.
+
+**Candidate probability.** The following terms determine the daily chance of entering the routine selection process. A candidate must also have a prescribing opportunity and a suitable drug. The regional adjustments to prescribing and testing remain in those decisions, separate from the first-contact draw.
 
 | Factor | Log-odds | Approximate effect | Clinical rationale |
 |--------|----------|-------------------|-------------------|
 | Intercept | −5.5 | About 0.4% before other terms | The no-indication penalty can also apply to an asymptomatic person. |
-| Symptomatic infection | +6.2 | Jumps to ~67% before other modifiers | Once a patient has obvious symptoms (fever, pain, etc.), prescribing becomes likely |
+| Symptomatic infection | +6.2 | About 67% with the intercept alone | This is the probability of becoming a candidate before the syndrome and other adjustments. |
 | Sepsis | +6.5 | Strong additional boost | Sepsis is a medical emergency requiring immediate antibiotics |
 | Hospitalised | +0.7 | About 2-fold higher odds | Inpatients have faster access to empiric treatment once infection is suspected |
 | Immunodeficiency | +0.2 | weak positive effect in isolation | Immunodeficiency alone is not usually a stand-alone treatment indication; symptoms, sepsis, test confirmation, and the constrained prophylaxis pool drive most starts |
 | No indication | −1.1 | Odds multiplier about 0.33 | Applies when both symptomatic infection and immunodeficiency are absent. This can include a person with an asymptomatic active infection. |
-| Lab-confirmed infection | +0.92 | ~2.5× more likely | Positive culture results prompt targeted therapy |
+| Organism identified | +0.92 | Multiplies the candidate odds by about 2.5 | An active general episode must also have symptoms or sepsis. |
 | Already on an antibiotic | +0.18 | ~1.2× more likely | People taking an antibiotic may be started on an additional agent (combination therapy) |
 
 
-**Syndrome antibiotic-initiation odds ratios.** For the observed symptomatic syndromes, the model takes the largest applicable `syndrome_<id>_initiation_multiplier` and adds its natural logarithm to the initiation log-odds. It uses this increment once even when several infections share a syndrome. An asymptomatic infection does not by itself supply a visible syndrome. These multipliers affect the decision to initiate treatment.
+**Syndrome antibiotic-initiation odds ratios.** For the observed symptomatic syndromes, the model takes the largest applicable `syndrome_<id>_initiation_multiplier` and adds its natural logarithm to the initiation log-odds. It uses this increment once even when several infections share a syndrome. An asymptomatic infection does not by itself supply a visible syndrome. Evidence of blood involvement in a symptomatic episode adds a visible bloodstream syndrome. These multipliers affect the candidate probability.
 
 | Syndrome parameter | Live value | Log-odds contribution | Interpretation |
 |--------------------|------------|----------------------|----------------|
@@ -939,9 +996,11 @@ The model makes a daily decision about starting or refreshing treatment separate
 These syndrome-level initiation multipliers are separate from the drug-bacterium `initiation_multiplier` values described in Section 6.2. The former answers "how likely is any antibiotic to be started today?"; the latter answers "if a drug is being selected for an identified organism, how much does prescribing practice favour this drug-organism pairing?"
 
 
-For a 65-year-old immunosuppressed inpatient with a symptomatic *E. coli* UTI and no lab results yet, the daily initiation log-odds would be roughly: -5.5 (baseline) + 6.2 (symptomatic) + 0.7 (hospitalised) + 0.2 (immunodeficiency) + ln(6.0) for the UTI syndrome antibiotic-initiation odds ratio = about +3.4 before regional access modifiers, which is a high probability of starting antibiotics that day. If the same patient also has sepsis, a further +6.5 is added.
+**Two examples.** For a 65-year-old immunosuppressed inpatient with a symptomatic *E. coli* UTI and no identification, the candidate log-odds are approximately `−5.5 + 6.2 + 0.7 + 0.2 + ln(6) = 3.39` before the regional adjustment. Sepsis adds 6.5.
 
-No person can start another course through this daily initiation decision while already taking three current drugs, and no start is possible when the current region-and-era formulary is empty. For any nonempty formulary, the probability of the start-any-antibiotic decision is independent of the raw number of available drugs. Availability and patient-specific eligibility still determine whether selection can produce a viable drug after a start draw is accepted. Forced failure-replacement and restart actions remain separate from this routine initiation draw.
+For an immunocompetent person in the community in Europe with ordinary gastrointestinal symptoms, no other infection, no sepsis, no current drug, no prior contact or identification and an available formulary, the daily candidate probability is about 94.2% (`−5.5 + 6.2 + ln(8)` on the log-odds scale). The conditional opportunity fraction is `0.20 + 0.80 × 0.05 = 0.24`. Thus about 22.6% reach routine drug selection under these assumptions. Some selections may still produce no suitable drug. This calculation describes one day and is not a fitted prescribing rate.
+
+No person can start another course through this daily initiation decision while already taking three current drugs, and no start is possible when the current region-and-era formulary is empty. For any nonempty formulary, the routine candidate probability is independent of the raw number of available drugs. Availability and patient-specific eligibility still determine whether selection can produce a viable drug after a start draw is accepted. Forced failure-replacement and restart actions remain separate from this routine initiation draw.
 
 The earlier engine at `775ab76` added `ln(5 / available_drug_count)` to routine initiation log-odds for raw counts one through four. The model no longer makes that adjustment. The empty-formulary and capacity guards, other initiation inputs, downstream selection rules and forced routes still apply. This modelling choice does not establish clinical validity.
 
@@ -967,7 +1026,7 @@ A prescription and a course taken are distinct events. In primary care, many pat
 
 ### 6.2 Drug selection — choosing which antibiotic to use
 
-The information available to the prescriber changes as results arrive. A course can be recorded as targeted before susceptibility testing is complete.
+The information available to the prescriber changes as results arrive. A course can be recorded as targeted before susceptibility testing is complete. For a general episode, a retained identification is relevant only while the level exceeds 0.001 and the episode is symptomatic or septic. The selection rule leaves other retained panels out of the identified-organism set and the test-based exclusions. This matters when an unrelated illness appears during recovery.
 
 | Information at the decision | How the model chooses | Recorded context for symptomatic infection |
 |---|---|---|
@@ -975,7 +1034,7 @@ The information available to the prescriber changes as results arrive. A course 
 | Organism identified, AST unavailable or pending | Use baseline potency, organism-specific preferences and applicable surveillance information. There is no reported susceptibility result for that infection yet. | `Targeted` |
 | AST result ready | Also use the reported panel. A drug with reported resistance is excluded. Reporting errors can make the panel differ from the underlying simulated state. | `Targeted` |
 
-When several organisms are identified, a ready panel can exclude a drug while another panel is pending. The regional adjustment still applies until all identified panels are ready. This distinction matters when interpreting the diagnostic cascade and the time to effective therapy. The targeted scoring preferences reflect the model's interpretation of stewardship and de-escalation (Barlam TF et al., 2016, Schuts EC et al., 2016, Lee CF et al., 2018).
+When several relevant organisms are identified, a ready panel can exclude a drug while another panel is pending. The regional adjustment still applies until all identified panels are ready. This distinction matters when interpreting the diagnostic cascade and the time to effective therapy. The targeted scoring preferences reflect the model's interpretation of stewardship and de-escalation (Barlam TF et al., 2016, Schuts EC et al., 2016, Lee CF et al., 2018).
 
 **Targeted treatment and de-escalation.** De-escalation requires a change in the regimen. The observational DIANA study recorded early narrowing or withdrawal of components of empirical therapy in intensive care ([De Bus L et al., 2020](https://doi.org/10.1007/s00134-020-06111-5)). The SIMPLIFY trial tested a structured switch to a narrower agent in eligible patients with Enterobacterales bacteraemia and found it non-inferior for clinical cure ([López-Cortés LE et al., 2024](https://doi.org/10.1016/S1473-3099%2823%2900686-2)). To compare simulated practice with these studies, examine the drugs used before and after identification. A `Targeted` label alone cannot show that treatment narrowed.
 
@@ -988,7 +1047,7 @@ The live implementation also records the **context** in which a course starts. T
 - A symptomatic infection without organism identification is recorded as `Empiric` and uses the active syndrome templates.
 - A symptomatic, identified infection leads to `Targeted` prescribing in both identified states above. A result arriving later does not relabel an earlier course start.
 - An immunodeficient person without symptomatic infection enters a small `Prophylaxis` pool rather than the general empiric pool.
-- A person with an active modelled bacterial infection that has not caused symptoms can still start treatment through the background syndrome-0 scoring path, but the course is recorded as `OtherActiveAsymptomaticModelledBacterialInfection`. The unobserved infection syndrome is not supplied to drug selection.
+- A person with an active modelled bacterial infection that currently causes no symptoms can still start treatment through the background syndrome-0 scoring path, but the course is recorded as `OtherActiveAsymptomaticModelledBacterialInfection`. The unobserved infection syndrome is not supplied to drug selection.
 - A start with **no active modelled bacterial infection** and no prophylaxis indication is recorded as `OtherNoActiveModelledInfection` and uses syndrome 0 as a background prescribing template.
 
 Syndrome 0 is therefore not an eleventh clinical infection syndrome. It is a background / off-model prescribing distribution for situations such as diagnostic uncertainty, viral-like illness, non-modelled infections, dental or procedural use, self-medication, and pharmacy supply without prescription. Its per-drug scores are relative weights, not probabilities. They shape drug choice only after the model has already sampled a start-any-antibiotic event, and they still pass through the usual era, regional availability, allergy, age contraindication, reserve-drug, and compartment/niche-drug restrictions. The current syndrome 0 template strongly favours common community oral agents and assigns trace scores to hospital-only, reserve, and novel agents so these do not compete meaningfully in no-active-infection starts.
@@ -1018,6 +1077,8 @@ These syndrome-era scores are separate from drug-bacterium `initiation_multiplie
 
 - **Fosfomycin** follows the same adopted UTI-only visible-syndrome predicate. Its modeled oral lower-UTI role includes situations where prior cultures or resistance history would make ESBL-active oral cover attractive (e.g., ESBL-producing *E. coli* UTI where oral options are limited). Passing the niche gate does not bypass availability, age, allergy, reported resistance, potency, surveillance, toxicity, trigger exclusions, scoring, or the weighted draw. Both drugs remain excluded from sepsis and undifferentiated/no-syndrome starts (Gupta K et al., 2011).
 
+For example, urinary symptoms with unrecognised secondary blood involvement can still present as a UTI alone. Once the clinician has evidence of blood involvement, the symptomatic presentation includes both urinary and bloodstream syndromes. This removes eligibility for the two local UTI drugs. The recorded evidence can outlast blood involvement. The primary syndrome and site-specific drug penetration stay urinary.
+
 - **Furazolidone** is modeled as a **GI-local agent** rather than a urinary agent. It is only eligible in gastrointestinal syndromes and is excluded from sepsis, bloodstream infection, and all non-GI prescribing contexts. This keeps compartment-limited agents from competing as generic systemic therapy when their clinical role is anatomically narrow.
 
 These restrictions substantially reduce empiric broad-spectrum therapy by preventing niche agents from out-competing more appropriate choices in syndromes where they are never used clinically.
@@ -1041,7 +1102,7 @@ The syndrome scoring tables below are therefore stylised prescribing-preference 
 
 #### Treatment cessation — daily stopping decisions
 
-Each current drug has an ordinary stopping decision. The model skips the day immediately after its recorded start or refresh. It selects the highest-level positive infection record with a recognised organism and positive baseline potency for that drug. A positive fading record can still qualify even when it is absent from active clinical counts.
+Each current drug has an ordinary stopping decision. The model skips the day immediately after its recorded start or refresh. It selects the highest-level positive infection record with a recognised organism and positive baseline potency for that drug. The stopping rule can still select a residual or fading episode. Symptom resolution alone does not stop a course. The failure and restart rules below also retain their level-based criteria.
 
 | Situation | Daily probability on an eligible day |
 |---|---|
@@ -1125,7 +1186,7 @@ The syndrome-level empiric tables above describe population-wide prescribing ten
 
 Conceptually, bacterium-drug potency answers "can this drug work against this organism if there is no acquired resistance?", while the drug-bacterium initiation multiplier answers "given that this organism has been identified, how strongly would prescribing practice favour this drug?" This lets the model represent first-line guideline choices, fallback drugs, combination-regimen components, historical prescribing practice, and stewardship suppression separately from MIC-derived potency and simulated susceptibility results.
 
-In the targeted-selection code, each candidate drug receives the largest applicable drug-bacterium initiation multiplier across the currently identified active infections. That maximum is multiplied into the candidate drug score after potency checks and organism-specific guideline heuristics. The maximum is used rather than multiplying all identified organisms together, so polymicrobial infections do not automatically create very large score inflation. The default for any drug-organism pair with no explicit entry is 1.0, meaning no modification.
+In the targeted-selection code, each candidate drug receives the largest applicable drug-bacterium initiation multiplier across the identified infections relevant to the current decision. That maximum is multiplied into the candidate drug score after potency checks and organism-specific guideline heuristics. The maximum is used rather than multiplying all identified organisms together, so polymicrobial infections do not automatically create very large score inflation. The default for any drug-organism pair with no explicit entry is 1.0, meaning no modification.
 
 Multipliers greater than 1 boost a drug's score for that organism; values less than 1 suppress it. Very small values such as 0.01 make a drug very unlikely to be chosen unless other logic has already hard-blocked it. A high initiation multiplier cannot by itself make an unavailable drug available, rescue a drug with insufficient intrinsic potency, override a known resistant susceptibility result, or bypass hard-coded niche/reserve-drug restrictions. It is a prescribing-preference term, not a biological efficacy term.
 
@@ -1175,7 +1236,7 @@ The tetracycline side is handled similarly: `tet_m` is retained only as a small 
 
 The [prescribing rule](../../src/engine_v3/treatment.rs) and the [analysis](../../amr_simulation_output_analysis/calibration_summary.py) use the same 17 model reserve drugs. These are meropenem, meropenem–vaborbactam, imipenem–cilastatin, ertapenem, colistin, linezolid, tedizolid, dalbavancin, teicoplanin, quinupristin–dalfopristin, daptomycin, ceftolozane–tazobactam, cefiderocol, ceftazidime–avibactam, aztreonam–avibactam, fidaxomicin and tigecycline. This model grouping spans several drug classes and is separate from WHO AWaRe.
 
-Drug choice also remembers recent drug toxicities. If toxicity stops a drug (toxicity as modelled is non-specific), that drug receives an approximately 1000-fold avoidance penalty for the configured avoidance window. When targeted therapy starts, ineffective existing drugs are stopped if they have been found to have no activity against any identified active infection. In non-severe empiric starts, a new empiric drug generally replaces existing empiric therapy rather than stacking indefinitely; people with sepsis can still retain combination therapy.
+Drug choice also remembers recent drug toxicities. If toxicity stops a drug (toxicity as modelled is non-specific), that drug receives an approximately 1000-fold avoidance penalty for the configured avoidance window. When targeted therapy starts, ineffective existing drugs are stopped if they have been found to have no activity against any identified infection relevant to the current decision. In non-severe empiric starts, a new empiric drug generally replaces existing empiric therapy rather than stacking indefinitely; people with sepsis can still retain combination therapy.
 
 After any successful treatment course action, starting hospital-managed therapy can itself trigger admission. This applies to routine first initiation, same-drug refresh, routine replacement, failure replacement, and successful restart. The selected drug and course context are fixed from the pre-admission state; only a successful `Started` or `Refreshed` course then applies the placement rule. Abandonment, no candidate, a failed restart return, and a rejected at-capacity start do not cause treatment-triggered admission. A person already in hospital is not readmitted and receives no additional OPAT draw or admission-day reset.
 
@@ -1967,10 +2028,14 @@ The [mortality calculation](../../src/engine_v3/mortality.rs) makes **one sepsis
 | Immunodeficiency | +1.5 if present |
 | Infection level | +0.35 times the highest level among active septic infections |
 | Sepsis duration | For the longest current duration `d`, add `0.8 × (1 − d/3)` on days 0–3 and `0.04 × (d − 3)` thereafter. |
-| No current care signal | +1.4 outside hospital without assessment of a septic episode today. For both sepsis checks, the deferred infections retain their previous hospital, current antibiotic or active identification proxy. |
+| No current care signal | +1.4 outside hospital when none of the current septic episodes supplies a care signal at step 8. |
 | Organism | Largest current organism-specific adjustment among active septic infections (§10.2.1) |
 
-The maxima for level, duration and organism adjustment are taken separately. They can come from different infections. The onset day counts as day zero. Onset uses care status before the day's treatment decisions. Mortality checks it again afterwards, so starting an antibiotic or entering hospital that day can change this term. A current antibiotic counts as a care signal regardless of its effectiveness against the organism.
+The model takes the maxima for level, duration and organism adjustment separately. They can come from different infections. The onset day counts as day zero.
+
+**Timing of supportive care.** At step 4, each general infection uses hospitalisation or an assessment of that episode today for its sepsis-onset calculation. At step 8, hospitalisation or an assessment today for any current septic episode supplies the care signal for the person's single sepsis mortality draw. Urgent review following new sepsis or admission following treatment can therefore change the mortality calculation. Starting an antibiotic alone has no such effect for general episodes. A consultation solely for an unrelated non-septic episode also does not qualify.
+
+For *H. pylori* and MDR-TB, the earlier care rule applies at both checks. Hospitalisation, any current antibiotic or an identified active infection qualifies, even when the drug or identification concerns a different bacterium.
 
 **Receiving treatment and receiving active treatment.** In a retrospective cohort from 131 US hospitals, patients with bloodstream infection whose initial antibiotics did not cover the isolate on susceptibility testing had higher adjusted odds of in-hospital death ([Kadri SS et al., 2021](https://doi.org/10.1016/S1473-3099%2820%2930477-1)). Both groups received antibiotics, so the model's care signal alone cannot distinguish them. Drug activity can still affect mortality indirectly through the subsequent infection level (§4.2). The observational association does not estimate the +1.4 adjustment above.
 
@@ -2099,7 +2164,7 @@ The non-sepsis adjustments are therefore best viewed as compensating structural 
 
 ### 10.4 Infection mortality — syndrome multipliers
 
-The model does **not** multiply either daily death probability by syndrome multipliers; the multipliers previously shown here (0.05 for genital to 4.0 for bloodstream infection) do not exist in the current configuration or in either engine. Syndrome affects mortality mainly by altering the probability that an infection enters the sepsis pathway. The syndrome-specific sepsis-onset log-odds values are the same terms described in Section 4.3. The non-sepsis death model also supports a separate syndrome-specific log-odds adjustment (`syndrome_<id>_non_sepsis_infection_death_log_odds`), but every one of those adjustments is currently 0.0.
+The model does **not** multiply either daily death probability by syndrome multipliers; the multipliers previously shown here (0.05 for genital to 4.0 for bloodstream infection) do not exist in the current configuration or in either engine. Syndrome affects mortality mainly by altering the probability that an infection enters the sepsis pathway. For sepsis onset the bloodstream contribution replaces the primary contribution during blood involvement (§4.3). The non-sepsis calculation retains the primary syndrome. The non-sepsis death model also supports a separate syndrome-specific log-odds adjustment (`syndrome_<id>_non_sepsis_infection_death_log_odds`), but every one of those adjustments is currently 0.0.
 
 | Syndrome | Sepsis-onset log-odds | Non-sepsis death log-odds | Interpretation |
 |----------|----------------------:|--------------------------:|----------------|
@@ -2184,6 +2249,10 @@ The [manifest](../../data/v3/v3_summary_references_v2.json) binds the reference 
 12. **No systematic screening of asymptomatic infections.** Identification requires the modelled symptom flag and the timing and availability conditions in §5.3. Detection through routine screening of people without symptoms is outside this pathway. Simulated identification and susceptibility-testing fractions therefore depend on the symptom model.
 
 13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 7, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
+
+14. **Clinical course and calibration.** The new clinical rules use provisional values. The incidence references and primary-syndrome allocations remain those of the baseline. Some sources measure symptomatic illness or diagnosed cases, whereas the simulation counts acquisitions that may never produce symptoms. Interpret both the source and the denominator when comparing rates. The framework paper aims to show the fit achieved with one plausible parameter set. Repeating a run with different seeds assesses stochastic variability. Later policy comparisons will require evaluation across plausible parameter sets.
+
+15. **What a residual episode can affect.** One infection record represents the local focus and any blood involvement together. Blood involvement has no separate bacterial level or specimen history. A residual episode above 0.001 can still affect sepsis risk, discharge and drug cessation. Complete clearance ends associated sepsis. These simplifications need assessment against observed clinical courses.
 
 ---
 
@@ -9568,7 +9637,7 @@ Log-odds terms enter the indicated calculation additively. An intercept gives th
 | `hospitalization_max_days` | `30.0` | Stay length in days that triggers discharge once discharge is allowed. A clinical restriction can extend the stay. |
 | `hospitalization_prevent_discharge_with_sepsis` | `1.0` | Switch controlling whether sepsis blocks discharge. |
 | `hospitalization_recovery_rate_per_day` | `0.28` | Daily chance of discharge while eligible to leave hospital. |
-| `hospitalization_symptomatic_infection_level_threshold` | `3.0` | Infection level used to identify severe symptomatic disease for admission. |
+| `hospitalization_symptomatic_infection_level_threshold` | `3.0` | Centre of the severe-symptom threshold distribution for general episodes. Fixed threshold for H. pylori and MDR-TB. |
 | `opat_admission_probability` | `0.7` | Chance of admission when starting or refreshing a drug eligible for outpatient intravenous therapy. |
 | `travel_probability_per_day` | `0.0002` | Baseline daily probability of travel before the regional adjustment. |
 
@@ -9610,7 +9679,7 @@ Log-odds terms enter the indicated calculation additively. An intercept gives th
 | `log_odds_sepsis_infection_level` | `0.93` | Default change in sepsis onset log-odds per unit of infection level. |
 | `log_odds_sepsis_onset_hospitalized` | `0.5` | Sepsis onset log-odds added in hospital. |
 | `log_odds_sepsis_onset_immunosuppressed` | `0.7` | Sepsis onset log-odds added during immune suppression. |
-| `log_odds_sepsis_onset_not_under_care` | `1.0` | Sepsis onset log-odds added when the person has no current care signal. |
+| `log_odds_sepsis_onset_not_under_care` | `1.0` | Extra log-odds for sepsis onset without current care for this episode, as defined in §4.3. |
 | `log_odds_sepsis_onset_region_africa` | `0.1` | Sepsis onset log-odds adjustment for residents of Africa. |
 | `log_odds_sepsis_onset_region_asia` | `-0.1` | Sepsis onset log-odds adjustment for residents of Asia. |
 | `log_odds_sepsis_onset_region_europe` | `-0.3` | Sepsis onset log-odds adjustment for residents of Europe. |
@@ -9642,7 +9711,7 @@ Log-odds terms enter the indicated calculation additively. An intercept gives th
 | `sepsis_death_log_odds_duration` | `0.04` | Sepsis death log-odds per additional day beyond the early phase. |
 | `sepsis_death_log_odds_early_phase` | `0.8` | Extra death log-odds at sepsis onset. The effect tapers linearly during the early phase. |
 | `sepsis_death_log_odds_immunosuppressed` | `1.5` | Sepsis death log-odds added during immune suppression. |
-| `sepsis_death_log_odds_not_under_care` | `1.4` | Sepsis death log-odds added if there is no care signal at the mortality check. |
+| `sepsis_death_log_odds_not_under_care` | `1.4` | Extra log-odds for sepsis death without a current care signal across the person’s septic episodes (§10.2). |
 | `sepsis_minimum_duration_days` | `1.0` | Minimum days with sepsis before a recovery draw for an infection that remains active. |
 | `sepsis_recovery_base_log_odds_per_day` | `-0.0` | Intercept for the daily chance that sepsis resolves in a surviving infection episode. |
 | `sepsis_recovery_log_odds_age_adult` | `0.0` | Log-odds adjustment for recovery from sepsis in the adult group. |
@@ -9708,14 +9777,14 @@ Starting a course, choosing a drug and assessing a response are separate decisio
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `antibiotic_initiation_base_log_odds` | `-5.5` | Intercept for the daily chance of starting an antibiotic through the ordinary prescribing decision. |
+| `antibiotic_initiation_base_log_odds` | `-5.5` | Intercept for the daily chance of entering routine drug selection, before the prescribing opportunity check. |
 | `antibiotic_initiation_log_odds_already_on_drug` | `0.18` | Adjustment to initiation log-odds when a course is already active. |
 | `antibiotic_initiation_log_odds_hospitalized` | `0.7` | Adjustment to initiation log-odds in hospital. |
 | `antibiotic_initiation_log_odds_immunodeficiency` | `0.2` | Adjustment to initiation log-odds during immune deficiency. |
 | `antibiotic_initiation_log_odds_no_indication` | `-1.1` | Adjustment to initiation log-odds when neither symptomatic infection nor immune deficiency is present. |
 | `antibiotic_initiation_log_odds_sepsis` | `6.5` | Adjustment to initiation log-odds in sepsis. |
 | `antibiotic_initiation_log_odds_symptomatic_infection` | `6.2` | Adjustment to initiation log-odds when a symptomatic infection is present. |
-| `antibiotic_initiation_log_odds_test_identified` | `0.92` | Adjustment to initiation log-odds when a symptomatic infection’s organism has been identified. |
+| `antibiotic_initiation_log_odds_test_identified` | `0.92` | Adjustment for identification relevant to the current treatment decision (§6.2). |
 
 ##### `[parameters.treatment_selection]`
 
@@ -9787,9 +9856,9 @@ Infection level is a model measure of burden. Carriage, active infection and sep
 | `bacteria_growth_age_multiplier_elderly` | `1.2` | Factor on the daily change in infection level in the elderly group. |
 | `bacteria_growth_age_multiplier_infant` | `1.3` | Factor on the daily change in infection level in the infant group. |
 | `bacteria_growth_immunodeficiency_multiplier` | `1.5` | Factor on the daily change in infection level in people with immune deficiency. |
-| `clearance_immunodeficient_log_odds` | `-0.69` | Adjustment to the log-odds of immune clearance of an infection during immune deficiency. |
-| `clearance_level_log_odds_per_unit` | `-0.3` | Change in daily log-odds of immune clearance per unit of infection level. |
-| `default_clearance_base_log_odds` | `-4.2` | Default intercept for the daily immune clearance of an infection. |
+| `clearance_immunodeficient_log_odds` | `-0.69` | Adjustment for immunodeficiency in the usual immune draw before control. |
+| `clearance_level_log_odds_per_unit` | `-0.3` | Change in log-odds per level unit for the usual immune draw before control. |
+| `default_clearance_base_log_odds` | `-4.2` | Intercept for the usual immune draw before control. An event can lead to control or complete clearance. |
 | `drug_activity_slow_clearance_multiplier` | `0.2` | Factor on the treatment response for an episode assigned a slow response. |
 | `drug_activity_slow_clearance_probability` | `0.25` | Probability of a slow response when the model assigns a treatment response. |
 | `drug_activity_to_bacteria_level_multiplier` | `0.75` | Converts combined antibiotic activity to a reduction in infection level before episode adjustments. |
@@ -10864,7 +10933,7 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_1_bacteria_growth_multiplier` | `1.0` | Factor on daily growth in infection level for this syndrome. |
+| `syndrome_1_bacteria_growth_multiplier` | `1.0` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_1_empiric_drug_amikacin_score` | `4.92` | Relative score for amikacin in empirical treatment unless an earlier period applies. |
 | `syndrome_1_empiric_drug_amoxicillin_clavulanate_score` | `7.7` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
 | `syndrome_1_empiric_drug_amoxicillin_score` | `1.232` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
@@ -10893,13 +10962,13 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_1_empiric_drug_tobramycin_score` | `4.1` | Relative score for tobramycin in empirical treatment unless an earlier period applies. |
 | `syndrome_1_empiric_drug_trim_sulf_score` | `0.69` | Relative score for trim sulf in empirical treatment unless an earlier period applies. |
 | `syndrome_1_empiric_drug_vancomycin_score` | `0.3` | Relative score for vancomycin in empirical treatment unless an earlier period applies. |
-| `syndrome_1_initiation_multiplier` | `6.0` | Multiplier on antibiotic initiation odds when this is the dominant syndrome. |
+| `syndrome_1_initiation_multiplier` | `6.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 ##### `[parameters.syndrome_02_skin_and_soft_tissue]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_2_bacteria_growth_multiplier` | `1.1` | Factor on daily growth in infection level for this syndrome. |
+| `syndrome_2_bacteria_growth_multiplier` | `1.1` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_2_empiric_drug_amoxicillin_clavulanate_score` | `4.62` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
 | `syndrome_2_empiric_drug_amoxicillin_score` | `2.992` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
 | `syndrome_2_empiric_drug_ampicillin_score` | `2.464` | Relative score for ampicillin in empirical treatment unless an earlier period applies. |
@@ -10921,13 +10990,13 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_2_empiric_drug_tedizolid_score` | `85.0` | Relative score for tedizolid in empirical treatment unless an earlier period applies. |
 | `syndrome_2_empiric_drug_trim_sulf_score` | `0.575` | Relative score for trim sulf in empirical treatment unless an earlier period applies. |
 | `syndrome_2_empiric_drug_vancomycin_score` | `90.0` | Relative score for vancomycin in empirical treatment unless an earlier period applies. |
-| `syndrome_2_initiation_multiplier` | `6.0` | Multiplier on antibiotic initiation odds when this is the dominant syndrome. |
+| `syndrome_2_initiation_multiplier` | `6.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 ##### `[parameters.syndrome_03_respiratory]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_3_bacteria_growth_multiplier` | `1.2` | Factor on daily growth in infection level for this syndrome. |
+| `syndrome_3_bacteria_growth_multiplier` | `1.2` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_3_empiric_drug_amoxicillin_clavulanate_score` | `8.8` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
 | `syndrome_3_empiric_drug_amoxicillin_score` | `3.96` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
 | `syndrome_3_empiric_drug_ampicillin_score` | `2.024` | Relative score for ampicillin in empirical treatment unless an earlier period applies. |
@@ -10951,13 +11020,13 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_3_empiric_drug_penicillin_g_score` | `3.96` | Relative score for penicillin g in empirical treatment unless an earlier period applies. |
 | `syndrome_3_empiric_drug_piperacillin_tazobactam_score` | `8.8` | Relative score for piperacillin tazobactam in empirical treatment unless an earlier period applies. |
 | `syndrome_3_empiric_drug_vancomycin_score` | `8.0` | Relative score for vancomycin in empirical treatment unless an earlier period applies. |
-| `syndrome_3_initiation_multiplier` | `10.0` | Multiplier on antibiotic initiation odds when this is the dominant syndrome. |
+| `syndrome_3_initiation_multiplier` | `10.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 ##### `[parameters.syndrome_04_bloodstream]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_4_bacteria_growth_multiplier` | `1.4` | Factor on daily growth in infection level for this syndrome. |
+| `syndrome_4_bacteria_growth_multiplier` | `1.4` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_4_empiric_drug_amikacin_score` | `73.8` | Relative score for amikacin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_amoxicillin_clavulanate_score` | `3.85` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_amoxicillin_score` | `3.96` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
@@ -10991,13 +11060,13 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_4_empiric_drug_tedizolid_score` | `120.0` | Relative score for tedizolid in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_tobramycin_score` | `65.6` | Relative score for tobramycin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_vancomycin_score` | `150.0` | Relative score for vancomycin in empirical treatment unless an earlier period applies. |
-| `syndrome_4_initiation_multiplier` | `16.0` | Multiplier on antibiotic initiation odds when this is the dominant syndrome. |
+| `syndrome_4_initiation_multiplier` | `16.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 ##### `[parameters.syndrome_05_intra_abdominal]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_5_bacteria_growth_multiplier` | `1.15` | Factor on daily growth in infection level for this syndrome. |
+| `syndrome_5_bacteria_growth_multiplier` | `1.15` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_5_empiric_drug_amikacin_score` | `57.4` | Relative score for amikacin in empirical treatment unless an earlier period applies. |
 | `syndrome_5_empiric_drug_amoxicillin_clavulanate_score` | `9.9` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
 | `syndrome_5_empiric_drug_amoxicillin_score` | `4.928` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
@@ -11021,13 +11090,13 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_5_empiric_drug_metronidazole_score` | `8.0` | Relative score for metronidazole in empirical treatment unless an earlier period applies. |
 | `syndrome_5_empiric_drug_piperacillin_tazobactam_score` | `24.2` | Relative score for piperacillin tazobactam in empirical treatment unless an earlier period applies. |
 | `syndrome_5_empiric_drug_trim_sulf_score` | `0.115` | Relative score for trim sulf in empirical treatment unless an earlier period applies. |
-| `syndrome_5_initiation_multiplier` | `10.0` | Multiplier on antibiotic initiation odds when this is the dominant syndrome. |
+| `syndrome_5_initiation_multiplier` | `10.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 ##### `[parameters.syndrome_06_central_nervous_system]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_6_bacteria_growth_multiplier` | `1.3` | Factor on daily growth in infection level for this syndrome. |
+| `syndrome_6_bacteria_growth_multiplier` | `1.3` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_6_empiric_drug_ampicillin_score` | `9.68` | Relative score for ampicillin in empirical treatment unless an earlier period applies. |
 | `syndrome_6_empiric_drug_cefepime_score` | `18.0` | Relative score for cefepime in empirical treatment unless an earlier period applies. |
 | `syndrome_6_empiric_drug_cefixime_score` | `0.7216` | Relative score for cefixime in empirical treatment unless an earlier period applies. |
@@ -11041,13 +11110,13 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_6_empiric_drug_piperacillin_tazobactam_score` | `1.1` | Relative score for piperacillin tazobactam in empirical treatment unless an earlier period applies. |
 | `syndrome_6_empiric_drug_rifampicin_score` | `1.0` | Relative score for rifampicin in empirical treatment unless an earlier period applies. |
 | `syndrome_6_empiric_drug_vancomycin_score` | `90.0` | Relative score for vancomycin in empirical treatment unless an earlier period applies. |
-| `syndrome_6_initiation_multiplier` | `14.0` | Multiplier on antibiotic initiation odds when this is the dominant syndrome. |
+| `syndrome_6_initiation_multiplier` | `14.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 ##### `[parameters.syndrome_07_gastrointestinal]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_7_bacteria_growth_multiplier` | `1.1` | Factor on daily growth in infection level for this syndrome. |
+| `syndrome_7_bacteria_growth_multiplier` | `1.1` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_7_empiric_drug_amoxicillin_clavulanate_score` | `2.42` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_amoxicillin_score` | `2.024` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_ampicillin_score` | `2.024` | Relative score for ampicillin in empirical treatment unless an earlier period applies. |
@@ -11065,13 +11134,13 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_7_empiric_drug_penicillin_g_score` | `2.024` | Relative score for penicillin g in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_rifampicin_score` | `0.5` | Relative score for rifampicin in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_trim_sulf_score` | `0.23` | Relative score for trim sulf in empirical treatment unless an earlier period applies. |
-| `syndrome_7_initiation_multiplier` | `8.0` | Multiplier on antibiotic initiation odds when this is the dominant syndrome. |
+| `syndrome_7_initiation_multiplier` | `8.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 ##### `[parameters.syndrome_08_genital_and_sti]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_8_bacteria_growth_multiplier` | `0.9` | Factor on daily growth in infection level for this syndrome. |
+| `syndrome_8_bacteria_growth_multiplier` | `0.9` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_8_empiric_drug_amoxicillin_clavulanate_score` | `3.3` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
 | `syndrome_8_empiric_drug_amoxicillin_score` | `2.024` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
 | `syndrome_8_empiric_drug_amoxicillin_score_before_1987` | `25.0` | Relative score for amoxicillin in empirical treatment before 1987. |
@@ -11108,13 +11177,13 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_8_empiric_drug_trim_sulf_score` | `0.115` | Relative score for trim sulf in empirical treatment unless an earlier period applies. |
 | `syndrome_8_empiric_drug_trim_sulf_score_before_1990` | `220.0` | Relative score for trim sulf in empirical treatment before 1990. |
 | `syndrome_8_empiric_drug_trim_sulf_score_before_2000` | `40.0` | Relative score for trim sulf in empirical treatment before 2000. |
-| `syndrome_8_initiation_multiplier` | `12.0` | Multiplier on antibiotic initiation odds when this is the dominant syndrome. |
+| `syndrome_8_initiation_multiplier` | `12.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 ##### `[parameters.syndrome_09_bone_and_joint]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_9_bacteria_growth_multiplier` | `0.85` | Factor on daily growth in infection level for this syndrome. |
+| `syndrome_9_bacteria_growth_multiplier` | `0.85` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_9_empiric_drug_ampicillin_score` | `7.92` | Relative score for ampicillin in empirical treatment unless an earlier period applies. |
 | `syndrome_9_empiric_drug_cefazolin_score` | `7.6` | Relative score for cefazolin in empirical treatment unless an earlier period applies. |
 | `syndrome_9_empiric_drug_ceftaroline_score` | `25.0` | Relative score for ceftaroline in empirical treatment unless an earlier period applies. |
@@ -11134,13 +11203,13 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_9_empiric_drug_tedizolid_score` | `130.0` | Relative score for tedizolid in empirical treatment unless an earlier period applies. |
 | `syndrome_9_empiric_drug_trim_sulf_score` | `0.575` | Relative score for trim sulf in empirical treatment unless an earlier period applies. |
 | `syndrome_9_empiric_drug_vancomycin_score` | `150.0` | Relative score for vancomycin in empirical treatment unless an earlier period applies. |
-| `syndrome_9_initiation_multiplier` | `4.0` | Multiplier on antibiotic initiation odds when this is the dominant syndrome. |
+| `syndrome_9_initiation_multiplier` | `4.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 ##### `[parameters.syndrome_10_other]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_10_bacteria_growth_multiplier` | `1.0` | Factor on daily growth in infection level for this syndrome. |
+| `syndrome_10_bacteria_growth_multiplier` | `1.0` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_10_empiric_drug_azithromycin_score` | `0.5` | Relative score for azithromycin in empirical treatment unless an earlier period applies. |
 | `syndrome_10_empiric_drug_aztreonam_avibactam_score` | `2.0` | Relative score for aztreonam avibactam in empirical treatment unless an earlier period applies. |
 | `syndrome_10_empiric_drug_aztreonam_score` | `30.0` | Relative score for aztreonam in empirical treatment unless an earlier period applies. |
@@ -11155,7 +11224,7 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_10_empiric_drug_meropenem_score` | `1500.0` | Relative score for meropenem in empirical treatment unless an earlier period applies. |
 | `syndrome_10_empiric_drug_piperacillin_tazobactam_score` | `13.2` | Relative score for piperacillin tazobactam in empirical treatment unless an earlier period applies. |
 | `syndrome_10_empiric_drug_vancomycin_score` | `150.0` | Relative score for vancomycin in empirical treatment unless an earlier period applies. |
-| `syndrome_10_initiation_multiplier` | `4.0` | Multiplier on antibiotic initiation odds when this is the dominant syndrome. |
+| `syndrome_10_initiation_multiplier` | `4.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 [Back to the inventory](#b12-complete-amr-configuration-inventory)
 
@@ -11188,7 +11257,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `acinetobacter_baumannii_sepsis_baseline_log_odds` | `-0.8` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `acinetobacter_baumannii_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `acinetobacter_baumannii_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `acinetobacter_baumannii_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `acinetobacter_baumannii_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_bacteroides_fragilis]`
 
@@ -11205,7 +11274,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `bacteroides_fragilis_non_sepsis_infection_death_log_odds` | `1.5` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `bacteroides_fragilis_symptom_onset_base_log_odds` | `-0.2` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `bacteroides_fragilis_symptom_onset_delay_days` | `2.0` | Minimum infection duration before symptoms can start. The model counts 2 whole days. |
-| `bacteroides_fragilis_symptom_onset_threshold_level` | `1.2` | Minimum infection level for the symptom onset draw. |
+| `bacteroides_fragilis_symptom_onset_threshold_level` | `1.2` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_bordetella_pertussis]`
 
@@ -11225,7 +11294,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `bordetella_pertussis_sepsis_baseline_log_odds` | `-6.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `bordetella_pertussis_symptom_onset_base_log_odds` | `-0.6` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `bordetella_pertussis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `bordetella_pertussis_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `bordetella_pertussis_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_burkholderia_cepacia_complex]`
 
@@ -11241,7 +11310,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `burkholderia_cepacia_complex_log_odds_microbiome_vs_infection` | `0.5` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `burkholderia_cepacia_complex_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `burkholderia_cepacia_complex_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `burkholderia_cepacia_complex_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `burkholderia_cepacia_complex_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_campylobacter_jejuni]`
 
@@ -11267,7 +11336,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `campylobacter_jejuni_sepsis_baseline_log_odds` | `-19.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `campylobacter_jejuni_symptom_onset_base_log_odds` | `0.0` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `campylobacter_jejuni_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `campylobacter_jejuni_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `campylobacter_jejuni_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_chlamydia_trachomatis]`
 
@@ -11292,7 +11361,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `chlamydia_trachomatis_sepsis_baseline_log_odds` | `-17.1` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `chlamydia_trachomatis_symptom_onset_base_log_odds` | `-3.5` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `chlamydia_trachomatis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `chlamydia_trachomatis_symptom_onset_threshold_level` | `0.8` | Minimum infection level for the symptom onset draw. |
+| `chlamydia_trachomatis_symptom_onset_threshold_level` | `0.8` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_citrobacter_spp]`
 
@@ -11309,7 +11378,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `citrobacter_spp._microbiome_clearance_probability_per_day` | `0.08` | Daily baseline probability that carriage of this organism ends. |
 | `citrobacter_spp._sepsis_baseline_log_odds` | `-4.8` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `citrobacter_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `citrobacter_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `citrobacter_spp._symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_clostridioides_difficile]`
 
@@ -11334,7 +11403,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `clostridioides_difficile_non_sepsis_infection_death_log_odds` | `2.0` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `clostridioides_difficile_sepsis_baseline_log_odds` | `-8.6` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `clostridioides_difficile_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `clostridioides_difficile_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `clostridioides_difficile_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_enterobacter_cloacae]`
 
@@ -11351,7 +11420,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `enterobacter_cloacae_microbiome_clearance_probability_per_day` | `0.04` | Daily baseline probability that carriage of this organism ends. |
 | `enterobacter_cloacae_sepsis_baseline_log_odds` | `-2.2` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `enterobacter_cloacae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `enterobacter_cloacae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `enterobacter_cloacae_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_enterobacter_spp]`
 
@@ -11369,7 +11438,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `enterobacter_spp._sepsis_baseline_log_odds` | `-1.3` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `enterobacter_spp._sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `enterobacter_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `enterobacter_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `enterobacter_spp._symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_enterococcus_faecalis]`
 
@@ -11389,7 +11458,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `enterococcus_faecalis_sepsis_baseline_log_odds` | `-0.8` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `enterococcus_faecalis_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `enterococcus_faecalis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `enterococcus_faecalis_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `enterococcus_faecalis_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_enterococcus_faecium]`
 
@@ -11410,7 +11479,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `enterococcus_faecium_sepsis_baseline_log_odds` | `-0.8` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `enterococcus_faecium_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `enterococcus_faecium_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `enterococcus_faecium_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `enterococcus_faecium_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_escherichia_coli]`
 
@@ -11435,7 +11504,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `escherichia_coli_neonatal_sepsis_log_odds` | `0.511` | Extra sepsis onset log-odds for this organism through day 28, added to the general age term. |
 | `escherichia_coli_sepsis_baseline_log_odds` | `-9.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `escherichia_coli_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `escherichia_coli_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `escherichia_coli_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_haemophilus_influenzae]`
 
@@ -11472,7 +11541,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `haemophilus_influenzae_pediatric_sepsis_log_odds` | `0.734` | Extra sepsis onset log-odds for this organism after day 28 through age 18, added to the general age term. |
 | `haemophilus_influenzae_sepsis_baseline_log_odds` | `-10.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `haemophilus_influenzae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `haemophilus_influenzae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `haemophilus_influenzae_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_helicobacter_pylori]`
 
@@ -11497,7 +11566,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `helicobacter_pylori_sepsis_baseline_log_odds` | `-500.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `helicobacter_pylori_symptom_onset_base_log_odds` | `-2.0` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `helicobacter_pylori_symptom_onset_delay_days` | `30.0` | Minimum infection duration before symptoms can start. The model counts 30 whole days. |
-| `helicobacter_pylori_symptom_onset_threshold_level` | `1.5` | Minimum infection level for the symptom onset draw. |
+| `helicobacter_pylori_symptom_onset_threshold_level` | `1.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 | `helicobacter_pylori_treatment_failure_no_second_line_probability` | `0.8` | Chance of stopping after failure without an immediate replacement course for this organism. |
 
 ##### `[parameters.organism_invasive_non_typhoidal_salmonella_spp]`
@@ -11515,7 +11584,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `invasive_non-typhoidal_salmonella_spp._microbiome_clearance_probability_per_day` | `0.12` | Daily baseline probability that carriage of this organism ends. |
 | `invasive_non-typhoidal_salmonella_spp._sepsis_baseline_log_odds` | `-6.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `invasive_non-typhoidal_salmonella_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `invasive_non-typhoidal_salmonella_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `invasive_non-typhoidal_salmonella_spp._symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_klebsiella_pneumoniae]`
 
@@ -11534,7 +11603,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `klebsiella_pneumoniae_microbiome_clearance_probability_per_day` | `0.03` | Daily baseline probability that carriage of this organism ends. |
 | `klebsiella_pneumoniae_sepsis_baseline_log_odds` | `-5.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `klebsiella_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `klebsiella_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `klebsiella_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_legionella_pneumophila]`
 
@@ -11550,7 +11619,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `legionella_pneumophila_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `legionella_pneumophila_sepsis_baseline_log_odds` | `-7.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `legionella_pneumophila_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `legionella_pneumophila_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `legionella_pneumophila_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_listeria_monocytogenes]`
 
@@ -11573,7 +11642,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `listeria_monocytogenes_neonatal_sepsis_log_odds` | `0.693` | Extra sepsis onset log-odds for this organism through day 28, added to the general age term. |
 | `listeria_monocytogenes_sepsis_baseline_log_odds` | `-5.4` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `listeria_monocytogenes_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `listeria_monocytogenes_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `listeria_monocytogenes_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_mdr_mycobacterium_tuberculosis]`
 
@@ -11595,7 +11664,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `mdr_mycobacterium_tuberculosis_sepsis_baseline_log_odds` | `-37.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `mdr_mycobacterium_tuberculosis_symptom_onset_base_log_odds` | `-6.9` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `mdr_mycobacterium_tuberculosis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `mdr_mycobacterium_tuberculosis_symptom_onset_threshold_level` | `2.0` | Minimum infection level for the symptom onset draw. |
+| `mdr_mycobacterium_tuberculosis_symptom_onset_threshold_level` | `2.0` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_moraxella_catarrhalis]`
 
@@ -11618,7 +11687,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `moraxella_catarrhalis_sepsis_baseline_log_odds` | `-12.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `moraxella_catarrhalis_symptom_onset_base_log_odds` | `-2.9` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `moraxella_catarrhalis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `moraxella_catarrhalis_symptom_onset_threshold_level` | `2.0` | Minimum infection level for the symptom onset draw. |
+| `moraxella_catarrhalis_symptom_onset_threshold_level` | `2.0` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_morganella_spp]`
 
@@ -11635,7 +11704,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `morganella_spp._microbiome_clearance_probability_per_day` | `0.1` | Daily baseline probability that carriage of this organism ends. |
 | `morganella_spp._sepsis_baseline_log_odds` | `-5.9` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `morganella_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `morganella_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `morganella_spp._symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_mycoplasma_genitalium]`
 
@@ -11652,7 +11721,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `mycoplasma_genitalium_non_sepsis_infection_death_log_odds` | `-4.5` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `mycoplasma_genitalium_symptom_onset_base_log_odds` | `-2.0` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `mycoplasma_genitalium_symptom_onset_delay_days` | `5.0` | Minimum infection duration before symptoms can start. The model counts 5 whole days. |
-| `mycoplasma_genitalium_symptom_onset_threshold_level` | `0.9` | Minimum infection level for the symptom onset draw. |
+| `mycoplasma_genitalium_symptom_onset_threshold_level` | `0.9` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_mycoplasma_pneumoniae]`
 
@@ -11669,7 +11738,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `mycoplasma_pneumoniae_non_sepsis_infection_death_log_odds` | `-0.7` | Organism adjustment added to the log-odds of infection death without sepsis. |
 | `mycoplasma_pneumoniae_sepsis_baseline_log_odds` | `-16.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `mycoplasma_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `mycoplasma_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `mycoplasma_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_neisseria_gonorrhoeae]`
 
@@ -11697,7 +11766,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `neisseria_gonorrhoeae_sepsis_baseline_log_odds` | `-50.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `neisseria_gonorrhoeae_symptom_onset_base_log_odds` | `-1.1` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `neisseria_gonorrhoeae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `neisseria_gonorrhoeae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `neisseria_gonorrhoeae_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_neisseria_meningitidis]`
 
@@ -11734,7 +11803,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `neisseria_meningitidis_sepsis_death_log_odds_override` | `1.0` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `neisseria_meningitidis_symptom_onset_base_log_odds` | `-1.1` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `neisseria_meningitidis_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `neisseria_meningitidis_symptom_onset_threshold_level` | `3.0` | Minimum infection level for the symptom onset draw. |
+| `neisseria_meningitidis_symptom_onset_threshold_level` | `3.0` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 | `neisseria_meningitidis_young_adult_sepsis_log_odds` | `0.336` | Extra sepsis onset log-odds for this organism after age 18 through age 65, added to the general age term. |
 
 ##### `[parameters.organism_p_stuartii]`
@@ -11752,7 +11821,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `p_stuartii_microbiome_clearance_probability_per_day` | `0.09` | Daily baseline probability that carriage of this organism ends. |
 | `p_stuartii_symptom_onset_base_log_odds` | `0.2` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `p_stuartii_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `p_stuartii_symptom_onset_threshold_level` | `0.75` | Minimum infection level for the symptom onset draw. |
+| `p_stuartii_symptom_onset_threshold_level` | `0.75` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_proteus_spp]`
 
@@ -11769,7 +11838,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `proteus_spp._microbiome_clearance_probability_per_day` | `0.08` | Daily baseline probability that carriage of this organism ends. |
 | `proteus_spp._sepsis_baseline_log_odds` | `-5.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `proteus_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `proteus_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `proteus_spp._symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_pseudomonas_aeruginosa]`
 
@@ -11790,7 +11859,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `pseudomonas_aeruginosa_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `pseudomonas_aeruginosa_symptom_onset_base_log_odds` | `-1.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `pseudomonas_aeruginosa_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `pseudomonas_aeruginosa_symptom_onset_threshold_level` | `0.8` | Minimum infection level for the symptom onset draw. |
+| `pseudomonas_aeruginosa_symptom_onset_threshold_level` | `0.8` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_salmonella_enterica_serovar_paratyphi_a]`
 
@@ -11808,7 +11877,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `salmonella_enterica_serovar_paratyphi_a_sepsis_baseline_log_odds` | `-7.9` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `salmonella_enterica_serovar_paratyphi_a_symptom_onset_base_log_odds` | `-0.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `salmonella_enterica_serovar_paratyphi_a_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `salmonella_enterica_serovar_paratyphi_a_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `salmonella_enterica_serovar_paratyphi_a_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_salmonella_enterica_serovar_typhi]`
 
@@ -11848,7 +11917,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `salmonella_enterica_serovar_typhi_sepsis_baseline_log_odds` | `-5.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `salmonella_enterica_serovar_typhi_symptom_onset_base_log_odds` | `-0.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `salmonella_enterica_serovar_typhi_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `salmonella_enterica_serovar_typhi_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `salmonella_enterica_serovar_typhi_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_serratia_spp]`
 
@@ -11865,7 +11934,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `serratia_spp._microbiome_clearance_probability_per_day` | `0.1` | Daily baseline probability that carriage of this organism ends. |
 | `serratia_spp._sepsis_baseline_log_odds` | `-1.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `serratia_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `serratia_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `serratia_spp._symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_shigella_spp]`
 
@@ -11907,7 +11976,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `shigella_spp._sepsis_baseline_log_odds` | `-27.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `shigella_spp._symptom_onset_base_log_odds` | `0.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `shigella_spp._symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `shigella_spp._symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `shigella_spp._symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_staphylococcus_aureus]`
 
@@ -11929,7 +11998,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `staphylococcus_aureus_sepsis_baseline_log_odds` | `-7.7` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `staphylococcus_aureus_symptom_onset_base_log_odds` | `0.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `staphylococcus_aureus_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `staphylococcus_aureus_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `staphylococcus_aureus_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 | `staphylococcus_aureus_young_adult_sepsis_log_odds` | `0.588` | Extra sepsis onset log-odds for this organism after age 18 through age 65, added to the general age term. |
 
 ##### `[parameters.organism_staphylococcus_epidermidis]`
@@ -11951,7 +12020,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `staphylococcus_epidermidis_sepsis_baseline_log_odds` | `-6.3` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `staphylococcus_epidermidis_symptom_onset_base_log_odds` | `-1.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `staphylococcus_epidermidis_symptom_onset_delay_days` | `3.0` | Minimum infection duration before symptoms can start. The model counts 3 whole days. |
-| `staphylococcus_epidermidis_symptom_onset_threshold_level` | `1.0` | Minimum infection level for the symptom onset draw. |
+| `staphylococcus_epidermidis_symptom_onset_threshold_level` | `1.0` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_stenotrophomonas_maltophilia]`
 
@@ -11973,7 +12042,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `stenotrophomonas_maltophilia_sepsis_baseline_log_odds` | `-6.1` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `stenotrophomonas_maltophilia_symptom_onset_base_log_odds` | `-0.6` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `stenotrophomonas_maltophilia_symptom_onset_delay_days` | `2.5` | Minimum infection duration before symptoms can start. The model counts 2 whole days. |
-| `stenotrophomonas_maltophilia_symptom_onset_threshold_level` | `0.9` | Minimum infection level for the symptom onset draw. |
+| `stenotrophomonas_maltophilia_symptom_onset_threshold_level` | `0.9` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_streptococcus_agalactiae]`
 
@@ -11992,7 +12061,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_agalactiae_sepsis_baseline_log_odds` | `-2.1` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `streptococcus_agalactiae_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `streptococcus_agalactiae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `streptococcus_agalactiae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `streptococcus_agalactiae_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_streptococcus_pneumoniae]`
 
@@ -12019,7 +12088,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_pneumoniae_sepsis_baseline_log_odds` | `-8.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `streptococcus_pneumoniae_symptom_onset_base_log_odds` | `1.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `streptococcus_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `streptococcus_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `streptococcus_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_streptococcus_pyogenes]`
 
@@ -12038,7 +12107,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_pyogenes_sepsis_baseline_log_odds` | `-4.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `streptococcus_pyogenes_symptom_onset_base_log_odds` | `0.85` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `streptococcus_pyogenes_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `streptococcus_pyogenes_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `streptococcus_pyogenes_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_treponema_pallidum]`
 
@@ -12062,7 +12131,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `treponema_pallidum_sepsis_baseline_log_odds` | `-9.1` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `treponema_pallidum_symptom_onset_base_log_odds` | `-2.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `treponema_pallidum_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `treponema_pallidum_symptom_onset_threshold_level` | `0.6` | Minimum infection level for the symptom onset draw. |
+| `treponema_pallidum_symptom_onset_threshold_level` | `0.6` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_vibrio_cholerae]`
 
@@ -12097,7 +12166,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `vibrio_cholerae_sepsis_baseline_log_odds` | `-5.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `vibrio_cholerae_symptom_onset_base_log_odds` | `0.0` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `vibrio_cholerae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `vibrio_cholerae_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `vibrio_cholerae_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 ##### `[parameters.organism_yersinia_enterocolitica]`
 
@@ -12113,7 +12182,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `yersinia_enterocolitica_microbiome_clearance_probability_per_day` | `0.25` | Daily baseline probability that carriage of this organism ends. |
 | `yersinia_enterocolitica_sepsis_baseline_log_odds` | `-7.6` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `yersinia_enterocolitica_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
-| `yersinia_enterocolitica_symptom_onset_threshold_level` | `0.5` | Minimum infection level for the symptom onset draw. |
+| `yersinia_enterocolitica_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
 [Back to the inventory](#b12-complete-amr-configuration-inventory)
 
@@ -23100,6 +23169,8 @@ Every retained row has every column. There is no blank, `NA`, null, or sentinel 
 
 Individual `infection_journeys/` files belong to a logging option of the earlier engine. A base run produces aggregate daily files. Those rows cannot reconstruct an individual infection history.
 
+**Clinical course summaries.** [Appendix D](#course-observations) describes counters held in each worker's Rust run report. They do not add columns to the main or regional CSV. The published syndrome counts still use the primary site. The daily files alone cannot give the proportion who recovered after mild symptoms without antibiotic exposure, the duration of residual infection or the number of secondary bloodstream events.
+
 ---
 
 *Appendix B includes curated parameter tables and a complete generated key inventory for [the configuration file](../../inputs/amr-config.toml), including read-only historical entries. Some symbols in the text describe derived quantities and have no independent parameter key. Use the revision and effective settings recorded with each run.*
@@ -23161,14 +23232,10 @@ These quantities have one value for each infection, except the counts, which hav
 | Episode | One infection of one person with one bacterium. | Begins in step 9. Ends in step 11, when the level reaches zero or the immune system clears the infection, or when the person dies. | `person`, `person_link` and `stream` (a key for random draws) |
 | First day of drug effect | The first day on which step 10 applies to the infection. It is always the day after the infection began, so it also gives the starting day. | Set when the episode begins. | `resistance_activity_eligible_day` |
 | Level | The amount of bacteria, in model units. The infection is active above 0.001 and fading at or below it (§4.2). | Starts at the initial level for the bacterium and changes in step 11. | `level` |
-| Syndrome | The site or type of illness, one of ten (§4.1). | Drawn when the episode begins. It influences prescribing only while the infection is active and has symptoms. | `syndrome` |
-| Growth and clearance | The basic daily change in the level without treatment, and the basic chance that the immune system clears the infection. | Set when the episode begins. Updated when the person's age group or immunodeficiency changes. | `baseline_change`, `clearance_base_log_odds` |
+| Primary syndrome | One of ten initial presentations for this episode (§4.1). | Assigned once. It remains the source for growth, penetration and reporting even if secondary bloodstream involvement develops. | `syndrome` |
+| Growth and immune action | The baseline change in level and the base log-odds for the usual immune draw. | Set at acquisition and updated for age group and immunodeficiency changes. Immune control suppresses the growth term and changes subsequent clearance draws (§4.4). | `baseline_change`, `clearance_base_log_odds` |
 | Length of the episode | The number of days in the episode. Days of treatment and days of sepsis are counted separately. | Starts at zero and rises by one each day. | `clearance_duration_days` |
 | Yes-or-no facts | Symptoms, severe symptoms, sepsis, reported serious resistance, susceptibility result ready, acquired in hospital, resistance to any drug, and carriage of the same bacterium. | Each follows its own rule. The place where the infection was acquired stays the same if the person later enters or leaves hospital. | `clinical_flags` |
-| Primary site and blood | Actual blood involvement and recorded clinical evidence. | Secondary involvement can resolve independently of its primary site. | `bloodstream_involvement`, `bloodstream_involvement_known` |
-| Immune control | Early propensity is fixed at acquisition. Control can be reached during the episode. | Control suppresses baseline growth until clearance. | `early_immune_control_propensity`, `immune_controlled` |
-| Symptoms | Last onset day (unset until symptoms first appear) and the fixed severity threshold. | The current symptomatic duration is elapsed time from the most recent onset while symptoms are present. | `most_recent_symptom_onset_day`, `severe_symptom_threshold` |
-| Consultation | An episode remembers contact. Daily contact can be absent, a consultation or a reassessment. | First contact sets the persistent indicator. | `has_sought_medical_attention`, `contact` |
 | Number of episodes | All episodes of the person, active and fading. | Changes when an episode begins or ends. | `active_infections_by_person` |
 | Number of active infections | Infections with a level above 0.001. The rules for discharge (§2.4) and for *H. pylori* and sepsis (§4.3) use it. | Changes when an infection becomes active, fades or ends. | `active_above_eps_infections_by_person` |
 | Active infections in the results | The same count without *H. pylori*, for the general clinical results. It cannot replace either count above. | Changes with the number of active infections. | `active_clinical_infections_by_person` |
@@ -23178,6 +23245,34 @@ These quantities have one value for each infection, except the counts, which hav
 | Identification | Whether a test has identified the bacterium. A missing value means that it has not been identified. It does not mean a negative test. | Can be set in step 11. Removed when the infection fades or ends. | `diagnostic_slot`, `identified_infections_by_person` |
 | Susceptibility test (AST) | The day of the order, the result and its reporting errors. A result without any resistance is still a result. | Ordered and completed in step 11, after identification. The result reflects the infection on the day of completion and is not updated later. Removed when the infection fades or ends. | `DiagnosticStore.initiated_day`, `result_profile`, `result_error_mask` |
 | Reported serious resistance | The number of infections with a positive reported result for the marker drug (§5.4). Resistance to the marker drug when the infection begins is a separate observation. | Changes when a result is completed or removed. | `serious_resistance_infections_by_person` |
+
+<a name="episode-dictionary"></a>
+
+#### Clinical episode variables and events
+
+The following seven variables belong to an individual infection. A person with two infections has two sets of values. Each set lasts for the episode, including periods of clinical recovery before clearance. A later acquisition has a fresh record. The [episode code](../../src/engine_v3/genotype_epoch/course.rs) defines the general rules and [§4.4](#episode-inputs) gives the provisional values.
+
+| Stored variable | Type and initial value | What changes it |
+|---|---|---|
+| `bloodstream_involvement` | Yes for primary bloodstream presentations, otherwise no | Secondary involvement can begin or end while the source infection persists. |
+| `bloodstream_involvement_known` | No | Clinical evidence sets this to yes. It can remain yes after secondary involvement resolves. |
+| `early_immune_control_propensity` | Yes or no, drawn at acquisition | Fixed. It modifies the first seven immune draws and is hidden from the prescribing decision. |
+| `immune_controlled` | No | Set to yes when immune action reduces the infection to a low positive level. Drug suppression alone does not set it. |
+| `most_recent_symptom_onset_day` | Unset | Records the model day on each onset, including recurrence. Day zero is valid. Resolution leaves the date in place. |
+| `severe_symptom_threshold` | A level drawn at acquisition | Fixed. Current symptoms and level determine whether the severe flag is set. |
+| `has_sought_medical_attention` | No | First assessment, including inpatient assessment, sets it to yes for the rest of this episode. |
+
+**Daily events and pending review.** `contact` distinguishes no contact, first consultation and reassessment. The next daily contact check clears the previous event. A separate flag, `review_due`, carries a request for reassessment between daily steps. It is cleared at contact or when ordinary symptoms resolve in a continuing active episode. The model keeps no date of last attendance.
+
+| Clinical question | How the program answers it |
+|---|---|
+| Has the episode ever caused symptoms? | An onset day has been recorded. |
+| How long have current symptoms lasted? | While symptomatic, subtract the most recent onset day from today. Elapsed time is zero on the day of onset. The cumulative observation below counts that day as one symptomatic day. |
+| Is the infection residual after clinical recovery? | The level is positive, an onset date exists and neither symptoms nor sepsis is present. |
+| Is illness mild or moderate today? | Symptoms are present without severe symptoms or sepsis. An episode can still become severe later. |
+| Is the severe flag set? | Symptoms are present and the level exceeds the episode threshold. The program retains this flag and updates the person's severe-infection count. |
+| Was there a consultation or reassessment today? | Read today's `contact` event for this episode. |
+| Is there a supportive-care signal? | Check hospital status and today's relevant contact. Onset is assessed per episode. Mortality is assessed once per person across septic episodes (§10.2). |
 
 #### Treatment, toxicity and follow-up
 
@@ -23234,6 +23329,20 @@ These records are used only for the results. They never affect care or treatment
 | Region and care setting at the start of the day | Some results use the current region and care setting from before the day's changes. Regional resistance uses the home region. | Noted when either one changes during the day. | `schema6_classification_tags` |
 | Daily totals | Counts of events, and of people or infections in each group. A total over all bacteria can exceed the number of people, because one person can have several infections. | Each worker counts its own people. The counts are added together for each day. | [`WorkerDailySummary`](../../src/engine_v3/daily_summary.rs) |
 
+<a name="course-observations"></a>
+
+**Episode observations for structural assessment.** The [clinical tracking code](../../src/engine_v3/genotype_epoch/course.rs) records history for analysis. It does not use these observations to change clinical decisions. `course_by_syndrome` in each [worker report](../../src/engine_v3/genotype_epoch.rs) groups the general episodes by primary syndrome. It excludes *H. pylori* and MDR-TB. Combine workers for the same run before calculating proportions.
+
+| Observation | Counting convention |
+|---|---|
+| Illness history | `ever_severe`, `ever_septic` and `severe_at_onset` distinguish progression from a severe first symptomatic day. `recurrences` counts additional symptom onsets in the same episode. |
+| Days of illness | `symptomatic_days` and `residual_days` count end-of-day states across the episode. A cleared infection contributes neither on its final day. |
+| Exposure | `first_antibiotic_day` records the first observed day on any current antibiotic during the episode. `antibiotic_days` counts such days, including the final day if exposed. `antibiotic_days_after_resolution` counts the subset on residual days. These measures include treatment for other indications. |
+| Outcomes | An episode ending in clearance counts in one group, using the highest category reached. Sepsis takes precedence over severe symptoms, then non-severe symptoms, then no symptoms. Infection-associated deaths and competing deaths are counted separately by infection record. Concurrent episodes can contribute more than once per person. |
+| Mild self-limiting illness | `nonsevere_without_antibiotic` counts cleared, symptomatic episodes that never became severe or septic and had no observed antibiotic exposure. Divide by the number of symptomatic episodes ending in clearance to describe that group. This statistic cannot identify which treated episodes would have resolved unaided. |
+| Follow-up | The symptom, exposure, consultation and recurrence totals in `CourseSummary` describe episodes ending in clearance. The `unresolved` count is a snapshot at the end of a run. Adding snapshots across successive intervals can count the same episode twice. |
+| Sepsis endings | Recovery through the sepsis rule, clearing or fading of the associated infection, and death while septic are tallied separately. One infection can contribute more than one sepsis episode. |
+
 ### D.3 Daily update rules
 
 The tables use the step numbers of the day in [§1.1](#11-framework-structure). To save work, the program can plan events in advance or handle similar people together. Each person's daily chances stay the same. The steps are carried out in the [main program](../../src/engine_v3/genotype_epoch.rs), which contains the rules without another link in the last column.
@@ -23246,7 +23355,7 @@ The tables use the step numbers of the day in [§1.1](#11-framework-structure). 
 | Immunodeficiency | 2 | The current state. For a new immunodeficiency, age affects whether it is temporary or chronic (§2.3). | Immunodeficiency can begin or end. | [lifecycle.rs](../../src/engine_v3/lifecycle.rs): `immunodeficiency_transition_rate`, `chronic_probability` |
 | Admission and discharge | 3 | For admission: age, home region, severe symptoms, sepsis and reported serious resistance. For discharge: active infections, sepsis and drugs that need hospital care (§2.4). | A person can enter or leave hospital. The rule uses infections as they were at the end of the previous day. Treatment in step 6 can also lead to admission. | [care.rs](../../src/engine_v3/care.rs): `discharge_allowed`, `set_discharge_eligibility` |
 | Travel | 3 | Being at home and outside hospital, and the home region (§2.5). | A trip can start, or end after 30 days. The home region stays the same. | `progress_travel` |
-| New sepsis | 4 | The bacterium, level and length of the infection, syndrome, age, home region, immunodeficiency, hospital status and care before today's treatment decisions (§4.3). | Sepsis first ends in infections that have faded. Each active infection without sepsis can then become septic. The results count onsets in infections separately from sepsis episodes of people. | `progress_sepsis_onset` |
+| Contact and sepsis onset | 4 | Symptoms and duration, previous attention, pending review, hospital status, bacterial level and current blood involvement, age, organism, home region and immunodeficiency (§§4.3 and 6.1). | After sepsis from faded episodes ends, the model assesses contact and then tests for new sepsis. New sepsis can prompt urgent review. | `assess_contact`, `progress_sepsis_onset` |
 
 #### Treatment and survival
 
@@ -23256,7 +23365,7 @@ The tables use the step numbers of the day in [§1.1](#11-framework-structure). 
 | Drug levels | 5 | Whether the drug is still being taken, its level and its half-life (§6.3). | A current drug returns to its starting level. The level of a stopped drug falls until it counts as zero. | [treatment.rs](../../src/engine_v3/treatment.rs): `decay_and_refill` |
 | Response to treatment | 6 | The infection level now and at the latest start or refresh, the days since then, the bacterium and the syndrome (§6.2). | All checks that are due are made before any treatment changes. After a failure, the drugs can be replaced, ended without replacement or left unchanged. | `progress_treatment_tracking`, `process_treatment_failure` |
 | Restart | 6 | The infection level now and when the drug was stopped, and whether the person takes any drug (§6.2). | Considered once, on the day after an ordinary stop or a toxicity stop. The stopped drug is preferred if it is still suitable. A successful restart rules out a routine start on that day. | `process_treatment_restart` |
-| Routine start and choice of drug | 6 | Current and available drugs, symptoms, syndromes, identification, test results, immunodeficiency, care, allergy and earlier treatment (§6.1 and §6.2). | The model first decides whether treatment starts, and then which drug is chosen. Choosing a current drug again is a refresh, not a new course. | [treatment.rs](../../src/engine_v3/treatment.rs): `initiation_probability`, `choose_drug`, `start_with_context` |
+| Routine start and choice of drug | 6 | Symptoms, visible syndromes, relevant results, current and available drugs, consultation or access without contact, immunodeficiency, allergy and earlier treatment (§6). | A candidate must have a prescribing opportunity and an eligible drug. Choosing a current drug again refreshes the course. | `initiation_probability`, `routine_prescribing_opportunity`, `choose_drug`, `start_with_context` |
 | Toxicity and microbiome disruption | 7 | Drug levels and earlier values. The risk from toxicity also depends on age, immunodeficiency and hospital status (§6.3 and §6.7). | The two are updated separately. Toxicity can stop one drug per person each day, before deaths are decided. | `progress_toxicity` |
 | Death | 8 | Sepsis, toxicity and other active infections, age, immunodeficiency, home region and care after today's treatment decisions (§10). | The causes are checked in the order sepsis, drug toxicity, infection without sepsis and background. The first that applies is the only cause. | `progress_mortality`, with the risks in [mortality.rs](../../src/engine_v3/mortality.rs) |
 | Recovery from sepsis | 8 | The infection level, age, hospital status, immunodeficiency and home region (§4.3). | From the day after onset, a survivor can recover from sepsis. The infection itself can continue. | `progress_sepsis_recovery` |
@@ -23269,8 +23378,8 @@ The tables use the step numbers of the day in [§1.1](#11-framework-structure). 
 | Profile and prevention | 9 | The care setting, the library, carriage of the same bacterium and current drugs (§3.4 and §6.8). | The possible infection receives its mechanisms. Some can come from carriage, as it is after today's carriage changes. If current drugs prevent the infection, no episode begins and no new infection is counted. Otherwise the syndrome is drawn and the episode begins. | `apply_acquisition_events_internal` |
 | Carriage | 9 and 11 | For a new start: the current region, age, hospital status, vaccination, calendar year and microbiome disruption. For its end: how long it has lasted, and drugs (§4.4). For its mechanisms: drugs and hospital status (§8.2). | Carriage can begin, end, or gain or lose mechanisms. An infection with the same bacterium interrupts these changes until the day after it ends. When drugs end that infection in step 11, a separate chance decides whether carriage ends too. | [acquisition.rs](../../src/engine_v3/acquisition.rs): `microbiome_probability`. Main program: `progress_microbiomes`, `resume_carriage_after_infection_episode`, `clear_carriage_after_drug_assisted_resolution` |
 | Resistance and drug effect | 10 | The mechanisms in the infection and in carriage, the drugs in the body and the syndrome (§6, §7 and §8.2). | This applies to infections that began before today. Mechanisms can pass between infection and carriage, new ones can emerge, and mechanisms can spread to the main strain. A mechanism that emerges today can already spread today. The drug effect is calculated last. On the day an infection begins, the results can therefore count its exposure to drugs but not yet an effect. | `apply_activity` |
-| Testing | 11 | Symptoms, the length of the infection, whether tests are available at that time, the current region, hospital status, immunodeficiency and sepsis (§5). | The bacterium can be identified, a susceptibility test can be ordered, and a result that is due becomes ready. These can first influence treatment on the next day. | [testing.rs](../../src/engine_v3/testing.rs): `identification_eligible`, `result_due`, `result_value` |
-| Clearance, level and symptoms | 11 | The level and length of the infection, age, immunodeficiency, syndrome and drug effect (§4.2 and §4.4). | The immune system can control or clear the infection. Otherwise the main strain can lose mechanisms (§7.4), the level changes and symptoms can begin, resolve or recur. A fading infection remains an episode. An infection that reaches zero ends. | `progress_infections` |
+| Testing | 11 | Today's assessment, symptoms, infection duration, availability, region, hospital status, immunodeficiency and sepsis (§5). | New identification and AST initiation require an opportunity. A pending result can return without a new assessment. Evidence of blood involvement can become available. Treatment can first use new information tomorrow. | `identification_eligible`, `assess_blood_evidence`, `result_due`, `result_value` |
+| Immune response, level and symptoms | 11 | Current level, episode age, control state, propensity, primary syndrome, host factors, antibiotic activity and episode threshold (§4). | After the immune draw and reversion step the level changes. The model applies control or clearance, then updates blood involvement, symptoms and severity in continuing records. | `progress_infections`, `immune_probability`, `immune_event`, `update_blood` |
 | Observation of treatment and recovery | After 11 | The drug effect from step 10, current drugs and sepsis. | The first effective treatment of sepsis is counted, and sepsis episodes that have ended are closed. For a person who dies in step 8, this is done just before death. | `observe_clinical_effective_therapy`, `reconcile_recovered_clinical_episodes`, `observe_clinical_death_day` |
 | Gene transfer | 12 | The bacteria present in the person, their mechanisms, current care and drugs (§9). | Mechanisms can pass to another bacterium in an infection or in carriage. A mechanism received today can be passed on from the next day. | `progress_hgt_uniform` |
 | End of the day | 12 | Follow-up checks and births that are due, and the opening record from step 1. | Follow-up is recorded, people are born, the library is refreshed and the results of the day are completed. | [full_output.rs](../../src/engine_v3/full_output.rs) writes the results described in Appendix C |
@@ -23302,7 +23411,7 @@ If you are reading results from the earlier engine, find the name in the left co
 | `presence_microbiome[b]`, `microbiome_disruption_level`, `date_microbiome_acquired[b]` | Carriage, microbiome disruption and the day on which carriage began. |
 | `microbiome_acquired_today[b]`, `microbiome_acquired_on_drug_today[b]`, `microbiome_cleared_today[b]`, `cleared_any_r_microbiome_categories[b][category]` | The beginning and end of carriage are counted each day. These values are not kept for each person. The field mapping shows which categories are always zero in the results. |
 | `vaccination_status[b]` | Vaccination for each person and bacterium. |
-| `infection_has_caused_symptoms[b]` | Symptoms of the infection. They end when it fades or ends. |
+| `infection_has_caused_symptoms[b]` | For current symptoms read the symptomatic flag. For any previous onset check whether `most_recent_symptom_onset_day` has been set. |
 | `test_identified_infection[b]`, `test_for_resistance[b]`, `resistance_test_initiated_day[b]` | Identification, whether the susceptibility result is ready, and the day of the order. An order is not yet a result. |
 | `cur_use_drug[d]`, `drug_use_context[d]`, `cur_level_drug[d]` | Current drugs, the reason for the course and the drug level. |
 | `date_drug_initiated[d]`, `date_drug_initiated_keep[d]`, `ever_taken_drug[d]` | The day of the latest start, for the current course and as a record of past use. The record remains after the drug has left the body. |
@@ -23326,12 +23435,12 @@ If you are reading results from the earlier engine, find the name in the left co
 | `date_last_drug_failure[b]` | The day of the latest treatment failure, kept after the infection ends. |
 | `toxicity_stopped_drug_day[d]` | The day on which toxicity stopped the drug, and the drugs that are avoided for a set time. |
 | `current_number_of_drugs` | Counted from the current drugs. |
-| `active_symptomatic_syndromes` | The different syndromes of active infections with symptoms, collected for the treatment decision. |
-| `under_medical_care` | Worked out before today's treatment decisions for new sepsis, and after them for death. |
+| `active_symptomatic_syndromes` | The visible syndromes of active symptomatic infections. Recorded evidence of blood involvement adds a systemic presentation for prescribing. |
+| `under_medical_care` | The model evaluates the relevant care signal per episode for sepsis onset and per person for mortality (§10.2). An earlier consultation on its own is insufficient. |
 | `severe_symptomatic_infection`, `serious_resistance_test_positive` | The number of the person's infections with severe symptoms, and the number with reported serious resistance. |
 | `immunodeficiency_transition_probability`, `hospitalization_probability`, `travel_probability` | Worked out in the rules for immunodeficiency, admission and travel. |
 | `sepsis_onset_probability[b]` | Worked out for each active infection without sepsis (§4.3). |
-| `antibiotic_initiation_probability`, `drug_cessation_probability[d]`, `drug_selection_score[d]` | Worked out for the start, the ordinary stop and the choice of a drug (§6). |
+| `antibiotic_initiation_probability`, `drug_cessation_probability[d]`, `drug_selection_score[d]` | Calculated for routine candidacy, stopping and drug choice. A routine start also requires an opportunity (§6.1). |
 | `toxicity_death_probability`, `background_death_probability`, `non_sepsis_infection_death_probability`, `sepsis_death_probability`, `sepsis_recovery_probability[b]` | A separate chance for each cause of death (§10), and a chance of recovery for each septic infection of a survivor (§4.3). |
 | `microbiome_acquisition_probability[b]`, `local_profile_sampling_probability[b]`, `microbiome_clearance_probability[b]` | The chances that carriage begins or ends (§4.4), and that a profile comes from the local library or archive (§3.4). |
 | `infection_acquisition_probability[b]`, `incoming_infection_mechanism_mask[b]`, `existing_therapy_prevention_probability[b]` | The chance of infection, the incoming mechanisms and the chance of prevention, all worked out in step 9 before an episode begins. |

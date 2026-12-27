@@ -24,7 +24,7 @@ SETTINGS = {
     "hospitalization_log_odds_sepsis": "Admission log-odds added when the person has sepsis.",
     "hospitalization_log_odds_serious_resistance_test_positive": "Admission log-odds added for a reported positive result on the organism’s serious-resistance marker.",
     "hospitalization_log_odds_symptomatic_infection": "Admission log-odds added when a symptomatic infection meets the severity criterion.",
-    "hospitalization_symptomatic_infection_level_threshold": "Infection level used to identify severe symptomatic disease for admission.",
+    "hospitalization_symptomatic_infection_level_threshold": "Centre of the severe-symptom threshold distribution for general episodes. Fixed threshold for H. pylori and MDR-TB.",
     "hospitalization_max_days": "Stay length in days that triggers discharge once discharge is allowed. A clinical restriction can extend the stay.",
     "hospitalization_prevent_discharge_with_sepsis": "Switch controlling whether sepsis blocks discharge.",
     "hospitalization_recovery_rate_per_day": "Daily chance of discharge while eligible to leave hospital.",
@@ -48,7 +48,7 @@ SETTINGS = {
     "log_odds_sepsis_infection_level": "Default change in sepsis onset log-odds per unit of infection level.",
     "log_odds_sepsis_onset_hospitalized": "Sepsis onset log-odds added in hospital.",
     "log_odds_sepsis_onset_immunosuppressed": "Sepsis onset log-odds added during immune suppression.",
-    "log_odds_sepsis_onset_not_under_care": "Sepsis onset log-odds added when the person has no current care signal.",
+    "log_odds_sepsis_onset_not_under_care": "Extra log-odds for sepsis onset without current care for this episode, as defined in §4.3.",
     "sepsis_age_log_odds_baseline": "Common starting term added to the age-group and organism-specific age effects on sepsis onset.",
     "sepsis_death_base_log_odds": "Intercept for daily mortality among people with sepsis.",
     "sepsis_death_early_phase_days": "Duration in days over which the early mortality adjustment falls to zero.",
@@ -56,7 +56,7 @@ SETTINGS = {
     "sepsis_death_log_odds_duration": "Sepsis death log-odds per additional day beyond the early phase.",
     "sepsis_death_log_odds_early_phase": "Extra death log-odds at sepsis onset. The effect tapers linearly during the early phase.",
     "sepsis_death_log_odds_immunosuppressed": "Sepsis death log-odds added during immune suppression.",
-    "sepsis_death_log_odds_not_under_care": "Sepsis death log-odds added if there is no care signal at the mortality check.",
+    "sepsis_death_log_odds_not_under_care": "Extra log-odds for sepsis death without a current care signal across the person’s septic episodes (§10.2).",
     "sepsis_minimum_duration_days": "Minimum days with sepsis before a recovery draw for an infection that remains active.",
     "sepsis_recovery_base_log_odds_per_day": "Intercept for the daily chance that sepsis resolves in a surviving infection episode.",
     "sepsis_recovery_log_odds_bacteria_level": "Change in recovery log-odds per unit of the septic infection’s current level.",
@@ -71,14 +71,14 @@ SETTINGS = {
     "testing_immunosuppressed_multiplier": "Multiplier on the daily testing probability during immune suppression.",
     "testing_sepsis_multiplier": "Multiplier on the daily testing probability during sepsis.",
     "resistance_test_result_delay_days": "Days from ordering a susceptibility test to the panel becoming available.",
-    "antibiotic_initiation_base_log_odds": "Intercept for the daily chance of starting an antibiotic through the ordinary prescribing decision.",
+    "antibiotic_initiation_base_log_odds": "Intercept for the daily chance of entering routine drug selection, before the prescribing opportunity check.",
     "antibiotic_initiation_log_odds_already_on_drug": "Adjustment to initiation log-odds when a course is already active.",
     "antibiotic_initiation_log_odds_hospitalized": "Adjustment to initiation log-odds in hospital.",
     "antibiotic_initiation_log_odds_immunodeficiency": "Adjustment to initiation log-odds during immune deficiency.",
     "antibiotic_initiation_log_odds_no_indication": "Adjustment to initiation log-odds when neither symptomatic infection nor immune deficiency is present.",
     "antibiotic_initiation_log_odds_sepsis": "Adjustment to initiation log-odds in sepsis.",
     "antibiotic_initiation_log_odds_symptomatic_infection": "Adjustment to initiation log-odds when a symptomatic infection is present.",
-    "antibiotic_initiation_log_odds_test_identified": "Adjustment to initiation log-odds when a symptomatic infection’s organism has been identified.",
+    "antibiotic_initiation_log_odds_test_identified": "Adjustment for identification relevant to the current treatment decision (§6.2).",
     "drug_selection_temperature": "Controls how strongly a higher score favours a drug in the weighted choice. Lower values concentrate choices on the highest scores.",
     "effective_potency_threshold_for_targeted_therapy": "Potency a candidate must exceed for at least one identified organism to receive the targeted spectrum adjustment.",
     "minimal_potency_threshold_for_drug_selection": "Minimum baseline activity used by the drug eligibility check and default resistance applicability rules.",
@@ -112,9 +112,9 @@ SETTINGS = {
     "antibiotic_clearance_log_odds_per_unit_activity": "Change in the log-odds of clearing carriage per unit of antibiotic activity.",
     "antibiotic_infection_prevention_efficacy": "Probability that one qualifying active course prevents an incoming infection from becoming established.",
     "bacteria_growth_immunodeficiency_multiplier": "Factor on the daily change in infection level in people with immune deficiency.",
-    "clearance_immunodeficient_log_odds": "Adjustment to the log-odds of immune clearance of an infection during immune deficiency.",
-    "clearance_level_log_odds_per_unit": "Change in daily log-odds of immune clearance per unit of infection level.",
-    "default_clearance_base_log_odds": "Default intercept for the daily immune clearance of an infection.",
+    "clearance_immunodeficient_log_odds": "Adjustment for immunodeficiency in the usual immune draw before control.",
+    "clearance_level_log_odds_per_unit": "Change in log-odds per level unit for the usual immune draw before control.",
+    "default_clearance_base_log_odds": "Intercept for the usual immune draw before control. An event can lead to control or complete clearance.",
     "drug_activity_slow_clearance_multiplier": "Factor on the treatment response for an episode assigned a slow response.",
     "drug_activity_slow_clearance_probability": "Probability of a slow response when the model assigns a treatment response.",
     "drug_activity_to_bacteria_level_multiplier": "Converts combined antibiotic activity to a reduction in infection level before episode adjustments.",
@@ -256,7 +256,7 @@ ORGANISM = {
     "drug_cessation_probability": "Organism-specific daily stopping probability before regional and syndrome factors.",
     "hospital_resistance_prune_susceptible_percent": "Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism.",
     "symptom_onset_base_log_odds": "Daily log-odds of symptom onset at the threshold level once the delay has elapsed.",
-    "symptom_onset_threshold_level": "Minimum infection level for the symptom onset draw.",
+    "symptom_onset_threshold_level": "Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes.",
     "sepsis_baseline_log_odds": "Organism-specific daily sepsis onset intercept, replacing the general intercept.",
     "log_odds_sepsis_infection_duration": "Organism-specific change in sepsis onset log-odds per day of infection.",
     "log_odds_sepsis_infection_level": "Organism-specific change in sepsis onset log-odds per unit of infection level.",
@@ -379,9 +379,9 @@ def describe(section: str, key: str, value: int | float | str) -> str:
     elif group.startswith("syndrome_"):
         local = key.removeprefix(f"syndrome_{int(group.split('_')[1])}_")
         if local == "bacteria_growth_multiplier":
-            return "Factor on daily growth in infection level for this syndrome."
+            return "Factor on baseline growth at the primary site before immune control."
         if local == "initiation_multiplier":
-            return "Multiplier on antibiotic initiation odds when this is the dominant syndrome."
+            return "Multiplier on routine candidate odds for the dominant visible syndrome."
         match = re.fullmatch(r"empiric_drug_(.+)_score(?:_before_(\d{4}))?", local)
         if match:
             drug, year = match.groups()
