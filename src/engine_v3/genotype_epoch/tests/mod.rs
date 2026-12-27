@@ -17,6 +17,7 @@ mod compiled_parameters;
 mod context_and_deaths;
 mod current_stocks;
 mod day_zero;
+mod episode_course;
 mod episodes;
 mod hgt;
 mod initialization;
@@ -30,9 +31,9 @@ mod time_boundaries;
 mod treatment_courses;
 
 // Current compiler on the fixed EQ-01 inputs, including the reviewed
-// flucloxacillin allergy correction. The parent tree is checked separately.
+// flucloxacillin allergy correction and the Stage 3A clinical course inputs.
 const REFERENCE_COMPILED_ROOT: &str =
-    "555757241e1114421b9f86f61727c154e5db88b8ac98c293e9bc873e25eb324d";
+    "6561bf1ed2e3a9772fc893370c0177b27c8940bcff922cac4b4b7918556569d0";
 
 fn route_test_shard(people: usize) -> (GenotypeShard, Arc<V3ScientificProgram>) {
     route_test_shard_with_infection_context(people, true, true)

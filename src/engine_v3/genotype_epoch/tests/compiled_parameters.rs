@@ -201,7 +201,7 @@ fn compiled_scientific_program_digest_tree_is_complete_and_mechanics_independent
         );
         assert_eq!(
             first.root_sha256_hex(),
-            "5a7a79e2838781fd7584637ace83cf710391429e3611a9fca6c1e306fac0798f"
+            "030b32455e3f92f0c5f7c1fff291fd20fe96eb7e344399feb6047586f3857a41"
         );
     }
 
@@ -263,9 +263,9 @@ fn compiled_scientific_program_digest_tree_is_complete_and_mechanics_independent
 
 #[test]
 fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
-    // On the EQ-01 inputs the contributor change adds flucloxacillin
-    // to the allergy mask. Pin the actual compiled tree and treatment
-    // leaf from the independently checked 2d84909 export first.
+    // Episode rules add 14 records (16 values) to clinical_progression only.
+    // Retain the independently checked treatment leaf and reverse the same
+    // flucloxacillin allergy bit below to check every other component.
     let current = reference_compiled_tree_for_test();
     assert_eq!(current.root_sha256_hex(), REFERENCE_COMPILED_ROOT);
     let treatment = current
@@ -311,7 +311,7 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // is unchanged and the root re-derives.
     assert_eq!(
         first.root_sha256_hex(),
-        "157fb44bff39ba9290fb988655bf4a6c544cce53d85ea4d96aba06002aa7a1bd"
+        "18f0c6b1b11d7977a2e718f2675a3b2840b1dbeeaf1a81b5e3da47c8c5f8bd9a"
     );
     assert_eq!(
         first
@@ -335,10 +335,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             ),
             (
                 "clinical_progression",
-                22,
-                501,
-                5_684,
-                "ca0f9c4627f2a02e7421c083ab04b5e95d2749212bd05450df1c6362f3ef4a55".to_string()
+                36,
+                517,
+                6_725,
+                "5f85dad0e9553906d913e5e31acd8640b5d3083f4bf0cf03baed4a76376e277c".to_string()
             ),
             (
                 "core_science",

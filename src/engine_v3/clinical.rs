@@ -155,6 +155,7 @@ impl ClinicalProgressionProgram {
             "sepsis.recovery_region_log_odds[region]",
             &self.sepsis_recovery_region_log_odds,
         );
+        super::genotype_epoch::course::identify(&mut identity);
         identity.finish("clinical_progression")
     }
 
@@ -254,6 +255,11 @@ impl ClinicalProgressionProgram {
                 .sepsis_recovery_log_odds_immunosuppressed,
             sepsis_recovery_region_log_odds,
         }
+    }
+
+    #[inline(always)]
+    pub(crate) fn onset_threshold(&self, bacteria_idx: usize) -> f64 {
+        self.symptom_threshold_level.as_slice()[bacteria_idx]
     }
 
     #[inline(always)]
