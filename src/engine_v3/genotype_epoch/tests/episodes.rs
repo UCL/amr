@@ -2030,9 +2030,8 @@ fn lingering_contract_failure_memory_outlives_episode_records() {
     let eps_successor = f64::from_bits(INFECTION_EPS.to_bits() + 1);
     let journey = lingering_fixture(&mut shard, &program, bacteria, 25_550);
     let person = journey.person;
-    // Real write path: arm a treatment course on the band record, reach
-    // the assessment day with a failing level comparison, and let the
-    // production tracking loop write the history.
+    // The fading record cannot itself fail therapy. The same person's earlier
+    // failure remains in memory, and influences selection again after rebound.
     assert!(
         shard.treatment_program.treatment_failure_enabled(),
         "the guard needs treatment failure enabled"
@@ -2056,9 +2055,11 @@ fn lingering_contract_failure_memory_outlives_episode_records() {
         shard
             .treatment_failure_history
             .failure_day(person, bacteria),
-        day as i32,
-        "the real treatment-failure path writes the sparse history"
+        i32::MIN
     );
+    shard
+        .treatment_failure_history
+        .record_failure(person, bacteria, day as i32);
     // Lingering: the history exists but has no selection influence.
     let context = shard.treatment_selection_context(person, day);
     assert_eq!(

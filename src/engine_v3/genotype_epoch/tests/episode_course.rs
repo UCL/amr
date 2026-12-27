@@ -220,3 +220,207 @@ fn no_community_testing_without_contact_and_pending_results_survive_recovery() {
         0
     );
 }
+
+// Stage 3B. Link the exposures explicitly, as the production start path does.
+fn course_drug(name: &str) -> usize {
+    DRUG_SHORT_NAMES.iter().position(|&n| n == name).unwrap()
+}
+
+#[test]
+fn ordinary_treatment_continues_after_scheduled_review_and_uses_visible_stopping_information() {
+    let (mut shard, program, b) = course_fixture();
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    symptomatic(&mut shard, b, i, 10);
+    let drug = course_drug("amoxicillin");
+    let episode = &mut shard.infections[b].course[i];
+    episode.assess_contact(11, INFECTION_CLINICAL_SYMPTOMATIC, false, 0.0);
+    assert_eq!(shard.prescribing_indications(0, 11, 1), Some(1u64 << b));
+    shard.treatments.start(0, drug, 11, 1.0);
+    shard.link_prescription(0, 1 << b, drug, 5);
+    let original = shard.infections[b].response_multiplier[i];
+    shard.infections[b].days_on_treatment[i] = 2;
+    shard.infections[b].course[i].assess_contact(14, INFECTION_CLINICAL_SYMPTOMATIC, false, 0.0);
+    assert!(shard.infections[b].course[i].consulted());
+    assert_eq!(shard.prescribing_indications(0, 14, 1), None);
+    assert_eq!(shard.primary_cessation_infection(0, drug, 14), Some((b, i)));
+    let region = shard.travel_population.current_region(0) as usize;
+    assert_eq!(
+        shard.stop_probability(0, (b, i)),
+        shard
+            .treatment_program
+            .infection_cessation_probability(None, region, 1)
+    );
+    under_care_identify(&mut shard, b, i);
+    assert_eq!(
+        shard.stop_probability(0, (b, i)),
+        shard
+            .treatment_program
+            .infection_cessation_probability(Some(b), region, 1)
+    );
+    shard.infections[b].course[i].review_due = true;
+    shard.infections[b].course[i].assess_contact(15, INFECTION_CLINICAL_SYMPTOMATIC, false, 0.0);
+    assert_eq!(shard.prescribing_indications(0, 15, 1), Some(1 << b));
+    shard.link_prescription(0, 1 << b, drug, 94);
+    assert_eq!(shard.infections[b].response_multiplier[i], original);
+    assert_eq!(shard.infections[b].days_on_treatment[i], 2);
+    // While the treated record still exists, clinical resolution changes
+    // stopping decisions, even at a level that would otherwise fail assessment.
+    shard.infections[b].clinical_flags[i] = 0;
+    shard.infections[b].level[i] = 0.8;
+    shard.infections[b].days_on_treatment[i] = 4;
+    assert_eq!(shard.primary_cessation_infection(0, drug, 16), None);
+    assert_eq!(shard.progress_treatment_tracking(16, 2).1, 0);
+    assert!(shard.treatments.has_current_drug(0, drug));
+}
+
+#[test]
+fn reported_ast_removes_only_the_incompatible_indication_and_protects_another_course() {
+    let (mut shard, program, b) = course_fixture();
+    let other = route_test_bacteria_idx("klebsiella_pneumoniae");
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    let j = push_route_test_infection_with_syndrome(&mut shard, &program, 0, other, 0, 3, 1);
+    symptomatic(&mut shard, b, i, 1);
+    symptomatic(&mut shard, other, j, 2);
+    let drug = course_drug("amoxicillin");
+    let alt = course_drug("ceftriaxone");
+    shard.treatments.start(0, drug, 1, 1.0);
+    shard.treatments.start(0, alt, 2, 1.0);
+    shard.link_prescription(0, (1 << b) | (1 << other), drug, 1);
+    shard.link_prescription(0, 1 << other, alt, 2);
+    shard.infections[other].days_on_treatment[j] = 2;
+    under_care_identify(&mut shard, b, i);
+    let slot = shard.infections[b].diagnostic_slot[i];
+    assert!(!shard.reconsider_existing(0, drug));
+    assert_ne!(shard.infections[b].course[i].treatment_drugs, 0);
+    // The original phenotype is susceptible. A reported positive due to an
+    // error has the same effect on the current course as on new selection.
+    let profile = shard.infections[b].profile[i];
+    shard.infection_genotypes.retain_profile(b, profile);
+    shard.diagnostics.set_result(slot, profile, 1 << drug);
+    assert_ne!(
+        shard
+            .treatment_selection_context(0, 5)
+            .detected_resistance_drug_mask
+            & (1 << drug),
+        0
+    );
+    assert!(!shard.reconsider_existing(0, drug));
+    assert_eq!(shard.infections[b].course[i].treatment_drugs, 0);
+    assert_eq!(shard.infections[other].days_on_treatment[j], 2);
+    assert_eq!(shard.treatments.current_mask(0), (1 << drug) | (1 << alt));
+    shard.link_prescription(0, 1 << b, drug, 2);
+    shard.replace_indications(0, 1 << other);
+    assert_eq!(shard.treatments.current_mask(0), 1 << drug);
+    assert!(shard.reconsider_existing(0, drug));
+    assert_eq!(shard.treatments.current_mask(0), 0);
+    assert_eq!(
+        shard.infections[b].restart_tracking_position[i],
+        NO_TRACKING_POSITION
+    );
+}
+
+#[test]
+fn sepsis_without_ordinary_symptoms_qualifies_for_contact_and_testing() {
+    let (mut shard, program, b) = course_fixture();
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    mark_route_test_infection_septic(&mut shard, 0, b, i);
+    shard.infections[b].course[i].assess_contact(25550, INFECTION_CLINICAL_SEPSIS, false, 0.0);
+    shard.infections[b].clearance_duration_days[i] = 6;
+    shard.testing = true;
+    let ctx = shard.treatment_selection_context(0, 25550);
+    assert!(
+        ctx.has_sepsis && !ctx.symptomatic_infection_present && ctx.active_syndromes.is_empty()
+    );
+    assert_eq!(shard.prescribing_indications(0, 25550, 9), Some(1 << b));
+    assert_eq!(
+        shard
+            .progress_infections(25550, 7)
+            .bacterial_test_evaluations,
+        1
+    );
+}
+
+#[test]
+fn restart_waits_for_clinical_recurrence_on_final_day_and_never_redraws() {
+    let (mut shard, program, b) = course_fixture();
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    let drug = course_drug("amoxicillin");
+    shard.infections[b].level[i] = 0.08;
+    shard.treatments.start(0, drug, 10, 1.0);
+    shard.link_prescription(0, 1 << b, drug, 1);
+    shard.treatments.stop(0, drug).unwrap();
+    shard.record_persistent_infections_after_drug_stop(0, drug, 12);
+    shard.infections[b].level[i] = 3.0;
+    for day in 12..=16 {
+        assert_eq!(shard.progress_treatment_tracking(day, 2).5, 0);
+        assert_eq!(shard.infections[b].restart_window_assessed[i], 0);
+        assert_ne!(
+            shard.infections[b].restart_tracking_position[i],
+            NO_TRACKING_POSITION
+        );
+    }
+    symptomatic(&mut shard, b, i, 16);
+    shard.progress_treatment_tracking(17, 2);
+    assert_eq!(shard.infections[b].restart_window_assessed[i], 1);
+    assert_eq!(
+        shard.infections[b].restart_tracking_position[i],
+        NO_TRACKING_POSITION
+    );
+    assert_eq!(shard.progress_treatment_tracking(18, 3).5, 0);
+}
+
+#[test]
+fn inpatient_need_is_clinical_and_does_not_change_infection_counts() {
+    let (mut shard, program, b) = course_fixture();
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    let eligible = |s: &GenotypeShard, sepsis: u8, drugs: u8| {
+        s.care_program.discharge_allowed(
+            regimen::needs_inpatient_care(&s.person_infections, &s.infections, 0),
+            sepsis,
+            drugs,
+        )
+    };
+    assert!(eligible(&shard, 0, 0));
+    symptomatic(&mut shard, b, i, 3);
+    assert!(eligible(&shard, 0, 0));
+    shard.infections[b].clinical_flags[i] |= INFECTION_CLINICAL_SEVERE_SYMPTOMATIC;
+    assert!(!eligible(&shard, 0, 0));
+    shard.infections[b].clinical_flags[i] = INFECTION_CLINICAL_SYMPTOMATIC;
+    shard.infections[b].course[i].bloodstream_involvement_known = true;
+    assert!(!eligible(&shard, 0, 0));
+    shard.infections[b].clinical_flags[i] = 0;
+    assert!(eligible(&shard, 0, 0));
+    assert!(!eligible(&shard, 1, 0));
+    assert!(!eligible(&shard, 0, 1));
+    assert_eq!(shard.active_above_eps_infections_by_person[0], 1);
+    for syndrome in [4, 5, 6] {
+        shard.infections[b].course[i].bloodstream_involvement_known = false;
+        shard.infections[b].syndrome[i] = syndrome;
+        shard.infections[b].clinical_flags[i] = INFECTION_CLINICAL_SYMPTOMATIC;
+        assert!(!eligible(&shard, 0, 0));
+    }
+}
+
+#[test]
+fn capacity_preserves_a_shared_drug_when_a_switch_cannot_release_a_slot() {
+    let (mut shard, program, b) = course_fixture();
+    let other = route_test_bacteria_idx("klebsiella_pneumoniae");
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    let j = push_route_test_infection_with_syndrome(&mut shard, &program, 0, other, 0, 3, 1);
+    symptomatic(&mut shard, b, i, 1);
+    symptomatic(&mut shard, other, j, 1);
+    for drug in 0..3 {
+        shard.treatments.start(0, drug, 3, 1.0);
+    }
+    shard.link_prescription(0, (1 << b) | (1 << other), 0, 1);
+    shard.link_prescription(0, 1 << other, 1, 1);
+    shard.link_prescription(0, 1 << other, 2, 1);
+    assert!(!shard.can_replace(0, 1 << b));
+    assert!(shard.can_replace(0, 1 << other));
+    assert_eq!(
+        shard.process_treatment_failure(b, 1 << b, 0, 7, 2),
+        (false, false)
+    );
+    assert_eq!(shard.infections[b].course[i].treatment_drugs, 1);
+    assert_eq!(shard.treatments.current_mask(0), 7);
+}

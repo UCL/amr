@@ -465,12 +465,8 @@ fn treatment_syndrome_projection_deduplicates_all_bacteria_without_overflow() {
 }
 
 #[test]
-fn cessation_requires_a_positive_episode_infection() {
-    // Current-upstream episode ownership (`UCL/amr` 2e75f430): a
-    // recognized potent infection is relevant for cessation at every
-    // positive level — the sub-0.0001 carve-out no longer exists, so a
-    // fading record down to the smallest positive double still drives
-    // the infection-specific route. Only an absent record yields None.
+fn cessation_requires_a_linked_clinical_indication() {
+    // A positive fading level can own the episode without continuing illness.
     let people = 1usize;
     let (mut shard, program) = route_test_shard(people);
     reset_route_test_state(
@@ -508,18 +504,17 @@ fn cessation_requires_a_positive_episode_infection() {
         "the guard needs a recognized bacterium"
     );
     let _ = shard.treatments.start(person, drug, 25_551, 1.0);
+    shard.infections[bacteria].course[journey.record].treatment_drugs = 1 << drug;
     shard.treatments.rebuild_activity_snapshot();
     park_at_exact_level(&mut shard, &journey, 0.0001, 25_551);
     assert_eq!(
         shard.primary_cessation_infection(person, drug, 25_552),
-        Some((bacteria, journey.record)),
-        "exact 0.0001 is a relevant cessation infection under episode ownership"
+        None
     );
     step_to_exact_level(&mut shard, &journey, lower_successor, 25_552);
     assert_eq!(
         shard.primary_cessation_infection(person, drug, 25_552),
-        Some((bacteria, journey.record)),
-        "the successor is the infection-specific cessation driver"
+        None
     );
     // Below the old 0.0001 carve-out, still positive: the fading record
     // remains the same episode and keeps driving cessation. Arrange the
@@ -539,8 +534,7 @@ fn cessation_requires_a_positive_episode_infection() {
         );
         assert_eq!(
             shard.primary_cessation_infection(person, drug, 25_553),
-            Some((bacteria, journey.record)),
-            "level {still_positive}: every positive level is a relevant cessation infection"
+            None
         );
     }
     // Negative controls on the same single owner (no duplicate pair is
@@ -734,7 +728,7 @@ fn septic_down_cross_keeps_sepsis_until_next_onset_stage() {
     shard.synchronize_care_contexts(DAY, 0xCA2E);
     assert!(!shard
         .care_program
-        .discharge_allowed(0, shard.sepsis_infections_by_person[0], 0));
+        .discharge_allowed(false, shard.sepsis_infections_by_person[0], 0));
     shard.progress_hospitalization(DAY + 1, 0xCA2E);
     assert!(
         shard.care_population.is_hospitalized(0),
@@ -742,7 +736,7 @@ fn septic_down_cross_keeps_sepsis_until_next_onset_stage() {
     );
     assert!(!shard
         .care_program
-        .discharge_allowed(0, shard.sepsis_infections_by_person[0], 0));
+        .discharge_allowed(false, shard.sepsis_infections_by_person[0], 0));
     let pending = shard.pending_lingering_sepsis_clears.clone();
     let with_pending = shard.schema6_model_state_digest();
     shard.pending_lingering_sepsis_clears.clear();
@@ -1678,12 +1672,8 @@ fn testing_stocks_use_same_day_post_rule_boundary() {
 }
 
 #[test]
-fn active_above_eps_projection_routes_discharge_and_h_pylori_sepsis() {
-    // Discharge eligibility and the H. pylori sepsis co-infection rule
-    // use the all-bacteria active projection. A physically present record
-    // may fall below the threshold. Check the official definition
-    // `has_active_infection = any(level > INFECTION_EPS)` and
-    // rules:2759-2777.
+fn clinical_bed_need_and_h_pylori_coinfection_have_separate_predicates() {
+    // Active bacterial counts and the need for an inpatient bed are independent.
     let people = 1usize;
     let (mut shard, program) = route_test_shard(people);
     reset_route_test_state(
@@ -1724,7 +1714,7 @@ fn active_above_eps_projection_routes_discharge_and_h_pylori_sepsis() {
     assert_eq!(shard.active_above_eps_infections_by_person[person], 0);
     assert!(
         shard.care_program.discharge_allowed(
-            shard.active_above_eps_infections_by_person[person],
+            regimen::needs_inpatient_care(&shard.person_infections, &shard.infections, person),
             shard.sepsis_infections_by_person[person],
             shard.discharge_blocking_drugs_by_person[person],
         ),
@@ -1752,18 +1742,17 @@ fn active_above_eps_projection_routes_discharge_and_h_pylori_sepsis() {
         0.0,
         "active H. pylori plus only a lingering other remains the alone case"
     );
-    // Ordinary rebound: discharge is blocked again and the co-infection
-    // route opens — each active projection restored exactly once.
+    // A symptom-free rebound restores the co-infection count only.
     park_at_exact_level(&mut shard, &journey, INFECTION_EPS, 25_551);
     step_to_exact_level(&mut shard, &journey, eps_successor, 25_552);
     assert_eq!(shard.active_above_eps_infections_by_person[person], 2);
     assert!(
-        !shard.care_program.discharge_allowed(
-            shard.active_above_eps_infections_by_person[person],
+        shard.care_program.discharge_allowed(
+            regimen::needs_inpatient_care(&shard.person_infections, &shard.infections, person),
             shard.sepsis_infections_by_person[person],
             shard.discharge_blocking_drugs_by_person[person],
         ),
-        "the rebound blocks discharge again"
+        "a symptom-free rebound alone does not require an inpatient bed"
     );
     let context = SepsisOnsetContext {
         active_infections: shard.active_above_eps_infections_by_person[person],
@@ -2017,10 +2006,7 @@ fn lingering_contract_owned_pair_rejection_skips_the_prevention_gate() {
 
 #[test]
 fn treatment_planes_continue_through_band_and_restart_is_one_shot() {
-    // Treatment-episode tracking continues through the positive band
-    // under the official `level > 0.0` gate. Assess the restart window
-    // once. Both the trigger and the pinned draw must pass. An assessment
-    // in the band must preclude another evaluation later.
+    // A fading day keeps its history and consumes no restart opportunity.
     let people = 1usize;
     let (mut shard, program) = route_test_shard(people);
     reset_route_test_state(
@@ -2077,15 +2063,8 @@ fn treatment_planes_continue_through_band_and_restart_is_one_shot() {
     );
     shard.progress_treatment_tracking(25_552, 0x7A11_0003);
     let infection = &shard.infections[bacteria];
-    assert_eq!(
-        infection.restart_window_assessed[journey.record], 1,
-        "the window is evaluated exactly once, even in the band"
-    );
-    assert!(
-        infection.restart_tracking_records.is_empty(),
-        "the assessed one-shot frontier is drained"
-    );
-    // A rebound cannot resurrect the one-shot evaluation.
+    assert_eq!(infection.restart_window_assessed[journey.record], 0);
+    assert_eq!(infection.restart_tracking_records.len(), 1);
     park_at_exact_level(&mut shard, &journey, INFECTION_EPS, 25_553);
     step_to_exact_level(
         &mut shard,
@@ -2095,9 +2074,13 @@ fn treatment_planes_continue_through_band_and_restart_is_one_shot() {
     );
     shard.progress_treatment_tracking(25_555, 0x7A11_0004);
     assert_eq!(
-        shard.infections[bacteria].restart_window_assessed[journey.record], 1,
-        "the assessed flag stays latched after the rebound"
+        shard.infections[bacteria].restart_window_assessed[journey.record], 0,
+        "an asymptomatic rebound does not consume the clinical restart decision"
     );
+    shard.progress_treatment_tracking(25_556, 0x7A11_0005);
+    assert!(shard.infections[bacteria]
+        .restart_tracking_records
+        .is_empty());
 
     // Use a fresh, monotonic journey for the successful restart and
     // replacement leg. Reusing the prior journey would run model time
@@ -2158,6 +2141,16 @@ fn treatment_planes_continue_through_band_and_restart_is_one_shot() {
         ),
         "the production growth day must cross the configured restart trigger"
     );
+    if shard.infections[bacteria].clinical_flags[journey.record] & INFECTION_CLINICAL_SYMPTOMATIC
+        == 0
+    {
+        shard.infections[bacteria].clinical_flags[journey.record] |= INFECTION_CLINICAL_SYMPTOMATIC;
+        increment_person_count(
+            &mut shard.symptomatic_infections_by_person[journey.person],
+            &mut shard.symptomatic_people,
+        );
+        shard.symptomatic_records_by_bacteria[bacteria] += 1;
+    }
     shard.daily_summary.begin_day(true);
 
     let (.., restarts, _) = shard.progress_treatment_tracking(25_554, 0x8f7);

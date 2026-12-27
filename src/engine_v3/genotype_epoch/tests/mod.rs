@@ -31,9 +31,9 @@ mod time_boundaries;
 mod treatment_courses;
 
 // Current compiler on the fixed EQ-01 inputs, including the reviewed
-// flucloxacillin allergy correction and the Stage 3A clinical course inputs.
+// flucloxacillin allergy correction and Stage 3B treatment and clinical rules.
 const REFERENCE_COMPILED_ROOT: &str =
-    "6561bf1ed2e3a9772fc893370c0177b27c8940bcff922cac4b4b7918556569d0";
+    "f5dc6f4abd074fbf78c88d73f357ed1bf7a3ba106b3af98c694f95a1078c8838";
 
 fn route_test_shard(people: usize) -> (GenotypeShard, Arc<V3ScientificProgram>) {
     route_test_shard_with_infection_context(people, true, true)

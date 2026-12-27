@@ -2,7 +2,7 @@
 
 This manual explains how AMR follows people through infection, treatment and recovery or death. Start with [one simulated day](#11-framework-structure) to see how events affect one another. To run the model, see the [run guide](../../README.md).
 
-**Clinical course in V3.** Start with [one example of symptom resolution and recurrence](#clinical-example), [the working assumptions](#episode-inputs) or [the individual-level variables](#episode-dictionary). These rules first appeared in revision `fc221cc`. The new probabilities are provisional and the calibration targets are unchanged.
+**Clinical course in V3.** Follow [an example of recovery and recurrence](#clinical-example), [a treatment decision over several days](#course-example) or [the rules for hospital discharge](#discharge-eligibility). The [working clinical assumptions](#episode-inputs) and [individual-level variables](#episode-dictionary) describe how the model produces those histories. Revision `fc221cc` introduced the general episode rules. Stage 3B changes prescribing, follow-up and discharge while retaining the existing calibration targets.
 
 ## Contents
 
@@ -12,6 +12,9 @@ This manual explains how AMR follows people through infection, treatment and rec
 4. [Clinical Progression](#4-clinical-progression)
 5. [Diagnostic Testing](#5-diagnostic-testing)
 6. [Antibiotic Treatment](#6-antibiotic-treatment)
+    - [Indications and concurrent infections](#treatment-indications)
+    - [When a drug stops](#course-stopping)
+    - [Response, failure and the restart window](#course-restart)
 7. [Resistance Dynamics](#7-resistance-dynamics)
 8. [Microbiome and Carriage](#8-microbiome-and-carriage)
 9. [Horizontal Gene Transfer](#9-horizontal-gene-transfer-hgt)
@@ -97,8 +100,8 @@ The steps are:
 2. **Vaccination, age and immune state.** People who joined the population at the end of the previous day can be vaccinated. Everyone becomes one day older. Immunodeficiency can then begin or end.
 3. **Hospital and travel.** People can be admitted to hospital or discharged. Trips can then start or end.
 4. **Medical contact and new sepsis.** Sepsis ends in infections that faded on the preceding day. For each general episode the model checks for a consultation or reassessment before considering sepsis onset. New sepsis can prompt an urgent assessment that same day (§§4.3 and 6.1).
-5. **Ordinary stops and drug levels.** Each current drug can be stopped under the ordinary stopping rule (§6.2). A drug that is still being taken then returns to its starting level, and the level of a stopped drug falls (§6.3).
-6. **Treatment decisions.** All checks of treatment response and restart that are due are made first. Each person then has at most one treatment action. Replacing or ending treatment after a failure comes first, then a restart, then a routine start or refresh. A refresh means that a current drug is chosen again. If a failure leads to no change, or a restart does not go ahead, the routine decision stays open.
+5. **Current treatment and drug levels.** The model checks existing courses against the evidence available this morning and makes any ordinary stopping decisions (§6.2). Each continuing drug returns to its standard level. Stopped drugs decay according to their half-lives (§6.3).
+6. **Treatment decisions.** Response and restart checks precede routine prescribing. A successful switch or withdrawal after failure takes priority over restarting, and a successful restart takes priority over routine selection. Continuing the same drug preserves its start date. An unsuccessful attempt leaves the routine route available if there is a reason to prescribe.
 7. **Toxicity and microbiome disruption.** Both are updated from the new drug levels. If the risk of death from toxicity is above the stopping threshold, the current drug with the most accumulated toxicity is stopped (§6.7).
 8. **Death and recovery from sepsis.** Causes of death are checked in the order sepsis, drug toxicity, infection without sepsis and background (§10). The first that applies is the only cause, and the person takes no further part in the day. Survivors can then recover from sepsis.
 9. **Carriage and new infections.** For each bacterium without an episode in the person, carriage can begin, change or end, and a new infection can begin. The chance of infection depends on carriage as it was before this step. A possible infection first receives its profile (§3.4). Current drugs can then prevent it (§6.8). Otherwise the episode begins.
@@ -240,7 +243,7 @@ The table below summarises all the ways immunosuppression changes a person's tra
 
 | Effect | Parameter | Value | Clinical effect |
 |--------|-----------|-------|-----------------------------|
-| Antibiotic initiation | `antibiotic_initiation_log_odds_immunodeficiency` | +0.2 | Also removes the no-indication penalty and allows the prophylaxis route in the absence of symptoms (§6.2). |
+| Antibiotic initiation | `antibiotic_initiation_log_odds_immunodeficiency` | +0.2 | Also removes the no-indication penalty and allows the prophylaxis route in the absence of symptoms and sepsis (§6.2). |
 | More diagnostic testing | `testing_immunosuppressed_multiplier` | ×2.5 | Clinicians investigate more aggressively in immunocompromised hosts |
 | Higher sepsis risk | `log_odds_sepsis_onset_immunosuppressed` | +0.7 | Approximately twice the daily odds of developing sepsis for a given bacteria level |
 | Harder to recover from sepsis | `sepsis_recovery_log_odds_immunosuppressed` | −1.0 | ~2.7× lower odds of daily recovery, reflecting poor immune clearance |
@@ -276,12 +279,23 @@ Given the concentration of resistant organisms, broad-spectrum antibiotic use, a
 | Regional healthcare access | Varies | Uses the region of residence. |
 
 
-A successful treatment start or refresh can also lead to admission. The rule distinguishes drugs requiring inpatient management from drugs eligible for outpatient parenteral antimicrobial therapy (OPAT). The latter have a probabilistic admission rule and do not themselves prevent discharge (§6.2).
+Starting a new course can also lead to admission. The rule distinguishes drugs requiring inpatient management from drugs eligible for outpatient parenteral antimicrobial therapy (OPAT). The latter have a probabilistic admission rule and do not themselves prevent discharge (§6.2).
 
 
-**Length of stay.** Discharge requires no infection above `INFECTION_EPS` and no current discharge-blocking drug. With the default sepsis safeguard, any remaining sepsis flag also blocks discharge. An eligible patient has a 0.28 daily discharge probability. The 30-day fallback applies only when eligible. For example, a patient still ineligible on day 30 can stay longer and will be discharged on the first subsequent eligible assessment. The approximate mean of 3.6 days applies only to the daily probability acting alone. Some drugs can trigger admission without blocking discharge (§6.2).
+<a name="discharge-eligibility"></a>
 
-A residual infection above 0.001 still prevents discharge, even if symptoms have resolved. For example, an episode under immune control at level 0.25 continues to count as active. This is a limitation of the current discharge rule.
+**Who still needs a hospital bed?** The model checks all the person's infections and current drugs. Any of the following blocks discharge.
+
+- Severe symptoms from an active infection.
+- Continuing symptoms from a primary bloodstream, intra-abdominal or central nervous system infection, or from an episode with clinical evidence of blood involvement.
+- Continuing sepsis when the sepsis safeguard is enabled, as it is by default.
+- Any current drug that requires hospital management.
+
+A mild urinary infection, an asymptomatic infection or residual bacteria after clinical recovery do not, by themselves, prevent discharge. Secondary bloodstream involvement enters this decision through the evidence available to the clinician. This rule is a proxy for clinical stability. It uses the current severity category and site without requiring a measured downward trend.
+
+Once eligible, a patient has the same 0.28 daily discharge probability as before. The earliest discharge is the day after admission. The 30-day fallback applies only when eligible. A patient still ineligible after 30 days remains in hospital until eligibility returns. Losing eligibility cancels the scheduled discharge. The mean wait of about 3.6 eligible days applies to the daily probability alone. Clinical recovery, antibiotic cessation, discharge and complete bacterial clearance can occur on different days.
+
+For example, a person in hospital with a urinary infection can become eligible for discharge while still taking an oral antibiotic. If symptoms have resolved, a residual level of 0.25 still counts towards active infection prevalence. It no longer blocks discharge. Concurrent sepsis or a drug requiring hospital care would still keep the person in hospital. Hospital status is assessed before the day's ordinary stopping decisions, so stopping the last blocking drug can first allow discharge the next day.
 
 **Regional healthcare access:**
 
@@ -699,7 +713,7 @@ The model follows a single **bacterial level** for each infection. The scale is 
   The model follows the qualifying rule recorded in the earlier engine at `775ab76`. Earlier revisions of the current engine omitted this bonus.
 #### Symptoms, recovery and recurrence
 
-**Scope.** The general rules apply to 40 of the 42 bacteria. *H. pylori* and MDR-TB retain their earlier direct rules for symptoms, immune clearance, testing, treatment opportunities and care. They retain the fixed configured severity threshold and do not acquire secondary bloodstream involvement through these rules. Concurrent illnesses can still affect the same person's treatment and hospital status.
+**Scope.** The 40 general organisms use the episode rules below. *H. pylori* and MDR-TB retain the earlier natural history, including the fixed severity threshold and direct immune clearance. They do not acquire secondary blood involvement through these rules. Their testing and prescribing opportunities bypass the new consultation requirement, and their care signal follows the earlier definition (§10.2). The shared treatment and discharge decisions in §§6 and 2.4 still apply. These exceptions do not constitute separate models of chronic infection.
 
 **Symptom onset.** An active episode becomes eligible when both the minimum duration and the organism's onset threshold are reached. Defaults are one day and level 0.5. On eligible days without current symptoms or established immune control, the default log-odds are −1.73 plus 0.5 times the excess above the threshold. Organism-specific settings replace these defaults.
 
@@ -876,7 +890,7 @@ The schema-7 daily identified and resistance-tested output stocks (S50-S51) obse
 
 ### 5.3 Testing criteria and rates
 
-**Eligibility and opportunity.** Identification requires an active symptomatic infection, no existing identification, sufficient days since acquisition and an available test. The cascade in the output counts eligible episodes even if nobody sought attention. In the general pathway, an assessment that day is an additional requirement for actually attempting identification or initiating AST. An AST order can follow successful identification on the same day. Pending orders proceed under the existing completion rule. There is no routine asymptomatic screening pathway.
+**Eligibility and opportunity.** Identification requires an active infection with symptoms or sepsis, no existing identification, sufficient days since acquisition and an available test. The diagnostic cascade retains its original symptomatic eligibility denominator. A sepsis-only testing opportunity can therefore occur before entry into the cascade. In the general pathway, an assessment that day is an additional requirement for actually attempting identification or initiating AST. An AST order can follow successful identification on the same day. Pending orders proceed under the existing completion rule. There is no routine asymptomatic screening pathway.
 
 **Evidence of blood involvement.** Identification of a primary bloodstream infection establishes clinical evidence of blood involvement. For secondary involvement, the clinician can acquire that evidence at identification if the patient has severe symptoms or sepsis and the recognition draw succeeds. If an organism was already identified before systemic illness developed, a later assessment can supply evidence. This uses the identification timing and availability checks, the context-specific bacterial testing probability and the recognition draw. It leaves the original identification and acquisition counts unchanged. The model uses this approximation because it does not represent individual specimen types.
 
@@ -949,9 +963,9 @@ The classification follows the exclusion recorded in the earlier engine at `95c9
 
 ## 6. Antibiotic Treatment
 
-This section covers the entire antibiotic prescribing process as the model simulates it — from the decision to start an antibiotic, through drug selection and dosing, to stopping the course. Antibiotic use drives the selection pressure that causes resistance to emerge and spread.
+A **course** is a period during which one person takes one antibiotic. An **indication** is the illness for which the model selects it. A single course can serve several infections, and an infection can have several linked drugs. Antibiotic exposure can also occur without any prescription for that particular infection.
 
-The model aims to reproduce how antibiotics are prescribed in clinical practice — including imperfect decisions, regional variation in drug access, and the distinction between empiric therapy (before microbiology results are available) and targeted therapy (guided by culture and susceptibility results). Here especially, the intention is not to encode every clinical nuance of antimicrobial decision-making, but to represent the prescribing features most likely to change AMR trajectories under different policy environments.
+At each review the model can leave treatment unchanged, remove a drug from one indication, stop it altogether or select a new drug. The distinction matters for interpreting course lengths, treatment failure and the number of new starts. The [regimen rules](../../src/engine_v3/genotype_epoch/regimen.rs) implement these decisions alongside [drug selection and dosing](../../src/engine_v3/treatment.rs).
 
 
 <a name="61-treatment-initiation-deciding-to-start-antibiotics"></a>
@@ -962,7 +976,11 @@ The model aims to reproduce how antibiotics are prescribed in clinical practice 
 
 **Reasons to reassess.** After first contact the model checks for a pending review or persistent symptoms. A new symptom onset, progression to severe symptoms, new sepsis, bacterial identification, evidence of bloodstream involvement or a completed AST result can trigger review. The person must still have symptoms or sepsis at assessment. Persistent symptoms prompt reassessment 4, 7, 10 and then every three elapsed days after their latest onset. A new sepsis event can prompt urgent assessment in step 4 itself, using the same first-contact draw if the person has yet to consult. The model keeps no date of last consultation.
 
-**From an opportunity to a prescription.** Among routine candidates in the community with symptoms or sepsis from general infections, at least one relevant episode must have a consultation or reassessment today or pass a 0.05 access draw before first contact. The latter route permits antibiotic use without a consultation. After a consultation at which antibiotics were withheld, the same episode must reach reassessment before another routine community opportunity. An independent illness can provide its own opportunity. A person can receive at most one routine action per day. Inpatient care, background prescribing, prophylaxis, failure and restart have their own rules. The general episode restriction also leaves the two deferred organisms' direct routes available.
+**From an opportunity to a prescription.** In the community, a symptomatic or septic general episode needs an assessment today or, before first contact, a successful 0.05 access draw for this candidate. Hospitalised patients have access without this additional draw. The two deferred organisms retain their direct access routes. Access alone does not trigger an automatic daily change of treatment.
+
+For a treated episode, the default is to continue. A first consultation or new information can reopen the treatment decision. The model distinguishes a routine assessment of stable illness from a review prompted by deterioration, recurrence, identification or an AST result. An episode under restart monitoring cannot ordinarily restart on the day of stopping unless there is a new reason to review treatment or sepsis is present. A background or prophylactic course can begin when there is no symptomatic or septic illness and the person has no current drug.
+
+**Sepsis without ordinary symptoms.** Sepsis alone supplies a therapeutic indication. It excludes the no-indication penalty and prophylaxis. The ordinary symptom contribution is still conditional on the actual symptom flag. For an unidentified infection with sepsis and no visible site, the selector uses the systemic empiric template (syndrome 4). This choice leaves both the primary site and the observation of bloodstream involvement unchanged.
 
 **Candidate probability.** The following terms determine the daily chance of entering the routine selection process. A candidate must also have a prescribing opportunity and a suitable drug. The regional adjustments to prescribing and testing remain in those decisions, separate from the first-contact draw.
 
@@ -973,9 +991,9 @@ The model aims to reproduce how antibiotics are prescribed in clinical practice 
 | Sepsis | +6.5 | Strong additional boost | Sepsis is a medical emergency requiring immediate antibiotics |
 | Hospitalised | +0.7 | About 2-fold higher odds | Inpatients have faster access to empiric treatment once infection is suspected |
 | Immunodeficiency | +0.2 | weak positive effect in isolation | Immunodeficiency alone is not usually a stand-alone treatment indication; symptoms, sepsis, test confirmation, and the constrained prophylaxis pool drive most starts |
-| No indication | −1.1 | Odds multiplier about 0.33 | Applies when both symptomatic infection and immunodeficiency are absent. This can include a person with an asymptomatic active infection. |
+| No indication | −1.1 | Odds multiplier about 0.33 | Applies only in the absence of symptoms, sepsis and immunodeficiency. |
 | Organism identified | +0.92 | Multiplies the candidate odds by about 2.5 | An active general episode must also have symptoms or sepsis. |
-| Already on an antibiotic | +0.18 | ~1.2× more likely | People taking an antibiotic may be started on an additional agent (combination therapy) |
+| Already on an antibiotic | +0.18 | About 1.2 times the candidate odds | A separate check determines whether there is a clinical reason to change the current regimen. |
 
 
 **Syndrome antibiotic-initiation odds ratios.** For the observed symptomatic syndromes, the model takes the largest applicable `syndrome_<id>_initiation_multiplier` and adds its natural logarithm to the initiation log-odds. It uses this increment once even when several infections share a syndrome. An asymptomatic infection does not by itself supply a visible syndrome. Evidence of blood involvement in a symptomatic episode adds a visible bloodstream syndrome. These multipliers affect the candidate probability.
@@ -1000,7 +1018,7 @@ These syndrome-level initiation multipliers are separate from the drug-bacterium
 
 For an immunocompetent person in the community in Europe with ordinary gastrointestinal symptoms, no other infection, no sepsis, no current drug, no prior contact or identification and an available formulary, the daily candidate probability is about 94.2% (`−5.5 + 6.2 + ln(8)` on the log-odds scale). The conditional opportunity fraction is `0.20 + 0.80 × 0.05 = 0.24`. Thus about 22.6% reach routine drug selection under these assumptions. Some selections may still produce no suitable drug. This calculation describes one day and is not a fitted prescribing rate.
 
-No person can start another course through this daily initiation decision while already taking three current drugs, and no start is possible when the current region-and-era formulary is empty. For any nonempty formulary, the routine candidate probability is independent of the raw number of available drugs. Availability and patient-specific eligibility still determine whether selection can produce a viable drug after a start draw is accepted. Forced failure-replacement and restart actions remain separate from this routine initiation draw.
+The routine candidate probability is zero when the person already takes three current drugs or the formulary is empty. Otherwise, the number of available drugs does not alter this probability. The available choices and individual restrictions determine whether selection succeeds. Withdrawal of a drug that is unsuitable for its current indications can occur before this check. Failure and restart have separate decision rules and remain subject to the three-drug limit.
 
 The earlier engine at `775ab76` added `ln(5 / available_drug_count)` to routine initiation log-odds for raw counts one through four. The model no longer makes that adjustment. The empty-formulary and capacity guards, other initiation inputs, downstream selection rules and forced routes still apply. This modelling choice does not establish clinical validity.
 
@@ -1028,7 +1046,7 @@ A prescription and a course taken are distinct events. In primary care, many pat
 
 The information available to the prescriber changes as results arrive. A course can be recorded as targeted before susceptibility testing is complete. For a general episode, a retained identification is relevant only while the level exceeds 0.001 and the episode is symptomatic or septic. The selection rule leaves other retained panels out of the identified-organism set and the test-based exclusions. This matters when an unrelated illness appears during recovery.
 
-| Information at the decision | How the model chooses | Recorded context for symptomatic infection |
+| Information at the decision | How the model chooses | Recorded category of a new therapeutic course |
 |---|---|---|
 | Organism unidentified | Use observed syndrome templates and regional information. The hidden organism does not enter empiric scoring. | `Empiric` |
 | Organism identified, AST unavailable or pending | Use baseline potency, organism-specific preferences and applicable surveillance information. There is no reported susceptibility result for that infection yet. | `Targeted` |
@@ -1044,10 +1062,10 @@ For each candidate drug, the model calculates a score based on several factors. 
 
 The live implementation also records the **context** in which a course starts. This is important for interpreting drug-use outputs:
 
-- A symptomatic infection without organism identification is recorded as `Empiric` and uses the active syndrome templates.
-- A symptomatic, identified infection leads to `Targeted` prescribing in both identified states above. A result arriving later does not relabel an earlier course start.
-- An immunodeficient person without symptomatic infection enters a small `Prophylaxis` pool rather than the general empiric pool.
-- A person with an active modelled bacterial infection that currently causes no symptoms can still start treatment through the background syndrome-0 scoring path, but the course is recorded as `OtherActiveAsymptomaticModelledBacterialInfection`. The unobserved infection syndrome is not supplied to drug selection.
+- An unidentified symptomatic or septic illness is treated empirically. The model uses visible syndrome templates or, for sepsis without a visible site, a systemic template.
+- A new course selected for an identified symptomatic or septic infection is recorded as `Targeted`. Identification alone is sufficient. Results arriving later leave the original course category unchanged.
+- An immunodeficient person without symptomatic infection or sepsis enters a small `Prophylaxis` pool rather than the general empiric pool.
+- A person without symptoms or sepsis who has an active modelled infection and no prophylaxis indication can receive a background prescription. The model records `OtherActiveAsymptomaticModelledBacterialInfection` and uses syndrome 0. An unobserved infection site does not direct the choice.
 - A start with **no active modelled bacterial infection** and no prophylaxis indication is recorded as `OtherNoActiveModelledInfection` and uses syndrome 0 as a background prescribing template.
 
 Syndrome 0 is therefore not an eleventh clinical infection syndrome. It is a background / off-model prescribing distribution for situations such as diagnostic uncertainty, viral-like illness, non-modelled infections, dental or procedural use, self-medication, and pharmacy supply without prescription. Its per-drug scores are relative weights, not probabilities. They shape drug choice only after the model has already sampled a start-any-antibiotic event, and they still pass through the usual era, regional availability, allergy, age contraindication, reserve-drug, and compartment/niche-drug restrictions. The current syndrome 0 template strongly favours common community oral agents and assigns trace scores to hospital-only, reserve, and novel agents so these do not compete meaningfully in no-active-infection starts.
@@ -1085,7 +1103,7 @@ These restrictions substantially reduce empiric broad-spectrum therapy by preven
 
 The randomised trial comparing nitrofurantoin and fosfomycin in women with uncomplicated lower UTI assessed clinical and microbiological resolution separately ([Huttner A et al., 2018](https://doi.org/10.1001/jama.2018.3627)). Its population is relevant to the lower-UTI role of these agents. It provides no direct comparison in patients with upper-tract infection or sepsis.
 
-**Immunodeficiency prophylaxis.** A separate constrained prophylaxis path is evaluated when a person has immunodeficiency but no symptomatic infection. It is not a general empiric-treatment pool and it does not use syndrome 0. The adopted candidate drugs and base scores are `trim_sulf` (0.45), `azithromycin` (1.0), `ciprofloxacin` (1.2), `levofloxacin` (0.9), and `amoxicillin` (0.1). Amoxicillin is a low-weight aggregate oral penicillin/beta-lactam proxy because penicillin V is not separately represented in the model. These values are relative selection-score inputs, not prescribing probabilities or literal clinical-regimen recommendations. Reserve drugs are excluded, broad-spectrum drugs are penalised, lower-spectrum drugs receive a modest bonus, and fluoroquinolone prophylaxis is blocked for people younger than 18 years. Introduction time, regional availability, allergy, resistance, trigger, capacity, course-context, and weighted-selection rules continue to apply.
+**Immunodeficiency prophylaxis.** A separate constrained prophylaxis path is evaluated when a person has immunodeficiency without symptomatic infection or sepsis. It is not a general empiric-treatment pool and it does not use syndrome 0. The adopted candidate drugs and base scores are `trim_sulf` (0.45), `azithromycin` (1.0), `ciprofloxacin` (1.2), `levofloxacin` (0.9), and `amoxicillin` (0.1). Amoxicillin is a low-weight aggregate oral penicillin/beta-lactam proxy because penicillin V is not separately represented in the model. These values are relative selection-score inputs, not prescribing probabilities or literal clinical-regimen recommendations. Reserve drugs are excluded, broad-spectrum drugs are penalised, lower-spectrum drugs receive a modest bonus, and fluoroquinolone prophylaxis is blocked for people younger than 18 years. Introduction time, regional availability, allergy, resistance, trigger, capacity, course-context, and weighted-selection rules continue to apply.
 
 **Regional resistance surveillance:** If population-level resistance data shows that a drug class is failing frequently in the region, the model penalises empiric use of that drug — mimicking real-world guideline updates when local resistance rates exceed thresholds. For symptomatic empiric treatment, surveillance is restricted to bacteria in the model's clinical-presentation table that can plausibly cause at least one of the person's observed syndromes; it never uses the person's hidden infecting organism. With multiple observed syndromes, the plausible-organism sets are combined. The strongest applicable penalty is retained. Prophylaxis, asymptomatic active infection, and background/no-active-infection starts have no observed syndrome and therefore do not receive this syndrome-based resistance adjustment. Once a bacterium is identified but AST is still pending, surveillance instead uses the identified active organism or organisms. The same information boundary is used when regional resistance is considered as justification for empiric reserve-drug escalation.
 
@@ -1099,17 +1117,51 @@ The randomised trial comparing nitrofurantoin and fosfomycin in women with uncom
 
 The syndrome scoring tables below are therefore stylised prescribing-preference weights, not literal market-share estimates for each antibiotic. They are designed to preserve broad world-recognisable clinical tendencies such as narrower outpatient UTI therapy, broader empiric treatment for sepsis and intra-abdominal infection, and de-escalation after microbiology results, while allowing the realised prescribing mix to emerge from access constraints, testing availability, and resistance feedback.
 
+<a name="treatment-indications"></a>
+
+#### Linking antibiotic courses to indications
+
+The [regimen rules](../../src/engine_v3/genotype_epoch/regimen.rs) distinguish the infections that prompted a prescription from all the bacteria exposed to that drug. Each infection records its current intended drugs in `treatment_drugs`. This is a compact set of drug identifiers. A prescription can serve several clinical indications. A background or prophylactic prescription can have no linked infection. Antibiotic activity against an infection and exposure of the microbiome still depend on all drugs in the body.
+
+The visible clinical presentation remains person-wide for site restrictions. Identification, AST and failure history for drug selection are restricted to the indications under review. A new routine drug normally replaces the previous drugs for those indications, except that combination treatment can continue in sepsis. The model preserves a shared drug if another episode still needs it. Selecting an existing drug can link it to a new indication without resetting its own start date or the treatment clocks of other episodes.
+
+**Example.** Two infections are treated with drug A. A reported result now excludes A for the first. Its link to A ends, and the first infection can be considered for a replacement. The second keeps drug A and its response history if A remains suitable for it. If neither illness still needs A, the model can withdraw it entirely. When an infection record ends its links disappear. A new acquisition of that bacterium starts without them.
+
+<a name="course-example"></a>
+
+**Worked example of a single course.** Consider a symptomatic urinary infection treated with drug A. Assume that no toxicity, treatment switch, sepsis or competing indication intervenes. The example follows daily updates in the simulation. The days shown are illustrative.
+
+| Day relative to first prescription | What happens | What the model records |
+|---|---|---|
+| 0 | Drug A starts in step 6 at bacterial level 1.2. | One new course. The response reference is 1.2 and the clock starts at zero. The first level update follows later that day. |
+| 1 | The person continues drug A. | The model checks suitability but skips ordinary random cessation on this day. |
+| 2 | A review leaves the same drug in place. | The original start date, reference level and response multiplier remain unchanged. No extra course or admission trial is counted. |
+| 4 | Symptoms persist, and the level at assessment is 0.4. | Four updates have elapsed. The level is below the failure boundary of 0.6, so the episode passes this assessment. |
+| 5 | Symptoms resolve after the level update, with bacteria still present. | The episode becomes residual. This time point comes after today's discharge and prescribing decisions. |
+| 6 | There is no other continuing indication for A. | The ordinary daily stopping probability is now 0.15. Discharge is possible if no other restriction applies. |
+
+If a second drug had been added to the same episode on day 2, the response assessment would instead use the level and date of that treatment change. Removing one component while another linked drug continues preserves the current assessment clock.
+
+
+<a name="course-stopping"></a>
 
 #### Treatment cessation — daily stopping decisions
 
-Each current drug has an ordinary stopping decision. The model skips the day immediately after its recorded start or refresh. It selects the highest-level positive infection record with a recognised organism and positive baseline potency for that drug. The stopping rule can still select a residual or fading episode. Symptom resolution alone does not stop a course. The failure and restart rules below also retain their level-based criteria.
+**Suitability comes first.** In step 5, the model checks current drugs against each linked episode that is still active and symptomatic or septic. For an identified organism, a baseline potency below the configured minimum (0.15) or a positive reported AST result makes the drug unsuitable for that indication. A pending panel supplies no exclusion. The model uses the reported result, including any simulated error. Sepsis or clinical evidence of bloodstream involvement also rules out a local-only drug for that episode.
+
+A drug that loses one indication continues if another clinically active indication still needs it. If the review removes the final clinical indication because the drug is unsuitable, the drug stops. This check can operate at the three-drug limit and on the day after starting. A result recorded in step 11 can first affect prescribing the next day. Clinical recovery alone leads to the ordinary stopping rule below.
+
+For ordinary stochastic stopping, the model skips the day immediately after a genuine course start. At later decisions it checks each drug’s links to active symptomatic or septic infections. The lowest applicable daily stopping probability governs a shared drug. A hidden bacterial identity or unobserved potency cannot decide the duration of empiric treatment.
 
 | Situation | Daily probability on an eligible day |
 |---|---|
-| Relevant infection present | Organism base probability × current-region multiplier × syndrome multiplier, capped at 0.99 |
-| No relevant infection | `random_drug_cessation_probability_if_no_active_infection`, currently 0.15, capped at 0.99 without region or syndrome adjustment |
+| Continuing illness, bacterium unidentified | `random_drug_cessation_probability` (0.0045) × current-region multiplier × syndrome multiplier, capped at 0.99 |
+| Continuing illness, bacterium identified | Organism-specific probability × current-region multiplier × syndrome multiplier, capped at 0.99 |
+| No remaining clinical indication for this drug, including after recovery with residual bacteria | `random_drug_cessation_probability_if_no_active_infection` (0.15) without region or syndrome adjustment |
 
 The default base probability is 0.0045. [Appendix B.3](#b3-bacteria-properties) gives each organism's value. The regional factors are 0.85 in Europe, North America and Oceania and 1.10 in Africa, Asia and South America. The syndrome factors are 0.5 for bloodstream, 0.8 for intra-abdominal, 0.3 for CNS, 0.5 for genital/STI, 0.15 for bone/joint and 1 otherwise.
+
+When bloodstream involvement has been recognised, the stopping decision uses the bloodstream factor. Otherwise it uses the primary syndrome. In Europe, a urinary infection without an identification has a daily stopping probability of 0.0045 × 0.85 = 0.003825. After identification of *E. coli* it is 0.025 × 0.85 = 0.02125. If that illness resolves clinically and the drug has no other continuing indication, the probability becomes 0.15 even while the level is positive.
 
 For example, with an unchanged probability of 0.0045 and no other reason to stop, the chance of continuing through 14 eligible decisions is `(1 − 0.0045)^14 ≈ 93.9%`. This gives survival through a specified number of decisions. It does not prescribe a 14-day course or estimate the average duration of all courses. Infection resolution, replacement, adverse effects and death can change the outcome.
 
@@ -1123,21 +1175,27 @@ For example, with an unchanged probability of 0.0045 and no other reason to stop
 
 None of these comparisons directly estimates the daily probability of stopping a course while infection persists.
 
+<a name="course-restart"></a>
+
 #### Response, failure and restart
 
-**Treatment-response reference.** The current implementation measures response from the most recent treatment start or refresh that was recorded for the infection, rather than from infection onset. A successful ordinary start or same-drug refresh, failure-driven replacement, or restart records each infection then present in that person at its own current bacterial level, resets its treatment-day clock and one-assessment flag, and uses that recorded level as the reference for the later failure check. The treatment courses themselves are person-wide and are not attributed to individual infections; consequently, a new start, refresh, or replacement re-anchors all of that person's existing infection records, including co-infections, even when more than one drug is current. The response reference is therefore per infection record but belongs to the person's latest recorded regimen event, not to a bacterium-specific drug assignment.
+**Treatment-response reference.** A genuine treatment change for an infection records its current bacterial level, starts the response clock at zero, opens a new assessment and draws the response multiplier. This includes a first course, a different regimen, a restart or the first assignment of an existing drug to this infection. Unchanged therapy keeps the start date, current drug level, response multiplier, baseline, elapsed days and assessment flag. The treatment context used for reporting stays the one recorded at the original drug start.
 
-For example, suppose an infection begins at level 10, falls to 4 before the latest regimen starts, and is at 3 when response is assessed. The implemented comparison is 3 against the latest-start reference of 4, a 25% reduction. A cumulative-since-onset comparison would instead use 10 and report a 70% reduction. With the current default failure threshold of 50% of the reference level, the illustrative current-course check compares 3 with 2 and classifies failure, whereas the onset-based alternative would compare 3 with 5 and would not. This example explains the existing arithmetic; it does not adopt the cumulative alternative or change the threshold or assessment day.
+For example, an episode starting treatment at level 4 is assessed against that reference even if the same antibiotic was selected again two days later. If the person remains ill at level 3, the reduction is only 25%. If symptoms and sepsis have resolved, that level comparison alone cannot declare clinical failure.
 
-Tracking is cleared when the infection level reaches zero, when a tracked drug is stopped (including toxicity or abandonment without replacement), or when the infection record is removed. Because the regimen is person-wide and has no infection-to-drug attribution, stopping any component clears the linked response trackers even if another drug remains current. A positive level below the model's active-infection epsilon still retains and advances its tracker; zero does not. An infection acquired after a regimen start has no reference to that earlier start and is not assessed against it unless a later start, replacement, or restart records a new reference. Each recorded reference is assessed at most once. These are descriptions of current bookkeeping, not evidence that the response rule or its biological kinetics are scientifically valid.
+Stopping one component removes its link. Response tracking continues while another linked drug remains. Removing the last component ends tracking and restores the ordinary response multiplier. Treatment of an unrelated infection does not reset this clock.
 
-The assessment-day value counts completed daily infection-response updates since the latest reference reset. The reset day records clock zero; infection progression later that day supplies the first completed update. An assessment value `N` is first observed at the opening treatment stage on reset day plus `N`, before that day's routine selection, toxicity, mortality, or infection progression. Ordinary starts, same-drug refreshes, routine replacements, failure replacements, and restarts use this same clock origin. Ordinary stochastic cessation remains earlier than the observation and therefore censors a due assessment; toxicity remains later and cannot erase an observation already recorded that day. These timing rules define simulation order and do not establish that the configured assessment-day values are clinically optimal.
+The assessment day counts completed infection updates. A start at step 6 of day S records zero and the first level update follows in step 11. A threshold of N completed updates is reached on day S + N. The model assesses a continuing clinical indication at most once per treatment period. It requires a current linked drug, a level above 0.001 and symptoms or sepsis. The assessment precedes routine prescribing and toxicity checks that day.
 
 **Assessment and response.** With the current settings the usual check is on day 4. Respiratory, bloodstream, intra-abdominal and CNS syndromes use day 3. The minimum is six days for *H. pylori* or bone/joint infection and ten for MDR-TB. A level at least 50% of the reference level constitutes failure. The model records the failure against that person and organism. The 14-day memory can survive clearance and become relevant again if the same organism is active.
 
-A failure can stop the current regimen without immediate replacement. Otherwise the selector attempts a switch using the information then available, excluding the failing regimen and recently used drugs. This decision bypasses the routine initiation draw. The outcome can depend on identification even if AST is still pending.
+All due failures are recorded before selecting one response for the person. If several episodes fail together, a need for replacement takes priority over stopping without second-line therapy. The selector excludes current and recently used drugs when attempting a failure switch. A switch affects the failing indications together. Drugs needed by another illness can remain in use. If no suitable replacement is available, or sharing prevents a slot being freed at the three-drug limit, the existing regimen is preserved.
 
-**Restart.** An ordinary stop or a toxicity stop with a tracked level above 0.1 records that level, the drug and the day. The model makes one assessment on the first eligible subsequent day within the five-day window. The level must still exceed 0.1 and either reach 1.5 times the cessation level or exceed 2.0. The return probability is 0.30. Restart requires no current course and uses the ordinary selection rules, with preference for the stopped drug only if eligible. The five-day window does not imply five independent return draws.
+**Restart.** When the last linked drug stops through ordinary cessation or toxicity and the infection remains present, the model records the day, drug and level. With the window enabled, days 1 through 5 after stopping are eligible. An unrelated course can continue. A new treatment link to this infection closes the window.
+
+A qualifying episode must be active and symptomatic or septic. Sepsis or a new symptom onset since the stop qualifies directly. With persistent symptoms the level must exceed 0.1 and must either reach at least 1.5 times the level at stopping or exceed 2.0. At the first qualifying assessment the model makes a single return draw with probability 0.30. If the person returns, the previous drug has priority only if it passes the selection rules, including the toxicity exclusion. The routine prescribing pathway remains available under its own conditions. The model does not assign an intended course duration.
+
+**Example of the five-day window.** Suppose symptoms are absent on days 1–3 after stopping. If they recur during the level update on day 4, the day 5 assessment can still trigger the return draw. If they first recur during the update on day 5, that day's assessment has already passed. The next day lies outside the special window. A later consultation can still lead to treatment through the routine pathway.
 
 The early failure check is a trigger for a treatment decision. For comparison, the retrospective CACTUS study of multidrug-resistant *P. aeruginosa* pneumonia or bacteraemia defined clinical success at day 30 using survival, resolution of signs and symptoms and absence of recurrence ([Shields RK et al., 2025](https://doi.org/10.1016/S1473-3099%2824%2900648-0)). Counting simulated switches after the early check would miss later deaths and recurrences.
 
@@ -1236,17 +1294,17 @@ The tetracycline side is handled similarly: `tet_m` is retained only as a small 
 
 The [prescribing rule](../../src/engine_v3/treatment.rs) and the [analysis](../../amr_simulation_output_analysis/calibration_summary.py) use the same 17 model reserve drugs. These are meropenem, meropenem–vaborbactam, imipenem–cilastatin, ertapenem, colistin, linezolid, tedizolid, dalbavancin, teicoplanin, quinupristin–dalfopristin, daptomycin, ceftolozane–tazobactam, cefiderocol, ceftazidime–avibactam, aztreonam–avibactam, fidaxomicin and tigecycline. This model grouping spans several drug classes and is separate from WHO AWaRe.
 
-Drug choice also remembers recent drug toxicities. If toxicity stops a drug (toxicity as modelled is non-specific), that drug receives an approximately 1000-fold avoidance penalty for the configured avoidance window. When targeted therapy starts, ineffective existing drugs are stopped if they have been found to have no activity against any identified infection relevant to the current decision. In non-severe empiric starts, a new empiric drug generally replaces existing empiric therapy rather than stacking indefinitely; people with sepsis can still retain combination therapy.
+Recent toxicity excludes the drug from empirical and targeted selection, including a failure switch or restart, throughout the configured avoidance period (§6.7). Earlier reported AST results are applied consistently to new choices and to current therapy for the affected clinical indication. Treatment review does not require a change to the regimen.
 
-After any successful treatment course action, starting hospital-managed therapy can itself trigger admission. This applies to routine first initiation, same-drug refresh, routine replacement, failure replacement, and successful restart. The selected drug and course context are fixed from the pre-admission state; only a successful `Started` or `Refreshed` course then applies the placement rule. Abandonment, no candidate, a failed restart return, and a rejected at-capacity start do not cause treatment-triggered admission. A person already in hospital is not readmitted and receives no additional OPAT draw or admission-day reset.
+A new course of a drug requiring hospital care can itself cause admission. This applies to routine starts, replacements and restarts. A decision to continue a current drug causes no additional admission trial, dose or treatment-start event.
 
-Always-inpatient drugs and hospital-restricted reserve drugs force admission and block discharge while active. OPAT-eligible drugs such as selected cephalosporins, ertapenem, dalbavancin, and vancomycin trigger admission probabilistically (`opat_admission_probability = 0.70`) but do not block discharge once the patient is otherwise eligible. Applying the probability again on a successful same-drug refresh preserves the model's existing course-event abstraction; it does not assert that real OPAT care is independently reassessed with probability 0.70 at every clinical prescription review.
+Always-inpatient drugs and hospital-restricted reserve drugs force admission and block discharge while active. OPAT-eligible drugs such as selected cephalosporins, ertapenem, dalbavancin, and vancomycin trigger admission probabilistically (`opat_admission_probability = 0.70`) but do not block discharge once the patient is otherwise eligible.
 
 **Route and place of care.** The OVIVA trial compared oral and intravenous therapy during the first six weeks of treatment for bone and joint infection, assessing definitive treatment failure within one year ([Li HK et al., 2019](https://doi.org/10.1056/NEJMoa1710926)). An observational study of clinically stable patients with uncomplicated Gram-negative bacteraemia examined early oral switching and 90-day mortality ([Tingsgård S et al., 2024](https://doi.org/10.1001/jamanetworkopen.2023.52314)). Both comparisons concern route of administration. Estimating the admission probability above would require data on where patients received intravenous therapy.
 
 ### 6.3 Drug pharmacokinetics
 
-Each drug has a **half-life** and an **initial level**. A successful start or refresh sets the level. With identification the model allows an initial double dose with probability 0.25. On later daily level updates a current course refills to the configured initial level. After cessation its remaining level decays with the drug half-life until it falls below `INFECTION_EPS`. Exposure can therefore persist beyond the period counted as current treatment.
+Each drug has a **half-life** and an **initial level**. A genuine start sets the initial level. With identification the model allows an initial double dose with probability 0.25. On later daily level updates a current course refills to the configured initial level. After cessation its remaining level decays with the drug half-life until it falls below `INFECTION_EPS`. Exposure can therefore persist beyond the period counted as current treatment.
 
 The daily level cannot distinguish continuous from intermittent infusion within a day. In critically ill adults with sepsis, BLING III found no statistically significant difference in 90-day all-cause mortality between these strategies. Clinical cure, a secondary outcome, was more frequent with continuous β-lactam infusion ([Dulhunty JM et al., 2024](https://doi.org/10.1001/jama.2024.9779)).
 
@@ -1441,7 +1499,7 @@ Toxicity can cause two outcomes:
 | Factor | Parameter | Value | Effect |
 |--------|-----------|-------|--------|
 | Sub-lethal threshold | `toxicity_discontinuation_threshold` | 0.00001 | When the daily toxicity death risk exceeds this level, the (most-toxic) drug is stopped |
-| Recent toxicity avoidance | Avoidance penalty | ×0.001 (1000× penalty) | After stopping a drug for toxicity, it receives a strong prescribing penalty during the avoidance window |
+| Recent toxicity avoidance | Selection exclusion | All treatment routes | A stopped drug is ineligible for selection until its avoidance period expires. |
 | Avoidance window | `toxicity_discontinuation_avoidance_days` | 30 days | How long the prescriber avoids re-prescribing the toxicity-stopped drug |
 
 
@@ -1781,7 +1839,7 @@ At finite simulated population sizes, uncommon infections and mechanisms can be 
 
 Stenotrophomonas maltophilia. Intrinsic non-susceptibility to carbapenems, unprotected penicillins, 1st/2nd-generation cephalosporins, macrolides, and most aminoglycosides is encoded directly as near-zero potency values (`potency_when_no_r` ≤ 0.05). Acquired resistance to TMP-SMX, fluoroquinolones, and tetracyclines is generated and maintained through the standard emergence, carriage, HGT, profile-transmission, ratchet, and explicit exogenous pathways where applicable.
 
-**Helicobacter pylori.** The value 0.80 for `helicobacter_pylori_treatment_failure_no_second_line_probability` applies at an eligible failure decision. A successful draw stops the current drugs and bypasses immediate replacement. The model does not encode a fixed sequence of named triple and quadruple regimens, a permanent refusal of treatment, or an automatic transition to chronic infection. An episode can still clear through the ordinary rules (§4.4) and later treatment can be considered. The organism has no separate carriage record.
+**Helicobacter pylori.** The value 0.80 for `helicobacter_pylori_treatment_failure_no_second_line_probability` applies at an eligible failure decision. If the only failing episode is *H. pylori*, a successful draw ends treatment for that indication without an immediate replacement. A drug can continue for another illness. When several episodes fail together, a need for replacement takes priority (§6.2). The model has no fixed sequence of named triple or quadruple regimens. The episode can still clear through the ordinary rules (§4.4) and subsequent treatment remains possible. The organism has no separate carriage record.
 
 Enterococcus faecium. VRE clonal lineages (CC17) are globally disseminated hospital-adapted strains. Glycopeptide resistance is maintained through the standard selection, carriage, HGT, profile-transmission, and other explicit persistence pathways.
 
@@ -2246,13 +2304,13 @@ The [manifest](../../data/v3/v3_summary_references_v2.json) binds the reference 
 
 11. **Interpretation of model coefficients.** Some emergence coefficients exceed one. These are inputs to the probability calculations in §7.3. Reading them as observed daily probabilities would be incorrect. Their values can reflect the model's simplified representation of exposure, circulation and historical conditions.
 
-12. **No systematic screening of asymptomatic infections.** Identification requires the modelled symptom flag and the timing and availability conditions in §5.3. Detection through routine screening of people without symptoms is outside this pathway. Simulated identification and susceptibility-testing fractions therefore depend on the symptom model.
+12. **No systematic screening of asymptomatic infections.** Identification requires symptoms or sepsis and the timing, access and availability conditions in §5.3. The existing diagnostic cascade still requires symptomatic eligibility. Sepsis without the ordinary symptom flag can therefore produce an identification outside that denominator.
 
 13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 7, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
 
 14. **Clinical course and calibration.** The new clinical rules use provisional values. The incidence references and primary-syndrome allocations remain those of the baseline. Some sources measure symptomatic illness or diagnosed cases, whereas the simulation counts acquisitions that may never produce symptoms. Interpret both the source and the denominator when comparing rates. The framework paper aims to show the fit achieved with one plausible parameter set. Repeating a run with different seeds assesses stochastic variability. Later policy comparisons will require evaluation across plausible parameter sets.
 
-15. **What a residual episode can affect.** One infection record represents the local focus and any blood involvement together. Blood involvement has no separate bacterial level or specimen history. A residual episode above 0.001 can still affect sepsis risk, discharge and drug cessation. Complete clearance ends associated sepsis. These simplifications need assessment against observed clinical courses.
+15. **What a residual episode can affect.** One infection record represents the local focus and any blood involvement together. Blood involvement has no separate bacterial level or specimen history. A residual episode above 0.001 can still affect sepsis risk. By itself it neither blocks discharge nor keeps the lower illness-specific stopping probability. Complete clearance ends associated sepsis. These simplifications need assessment against observed clinical courses.
 
 ---
 
@@ -2486,7 +2544,7 @@ Other categories are stored as flags, integer codes or observation records. The 
 | Care setting | Hospital membership in `CarePopulation`. Acquisition setting is a separate infection flag. |
 | Death cause | No cause (0), background (1), sepsis (2), non-sepsis infection (3), drug toxicity (4). These numbers encode the outcome. See §10.1 for the decision order. |
 | Treatment context | `TreatmentUseContext` records `None`, `Empiric`, `Targeted`, `Prophylaxis`, `OtherNoActiveModelledInfection` or `OtherActiveAsymptomaticModelledInfection`. Optional prophylaxis telemetry also reserves `Other`. |
-| Course action | `TreatmentStartOutcome` distinguishes `Started`, `Refreshed` and `AtCapacity`. Only a genuine new course can count as a targeted start in the diagnostic cascade. |
+| Course action | `TreatmentStartOutcome` distinguishes `Started`, `Refreshed` and `AtCapacity`. The retained `Refreshed` label denotes unchanged continuation. Only a genuine new course can count as a targeted start in the diagnostic cascade. |
 | Resistance source and resolution | Acquisition, prevention, clearance and death have separate events or counters. The model has no general per-drug `ResistanceAcquisitionType` history or persistent `InfectionResolutionType` per infection. |
 | Carriage resistance | An occupied carriage record references a profile. The model derives a value for each drug. Legacy categorical reporting fields do not imply a stored `MicrobiomeResistanceLevel` enum. |
 
@@ -9638,7 +9696,7 @@ Log-odds terms enter the indicated calculation additively. An intercept gives th
 | `hospitalization_prevent_discharge_with_sepsis` | `1.0` | Switch controlling whether sepsis blocks discharge. |
 | `hospitalization_recovery_rate_per_day` | `0.28` | Daily chance of discharge while eligible to leave hospital. |
 | `hospitalization_symptomatic_infection_level_threshold` | `3.0` | Centre of the severe-symptom threshold distribution for general episodes. Fixed threshold for H. pylori and MDR-TB. |
-| `opat_admission_probability` | `0.7` | Chance of admission when starting or refreshing a drug eligible for outpatient intravenous therapy. |
+| `opat_admission_probability` | `0.7` | Chance of admission on a new course of a drug eligible for outpatient intravenous therapy. |
 | `travel_probability_per_day` | `0.0002` | Baseline daily probability of travel before the regional adjustment. |
 
 ##### `[parameters.mortality]`
@@ -9781,7 +9839,7 @@ Starting a course, choosing a drug and assessing a response are separate decisio
 | `antibiotic_initiation_log_odds_already_on_drug` | `0.18` | Adjustment to initiation log-odds when a course is already active. |
 | `antibiotic_initiation_log_odds_hospitalized` | `0.7` | Adjustment to initiation log-odds in hospital. |
 | `antibiotic_initiation_log_odds_immunodeficiency` | `0.2` | Adjustment to initiation log-odds during immune deficiency. |
-| `antibiotic_initiation_log_odds_no_indication` | `-1.1` | Adjustment to initiation log-odds when neither symptomatic infection nor immune deficiency is present. |
+| `antibiotic_initiation_log_odds_no_indication` | `-1.1` | Adjustment if ordinary symptoms, sepsis and immunodeficiency are all absent. |
 | `antibiotic_initiation_log_odds_sepsis` | `6.5` | Adjustment to initiation log-odds in sepsis. |
 | `antibiotic_initiation_log_odds_symptomatic_infection` | `6.2` | Adjustment to initiation log-odds when a symptomatic infection is present. |
 | `antibiotic_initiation_log_odds_test_identified` | `0.92` | Adjustment for identification relevant to the current treatment decision (§6.2). |
@@ -9814,15 +9872,15 @@ Starting a course, choosing a drug and assessing a response are separate decisio
 | `double_dose_probability_if_identified_infection` | `0.25` | Chance of applying the drug’s initial dose multiplier when the organism has been identified. |
 | `drug_evaluation_days_post_infection` | `7.0` | Days from acquisition to the check for antibiotic use since that infection began. |
 | `drug_failure_memory_days` | `14.0` | Days for which a recorded failure can affect further treatment decisions for the same organism. |
-| `enable_restart_window` | `1.0` | Switch for checking whether treatment restarts after an ordinary stop. |
+| `enable_restart_window` | `1.0` | Switch for monitoring after the last drug linked to an infection stops through ordinary cessation or toxicity. |
 | `enable_treatment_failure_assessment` | `1.0` | Switch for assessing the change in infection level during treatment. |
-| `random_drug_cessation_probability` | `0.0045` | Default daily chance of stopping on an eligible day with a relevant infection, before region and syndrome adjustments. |
-| `random_drug_cessation_probability_if_no_active_infection` | `0.15` | Daily stopping probability when no relevant active infection remains. |
+| `random_drug_cessation_probability` | `0.0045` | Daily stopping probability for an unidentified continuing clinical indication, before regional and syndrome adjustments. |
+| `random_drug_cessation_probability_if_no_active_infection` | `0.15` | Daily stopping probability without a continuing linked clinical indication, including after clinical recovery. |
 | `restart_bacteria_level_threshold` | `1.5` | Ratio of current infection level to level at cessation that meets the relative restart criterion. |
-| `restart_window_days` | `5.0` | Number of days after stopping in which a one-off restart assessment is allowed. |
-| `restart_window_probability` | `0.3` | Chance of attempting a return to treatment when the restart criteria are met. |
+| `restart_window_days` | `5.0` | Days after the last linked drug stops in which the first qualifying deterioration or recurrence can prompt a return draw. |
+| `restart_window_probability` | `0.3` | Single chance of returning for treatment on the first qualifying day within the window. |
 | `treatment_failure_assessment_day` | `4.0` | Default treatment day for the response check. The syndrome or organism can change the timing. |
-| `treatment_failure_threshold` | `0.5` | Fraction of the starting infection level at or above which treatment is classed as failing at review. |
+| `treatment_failure_threshold` | `0.5` | Fraction of the reference level that indicates failure at assessment if symptoms or sepsis persist during linked treatment. |
 
 ##### `[parameters.toxicity]`
 
@@ -9834,7 +9892,7 @@ Starting a course, choosing a drug and assessing a response are separate decisio
 | `toxicity_age_multiplier_child` | `1.2` | Factor on the combined toxicity hazard in the child group. |
 | `toxicity_age_multiplier_elderly` | `2.2` | Factor on the combined toxicity hazard in the elderly group. |
 | `toxicity_age_multiplier_infant` | `1.8` | Factor on the combined toxicity hazard in the infant group. |
-| `toxicity_discontinuation_avoidance_days` | `30.0` | Days during which a drug stopped for toxicity receives a lower selection score. |
+| `toxicity_discontinuation_avoidance_days` | `30.0` | Days for which all selection routes exclude a drug stopped for toxicity. |
 | `toxicity_discontinuation_threshold` | `1e-5` | Daily toxicity death risk above which the model stops the drug contributing most risk. |
 | `toxicity_hospital_multiplier` | `1.3` | Multiplier on the combined toxicity hazard in hospital. |
 | `toxicity_immunosuppressed_multiplier` | `2.5` | Multiplier on the combined toxicity hazard during immune suppression. |
@@ -11240,7 +11298,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `acinetobacter_baumannii_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `acinetobacter_baumannii_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
 | `acinetobacter_baumannii_community_mechanism_reversion_multiplier` | `3.0` | Organism-specific factor on modelled resistance loss in the community. |
-| `acinetobacter_baumannii_drug_cessation_probability` | `0.0075` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `acinetobacter_baumannii_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `acinetobacter_baumannii_elderly_sepsis_log_odds` | `0.405` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
 | `acinetobacter_baumannii_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
 | `acinetobacter_baumannii_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
@@ -11283,7 +11341,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `bordetella_pertussis_acquisition_log_odds_baseline` | `-12.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `bordetella_pertussis_base_bacteria_level_change` | `0.42` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `bordetella_pertussis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `bordetella_pertussis_drug_cessation_probability` | `0.0075` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `bordetella_pertussis_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `bordetella_pertussis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `bordetella_pertussis_log_odds_hospital_acquired` | `3.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `bordetella_pertussis_log_odds_microbiome_vs_infection` | `2.5` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -11303,7 +11361,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `burkholderia_cepacia_complex_acquisition_log_odds_baseline` | `-17.7` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `burkholderia_cepacia_complex_base_bacteria_level_change` | `0.45` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `burkholderia_cepacia_complex_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `burkholderia_cepacia_complex_drug_cessation_probability` | `0.0075` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `burkholderia_cepacia_complex_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `burkholderia_cepacia_complex_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
 | `burkholderia_cepacia_complex_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `burkholderia_cepacia_complex_log_odds_hospital_acquired` | `5.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -11319,7 +11377,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `campylobacter_jejuni_acquisition_log_odds_baseline` | `-12.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `campylobacter_jejuni_base_bacteria_level_change` | `0.52` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `campylobacter_jejuni_community_human_reservoir_profile_probability` | `0.9` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `campylobacter_jejuni_drug_cessation_probability` | `0.015` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `campylobacter_jejuni_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `campylobacter_jejuni_hospital_resistance_prune_susceptible_percent` | `25.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
 | `campylobacter_jejuni_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `campylobacter_jejuni_log_odds_elderly` | `0.5` | Replaces the default acquisition age term for the elderly group. |
@@ -11345,7 +11403,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `chlamydia_trachomatis_acquisition_log_odds_baseline` | `-13.0` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `chlamydia_trachomatis_base_bacteria_level_change` | `0.25` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `chlamydia_trachomatis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `chlamydia_trachomatis_drug_cessation_probability` | `0.007` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `chlamydia_trachomatis_drug_cessation_probability` | `0.007` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `chlamydia_trachomatis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `chlamydia_trachomatis_log_odds_elderly` | `-1.0` | Replaces the default acquisition age term for the elderly group. |
 | `chlamydia_trachomatis_log_odds_hospital_acquired` | `-8.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -11387,7 +11445,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `clostridioides_difficile_acquisition_log_odds_baseline` | `-15.9` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `clostridioides_difficile_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `clostridioides_difficile_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `clostridioides_difficile_drug_cessation_probability` | `0.005` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `clostridioides_difficile_drug_cessation_probability` | `0.005` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `clostridioides_difficile_hospital_resistance_prune_susceptible_percent` | `55.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
 | `clostridioides_difficile_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `clostridioides_difficile_log_odds_elderly` | `2.0` | Replaces the default acquisition age term for the elderly group. |
@@ -11447,7 +11505,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `enterococcus_faecalis_acquisition_log_odds_baseline` | `-17.2` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `enterococcus_faecalis_base_bacteria_level_change` | `0.48` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `enterococcus_faecalis_community_human_reservoir_profile_probability` | `0.8` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `enterococcus_faecalis_drug_cessation_probability` | `0.0075` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `enterococcus_faecalis_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `enterococcus_faecalis_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
 | `enterococcus_faecalis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `enterococcus_faecalis_log_odds_hospital_acquired` | `5.3` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -11468,7 +11526,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `enterococcus_faecium_base_bacteria_level_change` | `0.48` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `enterococcus_faecium_community_human_reservoir_profile_probability` | `0.8` | Probability that a community infection draws its profile from the model’s human reservoir. |
 | `enterococcus_faecium_community_mechanism_reversion_multiplier` | `1.5` | Organism-specific factor on modelled resistance loss in the community. |
-| `enterococcus_faecium_drug_cessation_probability` | `0.0075` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `enterococcus_faecium_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `enterococcus_faecium_elderly_sepsis_log_odds` | `0.336` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
 | `enterococcus_faecium_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
 | `enterococcus_faecium_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
@@ -11488,7 +11546,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `escherichia_coli_acquisition_log_odds_baseline` | `-11.8` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `escherichia_coli_base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `escherichia_coli_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `escherichia_coli_drug_cessation_probability` | `0.025` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `escherichia_coli_drug_cessation_probability` | `0.025` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `escherichia_coli_elderly_sepsis_log_odds` | `0.223` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
 | `escherichia_coli_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `escherichia_coli_log_odds_elderly` | `0.9` | Replaces the default acquisition age term for the elderly group. |
@@ -11519,7 +11577,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `haemophilus_influenzae_asia_log_odds_school` | `1.2` | Replaces the Asia acquisition age term for the school group for this organism. |
 | `haemophilus_influenzae_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `haemophilus_influenzae_community_human_reservoir_profile_probability` | `0.65` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `haemophilus_influenzae_drug_cessation_probability` | `0.015` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `haemophilus_influenzae_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `haemophilus_influenzae_europe_log_odds_infant` | `1.5` | Replaces the Europe acquisition age term for the infant group for this organism. |
 | `haemophilus_influenzae_europe_log_odds_preschool` | `0.8` | Replaces the Europe acquisition age term for the preschool group for this organism. |
 | `haemophilus_influenzae_europe_log_odds_school` | `0.3` | Replaces the Europe acquisition age term for the school group for this organism. |
@@ -11550,7 +11608,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `helicobacter_pylori_acquisition_log_odds_baseline` | `-13.2` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `helicobacter_pylori_base_bacteria_level_change` | `0.2` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `helicobacter_pylori_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `helicobacter_pylori_drug_cessation_probability` | `0.005` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `helicobacter_pylori_drug_cessation_probability` | `0.005` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `helicobacter_pylori_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `helicobacter_pylori_log_odds_elderly` | `1.8` | Replaces the default acquisition age term for the elderly group. |
 | `helicobacter_pylori_log_odds_hospital_acquired` | `0.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -11593,7 +11651,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `klebsiella_pneumoniae_acquisition_log_odds_baseline` | `-14.9` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `klebsiella_pneumoniae_base_bacteria_level_change` | `0.52` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `klebsiella_pneumoniae_community_human_reservoir_profile_probability` | `0.45` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `klebsiella_pneumoniae_drug_cessation_probability` | `0.0075` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `klebsiella_pneumoniae_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `klebsiella_pneumoniae_elderly_sepsis_log_odds` | `0.405` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
 | `klebsiella_pneumoniae_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
 | `klebsiella_pneumoniae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
@@ -11612,7 +11670,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `legionella_pneumophila_acquisition_log_odds_baseline` | `-15.5` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `legionella_pneumophila_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `legionella_pneumophila_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `legionella_pneumophila_drug_cessation_probability` | `0.0085` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `legionella_pneumophila_drug_cessation_probability` | `0.0085` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `legionella_pneumophila_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `legionella_pneumophila_log_odds_hospital_acquired` | `3.7` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `legionella_pneumophila_log_odds_microbiome_vs_infection` | `-3.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -11652,7 +11710,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `mdr_mycobacterium_tuberculosis_background_drug_effectiveness` | `0.8` | Background activity term in the MDR-TB combination rule, scaled by calendar era. |
 | `mdr_mycobacterium_tuberculosis_base_bacteria_level_change` | `0.15` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `mdr_mycobacterium_tuberculosis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `mdr_mycobacterium_tuberculosis_drug_cessation_probability` | `0.0006` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `mdr_mycobacterium_tuberculosis_drug_cessation_probability` | `0.0006` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `mdr_mycobacterium_tuberculosis_guaranteed_rifampicin_resistance` | `0.9` | A positive value enables the model’s defining rifampicin resistance rule for MDR-TB from 1966. |
 | `mdr_mycobacterium_tuberculosis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `mdr_mycobacterium_tuberculosis_log_odds_hospital_acquired` | `2.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -11730,7 +11788,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `mycoplasma_pneumoniae_acquisition_log_odds_baseline` | `-11.8` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `mycoplasma_pneumoniae_base_bacteria_level_change` | `0.35` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `mycoplasma_pneumoniae_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `mycoplasma_pneumoniae_drug_cessation_probability` | `0.015` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `mycoplasma_pneumoniae_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `mycoplasma_pneumoniae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `mycoplasma_pneumoniae_log_odds_hospital_acquired` | `2.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `mycoplasma_pneumoniae_log_odds_microbiome_vs_infection` | `0.1` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -11781,7 +11839,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `neisseria_meningitidis_africa_log_odds_young_adult` | `1.9` | Replaces the Africa acquisition age term for the young adult group for this organism. |
 | `neisseria_meningitidis_base_bacteria_level_change` | `0.65` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `neisseria_meningitidis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `neisseria_meningitidis_drug_cessation_probability` | `0.01` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `neisseria_meningitidis_drug_cessation_probability` | `0.01` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `neisseria_meningitidis_europe_log_odds_infant` | `1.2` | Replaces the Europe acquisition age term for the infant group for this organism. |
 | `neisseria_meningitidis_europe_log_odds_young_adult` | `0.6` | Replaces the Europe acquisition age term for the young adult group for this organism. |
 | `neisseria_meningitidis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
@@ -11847,7 +11905,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `pseudomonas_aeruginosa_acquisition_log_odds_baseline` | `-16.0` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `pseudomonas_aeruginosa_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `pseudomonas_aeruginosa_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `pseudomonas_aeruginosa_drug_cessation_probability` | `0.0075` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `pseudomonas_aeruginosa_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `pseudomonas_aeruginosa_elderly_sepsis_log_odds` | `0.56` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
 | `pseudomonas_aeruginosa_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
 | `pseudomonas_aeruginosa_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
@@ -11985,7 +12043,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `staphylococcus_aureus_acquisition_log_odds_baseline` | `-12.9` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `staphylococcus_aureus_base_bacteria_level_change` | `0.6` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `staphylococcus_aureus_community_human_reservoir_profile_probability` | `0.8` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `staphylococcus_aureus_drug_cessation_probability` | `0.015` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `staphylococcus_aureus_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `staphylococcus_aureus_elderly_sepsis_log_odds` | `0.47` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
 | `staphylococcus_aureus_hospital_resistance_prune_susceptible_percent` | `65.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
 | `staphylococcus_aureus_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
@@ -12051,7 +12109,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_agalactiae_acquisition_log_odds_baseline` | `-15.9` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `streptococcus_agalactiae_base_bacteria_level_change` | `0.52` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `streptococcus_agalactiae_community_human_reservoir_profile_probability` | `0.6` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `streptococcus_agalactiae_drug_cessation_probability` | `0.015` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `streptococcus_agalactiae_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `streptococcus_agalactiae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `streptococcus_agalactiae_log_odds_hospital_acquired` | `4.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `streptococcus_agalactiae_log_odds_microbiome_vs_infection` | `10.2` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12070,7 +12128,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_pneumoniae_acquisition_log_odds_baseline` | `-12.4` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `streptococcus_pneumoniae_base_bacteria_level_change` | `0.6` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `streptococcus_pneumoniae_community_human_reservoir_profile_probability` | `0.95` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `streptococcus_pneumoniae_drug_cessation_probability` | `0.015` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `streptococcus_pneumoniae_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `streptococcus_pneumoniae_elderly_sepsis_log_odds` | `0.693` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
 | `streptococcus_pneumoniae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `streptococcus_pneumoniae_log_odds_elderly` | `1.2` | Replaces the default acquisition age term for the elderly group. |
@@ -12097,7 +12155,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_pyogenes_acquisition_log_odds_baseline` | `-14.4` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `streptococcus_pyogenes_base_bacteria_level_change` | `0.7` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `streptococcus_pyogenes_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `streptococcus_pyogenes_drug_cessation_probability` | `0.015` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `streptococcus_pyogenes_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `streptococcus_pyogenes_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `streptococcus_pyogenes_log_odds_hospital_acquired` | `3.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `streptococcus_pyogenes_log_odds_microbiome_vs_infection` | `8.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12152,7 +12210,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `vibrio_cholerae_asia_log_odds_young_adult` | `1.5` | Replaces the Asia acquisition age term for the young adult group for this organism. |
 | `vibrio_cholerae_base_bacteria_level_change` | `0.7` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `vibrio_cholerae_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `vibrio_cholerae_drug_cessation_probability` | `0.025` | Organism-specific daily stopping probability before regional and syndrome factors. |
+| `vibrio_cholerae_drug_cessation_probability` | `0.025` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `vibrio_cholerae_europe_log_odds_middle_age` | `-0.8` | Replaces the Europe acquisition age term for the middle age group for this organism. |
 | `vibrio_cholerae_europe_log_odds_young_adult` | `-1.0` | Replaces the Europe acquisition age term for the young adult group for this organism. |
 | `vibrio_cholerae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
@@ -23231,7 +23289,7 @@ Each quantity has one value for each person. Vaccination has one for each person
 | Reported penicillin allergy | Whether the person is recorded as allergic to penicillin. §6.2 lists the drugs that this excludes. | Drawn once, with probability 0.08. | `perceived_penicillin_allergy_by_person` |
 | Home region | The region where the person lives. The rules for admission, sepsis and background death use it, even during a trip. | Drawn together with the age and never changes. | `region_living_by_person` |
 | Current region and day of return | Where the person is now. The rules for infection, carriage, testing, ordinary stops, available drugs and local resistance use it. | A trip starts in step 3, from home and outside hospital, and lasts 30 days (§2.5). A missing day of return means that the person is not on a trip. | `TravelPopulation.current_region`, `return_due_day` |
-| Hospital status | Whether the person is in hospital now. | The status at the start of the run or at birth is drawn with probability 0.00005. It changes in step 3. A start or refresh of treatment in step 6 can also lead to admission. | `hospitalized_at_activation_by_person`, `CarePopulation.hospitalized_by_person` |
+| Hospital status | Whether the person is in hospital now. | The status at the start of the run or at birth is drawn with probability 0.00005. It changes in step 3. A new course of treatment in step 6 can also lead to admission. | `hospitalized_at_activation_by_person`, `CarePopulation.hospitalized_by_person` |
 | Hospital stay | The day of admission, whether discharge is allowed and the planned day of discharge (§2.4). | The planned day is set when discharge becomes allowed and is removed when it is no longer allowed. The earliest discharge is on the day after admission. From day 30, the person leaves as soon as discharge is allowed. | `admission_day_by_person`, `discharge_eligible_by_person`, `discharge_due_day_by_person` |
 | Immunodeficiency | None, temporary or chronic (§2.3). | Drawn when the population is created, also for people born later. It can begin or end in step 2. | `immunodeficient_by_person`, `ImmunodeficiencyScheduler` |
 | Vaccination | Whether the person is vaccinated against a bacterium for which the model has a vaccine (§3.1). | Decided once for each newborn, in step 2 of the first day on which that person follows the rules. It does not wear off. | `AcquisitionPopulation.vaccinated` |
@@ -23251,7 +23309,7 @@ These quantities have one value for each infection, except the counts, which hav
 | Length of the episode | The number of days in the episode. Days of treatment and days of sepsis are counted separately. | Starts at zero and rises by one each day. | `clearance_duration_days` |
 | Yes-or-no facts | Symptoms, severe symptoms, sepsis, reported serious resistance, susceptibility result ready, acquired in hospital, resistance to any drug, and carriage of the same bacterium. | Each follows its own rule. The place where the infection was acquired stays the same if the person later enters or leaves hospital. | `clinical_flags` |
 | Number of episodes | All episodes of the person, active and fading. | Changes when an episode begins or ends. | `active_infections_by_person` |
-| Number of active infections | Infections with a level above 0.001. The rules for discharge (§2.4) and for *H. pylori* and sepsis (§4.3) use it. | Changes when an infection becomes active, fades or ends. | `active_above_eps_infections_by_person` |
+| Number of active infections | All infection levels above 0.001. This includes asymptomatic and residual episodes. | The count informs the *H. pylori* sepsis rule (§4.3). A separate clinical assessment determines discharge eligibility (§2.4). | `active_above_eps_infections_by_person` |
 | Active infections in the results | The same count without *H. pylori*, for the general clinical results. It cannot replace either count above. | Changes with the number of active infections. | `active_clinical_infections_by_person` |
 | Infections with symptoms | Current ordinary and severe symptoms, with an episode-specific severity threshold (§4.2). | Clinical recovery can precede clearance. Recurrence updates the symptom-onset day. | `symptomatic_infections_by_person`, `severe_symptomatic_infections_by_person` |
 | Sepsis | The number of days with sepsis for each infection, and the number of septic infections of the person. A sepsis episode of the person begins when this number rises from zero to one. | Begins in step 4 with zero days. It ends with recovery in step 8, at the start of step 4 after the infection has faded, or when the infection ends. | `sepsis_duration_days`, `sepsis_infections_by_person` |
@@ -23276,6 +23334,9 @@ The following seven variables belong to an individual infection. A person with t
 | `severe_symptom_threshold` | A level drawn at acquisition | Fixed. Current symptoms and level determine whether the severe flag is set. |
 | `has_sought_medical_attention` | No | First assessment, including inpatient assessment, sets it to yes for the rest of this episode. |
 
+
+**Clinical treatment review.** The daily flag `treatment_review` indicates that a first consultation or a new clinical reason allows a treated episode to enter routine drug selection. An ordinary inpatient or scheduled assessment can occur without that permission. The separate `review_due` flag carries information to a later assessment. The treatment links in the next table persist across days.
+
 **Daily events and pending review.** `contact` distinguishes no contact, first consultation and reassessment. The next daily contact check clears the previous event. A separate flag, `review_due`, carries a request for reassessment between daily steps. It is cleared at contact or when ordinary symptoms resolve in a continuing active episode. The model keeps no date of last attendance.
 
 | Clinical question | How the program answers it |
@@ -23295,18 +23356,19 @@ Current drugs, drug levels and toxicity are recorded for each person and drug. T
 | Quantity | Meaning | When it is set and changes | Program name |
 |---|---|---|---|
 | Current drugs | The drugs the person is taking, up to three at a time. | None at the start of the run. A drug can start in step 6 and stop in steps 5, 6 and 7. | `current_mask_by_person` |
-| Drugs in the body and their levels | The current drugs, and stopped drugs that have not yet left the body. A level below 0.001 counts as zero. | A start or refresh sets the level in step 6. Levels change every day in step 5. | `active_mask_by_person`, `record_level` |
-| Day of the latest start | The latest day on which the drug was started or refreshed. The program keeps it twice, for the current course and as a record of past use. | A start or refresh sets both. When the drug stops, only the record of past use remains. | `record_current_start_day`, `record_last_start_day` |
-| Reason for the course | Targeted, empiric, prophylaxis or one of two other groups (§6.2). It is used only in the results. | Set when the drug starts. A refresh does not change it, even if more is known by then. | `record_context` |
+| Drugs in the body and their levels | The current drugs, and stopped drugs that have not yet left the body. A level below 0.001 counts as zero. | A new course sets the level in step 6. Levels change every day in step 5. | `active_mask_by_person`, `record_level` |
+| Course start date | Day on which the current course actually started. The last start is also retained for recent-use decisions. | Set on a genuine start. Unchanged continuation keeps both dates. Stopping clears only the current date. | `record_current_start_day`, `record_last_start_day` |
+| Recorded course category | Targeted, empiric, prophylaxis or one of the two other categories (§6.2). This label is for reporting. | Set at course start when recording is enabled. Continuing the same drug retains the label. | `record_context` |
+| Intended treatment of this infection | The current drugs prescribed for this episode. Each drug has one bit in the set. This information drives the treatment rules independently of reporting. | Updated on assignment, switch or stopping. Cleared with the episode. The same drug can be linked to another concurrent infection. | `course[record].treatment_drugs` |
 | Need for hospital care | Whether a current drug prevents discharge. Some drugs can lead to admission without preventing discharge (§6.2). | Updated when a drug starts or stops. | `discharge_blocking_drugs_by_person` |
-| Reference for the response | The infection level at the latest start or refresh, and the number of days since then. A missing value means that the response is not being followed. | Set at each start or refresh, for every infection the person has. Removed when any drug is stopped. | `level_at_treatment_start`, `days_on_treatment` |
-| Strength of the response, and check for failure | How strongly the infection responds to the drugs, and whether the response has been checked. | The strength is drawn again at each start or refresh. It returns to its standard value when any drug is stopped. Each start or refresh leads to at most one check. | `response_multiplier`, `treatment_failure_assessed` |
+| Reference for the response | The level at the start of the current treatment period and the completed treatment days. | Set for the affected infection on a new treatment link. Continues if another component stops. Removed when the last link ends. | `level_at_treatment_start`, `days_on_treatment` |
+| Strength of the response and failure assessment | Response multiplier and whether the model has checked this treatment period. | A new link sets the multiplier and opens one assessment. Continuing the same treatment preserves both. | `response_multiplier`, `treatment_failure_assessed` |
 | Latest treatment failure | The day of the latest failure for each person and bacterium. | Set in step 6 and kept after the infection ends. It affects prescribing only while the same bacterium is active and the failure is recent (§6.2). | `TreatmentFailureHistory.entry_bacteria`, `entry_day` |
-| Stopped drug | The drug that was stopped, the day and the infection level at that time. | Set by an ordinary stop or a toxicity stop, if the response was being followed and the level is above 0.1. A restart is considered once, on the next day, if the person is then taking no drug. | `drug_stopped_with_infection_day`, `level_at_drug_cessation`, `stopped_drug`, `restart_window_assessed` |
+| Stopped drug | The date, level, last stopped component and assessment flag. | When an ordinary or toxicity stop removes the final linked drug, check for the first qualifying return during days 1–5. A new link for this infection closes the window. | `drug_stopped_with_infection_day`, `level_at_drug_cessation`, `stopped_drug`, `restart_window_assessed` |
 | Drug effect | The combined effect of all drugs in the body on the infection. | Calculated in step 10, from the day after the infection began. §4.2 describes the exception for MDR tuberculosis. | `antibiotic_effect` |
 | Accumulated toxicity | The toxicity built up by each drug. | In step 7 it falls with time and rises with the drug level. It returns to zero if toxicity stops the drug. | `record_toxicity_reservoir`, `record_toxicity_anchor_day` |
-| Drugs avoided after toxicity | Drugs that toxicity has stopped. The model is much less likely to choose them again for a set time (§6.7). | A drug is added in step 7 and removed when the set time is over. | `record_toxicity_stop_day`, `toxicity_avoid_mask_by_person` |
-| Follow-up after infection | Whether any antibiotic was started or refreshed from the day the infection began until a check, seven days later by default. The result is pending until the check, then yes or no. | Planned when the infection begins and checked in step 12 if the person is alive. A new infection with the same bacterium replaces a check that is still due. The result is not measured in the main CSV (§C.4). | [`PostInfectionEvaluationStore`](../../src/engine_v3/post_infection.rs) |
+| Drugs avoided after toxicity | Drugs that toxicity has stopped. Selection excludes them for a set time (§6.7). | A drug is added in step 7 and removed when the set time is over. | `record_toxicity_stop_day`, `toxicity_avoid_mask_by_person` |
+| Follow-up after infection | Whether any antibiotic was started from the day the infection began until a check, seven days later by default. The result is pending until the check, then yes or no. | Planned when the infection begins and checked in step 12 if the person is alive. A new infection with the same bacterium replaces a check that is still due. The result is not measured in the main CSV (§C.4). | [`PostInfectionEvaluationStore`](../../src/engine_v3/post_infection.rs) |
 
 #### Carriage and profile state
 
@@ -23338,7 +23400,8 @@ These records are used only for the results. They never affect care or treatment
 | First effective treatment of sepsis | The time from onset to the first effective drug: at onset, later the same day, one day, two to three days, or four or more days. | Counted once. If there was no effective drug, the episode is counted by how it ended: recovery, death or the end of the run. | `record_effective` |
 | Additions to earlier days | Counts that belong to the day on which an episode began. | Testing stages are added to the first day of the testing episode. Sepsis outcomes are added to the day of onset. | `DailyClinicalEpisodePatch` |
 | Follow-up for 30-day case fatality | For selected bacteria, whether a new infection was resistant to a chosen drug, and whether the person died from any cause within 30 days (§C.3). | Noted when the infection begins, from 2022 onwards. Counted 30 days later, after the deaths in step 8. It continues if the infection ends earlier. | [`CaseFatality`](../../src/engine_v3/resistant_case_fatality.rs) |
-| Courses on day five | Pairs of an infection, active or fading, and a drug that is still being taken five days after its latest start or refresh. The name of the result column suggests drug failure, but this count does not use the check for treatment failure (§6.2). | Counted for each bacterium at the end of the day. | `DailyBacteriaCount::DrugFailures`, `drug_failure_count_by_bacteria` |
+| People starting antibiotics | A person with one or more drugs still current at observation that began today. | Count once per day, including when several drugs began. Continuation leaves the original date unchanged. A drug that has already stopped contributes no start at this observation. | `new_drug_initiations_count` |
+| Courses on day five | Pairs of a current drug and an infection, active or fading, five days after the actual drug start. | This historical count can include exposure for another indication. The separate clinical failure check uses the treatment links, symptoms or sepsis, level and timing in §6.2. | `DailyBacteriaCount::DrugFailures`, `drug_failure_count_by_bacteria` |
 | Groups for the daily counts | For each person, the number of active infections, the number of these with resistance, and the syndrome under which the person is counted. The age groups in the results are 0–5, 6–14, 15–49, 50–79 and 80+ years. | Updated when one of these changes. | [`CurrentStatePersonTracker`](../../src/engine_v3/current_state.rs) |
 | Region and care setting at the start of the day | Some results use the current region and care setting from before the day's changes. Regional resistance uses the home region. | Noted when either one changes during the day. | `schema6_classification_tags` |
 | Daily totals | Counts of events, and of people or infections in each group. A total over all bacteria can exceed the number of people, because one person can have several infections. | Each worker counts its own people. The counts are added together for each day. | [`WorkerDailySummary`](../../src/engine_v3/daily_summary.rs) |
@@ -23367,7 +23430,7 @@ The tables use the step numbers of the day in [§1.1](#11-framework-structure). 
 |---|---|---|---|---|
 | Ageing, birth and vaccination | 2 and 12 | Age, calendar year and the coverage of each vaccine (§2.1 and §3.1). | In step 2, people born at the end of the previous day can be vaccinated, and everyone becomes one day older. In step 12, people due to be born join the population. | `progress_birth_vaccinations`, `refresh_person_host_context`, `progress_births` |
 | Immunodeficiency | 2 | The current state. For a new immunodeficiency, age affects whether it is temporary or chronic (§2.3). | Immunodeficiency can begin or end. | [lifecycle.rs](../../src/engine_v3/lifecycle.rs): `immunodeficiency_transition_rate`, `chronic_probability` |
-| Admission and discharge | 3 | For admission: age, home region, severe symptoms, sepsis and reported serious resistance. For discharge: active infections, sepsis and drugs that need hospital care (§2.4). | A person can enter or leave hospital. The rule uses infections as they were at the end of the previous day. Treatment in step 6 can also lead to admission. | [care.rs](../../src/engine_v3/care.rs): `discharge_allowed`, `set_discharge_eligibility` |
+| Admission and discharge | 3 | For admission: age, home region, severe symptoms, sepsis and reported serious resistance. For discharge, clinical inpatient needs, sepsis and drugs that require hospital care (§2.4). | A person can enter or leave hospital. The rule uses infections as they were at the end of the previous day. Treatment in step 6 can also lead to admission. | [care.rs](../../src/engine_v3/care.rs): `discharge_allowed`, `set_discharge_eligibility` |
 | Travel | 3 | Being at home and outside hospital, and the home region (§2.5). | A trip can start, or end after 30 days. The home region stays the same. | `progress_travel` |
 | Contact and sepsis onset | 4 | Symptoms and duration, previous attention, pending review, hospital status, bacterial level and current blood involvement, age, organism, home region and immunodeficiency (§§4.3 and 6.1). | After sepsis from faded episodes ends, the model assesses contact and then tests for new sepsis. New sepsis can prompt urgent review. | `assess_contact`, `progress_sepsis_onset` |
 
@@ -23375,11 +23438,11 @@ The tables use the step numbers of the day in [§1.1](#11-framework-structure). 
 
 | Rule | Step | Depends on | What happens | Program name |
 |---|---|---|---|---|
-| Ordinary stop | 5 | The infection with the highest level among those the drug can normally treat, its syndrome and the current region. Without such an infection, a fixed chance applies (§6.2). | Each current drug can be stopped, except on the day after its start or refresh. A stopped drug can remain in the body. | `primary_cessation_infection`, `progress_treatment_cessation` |
+| Review and ordinary stop | 5 | Linked illness, recognised blood involvement, available identification and reported AST, primary syndrome and current region (§6.2). | The model reviews suitability first. Routine stopping uses the lowest applicable probability or the post-recovery probability if no indication remains. | `reconsider_existing`, `primary_cessation_infection`, `progress_treatment_cessation` |
 | Drug levels | 5 | Whether the drug is still being taken, its level and its half-life (§6.3). | A current drug returns to its starting level. The level of a stopped drug falls until it counts as zero. | [treatment.rs](../../src/engine_v3/treatment.rs): `decay_and_refill` |
-| Response to treatment | 6 | The infection level now and at the latest start or refresh, the days since then, the bacterium and the syndrome (§6.2). | All checks that are due are made before any treatment changes. After a failure, the drugs can be replaced, ended without replacement or left unchanged. | `progress_treatment_tracking`, `process_treatment_failure` |
-| Restart | 6 | The infection level now and when the drug was stopped, and whether the person takes any drug (§6.2). | Considered once, on the day after an ordinary stop or a toxicity stop. The stopped drug is preferred if it is still suitable. A successful restart rules out a routine start on that day. | `process_treatment_restart` |
-| Routine start and choice of drug | 6 | Symptoms, visible syndromes, relevant results, current and available drugs, consultation or access without contact, immunodeficiency, allergy and earlier treatment (§6). | A candidate must have a prescribing opportunity and an eligible drug. Choosing a current drug again refreshes the course. | `initiation_probability`, `routine_prescribing_opportunity`, `choose_drug`, `start_with_context` |
+| Response to treatment | 6 | The level now and at the latest treatment change for a continuing indication, the elapsed days, bacterium and primary syndrome (§6.2). | The model records all due failures after step 5 stopping decisions and before acting on failures. It can then replace treatment, withdraw it for the affected indications or continue. | `progress_treatment_tracking`, `process_treatment_failure` |
+| Restart | 6 | Elapsed days since the last linked drug stopped, clinical recurrence, sepsis, symptoms and level (§6.2). | One return draw at the first qualifying event in the window. Ordinary eligibility and the toxicity exclusion apply. | `progress_treatment_tracking`, `process_treatment_restart` |
+| Routine prescribing | 6 | Current regimen, indications, opportunity, reported results and clinical context. | Continue, start or change treatment. Only a genuine start sets a new course date and can prompt drug-related admission. | `prescribing_indications`, `choose_drug`, `link_prescription` |
 | Toxicity and microbiome disruption | 7 | Drug levels and earlier values. The risk from toxicity also depends on age, immunodeficiency and hospital status (§6.3 and §6.7). | The two are updated separately. Toxicity can stop one drug per person each day, before deaths are decided. | `progress_toxicity` |
 | Death | 8 | Sepsis, toxicity and other active infections, age, immunodeficiency, home region and care after today's treatment decisions (§10). | The causes are checked in the order sepsis, drug toxicity, infection without sepsis and background. The first that applies is the only cause. | `progress_mortality`, with the risks in [mortality.rs](../../src/engine_v3/mortality.rs) |
 | Recovery from sepsis | 8 | The infection level, age, hospital status, immunodeficiency and home region (§4.3). | From the day after onset, a survivor can recover from sepsis. The infection itself can continue. | `progress_sepsis_recovery` |
@@ -23392,7 +23455,7 @@ The tables use the step numbers of the day in [§1.1](#11-framework-structure). 
 | Profile and prevention | 9 | The care setting, the library, carriage of the same bacterium and current drugs (§3.4 and §6.8). | The possible infection receives its mechanisms. Some can come from carriage, as it is after today's carriage changes. If current drugs prevent the infection, no episode begins and no new infection is counted. Otherwise the syndrome is drawn and the episode begins. | `apply_acquisition_events_internal` |
 | Carriage | 9 and 11 | For a new start: the current region, age, hospital status, vaccination, calendar year and microbiome disruption. For its end: how long it has lasted, and drugs (§4.4). For its mechanisms: drugs and hospital status (§8.2). | Carriage can begin, end, or gain or lose mechanisms. An infection with the same bacterium interrupts these changes until the day after it ends. When drugs end that infection in step 11, a separate chance decides whether carriage ends too. | [acquisition.rs](../../src/engine_v3/acquisition.rs): `microbiome_probability`. Main program: `progress_microbiomes`, `resume_carriage_after_infection_episode`, `clear_carriage_after_drug_assisted_resolution` |
 | Resistance and drug effect | 10 | The mechanisms in the infection and in carriage, the drugs in the body and the syndrome (§6, §7 and §8.2). | This applies to infections that began before today. Mechanisms can pass between infection and carriage, new ones can emerge, and mechanisms can spread to the main strain. A mechanism that emerges today can already spread today. The drug effect is calculated last. On the day an infection begins, the results can therefore count its exposure to drugs but not yet an effect. | `apply_activity` |
-| Testing | 11 | Today's assessment, symptoms, infection duration, availability, region, hospital status, immunodeficiency and sepsis (§5). | New identification and AST initiation require an opportunity. A pending result can return without a new assessment. Evidence of blood involvement can become available. Treatment can first use new information tomorrow. | `identification_eligible`, `assess_blood_evidence`, `result_due`, `result_value` |
+| Testing | 11 | Today’s assessment, symptoms or sepsis, infection duration, availability, region, hospital status and immunodeficiency (§5). | New identification and AST initiation require an opportunity. A pending result can return without a new assessment. Evidence of blood involvement can become available. Treatment can first use new information tomorrow. | `identification_eligible`, `assess_blood_evidence`, `result_due`, `result_value` |
 | Immune response, level and symptoms | 11 | Current level, episode age, control state, propensity, primary syndrome, host factors, antibiotic activity and episode threshold (§4). | After the immune draw and reversion step the level changes. The model applies control or clearance, then updates blood involvement, symptoms and severity in continuing records. | `progress_infections`, `immune_probability`, `immune_event`, `update_blood` |
 | Observation of treatment and recovery | After 11 | The drug effect from step 10, current drugs and sepsis. | The first effective treatment of sepsis is counted, and sepsis episodes that have ended are closed. For a person who dies in step 8, this is done just before death. | `observe_clinical_effective_therapy`, `reconcile_recovered_clinical_episodes`, `observe_clinical_death_day` |
 | Gene transfer | 12 | The bacteria present in the person, their mechanisms, current care and drugs (§9). | Mechanisms can pass to another bacterium in an infection or in carriage. A mechanism received today can be passed on from the next day. | `progress_hgt_uniform` |
@@ -23445,7 +23508,7 @@ If you are reading results from the earlier engine, find the name in the left co
 | `bacteria_level_at_drug_start[b]`, `days_on_current_treatment[b]`, `treatment_failure_assessed[b]`, `drug_activity_response_multiplier[b]` | For each infection, the reference for the response, the days since then, whether the response has been checked, and the strength of the response. |
 | `drug_stopped_with_infection_day[b]`, `bacteria_level_at_drug_cessation[b]` | The day of the stop and the infection level at that time. |
 | `bacteria_on_selection_day`, `drug_score_on_selection_day[d]` | Information used only while a drug is chosen. It is not kept. |
-| `stopped_drug_index[b]`, `restart_window_assessed[b]` | The stopped drug, and whether a restart has been considered. |
+| `stopped_drug_index[b]`, `restart_window_assessed[b]` | The stopped drug, and whether a qualifying restart opportunity has been assessed. |
 | `date_last_drug_failure[b]` | The day of the latest treatment failure, kept after the infection ends. |
 | `toxicity_stopped_drug_day[d]` | The day on which toxicity stopped the drug, and the drugs that are avoided for a set time. |
 | `current_number_of_drugs` | Counted from the current drugs. |
@@ -23454,7 +23517,7 @@ If you are reading results from the earlier engine, find the name in the left co
 | `severe_symptomatic_infection`, `serious_resistance_test_positive` | The number of the person's infections with severe symptoms, and the number with reported serious resistance. |
 | `immunodeficiency_transition_probability`, `hospitalization_probability`, `travel_probability` | Worked out in the rules for immunodeficiency, admission and travel. |
 | `sepsis_onset_probability[b]` | Worked out for each active infection without sepsis (§4.3). |
-| `antibiotic_initiation_probability`, `drug_cessation_probability[d]`, `drug_selection_score[d]` | Calculated for routine candidacy, stopping and drug choice. A routine start also requires an opportunity (§6.1). |
+| `antibiotic_initiation_probability`, `drug_cessation_probability[d]`, `drug_selection_score[d]` | Calculated for routine candidacy, stopping and drug choice. A routine start also requires an opportunity and an indication for a treatment decision (§6.1). |
 | `toxicity_death_probability`, `background_death_probability`, `non_sepsis_infection_death_probability`, `sepsis_death_probability`, `sepsis_recovery_probability[b]` | A separate chance for each cause of death (§10), and a chance of recovery for each septic infection of a survivor (§4.3). |
 | `microbiome_acquisition_probability[b]`, `local_profile_sampling_probability[b]`, `microbiome_clearance_probability[b]` | The chances that carriage begins or ends (§4.4), and that a profile comes from the local library or archive (§3.4). |
 | `infection_acquisition_probability[b]`, `incoming_infection_mechanism_mask[b]`, `existing_therapy_prevention_probability[b]` | The chance of infection, the incoming mechanisms and the chance of prevention, all worked out in step 9 before an episode begins. |
@@ -23464,7 +23527,7 @@ If you are reading results from the earlier engine, find the name in the left co
 | `infection_resolution_type[b]` | Whether drugs or the immune system ended the infection. It is used on that day for carriage (§4.4) and is not kept. |
 | `effective_carriage_activity[b,d]` | Drug activity used for the ordinary end of carriage (§4.4). It is separate from the effect on an infection and is not kept. |
 | `applied_activity_observation[b]` | Activity is added to the daily totals. Only the set of effective drugs is kept with the infection. |
-| `restart_treatment_eligibility[b]`, `treatment_failure_indicator[b]` | Each is decided once: a restart after a stop, and a failure after a start or refresh. |
+| `restart_treatment_eligibility[b]`, `treatment_failure_indicator[b]` | One return draw on the first qualifying day of the window. One failure assessment per treatment period with a continuing indication. |
 
 ---
 

@@ -58,7 +58,7 @@ fn switch_start_level_follows_routine_rule_by_identification_state() {
                 ),
                 TreatmentStartOutcome::Started
             );
-            shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
+            shard.infections[bacteria].link_course(record, old_drug, 1.0);
             for step in 1u64..=4 {
                 shard.progress_treatment_tracking(25_000 + step, seed);
             }
@@ -112,12 +112,7 @@ fn switch_start_level_follows_routine_rule_by_identification_state() {
 }
 
 #[test]
-fn switch_remark_reanchors_every_linked_record_without_level_guard() {
-    // BL-08a-(d) core scenario: a whole-regimen replacement re-anchors
-    // course tracking for EVERY linked record - the routine loop's own
-    // person-wide semantics, INCLUDING records below EPS (the decided
-    // level guard: none; the routine loop is the recorded authority).
-    // The failed record's own re-anchor is unchanged in kind.
+fn switch_preserves_unrelated_fading_episode() {
     let people = 1usize;
     let (mut shard, program) = route_test_shard(people);
     reset_route_test_state(
@@ -154,7 +149,7 @@ fn switch_remark_reanchors_every_linked_record_without_level_guard() {
             .start_with_context(0, old_drug, 25_000, 1.0, TreatmentUseContext::Empiric),
         TreatmentStartOutcome::Started
     );
-    shard.infections[e_coli].mark_treatment_course(failed_record, 1.0, 1.0);
+    shard.infections[e_coli].link_course(failed_record, old_drug, 1.0);
     shard.infections[co_bacteria].mark_treatment_course(below_eps_record, INFECTION_EPS / 2.0, 1.0);
     // The co-infection was already assessed on this course (no failure
     // declared), so only the failing record's assessment fires below.
@@ -173,8 +168,7 @@ fn switch_remark_reanchors_every_linked_record_without_level_guard() {
         shard.infections[co_bacteria].treatment_failure_assessed[below_eps_record],
         1
     );
-    // Day 4: the failing record's assessment fires, the regimen is
-    // replaced, and every linked record re-anchors.
+    // Only the failing episode changes regimen.
     let overlap = shard.progress_treatment_tracking(25_004, seed);
     assert_eq!(overlap.1, 1, "the active-treatment failure is observed");
     assert_eq!(
@@ -182,37 +176,23 @@ fn switch_remark_reanchors_every_linked_record_without_level_guard() {
         "a restart frontier cannot be eligible while the person has current treatment"
     );
     assert_eq!(shard.treatments.current_mask(0).count_ones(), 1);
-    // The switch re-anchored BOTH records: clocks zeroed, failure flags
-    // cleared, baselines re-set to each record's own current level -
-    // including the below-EPS co-infection (no level guard).
-    for (bacteria, record, level) in [
-        (e_coli, failed_record, 1.0f64),
-        (co_bacteria, below_eps_record, INFECTION_EPS / 2.0),
-    ] {
-        assert_eq!(
-            shard.infections[bacteria].days_on_treatment[record], 0,
-            "record {record} clock re-anchored"
-        );
-        assert_eq!(
-            shard.infections[bacteria].treatment_failure_assessed[record], 0,
-            "record {record} failure flag re-anchored"
-        );
-        assert_eq!(
-            shard.infections[bacteria].level_at_treatment_start[record].to_bits(),
-            level.to_bits(),
-            "record {record} baseline re-anchored at its own current level"
-        );
-    }
+    assert_eq!(shard.infections[e_coli].days_on_treatment[failed_record], 0);
+    assert_eq!(
+        shard.infections[e_coli].level_at_treatment_start[failed_record],
+        1.0
+    );
+    let other = &shard.infections[co_bacteria];
+    assert_eq!(other.days_on_treatment[below_eps_record], 4);
+    assert_eq!(
+        other.level_at_treatment_start[below_eps_record],
+        INFECTION_EPS / 2.0
+    );
+    assert_eq!(other.treatment_failure_assessed[below_eps_record], 1);
+    assert_eq!(other.course[below_eps_record].treatment_drugs, 0);
 }
 
 #[test]
-fn switch_remark_redraws_response_multiplier_for_every_record() {
-    // BL-08a-(d) response-multiplier scope: EVERY re-marked record gets
-    // a fresh draw (all re-marked records, not the failed record only).
-    // One route fixture proves both records are re-marked with valid
-    // multipliers; the independence sweep proves the two records draw
-    // from distinct per-record streams (the routine loop's derivation
-    // shape keyed by bacterium).
+fn switch_redraws_response_only_for_the_intended_episode() {
     let people = 1usize;
     let (mut shard, program) = route_test_shard(people);
     reset_route_test_state(
@@ -242,7 +222,7 @@ fn switch_remark_redraws_response_multiplier_for_every_record() {
     shard
         .treatments
         .start_with_context(0, old_drug, 25_000, 1.0, TreatmentUseContext::Empiric);
-    shard.infections[e_coli].mark_treatment_course(failed_record, 1.0, 1.0);
+    shard.infections[e_coli].link_course(failed_record, old_drug, 1.0);
     shard.infections[klebsiella].mark_treatment_course(co_record, 0.5, 1.0);
     shard.infections[klebsiella].treatment_failure_assessed[co_record] = 1;
     let seed = 0x0D08A_D000_0000_0202u64;
@@ -269,13 +249,13 @@ fn switch_remark_redraws_response_multiplier_for_every_record() {
         "the sampling must cover the standard branch"
     );
     assert!(possible.len() >= 1);
-    for (bacteria, record) in [(e_coli, failed_record), (klebsiella, co_record)] {
-        let bits = shard.infections[bacteria].response_multiplier[record].to_bits();
-        assert!(
-            possible.contains(&bits),
-            "record {record} holds a multiplier the rule's draw can produce"
-        );
-    }
+    assert!(
+        possible.contains(&shard.infections[e_coli].response_multiplier[failed_record].to_bits())
+    );
+    assert_eq!(
+        shard.infections[klebsiella].response_multiplier[co_record],
+        1.0
+    );
     // Per-record streams: the routine derivation shape keyed by
     // bacterium yields different rule outcomes for different bacteria
     // on some base seed (the two records' re-draws are independent).
@@ -309,13 +289,7 @@ fn switch_remark_redraws_response_multiplier_for_every_record() {
 }
 
 #[test]
-fn switch_clears_pending_restart_tracking_across_coinfections() {
-    // BL-08a-(d) restart-state clearing: after a whole-regimen
-    // replacement, pending restart assessments (which reference stopped
-    // drugs of the replaced regimen) are cleared for every linked
-    // record. The fixture arms a co-infection's restart frontier on the
-    // day before the switch so the pre-switch on-drug auto-clear cannot
-    // mask the rule.
+fn switch_preserves_unrelated_pending_restart() {
     let people = 1usize;
     let (mut shard, program) = route_test_shard(people);
     reset_route_test_state(
@@ -345,14 +319,12 @@ fn switch_clears_pending_restart_tracking_across_coinfections() {
     shard
         .treatments
         .start_with_context(0, old_drug, 25_000, 1.0, TreatmentUseContext::Empiric);
-    shard.infections[e_coli].mark_treatment_course(failed_record, 1.0, 1.0);
+    shard.infections[e_coli].link_course(failed_record, old_drug, 1.0);
     let seed = 0x0D08A_D000_0000_0404u64;
     for step in 1u64..=3 {
         shard.progress_treatment_tracking(25_000 + step, seed);
     }
-    // Arm the co-infection's restart frontier after the third day, so
-    // only the switch's clearing can retire it (the pre-switch days
-    // had the person on the drug and would have auto-cleared it).
+    // Another episode has its own outstanding watch.
     shard.infections[klebsiella].mark_restart_tracking(co_record, 25_003, old_drug);
     assert_ne!(
         shard.infections[klebsiella].restart_tracking_position[co_record],
@@ -361,23 +333,19 @@ fn switch_clears_pending_restart_tracking_across_coinfections() {
     );
     shard.progress_treatment_tracking(25_004, seed);
     assert_eq!(shard.treatments.current_mask(0).count_ones(), 1);
-    assert_eq!(
+    assert_ne!(
         shard.infections[klebsiella].restart_tracking_position[co_record],
-        u32::MAX,
-        "the switch clears the pending co-infection restart frontier"
+        NO_TRACKING_POSITION
     );
     assert_eq!(
         shard.infections[klebsiella].stopped_drug[co_record],
-        u8::MAX
+        old_drug as u8
     );
 }
 
 #[test]
 fn restart_start_applies_the_same_course_management_rules() {
-    // BL-08a-(d) restart side: the restart start uses the routine
-    // initial-level rule (unidentified here: no double dose) and the
-    // person-wide re-mark loop re-anchors every linked record, not just
-    // the restart record.
+    // A restart applies only to the infection that prompted it.
     let people = 1usize;
     let (mut shard, program) = route_test_shard(people);
     reset_route_test_state(
@@ -451,7 +419,7 @@ fn restart_start_applies_the_same_course_management_rules() {
     );
     assert_eq!(
         shard.infections[klebsiella].stopped_drug[co_record],
-        u8::MAX
+        preferred as u8
     );
     assert!(shard.treatments.has_current_drug(0, preferred));
     // Unidentified restart: exactly the plain initial level.
@@ -466,15 +434,18 @@ fn restart_start_applies_the_same_course_management_rules() {
         shard.treatment_program.initial_levels()[preferred].to_bits(),
         "no double dose without identification"
     );
-    // Person-wide re-mark: the co-infection's clock re-anchored too.
-    assert_eq!(shard.infections[klebsiella].days_on_treatment[co_record], 0);
+    assert_eq!(shard.infections[klebsiella].days_on_treatment[co_record], 2);
     assert_eq!(
         shard.infections[klebsiella].treatment_failure_assessed[co_record],
-        0
+        1
     );
     assert_eq!(
-        shard.infections[klebsiella].level_at_treatment_start[co_record].to_bits(),
-        3.0f64.to_bits()
+        shard.infections[klebsiella].level_at_treatment_start[co_record],
+        0.5
+    );
+    assert_eq!(
+        shard.infections[e_coli].course[restart_record].treatment_drugs,
+        1u64 << preferred
     );
 }
 
@@ -516,7 +487,7 @@ fn failure_switch_routes_through_ordinary_selector_and_replaces_regimen() {
             .start_with_context(0, old_drug, 25000, 1.0, TreatmentUseContext::Empiric),
         TreatmentStartOutcome::Started
     );
-    shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
+    shard.infections[bacteria].link_course(record, old_drug, 1.0);
     let seed = 0x0B08A_B000_0000_0001u64;
     let day = 25004u64;
     for step in 1u64..=4 {
@@ -736,7 +707,8 @@ fn due_response_is_observed_before_same_day_routine_refresh() {
         .unwrap();
     shard.treatments.start(0, drug, 25_000, 1.0);
     shard.routine_drug_override_for_test = Some(drug);
-    shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
+    shard.infections[bacteria].link_course(record, drug, 1.0);
+    shard.infections[bacteria].course[record].treatment_review = true;
     shard.infections[bacteria].level[record] = 0.1;
     shard.infections[bacteria].days_on_treatment[record] = shard
         .treatment_program
@@ -748,12 +720,26 @@ fn due_response_is_observed_before_same_day_routine_refresh() {
         shard.progress_treatment_observation_actions_and_toxicity(25_004, 0x0B0C_0000_0000_0010);
     assert_eq!(tracking.1, 1, "the due response is observed");
     assert_eq!(tracking.2, 0, "the improved infection does not fail");
+    assert_eq!(initiation.3, 0, "unchanged treatment is not a new start");
+    assert_eq!(shard.infections[bacteria].days_on_treatment[record], 4);
     assert_eq!(
-        initiation.3, 1,
-        "routine selection then refreshes or replaces"
+        shard.infections[bacteria].treatment_failure_assessed[record],
+        1
     );
-    assert_eq!(shard.infections[bacteria].days_on_treatment[record], 0);
-    assert_eq!(shard.treatments.current_mask(0), 1u64 << drug);
+    assert_eq!(
+        shard.infections[bacteria].level_at_treatment_start[record],
+        1.0
+    );
+    assert_eq!(shard.infections[bacteria].response_multiplier[record], 1.0);
+    assert_eq!(
+        shard
+            .treatments
+            .records_for_person(0)
+            .next()
+            .unwrap()
+            .current_start_day,
+        25000
+    );
 
     let replacement = DRUG_SHORT_NAMES
         .iter()
@@ -778,7 +764,7 @@ fn due_response_is_observed_before_same_day_routine_refresh() {
 }
 
 #[test]
-fn component_cessation_censors_due_tracking_and_restart_waits_until_next_day() {
+fn stopping_one_component_preserves_due_assessment_on_the_other() {
     let (mut shard, program) = route_test_shard(1);
     reset_route_test_state(
         &mut shard,
@@ -801,7 +787,10 @@ fn component_cessation_censors_due_tracking_and_restart_waits_until_next_day() {
     shard.treatments.start(0, first, 25_000, 1.0);
     shard.treatments.start(0, second, 25_000, 1.0);
     shard.infections[bacteria].level[record] = 1.0;
-    shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
+    shard.infections[bacteria].clinical_flags[record] |= INFECTION_CLINICAL_SYMPTOMATIC;
+    shard.infections[bacteria].link_course(record, first, 1.0);
+    shard.infections[bacteria].link_course(record, second, 1.0);
+    shard.infections[bacteria].level[record] = 0.3;
     shard.infections[bacteria].days_on_treatment[record] = shard
         .treatment_program
         .treatment_failure_assessment_day(bacteria, 1)
@@ -809,19 +798,20 @@ fn component_cessation_censors_due_tracking_and_restart_waits_until_next_day() {
     assert!(shard.treatments.stop(0, first).is_some());
     shard.record_persistent_infections_after_drug_stop(0, first, 25_004);
     assert!(shard.treatments.has_current_drug(0, second));
+    assert_ne!(
+        shard.infections[bacteria].treatment_tracking_position[record],
+        NO_TRACKING_POSITION
+    );
     assert_eq!(
-        shard.infections[bacteria].treatment_tracking_position[record], NO_TRACKING_POSITION,
-        "stopping any component censors every linked due tracker"
+        shard.infections[bacteria].course[record].treatment_drugs,
+        1 << second
     );
     let same_day = shard.progress_treatment_tracking(25_004, 0xCE55_A710);
-    assert_eq!(same_day.1, 0, "cessation day has no response assessment");
-    assert_eq!(same_day.5, 0, "cessation day has no restart action");
+    assert_eq!((same_day.1, same_day.2, same_day.5), (1, 0, 0));
     assert_eq!(
-        shard.infections[bacteria].restart_tracking_position[record], NO_TRACKING_POSITION,
-        "remaining current treatment clears the unattributed restart frontier"
+        shard.infections[bacteria].restart_tracking_position[record],
+        NO_TRACKING_POSITION
     );
-
-    shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
     assert!(shard.treatments.stop(0, second).is_some());
     shard.record_persistent_infections_after_drug_stop(0, second, 25_005);
     let last_stop_day = shard.progress_treatment_tracking(25_005, 0xCE55_A711);
@@ -831,9 +821,9 @@ fn component_cessation_censors_due_tracking_and_restart_waits_until_next_day() {
         NO_TRACKING_POSITION,
     );
     shard.progress_treatment_tracking(25_006, 0xCE55_A712);
-    assert_eq!(
+    assert_ne!(
         shard.infections[bacteria].restart_tracking_position[record], NO_TRACKING_POSITION,
-        "the first eligible next-day observation consumes the one-shot frontier"
+        "stable day one preserves the remaining restart window"
     );
 }
 
@@ -855,7 +845,8 @@ fn due_response_is_recorded_before_same_day_toxicity_stop() {
         .position(|&name| name == "gentamicin")
         .unwrap();
     shard.treatments.start(0, drug, 25_000, 1_000_000.0);
-    shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
+    shard.infections[bacteria].clinical_flags[record] |= INFECTION_CLINICAL_SYMPTOMATIC;
+    shard.infections[bacteria].link_course(record, drug, 1.0);
     shard.infections[bacteria].level[record] = 0.1;
     shard.infections[bacteria].days_on_treatment[record] = shard
         .treatment_program
@@ -1083,7 +1074,9 @@ fn acute_and_long_overrides_assess_after_exact_completed_updates() {
             &mut shard, &program, 0, bacteria, 0, syndrome, 0,
         );
         shard.infections[bacteria].level[record] = 1.0;
-        shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
+        shard.infections[bacteria].clinical_flags[record] |= INFECTION_CLINICAL_SYMPTOMATIC;
+        shard.treatments.start(0, 0, 25_000, 1.0);
+        shard.infections[bacteria].link_course(record, 0, 1.0);
         assert_eq!(
             shard
                 .treatment_program
@@ -1127,6 +1120,7 @@ fn forced_failure_and_restart_resets_share_the_s_plus_n_clock() {
         let record =
             push_route_test_infection_with_syndrome(&mut shard, &program, 0, bacteria, 0, 1, 0);
         shard.infections[bacteria].level[record] = 1.0;
+        shard.infections[bacteria].clinical_flags[record] |= INFECTION_CLINICAL_SYMPTOMATIC;
         let drug = DRUG_SHORT_NAMES
             .iter()
             .position(|&name| name == "amoxicillin")
@@ -1143,6 +1137,7 @@ fn forced_failure_and_restart_resets_share_the_s_plus_n_clock() {
         let admission_draw = splitmix64(response_draw ^ 0xBE54_66CF_34E9_0C6C);
         assert!(shard.start_drug_for_tracked_infection(
             0,
+            1u64 << bacteria,
             drug,
             25_000,
             response_draw,
@@ -1266,7 +1261,7 @@ fn production_action_stage_expires_toxicity_avoidance_before_forced_selection() 
     shard
         .treatments
         .start(0, current, (expiration_day - 4) as u32, 1.0);
-    shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
+    shard.infections[bacteria].link_course(record, current, 1.0);
     shard.infections[bacteria].days_on_treatment[record] = shard
         .treatment_program
         .treatment_failure_assessment_day(bacteria, 1)
@@ -1344,7 +1339,7 @@ fn identified_failure_switch_uses_reported_resistance_only_when_ast_ready() {
                 ),
                 TreatmentStartOutcome::Started
             );
-            shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
+            shard.infections[bacteria].link_course(record, old_drug, 1.0);
             let slot = shard.diagnostics.allocate();
             shard.diagnostics.initiate(slot, 25001);
             shard.infections[bacteria].diagnostic_slot[record] = slot;
@@ -1423,11 +1418,7 @@ fn identified_failure_switch_uses_reported_resistance_only_when_ast_ready() {
 
 #[test]
 fn helicobacter_no_second_line_stop_survives_switch_surface_repair() {
-    // BL-08a-(b) preserved behaviour: the H. pylori no-second-line stop
-    // is untouched by the ordinary-surface switch repair. When the
-    // per-bacterium no-second-line draw fires, the whole regimen stops,
-    // NO replacement is selected (the ordinary surface is never
-    // consulted), and the event counts as an abandonment.
+    // Abandoning H. pylori treatment leaves the other indication intact.
     let people = 1usize;
     let (mut shard, program) = route_test_shard(people);
     reset_route_test_state(
@@ -1452,8 +1443,10 @@ fn helicobacter_no_second_line_stop_survives_switch_surface_repair() {
             .start_with_context(0, old_drug, 25000, 1.0, TreatmentUseContext::Empiric),
         TreatmentStartOutcome::Started
     );
-    shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
-    shard.infections[co_bacteria].mark_treatment_course(co_record, 1.0, 1.0);
+    shard.infections[bacteria].clinical_flags[record] |= INFECTION_CLINICAL_SYMPTOMATIC;
+    shard.infections[bacteria].link_course(record, old_drug, 1.0);
+    shard.treatments.start(0, 0, 25_000, 1.0);
+    shard.infections[co_bacteria].link_course(co_record, 0, 1.0);
     shard.infections[co_bacteria].treatment_failure_assessed[co_record] = 1;
     // H. pylori assessment day is >= 6; the draw must satisfy
     // no_second_line (probability 0.80).
@@ -1476,22 +1469,13 @@ fn helicobacter_no_second_line_stop_survives_switch_surface_repair() {
     assert_eq!(no_second_line, 1);
     assert_eq!(restarts, 0);
     assert_eq!(routine_starts, 0, "abandonment suppresses routine action");
+    assert_eq!(shard.treatments.current_mask(0), 1);
+    assert_eq!(shard.infections[bacteria].days_on_treatment[record], -1);
     assert_eq!(
-        shard.treatments.current_mask(0),
-        0,
-        "the whole regimen stops without a replacement"
+        shard.infections[co_bacteria].course[co_record].treatment_drugs,
+        1
     );
-    for (tracked_bacteria, tracked_record) in [(bacteria, record), (co_bacteria, co_record)] {
-        assert_eq!(
-            shard.infections[tracked_bacteria].treatment_tracking_position[tracked_record],
-            NO_TRACKING_POSITION,
-            "stopping without rescue clears every linked treatment tracker"
-        );
-        assert_eq!(
-            shard.infections[tracked_bacteria].days_on_treatment[tracked_record], -1,
-            "stopping without rescue clears every linked treatment clock"
-        );
-    }
+    assert!(shard.infections[co_bacteria].days_on_treatment[co_record] > 0);
 }
 
 #[test]
@@ -1543,7 +1527,9 @@ fn concurrent_failures_are_recorded_before_one_action_without_index_clock_skew()
         (rescue_bacteria, rescue_record),
     ] {
         shard.infections[failed_bacteria].level[failed_record] = 1.0;
-        shard.infections[failed_bacteria].mark_treatment_course(failed_record, 1.0, 1.0);
+        shard.infections[failed_bacteria].clinical_flags[failed_record] |=
+            INFECTION_CLINICAL_SYMPTOMATIC;
+        shard.infections[failed_bacteria].link_course(failed_record, old_drug, 1.0);
         let assessment_day = shard.treatment_program.treatment_failure_assessment_day(
             failed_bacteria,
             shard.infections[failed_bacteria].syndrome[failed_record],
@@ -1638,7 +1624,8 @@ fn concurrent_rescue_failures_do_not_hide_later_history_or_advance_its_clock() {
         (later_bacteria, later_record),
     ] {
         shard.infections[bacteria].level[record] = 1.0;
-        shard.infections[bacteria].mark_treatment_course(record, 1.0, 1.0);
+        shard.infections[bacteria].clinical_flags[record] |= INFECTION_CLINICAL_SYMPTOMATIC;
+        shard.infections[bacteria].link_course(record, old_drug, 1.0);
         let assessment_day = shard.treatment_program.treatment_failure_assessment_day(
             bacteria,
             shard.infections[bacteria].syndrome[record],

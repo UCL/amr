@@ -198,11 +198,11 @@ impl CareProgram {
     #[inline]
     pub(crate) fn discharge_allowed(
         &self,
-        active_infections: u8,
+        needs_inpatient_care: bool,
         sepsis_infections: u8,
         blocking_drugs: u8,
     ) -> bool {
-        active_infections == 0
+        !needs_inpatient_care
             && blocking_drugs == 0
             && (!self.prevent_discharge_with_sepsis || sepsis_infections == 0)
     }

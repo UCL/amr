@@ -201,7 +201,7 @@ fn compiled_scientific_program_digest_tree_is_complete_and_mechanics_independent
         );
         assert_eq!(
             first.root_sha256_hex(),
-            "030b32455e3f92f0c5f7c1fff291fd20fe96eb7e344399feb6047586f3857a41"
+            "b55998b1652c4f8037392de868add15ba8921cc06a36bff2aff6a1d9e102977d"
         );
     }
 
@@ -263,9 +263,8 @@ fn compiled_scientific_program_digest_tree_is_complete_and_mechanics_independent
 
 #[test]
 fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
-    // Episode rules add 14 records (16 values) to clinical_progression only.
-    // Retain the independently checked treatment leaf and reverse the same
-    // flucloxacillin allergy bit below to check every other component.
+    // Stage 3B changes the clinical rule version and adds the empirical
+    // stopping baseline to treatment. Preserve the allergy-bit round trip.
     let current = reference_compiled_tree_for_test();
     assert_eq!(current.root_sha256_hex(), REFERENCE_COMPILED_ROOT);
     let treatment = current
@@ -275,7 +274,7 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
         .unwrap();
     assert_eq!(
         treatment.sha256_hex(),
-        "007adfd2b09815d3382545bfb14a91430d89abe5ba76f80fd3de811dd7482616"
+        "6db4d4e501aaad40af17956202309dcb6603cd9f3a79dea9330a36a796b3acf6"
     );
 
     // Reverse just that named bit in a copy of the canonical record.
@@ -311,7 +310,7 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // is unchanged and the root re-derives.
     assert_eq!(
         first.root_sha256_hex(),
-        "18f0c6b1b11d7977a2e718f2675a3b2840b1dbeeaf1a81b5e3da47c8c5f8bd9a"
+        "4ceac151e11c9483673522b8e9f32e18ade5aecb57cf7b9fe906642bb4b8473d"
     );
     assert_eq!(
         first
@@ -338,7 +337,7 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
                 36,
                 517,
                 6_725,
-                "5f85dad0e9553906d913e5e31acd8640b5d3083f4bf0cf03baed4a76376e277c".to_string()
+                "740c79fd6e61fbfd64edf8e4d43afbc83fe1fd91cd2c33b3176bd7d6559099e2".to_string()
             ),
             (
                 "core_science",
@@ -405,10 +404,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             ),
             (
                 "treatment",
-                80,
-                29_095,
-                206_885,
-                "705b0cc4410533d3aeaf384d986ffbf2f2b9da35ba91e91aedde8df67df02db6".to_string()
+                81,
+                29_096,
+                206_968,
+                "4c99602b45a506e09185a3a9717848d2a58bef9c0b8c6b86b1db8cc05daade66".to_string()
             ),
         ]
     );

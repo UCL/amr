@@ -167,15 +167,23 @@ fn b18_post_rule_start_projection_uses_surviving_courses_and_distinct_people() {
         shard
             .daily_summary
             .scalar_for_test(DailyScalar::NewDrugInitiationsCount),
-        2,
-        "multiple starts count once, a surviving refresh counts, and a stopped start does not"
+        1,
+        "only genuinely new surviving courses contribute, once per person"
     );
     assert_eq!(
         shard
             .daily_summary
             .scalar_for_test(DailyScalar::NewDrugInitiationsCountInfected),
-        2,
-        "both surviving same-day starters have a post-rule reportable infection"
+        1
+    );
+    assert_eq!(
+        shard
+            .treatments
+            .records_for_person(2)
+            .next()
+            .unwrap()
+            .current_start_day,
+        day - 1
     );
 }
 
@@ -1231,6 +1239,7 @@ fn treatment_admission_is_trigger_invariant_after_success() {
             let admission_draw = splitmix64(response_draw ^ 0xBE54_66CF_34E9_0C6C);
             assert!(forced.start_drug_for_tracked_infection(
                 0,
+                1u64 << bacteria,
                 drug,
                 day,
                 response_draw,
@@ -1252,7 +1261,7 @@ fn treatment_admission_is_trigger_invariant_after_success() {
 }
 
 #[test]
-fn routine_refresh_preserves_admission_and_inpatient_no_trial_semantics() {
+fn continuing_a_course_does_not_repeat_the_admission_trial() {
     let day = 25_550u64;
     let (probe, _) = route_test_shard(1);
     let hospital_drug = DRUG_SHORT_NAMES
@@ -1277,7 +1286,7 @@ fn routine_refresh_preserves_admission_and_inpatient_no_trial_semantics() {
             .unwrap()
     };
 
-    for (drug, seed, expected_admit, label) in [
+    for (drug, seed, _expected_admit, label) in [
         (hospital_drug, 0xAD01_0001, true, "hospital-managed"),
         (opat_drug, seed_for_opat(true), true, "OPAT-positive"),
         (opat_drug, seed_for_opat(false), false, "OPAT-negative"),
@@ -1314,20 +1323,16 @@ fn routine_refresh_preserves_admission_and_inpatient_no_trial_semantics() {
         shard.synchronize_treatment_contexts();
         let (_, initiation, _) =
             shard.progress_treatment_observation_actions_and_toxicity(day, seed);
-        assert_eq!(initiation.3, 1, "{label} refresh action");
+        assert_eq!(initiation.3, 0, "{label} refresh action");
         assert_eq!(
             shard.routine_start_outcome_for_test,
             Some(TreatmentStartOutcome::Refreshed),
         );
         assert_eq!(
-            shard.treatment_admission_trials_for_test, 1,
-            "{label} one trial"
+            shard.treatment_admission_trials_for_test, 0,
+            "{label} no new trial"
         );
-        assert_eq!(
-            shard.care_population.is_hospitalized(0),
-            expected_admit,
-            "{label}"
-        );
+        assert_eq!(shard.care_population.is_hospitalized(0), false, "{label}");
     }
 
     let (mut inpatient, program) = route_test_shard(1);
@@ -1364,7 +1369,7 @@ fn routine_refresh_preserves_admission_and_inpatient_no_trial_semantics() {
     inpatient.synchronize_treatment_contexts();
     let (_, initiation, _) =
         inpatient.progress_treatment_observation_actions_and_toxicity(day, seed_for_opat(true));
-    assert_eq!(initiation.3, 1);
+    assert_eq!(initiation.3, 0);
     assert_eq!(
         inpatient.routine_start_outcome_for_test,
         Some(TreatmentStartOutcome::Refreshed),
@@ -1412,6 +1417,7 @@ fn forced_production_actions_reach_the_shared_admission_rule() {
         1.0,
         TreatmentUseContext::Empiric,
     );
+    failure.infections[bacteria].link_course(record, old_drug, 1.0);
     failure
         .treatment_failure_history
         .record_failure(0, bacteria, day as i32);
@@ -1422,7 +1428,8 @@ fn forced_production_actions_reach_the_shared_admission_rule() {
             !failure.treatment_program.no_second_line(bacteria, draw)
         })
         .unwrap();
-    let (started, abandoned) = failure.process_treatment_failure(bacteria, record, 0, day, seed);
+    let (started, abandoned) =
+        failure.process_treatment_failure(bacteria, 1 << bacteria, 0, day, seed);
     assert!(started && !abandoned);
     assert!(failure.care_population.is_hospitalized(0));
 
@@ -1521,6 +1528,7 @@ fn treatment_admission_requires_success_and_preserves_inpatient_state() {
     let admission_draw = splitmix64(response_draw ^ 0xBE54_66CF_34E9_0C6C);
     assert!(!full.start_drug_for_tracked_infection(
         0,
+        1u64 << bacteria,
         hospital_drug,
         day,
         response_draw,

@@ -877,7 +877,7 @@ impl ActiveSyndromeAccumulator {
     }
 }
 
-const MAX_CURRENT_DRUGS: u32 = 3;
+pub(crate) const MAX_CURRENT_DRUGS: u32 = 3;
 const NO_RECORD: u32 = u32::MAX;
 const NO_POSITION: u32 = u32::MAX;
 const NO_DAY: u32 = u32::MAX;
@@ -1008,6 +1008,7 @@ pub(crate) struct TreatmentProgram {
     drug_introduction_day: Vec<u32>,
     drug_regional_availability: Vec<[f64; TREATMENT_AVAILABILITY_REGION_COUNT]>,
     drug_availability_timeline: Vec<DrugAvailabilityTimeline>,
+    empiric_cessation_probability: f64,
     random_cessation_probability_if_no_active_infection: f64,
     bacteria_cessation_probability: Vec<f64>,
     bacteria_treatment_recognition_day: Vec<i32>,
@@ -1185,6 +1186,10 @@ impl TreatmentProgram {
         identity.optional_f64_slice(
             "drug.availability_timeline_introduction_year[drug]",
             &timeline_introduction_year,
+        );
+        identity.f64(
+            "cessation.empiric_probability",
+            self.empiric_cessation_probability,
         );
         identity.f64(
             "cessation.random_probability_without_active_infection",
@@ -1663,6 +1668,7 @@ impl TreatmentProgram {
             drug_introduction_day,
             drug_regional_availability,
             drug_availability_timeline,
+            empiric_cessation_probability: store.globals.random_drug_cessation_probability,
             random_cessation_probability_if_no_active_infection: store
                 .globals
                 .random_drug_cessation_probability_if_no_active_infection,
@@ -1996,7 +2002,8 @@ impl TreatmentProgram {
         if context.immunodeficient {
             log_odds += self.antibiotic_initiation_log_odds_immunodeficiency;
         }
-        if !context.symptomatic_infection_present && !context.immunodeficient {
+        if !context.symptomatic_infection_present && !context.has_sepsis && !context.immunodeficient
+        {
             log_odds += self.antibiotic_initiation_log_odds_no_indication;
         }
         if context.dominant_syndrome_class != 0 {
@@ -2041,7 +2048,7 @@ impl TreatmentProgram {
     #[inline]
     pub(crate) fn infection_cessation_probability(
         &self,
-        bacteria: usize,
+        identified: Option<usize>,
         region_current: usize,
         syndrome: usize,
     ) -> f64 {
@@ -2053,7 +2060,10 @@ impl TreatmentProgram {
             9 => 0.15,
             _ => 1.0,
         };
-        (self.bacteria_cessation_probability[bacteria]
+        let base = identified.map_or(self.empiric_cessation_probability, |b| {
+            self.bacteria_cessation_probability[b]
+        });
+        (base
             * self.cessation_multiplier_by_region
                 [region_current.min(RegionParameters::REGION_COUNT - 1)]
             * syndrome_duration_multiplier)
@@ -2249,7 +2259,7 @@ impl TreatmentProgram {
         scores: &[(u8, f64)],
         choice: Option<TreatmentChoice>,
     ) {
-        if context.symptomatic_infection_present || !context.immunodeficient {
+        if context.has_sepsis || context.symptomatic_infection_present || !context.immunodeficient {
             return;
         }
         let mut telemetry = prophylaxis_pool_telemetry()
@@ -2347,11 +2357,15 @@ impl TreatmentProgram {
         uti_local_override: Option<bool>,
     ) -> u64 {
         let targeted = context.identified_bacteria_mask != 0;
-        let prophylaxis = !context.symptomatic_infection_present && context.immunodeficient;
+        let prophylaxis = !context.has_sepsis
+            && !context.symptomatic_infection_present
+            && context.immunodeficient;
         let empiric = !targeted;
         let mut mask = available_drug_mask & self.all_drug_mask;
 
-        mask &= !context.detected_resistance_drug_mask;
+        // Apply the temporary exclusion before scoring, including the restart
+        // shortcut which otherwise prefers any positive score.
+        mask &= !(context.detected_resistance_drug_mask | context.toxicity_avoid_drug_mask);
         if context.perceived_penicillin_allergy {
             mask &= !self.penicillin_allergy_mask;
         }
@@ -2442,7 +2456,9 @@ impl TreatmentProgram {
     {
         let drug_flags = self.drug_flags[drug];
         let targeted = context.identified_bacteria_mask != 0;
-        let prophylaxis = !context.symptomatic_infection_present && context.immunodeficient;
+        let prophylaxis = !context.has_sepsis
+            && !context.symptomatic_infection_present
+            && context.immunodeficient;
         let empiric = !targeted;
 
         let reserve = drug_flags & DRUG_RESERVE != 0;
@@ -2455,7 +2471,11 @@ impl TreatmentProgram {
                 empiric_signal = true;
                 score *= prophylaxis_score;
             } else if context.active_syndromes.is_empty() {
-                let syndrome_score = self.syndrome_empiric_score_at_timestep(0, drug, timestep);
+                // A septic person without a visible focus uses the systemic empiric
+                // template. This never labels the source as bloodstream disease.
+                let template = if context.has_sepsis { 4 } else { 0 };
+                let syndrome_score =
+                    self.syndrome_empiric_score_at_timestep(template, drug, timestep);
                 empiric_signal = empiric_score_is_signal(syndrome_score);
                 score *= syndrome_score;
             } else {
@@ -2490,7 +2510,7 @@ impl TreatmentProgram {
                     None => initiation_multiplier,
                 });
             }
-            if !meaningful && context.symptomatic_infection_present {
+            if !meaningful && (context.symptomatic_infection_present || context.has_sepsis) {
                 return None;
             }
             // The original targeted reserve rule accepts a recent
@@ -2528,7 +2548,7 @@ impl TreatmentProgram {
                 score *= self.targeted_pathogen_adjustment(context, bacteria, drug, timestep);
                 any_first_line |= self.targeted_first_second_line[pair] != 0;
             }
-            if context.symptomatic_infection_present && !any_first_line {
+            if (context.symptomatic_infection_present || context.has_sepsis) && !any_first_line {
                 score *= 0.15;
             }
             if good {
@@ -2713,7 +2733,7 @@ impl TreatmentProgram {
 
     fn targeted_pathogen_adjustment(
         &self,
-        context: TreatmentSelectionContext,
+        _context: TreatmentSelectionContext,
         bacteria: usize,
         drug: usize,
         timestep: u64,
@@ -2723,11 +2743,6 @@ impl TreatmentProgram {
         let mut multiplier = 1.0f64;
         if drug_flags & DRUG_COLISTIN != 0 {
             multiplier *= 0.00000001;
-        }
-        if self.toxicity_discontinuation_avoidance_days > 0
-            && context.toxicity_avoid_drug_mask & drug_bit(drug) != 0
-        {
-            multiplier *= 0.001;
         }
         if drug_flags & DRUG_NARROW_PENICILLIN != 0
             && bacteria_flags & BACTERIA_NARROW_PENICILLIN_TARGET != 0
@@ -2886,6 +2901,13 @@ impl TreatmentProgram {
     pub(crate) fn opat_admission(&self, drug: usize, draw: u64) -> bool {
         self.drug_flags[drug] & DRUG_OPAT != 0
             && unit_f64(draw) < self.opat_admission_probability.clamp(0.0, 1.0)
+    }
+
+    #[inline]
+    pub(crate) fn local_only(&self, drug: usize) -> bool {
+        self.drug_syndrome_restriction_masks[1..]
+            .iter()
+            .any(|mask| mask & drug_bit(drug) != 0)
     }
 
     #[inline]
@@ -3285,7 +3307,11 @@ impl TreatmentExposureStore {
         let bit = drug_bit(drug);
         let already_current = self.current_mask_by_person[person] & bit != 0;
         let previous_count = self.current_mask_by_person[person].count_ones();
-        if !already_current && previous_count >= MAX_CURRENT_DRUGS {
+        // A decision to continue cannot re-dose, re-date or reclassify a course.
+        if already_current {
+            return TreatmentStartOutcome::Refreshed;
+        }
+        if previous_count >= MAX_CURRENT_DRUGS {
             return TreatmentStartOutcome::AtCapacity;
         }
 
@@ -3297,24 +3323,18 @@ impl TreatmentExposureStore {
         self.record_level[idx] = level.max(0.0);
         self.record_current_start_day[idx] = day;
         self.record_last_start_day[idx] = day;
-        if !already_current {
-            if let Some(contexts) = self.record_context.as_mut() {
-                contexts[idx] = context;
-            }
+        if let Some(contexts) = self.record_context.as_mut() {
+            contexts[idx] = context;
         }
         self.current_mask_by_person[person] |= bit;
-        if !already_current && previous_count == 1 {
+        if previous_count == 1 {
             self.current_people_with_multiple_drugs += 1;
         }
-        if !already_current && self.current_mask_by_person[person] == bit {
+        if self.current_mask_by_person[person] == bit {
             self.activate_current_person(person);
         }
         self.activate_record(record);
-        if already_current {
-            TreatmentStartOutcome::Refreshed
-        } else {
-            TreatmentStartOutcome::Started
-        }
+        TreatmentStartOutcome::Started
     }
 
     pub(crate) fn stop(&mut self, person: usize, drug: usize) -> Option<TreatmentExposure> {
@@ -6621,6 +6641,61 @@ mod tests {
     }
 
     #[test]
+    fn sepsis_bypasses_both_prophylaxis_and_the_no_indication_penalty() {
+        let program = TreatmentProgram::from_default_store();
+        let mut start = context();
+        start.symptomatic_infection_present = false;
+        start.has_sepsis = true;
+        let expected = program.antibiotic_initiation_base_log_odds
+            + program.antibiotic_initiation_log_odds_sepsis
+            + program.antibiotic_initiation_log_odds_by_region[start.region_living as usize];
+        assert_close(
+            program.initiation_probability(start, 5),
+            logistic(expected),
+            1e-12,
+        );
+        let mut selection = selection_context();
+        selection.has_sepsis = true;
+        selection.symptomatic_infection_present = false;
+        selection.immunodeficient = true;
+        let pool = program.selection_candidate_mask(selection, program.all_drug_mask);
+        assert_ne!(pool & !program.prophylaxis_drug_mask, 0);
+        let mut ordinary = selection;
+        ordinary.has_sepsis = false;
+        assert_eq!(
+            program.selection_candidate_mask(ordinary, program.all_drug_mask)
+                & !program.prophylaxis_drug_mask,
+            0
+        );
+    }
+
+    #[test]
+    fn toxicity_cannot_be_bypassed_by_restart_or_empiric_selection() {
+        let program = TreatmentProgram::from_default_store();
+        let drug = DRUG_SHORT_NAMES
+            .iter()
+            .position(|&n| n == "amoxicillin")
+            .unwrap();
+        let bit = drug_bit(drug);
+        for identified in [0, 1] {
+            for trigger in [
+                TreatmentSelectionTrigger::Routine,
+                TreatmentSelectionTrigger::TreatmentFailure,
+                TreatmentSelectionTrigger::Restart {
+                    preferred_drug: Some(drug as u8),
+                },
+            ] {
+                let mut ctx = selection_context();
+                ctx.identified_bacteria_mask = identified;
+                ctx.selection_trigger = trigger;
+                assert_ne!(program.selection_candidate_mask(ctx, bit), 0);
+                ctx.toxicity_avoid_drug_mask = bit;
+                assert_eq!(program.selection_candidate_mask(ctx, bit), 0);
+            }
+        }
+    }
+
+    #[test]
     fn restart_trigger_prefers_stopped_drug_only_when_it_survives_scores() {
         // BL-08a-(b) rule: the restart fallback runs the ordinary surface.
         // The previously-stopped drug is selected ONLY if it survives the
@@ -6923,12 +6998,16 @@ mod tests {
         if !program.drug_available(drug, timestep, availability_region)
             || (context.perceived_penicillin_allergy
                 && program.penicillin_allergy_mask & drug_bit(drug) != 0)
-            || context.detected_resistance_drug_mask & drug_bit(drug) != 0
+            || (context.detected_resistance_drug_mask | context.toxicity_avoid_drug_mask)
+                & drug_bit(drug)
+                != 0
         {
             return false;
         }
         let targeted = context.identified_bacteria_mask != 0;
-        let prophylaxis = !context.symptomatic_infection_present && context.immunodeficient;
+        let prophylaxis = !context.has_sepsis
+            && !context.symptomatic_infection_present
+            && context.immunodeficient;
         let empiric = !targeted;
         if !program.drug_allowed(context, drug, targeted, empiric, prophylaxis) {
             return false;

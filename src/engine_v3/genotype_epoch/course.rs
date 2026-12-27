@@ -26,7 +26,7 @@ const FOLLOWUP_DAYS: u32 = 3;
 const WITHOUT_CONTACT: f64 = 0.05;
 
 pub(crate) fn identify(id: &mut crate::engine_v3::compiled_identity::CanonicalComponentBuilder) {
-    id.u32("episode.rules", 1);
+    id.u32("episode.rules", 2);
     id.f64_slice("episode.propensity", &HIGH_PROPENSITY);
     id.u32("episode.early_days", EARLY_DAYS.into());
     id.u32("episode.review_interval", FOLLOWUP_DAYS);
@@ -66,6 +66,11 @@ pub(super) struct Episode {
     pub(super) has_sought_medical_attention: bool,
     pub(super) contact: Contact,
     pub(super) review_due: bool,
+    // New information today, distinct from routine inpatient or scheduled review.
+    pub(super) treatment_review: bool,
+    // Inverse indication link. Each set bit is a current drug intended for this
+    // episode. Retirement drops the links even on same-day reacquisition.
+    pub(super) treatment_drugs: u64,
 }
 
 impl Episode {
@@ -89,6 +94,8 @@ impl Episode {
             has_sought_medical_attention: false,
             contact: Contact::None,
             review_due: false,
+            treatment_review: false,
+            treatment_drugs: 0,
         }
     }
 
@@ -116,6 +123,7 @@ impl Episode {
     // after a decision to withhold treatment is not a new prescribing visit.
     pub(super) fn assess_contact(&mut self, day: u32, flags: u8, inpatient: bool, draw: f64) {
         self.contact = Contact::None;
+        self.treatment_review = false;
         if flags & (SYMPTOMS | SEPSIS) == 0 {
             return;
         }
@@ -132,6 +140,7 @@ impl Episode {
                         FIRST_CONTACT
                     })
         {
+            self.treatment_review = self.review_due || !self.has_sought_medical_attention;
             self.contact = if self.has_sought_medical_attention {
                 Contact::Reassessment
             } else {
