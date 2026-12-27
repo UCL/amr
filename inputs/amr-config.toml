@@ -98,6 +98,10 @@ workers = "auto"
 "hospitalization_prevent_discharge_with_sepsis" = 1.0
 "hospitalization_recovery_rate_per_day" = 0.28
 "hospitalization_symptomatic_infection_level_threshold" = 3.0
+# Provisional serious non-infectious illness risks by ordinary admission route.
+"serious_illness_baseline_admission_probability" = 0.10
+"serious_illness_infection_admission_probability" = 0.05
+"serious_illness_duration_days" = 30
 "opat_admission_probability" = 0.7
 "travel_probability_per_day" = 0.0002
 
@@ -115,6 +119,8 @@ workers = "auto"
 "infection_non_sepsis_log_odds_per_level" = 0.0
 "infection_non_sepsis_minimum_bacteria_level" = 0.5
 "log_odds_mortality_hospitalized" = 0.262
+# Independent daily background death risk during serious illness, including after discharge.
+"serious_illness_excess_death_probability_per_day" = 0.002
 "log_odds_mortality_immunosuppressed" = 0.916
 "log_odds_mortality_per_year_of_age" = 0.055
 "log_odds_mortality_per_year_of_age_squared" = 0.008

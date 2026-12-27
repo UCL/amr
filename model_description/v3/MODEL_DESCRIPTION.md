@@ -2,7 +2,7 @@
 
 This manual explains how AMR follows people through infection, treatment and recovery or death. Start with [one simulated day](#11-framework-structure) to see how events affect one another. To run the model, see the [run guide](../../README.md).
 
-**Clinical course in V3.** Follow [an example of recovery and recurrence](#clinical-example), [a treatment decision over several days](#course-example) or [the rules for hospital discharge](#discharge-eligibility). The [working clinical assumptions](#episode-inputs) and [individual-level variables](#episode-dictionary) describe how the model produces those histories. Revision `fc221cc` introduced the general episode rules. Stage 3B changes prescribing, follow-up and discharge while retaining the existing calibration targets.
+**Clinical course in V3.** Follow [an example of recovery and recurrence](#clinical-example), [a treatment decision over several days](#course-example) or [the rules for hospital discharge](#discharge-eligibility). The [working clinical assumptions](#episode-inputs) and [individual-level variables](#episode-dictionary) describe how the model produces those histories. Revision `fc221cc` introduced the general episode rules. Stage 3B changes prescribing, follow-up and discharge while retaining the existing calibration targets. Stage 3C introduces [serious underlying illness](#serious-illness) and its effect on [background mortality](#101-background-mortality).
 
 ## Contents
 
@@ -98,7 +98,7 @@ The steps are:
 
 1. **Opening record.** Before anything changes, the model notes the main-strain profile of each active infection, with the person's current region and care setting. Step 12 uses these notes.
 2. **Vaccination, age and immune state.** People who joined the population at the end of the previous day can be vaccinated. Everyone becomes one day older. Immunodeficiency can then begin or end.
-3. **Hospital and travel.** People can be admitted to hospital or discharged. Trips can then start or end.
+3. **Hospital and travel.** Temporary serious illness windows expire. An ordinary admission can reveal [serious underlying illness](#serious-illness). People can be discharged, and trips can then start or end.
 4. **Medical contact and new sepsis.** Sepsis ends in infections that faded on the preceding day. For each general episode the model checks for a consultation or reassessment before considering sepsis onset. New sepsis can prompt an urgent assessment that same day (§§4.3 and 6.1).
 5. **Current treatment and drug levels.** The model checks existing courses against the evidence available this morning and makes any ordinary stopping decisions (§6.2). Each continuing drug returns to its standard level. Stopped drugs decay according to their half-lives (§6.3).
 6. **Treatment decisions.** Response and restart checks precede routine prescribing. A successful switch or withdrawal after failure takes priority over restarting, and a successful restart takes priority over routine selection. Continuing the same drug preserves its start date. An unsuccessful attempt leaves the routine route available if there is a reason to prescribe.
@@ -267,11 +267,11 @@ For example, the selected initiation terms for a symptomatic, hospitalised, sept
 
 Given the concentration of resistant organisms, broad-spectrum antibiotic use, and vulnerable patients in hospital settings (Magill SS et al., 2018), the model simulates daily admission decisions, length of stay, and the elevated risks of nosocomial infection.
 
-**Admission criteria.** Each day, the model calculates a probability of hospital admission for every individual using a logistic model. The key factors are:
+**Admission criteria.** Each day, the model calculates the probability of ordinary admission for each living person outside hospital. The logistic model uses the following factors.
 
 | Factor | Log-odds contribution | Interpretation |
 |--------|----------------------|---------------|
-| Baseline (healthy person) | −10.4 | Very low daily risk (~0.003%) |
+| Baseline | −10.4 | Daily admission intercept before age, region and clinical adjustments |
 | Age | +0.02 per year | Older patients are progressively more likely to be admitted |
 | Severe symptomatic infection | +9.5 | Severe symptoms increase the chance of admission. Each general episode has its own bacterial-level threshold (§4.2). |
 | Sepsis | +13.0 | Sepsis is a strong driver of admission, producing near-immediate inpatient escalation in most cases |
@@ -281,6 +281,20 @@ Given the concentration of resistant organisms, broad-spectrum antibiotic use, a
 
 Starting a new course can also lead to admission. The rule distinguishes drugs requiring inpatient management from drugs eligible for outpatient parenteral antimicrobial therapy (OPAT). The latter have a probabilistic admission rule and do not themselves prevent discharge (§6.2).
 
+
+<a name="serious-illness"></a>
+
+**Serious underlying illness (Stage 3C).** Some people admitted to hospital have a serious non-infectious condition that puts them at risk of death even if their infection clears. V3 represents this vulnerability with one expiry day per affected person. It does not simulate individual conditions such as advanced cancer or heart failure. Immunodeficiency remains a separate characteristic.
+
+The model first makes the ordinary admission decision as above. For an admitted person without a current illness window, let $p$ be the full admission probability and $b$ the probability for the same age and home region with the three infection-related terms removed. The model attributes a share $w = \min(1,b/p)$ of admissions to the baseline and the remainder to infection-related factors. It draws once with probability
+
+$$
+P(\text{serious illness} \mid \text{ordinary admission}) = w q_b + (1-w) q_i.
+$$
+
+The provisional values are $q_b=0.10$ for baseline admissions and $q_i=0.05$ for concurrent illness among infection-related admissions. For example, if the full admission probability is twice the baseline, the chance of serious illness is 7.5%. The model averages over the possible reasons for admission. It does not assign or retain a particular diagnosis. Admission solely to administer an antibiotic cannot start this window.
+
+An illness first recorded on day $D$ raises background mortality on days $D$ through $D+29$ by default (§10.1). Discharge, infection clearance, a change of drug or readmission during that interval leaves the original expiry day intact. A later ordinary admission can start a fresh window from day $D+30$. The state affects only background mortality. The existing rules for discharge, infection progression, diagnostics and treatment remain in force.
 
 <a name="discharge-eligibility"></a>
 
@@ -885,7 +899,7 @@ For each identified infection the AST state is unrequested, pending or ready. An
 
 For example, the reliability of susceptibility results for *Stenotrophomonas maltophilia* varies with the drug and testing method ([Rhoads DD, 2021](https://doi.org/10.1128/JCM.01094-21)). The common 2% error probability simplifies this variation. It should not be interpreted as a measured error rate for each organism–drug pair.
 
-The schema-7 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
+The schema-8 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
 
 
 ### 5.3 Testing criteria and rates
@@ -2063,11 +2077,15 @@ Every individual faces a baseline daily death risk shaped by age, sex, region, i
 | Region | `log_odds_mortality_region_{name}` | N. America 0; S. America +0.3; Africa +0.65; Asia +0.15; Europe −0.1; Oceania +0.1 | Reflects broad differences in background mortality environment, healthcare access, and non-communicable disease burden |
 | Sex | `log_odds_mortality_sex_male` / `_female` | +0.095 / −0.105 | Male ≈ ×1.1, female ≈ ×0.9 all-cause mortality differential |
 | Immunosuppression | `log_odds_mortality_immunosuppressed` | +0.916 | ≈ ×2.5 higher risk when `immunodeficiency_type` is set |
-| Hospital status | `log_odds_mortality_hospitalized` | +0.262 | ≈ ×1.3 higher risk while in hospital (captures inpatient case-mix and residual non-infectious acuity rather than HCAI, which is modelled separately) |
+| Hospital status | `log_odds_mortality_hospitalized` | +0.262 | Approximately 1.30 times the ordinary background death odds during hospitalisation. This term ends at discharge. |
 
 An additive change of one unit in log-odds multiplies the odds by the base of the natural logarithm. The ratio of probabilities depends on the starting probability. For example, doubling odds takes a probability of 0.5 to about 0.667.
 
-They should be read as effective demographic mortality-shape terms rather than direct life-table fits for any single country or year. Their role is to preserve the globally familiar pattern of sharply rising all-cause mortality with age and frailty while allowing the simulation's infection-specific pathways to add the AMR-relevant excess risk on top.
+**Additional risk during serious underlying illness.** Let $p_0$ be the daily probability from the table above. During the [illness window](#serious-illness), an independent daily risk $r$ applies to survivors of the ordinary background check. The combined daily probability of background death, conditional on surviving the infection and toxicity checks, is $p_0 + (1-p_0)r$. Both routes record the same background cause. Outside the window the probability is $p_0$.
+
+The provisional value $r=0.002$ gives an isolated 30-day risk of $1-(1-0.002)^{30}$, approximately 5.83%, for a person with serious illness. This calculation excludes all other causes and the ordinary background risk. Someone discharged after four days still faces the additional risk for 26 further days. The hospital log-odds adjustment applies only during the stay.
+
+**Calibration and interpretation.** All four new inputs are working assumptions. Admission is the first opportunity to observe serious illness, so a change in who is admitted can change who enters this group. Check overall mortality by age alongside inpatient deaths to assess overlap with the ordinary background and hospital terms. The proportion entering the group and the magnitude of the added risk cannot be inferred separately from the total death count alone.
 
 In the current implementation, the sex term is a lifelong multiplicative shift rather than an age-specific late-life modifier. That is a simplification: real male-female mortality gaps vary by age, cause, and setting.
 
@@ -2306,7 +2324,7 @@ The [manifest](../../data/v3/v3_summary_references_v2.json) binds the reference 
 
 12. **No systematic screening of asymptomatic infections.** Identification requires symptoms or sepsis and the timing, access and availability conditions in §5.3. The existing diagnostic cascade still requires symptomatic eligibility. Sepsis without the ordinary symptom flag can therefore produce an identification outside that denominator.
 
-13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 7, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
+13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 8, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
 
 14. **Clinical course and calibration.** The new clinical rules use provisional values. The incidence references and primary-syndrome allocations remain those of the baseline. Some sources measure symptomatic illness or diagnosed cases, whereas the simulation counts acquisitions that may never produce symptoms. Interpret both the source and the denominator when comparing rates. The framework paper aims to show the fit achieved with one plausible parameter set. Repeating a run with different seeds assesses stochastic variability. Later policy comparisons will require evaluation across plausible parameter sets.
 
@@ -2607,6 +2625,15 @@ See: [§6.1 Treatment initiation](#61-treatment-initiation-deciding-to-start-ant
 | restart_window_days | 5 |
 | restart_bacteria_level_threshold | 1.5 |
 | restart_window_probability | 0.3 |
+
+#### Serious underlying illness
+
+| Parameter | Value |
+| --- | ---: |
+| serious_illness_baseline_admission_probability | 0.1 |
+| serious_illness_infection_admission_probability | 0.05 |
+| serious_illness_duration_days | 30 |
+| serious_illness_excess_death_probability_per_day | 0.002 |
 
 #### Hospitalization
 
@@ -9612,14 +9639,14 @@ See: [§9.1 Transfer compatibility](#91-transfer-compatibility), [§9.2 The HGT 
 
 ### B.12 Complete AMR Configuration Inventory
 
-The [configuration file](../../inputs/amr-config.toml) contains **12,222 entries** across **236 named sections** and the top-level `format_version` key. Use the links below or search for the exact key with **Ctrl+F**.
+The [configuration file](../../inputs/amr-config.toml) contains **12,226 entries** across **236 named sections** and the top-level `format_version` key. Use the links below or search for the exact key with **Ctrl+F**.
 
 Each table shows the values as written in the TOML file, including trailing zeros. Underscores group digits. For a specific simulation, check its saved inputs and effective run settings. A missing override can inherit a default, whereas an explicit zero is a supplied value.
 
 | Go to | Entries |
 | --- | ---: |
 | [B.12.1 Run controls](#b121-run-controls) | 5 |
-| [B.12.2 Population and health](#b122-population-and-health) | 117 |
+| [B.12.2 Population and health](#b122-population-and-health) | 121 |
 | [B.12.3 Testing and treatment](#b123-testing-and-treatment) | 61 |
 | [B.12.4 Infection and resistance](#b124-infection-and-resistance) | 56 |
 | [B.12.5 Initial population weights](#b125-initial-population-weights) | 108 |
@@ -9696,6 +9723,9 @@ Log-odds terms enter the indicated calculation additively. An intercept gives th
 | `hospitalization_prevent_discharge_with_sepsis` | `1.0` | Switch controlling whether sepsis blocks discharge. |
 | `hospitalization_recovery_rate_per_day` | `0.28` | Daily chance of discharge while eligible to leave hospital. |
 | `hospitalization_symptomatic_infection_level_threshold` | `3.0` | Centre of the severe-symptom threshold distribution for general episodes. Fixed threshold for H. pylori and MDR-TB. |
+| `serious_illness_baseline_admission_probability` | `0.10` | Probability of serious underlying illness for the age and region component of ordinary admissions. |
+| `serious_illness_infection_admission_probability` | `0.05` | Probability of concurrent serious underlying illness for the excess admissions associated with infection. |
+| `serious_illness_duration_days` | `30` | Duration of elevated background mortality in whole days starting on admission. Discharge leaves the expiry day unchanged. |
 | `opat_admission_probability` | `0.7` | Chance of admission on a new course of a drug eligible for outpatient intravenous therapy. |
 | `travel_probability_per_day` | `0.0002` | Baseline daily probability of travel before the regional adjustment. |
 
@@ -9714,6 +9744,7 @@ Log-odds terms enter the indicated calculation additively. An intercept gives th
 | `infection_non_sepsis_log_odds_per_level` | `0.0` | Change in log-odds of non-sepsis infection death per unit of infection level. |
 | `infection_non_sepsis_minimum_bacteria_level` | `0.5` | An infection must exceed this level to contribute to non-sepsis infection mortality. |
 | `log_odds_mortality_hospitalized` | `0.262` | Background death log-odds added in hospital. |
+| `serious_illness_excess_death_probability_per_day` | `0.002` | Additional daily probability of background death during serious underlying illness, conditional on surviving the other mortality checks. |
 | `log_odds_mortality_immunosuppressed` | `0.916` | Background death log-odds added during immune suppression. |
 | `log_odds_mortality_per_year_of_age` | `0.055` | Linear coefficient on age in years in the background death calculation. |
 | `log_odds_mortality_per_year_of_age_squared` | `0.008` | Coefficient on the square of years above age 80 in the background death calculation. |
@@ -23167,7 +23198,7 @@ The field mapping and the reporting reference mark some points of the day with s
 | D22 | Adding together the counts of the parallel workers |
 | D24 | Calculating past-year totals |
 
-For the current compatible adapter, a row is identified within its artifact by `simulation_summary_schema_version`, `policy_option`, `run_id`, and `time_step`. The native Full adapter emits schema version 7 and policy option 0, with one run identifier for the artifact. `policy_option` is therefore a reported identity field on this route, not evidence that multiple policy histories occur in one file or that policy-comparison functionality has been validated. A run identifier distinguishes the declared output identity only when interpreted with the separate source/configuration record described above.
+For the current compatible adapter, a row is identified within its artifact by `simulation_summary_schema_version`, `policy_option`, `run_id`, and `time_step`. The native Full adapter emits schema version 8 and policy option 0, with one run identifier for the artifact. `policy_option` is therefore a reported identity field on this route, not evidence that multiple policy histories occur in one file or that policy-comparison functionality has been validated. A run identifier distinguishes the declared output identity only when interpreted with the separate source/configuration record described above.
 
 
 
@@ -23188,7 +23219,7 @@ The compatibility surface starts with 89 base columns (including `diagnostic_cas
 | Activity/resistance/MIC | applied/potential activity, positive counts, any-R sums, MIC sums, mechanism counts | raw counts or sums; `*_sum` fields are not implicit means |
 | Rolling windows | acquisition and cause-specific death `*_past_year` fields | current retained row plus at most 364 prior retained rows |
 
-Mortality cause totals are mutually exclusive daily person flows. In schema 7, the sepsis and non-sepsis infection cells in regional and region-by-age death partitions use the headline model-contributor scope; background and toxicity cells retain their broad cause scope. Thus those two regional infection-cause sums reconcile with the corresponding S98 headline counts, rather than with every broadly attributed infection death. Organism, syndrome, acquisition-context and similar death planes are contextual attributions and can contain multiple cells for one person when more than one active infection record qualifies. They must not be summed as a distinct-person total; §10 and the reporting reference describe the accounting boundary.
+Mortality cause totals are mutually exclusive daily person flows. In schema 8, the sepsis and non-sepsis infection cells in regional and region-by-age death partitions use the headline model-contributor scope; background and toxicity cells retain their broad cause scope. Thus those two regional infection-cause sums reconcile with the corresponding S98 headline counts, rather than with every broadly attributed infection death. Organism, syndrome, acquisition-context and similar death planes are contextual attributions and can contain multiple cells for one person when more than one active infection record qualifies. They must not be summed as a distinct-person total; §10 and the reporting reference describe the accounting boundary.
 
 The only ratio family is S89, the 30 region-by-age proportions. Its denominator is the living population of the corresponding region across the five age groups. An empty region emits `0.000000`; otherwise values use six decimal places. Other rates or means must be derived downstream with an explicit denominator.
 
@@ -23215,9 +23246,11 @@ provide context for the resistant group. See the [reporting rules](../../docs/v3
 
 ### C.4 Total Column Count
 
-The main CSV layout is schema version 7 with exactly **64,796 columns** and header-line SHA-256 `8d61b26aff815230dd34ec9e6c9aa87411c8545c2e84b7b254c3d625f0965a36`. Expanding all semicolon vectors yields **66,108 numeric elements**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
+The main CSV layout is schema version 8 with exactly **64,804 columns** and header-line SHA-256 `69206008346326ed34bc2935bd87734e1f22a7b6885325072c9ce068316ecdbe`. Expanding all semicolon vectors yields **66,116 numeric elements**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
 
-Every retained row has every column. There is no blank, `NA`, null, or sentinel cell. Non-finite floats fail the write. The diagnostic and regional collection flags are 1 for every production Full row; missing or misaligned required data fail the write instead of becoming zeros. The `Full` output of the earlier engine at `775ab76` defines 4,495 fixed-zero columns; the model intentionally populates 210 of them (S03 and S35-S38) because that projection suppresses real counters. The native writer therefore emits 60,511 populated or derived columns and 4,285 fixed compatibility zeros. A compatibility zero, an observed numeric zero, and S89's defined empty-denominator zero have different meanings. Regional resistance uses a bounded streamed merge, post-rule active records classified by home region, and the same reporting grid as the global and care-setting resistance fields. The reporting projection does not alter native model resistance state.
+The [eight inpatient and serious illness fields](../../docs/v3_full_output_reporting_reference.md#hospitalisation-and-serious-underlying-illness) count people once per day. To estimate the background death rate per 1,000 infected inpatient-days, divide the total of `deaths_background_in_hospital_with_active_infection` by the total of `in_hospital_with_active_infection` over the same days and multiply by 1,000. Leave the rate undefined if the denominator is zero. The denominator is measured immediately before mortality and includes any active organism, wherever acquired. A death after discharge can still contribute to `deaths_with_serious_underlying_illness`.
+
+Every retained row has every column. There is no blank, `NA`, null, or sentinel cell. Non-finite floats fail the write. The diagnostic and regional collection flags are 1 for every production Full row; missing or misaligned required data fail the write instead of becoming zeros. The `Full` output of the earlier engine at `775ab76` defines 4,495 fixed-zero columns; the model intentionally populates 210 of them (S03 and S35-S38) because that projection suppresses real counters. The native writer therefore emits 60,519 populated or derived columns and 4,285 fixed compatibility zeros. A compatibility zero, an observed numeric zero, and S89's defined empty-denominator zero have different meanings. Regional resistance uses a bounded streamed merge, post-rule active records classified by home region, and the same reporting grid as the global and care-setting resistance fields. The reporting projection does not alter native model resistance state.
 
 **Reading the compatibility columns.** An internal event can affect the trajectory even when its historical CSV column is fixed at zero. For example, the count of drugs currently used by a person enters the prescribing rules, but the B27 columns for one, two or three or more drugs are placeholders. Similarly, the follow-up store tracks the drug-use check described in Appendix D even though the S71–S80 block is unmeasured. Check the [field classifications](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences) before interpreting a zero.
 
@@ -23321,6 +23354,8 @@ These quantities have one value for each infection, except the counts, which hav
 <a name="episode-dictionary"></a>
 
 #### Clinical episode variables and events
+
+**Person-level expiry day.** V3 records the first day on which the additional mortality risk from [serious underlying illness](#serious-illness) no longer applies. A person outside the risk window has no entry. Concurrent infections share the same expiry day. Death removes the entry.
 
 The following seven variables belong to an individual infection. A person with two infections has two sets of values. Each set lasts for the episode, including periods of clinical recovery before clearance. A later acquisition has a fresh record. The [episode code](../../src/engine_v3/genotype_epoch/course.rs) defines the general rules and [§4.4](#episode-inputs) gives the provisional values.
 

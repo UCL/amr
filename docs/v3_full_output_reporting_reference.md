@@ -9,10 +9,11 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-Schema **7** has **64,796 columns**. It preserves the order of the first
-64,704 fields from the schema-6 fixture at `775ab76` and appends 92 counts.
+Schema **8** has **64,804 columns**. It preserves the first 64,796 column
+positions from schema 7, including the 92 case fatality counts, and appends
+eight counts for hospitalisation and serious underlying illness.
 The header-line SHA-256 is
-`8d61b26aff815230dd34ec9e6c9aa87411c8545c2e84b7b254c3d625f0965a36`.
+`69206008346326ed34bc2935bd87734e1f22a7b6885325072c9ce068316ecdbe`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -33,7 +34,7 @@ production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
 Thirty-two cells contain semicolon-delimited vectors of 42 bacteria.
-Expanding these gives **66,108 numeric elements**. Column, expanded-element,
+Expanding these gives **66,116 numeric elements**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -171,13 +172,41 @@ that observation period do not estimate case fatality. A shortened run
 only records completed follow-ups and cannot supply Figure 15 unless it
 covers the entire baseline window.
 
+## Hospitalisation and serious underlying illness
+
+Zero-based columns 64,796 to 64,803 count distinct people. The first four
+measure the population immediately before the mortality checks, after all
+admissions and discharges that day. The remaining four count deaths on that
+day using the person's location and illness status immediately before death.
+
+| Field | People counted |
+|---|---|
+| `in_hospital_before_mortality` | In hospital |
+| `in_hospital_with_active_infection` | In hospital with at least one infection above `INFECTION_EPS` |
+| `with_serious_underlying_illness` | Serious underlying illness in any setting |
+| `in_hospital_with_serious_underlying_illness` | In hospital with serious underlying illness |
+| `deaths_background_in_hospital` | Background death in hospital |
+| `deaths_background_in_hospital_with_active_infection` | Background death in hospital with at least one infection above `INFECTION_EPS` |
+| `deaths_infection_in_hospital` | Sepsis or other infection death in hospital |
+| `deaths_with_serious_underlying_illness` | Death from any cause with serious underlying illness in any setting |
+
+Divide the sum of `deaths_background_in_hospital_with_active_infection` by
+the sum of `in_hospital_with_active_infection` over the same days to estimate
+the background death rate per infected inpatient-day. This includes all
+organisms and residual active infections, regardless of acquisition setting.
+The usual `number_in_hospital` stock has a different observation time.
+For all-cause mortality during serious illness use
+`deaths_with_serious_underlying_illness` and `with_serious_underlying_illness`.
+These counts can overlap the inpatient counts. All deaths retain their
+existing cause. A zero denominator gives an undefined rate.
+
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,796 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,804 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not
-observations. Other observed cells may legitimately be zero. There are 60,511
+observations. Other observed cells may legitimately be zero. There are 60,519
 populated or derived columns; an observed zero and S89's empty-denominator
 zero have separate meanings from a compatibility placeholder.
 

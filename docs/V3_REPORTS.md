@@ -42,7 +42,7 @@ for the snapshot alone. Both standalone commands require `--simulation-csv`.
 Job Runner supplies its own `--csv`, selection and cache directory
 automatically.
 
-A run with the committed defaults produces a 64,796-column main CSV
+A run with the committed defaults produces a 64,804-column main CSV
 (`simulation_summary_<id>.csv`) and a 31,504-column regional resistance CSV.
 A local run from a settings JSON omits the regional file. Keep the run
 manifest (`run_manifest_<id>.json`) beside the main CSV. The plot reader uses
@@ -244,7 +244,7 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   people per year in 2022–2025, without targets. The calibration snapshot compares
   incidence with targets. Incidence is set by parameters, so close agreement there
   is not independent evidence for the model.
-- **Figure 15** uses the 92 final columns of the schema-7 main CSV. Each row
+- **Figure 15** uses the 92 `cfr30_` columns of the schema-8 main CSV. Each row
   of the figure compares resistant (red) and susceptible (blue) episodes for
   one model marker. Shading gives the broad mortality band for the resistant
   group in [WHO BPPL 2024, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43).
@@ -368,7 +368,7 @@ scope. Background and toxicity counts have broader coverage. The combined
 curve adds the reported causes. It does not estimate regional all-cause
 mortality. The same distinction applies to the regional age charts.
 
-The calibration snapshot and paper Figure 14 can use the schema-7 main CSV
+The calibration snapshot and paper Figure 14 can use the schema-8 main CSV
 without the optional scoped-death CSV. Keep its matching run manifest.
 The reader checks the main CSV digest, run and repeat, ordered header, source
 commit and executable identity. Each day, age counts must sum to their region

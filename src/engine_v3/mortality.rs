@@ -4,6 +4,7 @@ use crate::config::{ParameterStore, RegionParameters};
 use crate::engine_v3::demography::age_at_delta;
 use crate::engine_v3::rng::splitmix64;
 use crate::simulation::population::{Region, BACTERIA_LIST};
+use std::collections::{HashMap, VecDeque};
 
 const AGE_BAND_DAYS: u32 = 5 * 365;
 const AGE_BAND_COUNT: usize = 25;
@@ -62,6 +63,7 @@ pub(crate) struct MortalityProgram {
     background_sex_log_odds: [f64; 2],
     background_immunodeficient_log_odds: f64,
     background_hospitalized_log_odds: f64,
+    pub(crate) serious_illness_excess_death_probability: f64,
     infection_base_log_odds: f64,
     infection_level_log_odds: f64,
     infection_age_log_odds: [f64; 4],
@@ -123,6 +125,10 @@ impl MortalityProgram {
         identity.f64(
             "background.hospitalized_log_odds",
             self.background_hospitalized_log_odds,
+        );
+        identity.f64(
+            "background.serious_illness_excess_death_probability",
+            self.serious_illness_excess_death_probability,
         );
         identity.f64("infection.base_log_odds", self.infection_base_log_odds);
         identity.f64("infection.level_log_odds", self.infection_level_log_odds);
@@ -196,6 +202,8 @@ impl MortalityProgram {
             ],
             background_immunodeficient_log_odds: store.globals.log_odds_mortality_immunosuppressed,
             background_hospitalized_log_odds: store.globals.log_odds_mortality_hospitalized,
+            serious_illness_excess_death_probability: store
+                .required_numeric("serious_illness_excess_death_probability_per_day"),
             infection_base_log_odds: store.globals.infection_non_sepsis_base_log_odds,
             infection_level_log_odds: store.globals.infection_non_sepsis_log_odds_per_level,
             infection_age_log_odds: [
@@ -676,6 +684,80 @@ impl AcuteMortalityAccumulator {
     }
 }
 
+/// A single exclusive expiry day per affected person. Fixed duration keeps
+/// the queue ordered. Never iterate the hash table to assign random draws.
+#[derive(Default)]
+pub(crate) struct SeriousIllness {
+    until: HashMap<u32, u64>,
+    episodes: VecDeque<(u32, u64)>,
+}
+
+impl SeriousIllness {
+    pub(crate) fn start(&mut self, person: u32, day: u64, duration: u32) {
+        if duration == 0 || self.until.contains_key(&person) {
+            return;
+        }
+        let end = day + u64::from(duration);
+        self.until.insert(person, end);
+        self.episodes.push_back((person, end));
+    }
+
+    pub(crate) fn expire(&mut self, day: u64) {
+        while let Some(&(person, end)) = self.episodes.front() {
+            if end > day {
+                break;
+            }
+            self.episodes.pop_front();
+            if self.until.get(&person) == Some(&end) {
+                self.until.remove(&person);
+            }
+        }
+    }
+
+    pub(crate) fn remove_person(&mut self, person: u32) {
+        self.until.remove(&person);
+    }
+
+    pub(crate) fn contains(&self, person: u32) -> bool {
+        self.until.contains_key(&person)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.until.len()
+    }
+
+    pub(crate) fn people(&self) -> impl Iterator<Item = u32> + '_ {
+        self.until.keys().copied()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scheduled_episodes(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+        self.episodes.iter().copied()
+    }
+
+    /// Sample the independent excess risk only among recent episodes. A
+    /// death removes membership immediately, leaving a harmless queue entry
+    /// until expiry. Combining these candidates with ordinary background
+    /// deaths gives p + (1 - p) * excess without changing the age envelopes.
+    pub(crate) fn death_candidates(&self, mut draw: u64, excess: f64, out: &mut Vec<u32>) {
+        out.clear();
+        if self.until.is_empty() || excess == 0.0 {
+            return;
+        }
+        let mut i = geometric_failures(draw, excess);
+        while i < self.episodes.len() {
+            let (person, end) = self.episodes[i];
+            if self.until.get(&person) == Some(&end) {
+                out.push(person);
+            }
+            draw = splitmix64(draw);
+            i = i
+                .saturating_add(1)
+                .saturating_add(geometric_failures(draw, excess));
+        }
+    }
+}
+
 pub(crate) struct MortalityPopulation {
     global_start: usize,
     age_days_at_anchor: Vec<i32>,
@@ -1038,6 +1120,30 @@ fn geometric_failures(draw: u64, probability: f64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serious_illness_has_an_exclusive_expiry_and_no_refresh_or_stale_deaths() {
+        let mut illness = SeriousIllness::default();
+        let mut candidates = Vec::new();
+        illness.start(0, 10, 0);
+        assert_eq!(illness.len(), 0);
+        illness.start(0, 10, 30);
+        illness.start(1, 11, 30);
+        illness.start(0, 15, 30);
+        illness.remove_person(1);
+        illness.expire(39);
+        illness.death_candidates(123, 0.0, &mut candidates);
+        assert!(candidates.is_empty());
+        illness.death_candidates(123, 1.0, &mut candidates);
+        assert_eq!(candidates, [0]);
+        illness.expire(40);
+        assert_eq!(illness.len(), 0);
+        illness.start(0, 40, 30);
+        illness.expire(41);
+        assert!(illness.contains(0));
+        illness.expire(70);
+        assert!(illness.episodes.is_empty());
+    }
 
     #[inline]
     fn official_v1_exp(value: f64) -> f64 {

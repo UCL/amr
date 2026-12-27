@@ -37,7 +37,7 @@ class NativeFullDeathTests(unittest.TestCase):
         self.side["artifact_id"] = artifact
         add_death(self.side, self.full, 0, "north_america", "0_5", "sepsis", 2)
         add_death(self.side, self.full, 1459, "africa", "80plus", "infection_non_sepsis", 4)
-        self.full["simulation_summary_schema_version"] = 7
+        self.full["simulation_summary_schema_version"] = 8
         self.full["regional_resistance_collected"] = 1
         for region, _, _ in REGIONS:
             for cause in CAUSES:

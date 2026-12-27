@@ -88,9 +88,9 @@ The build checks the revision and tracked file bytes, including line endings.
 ```
 
 The preview does not start the simulation or measure free memory. Check the
-memory and disk available for the full run. The main CSV has 64,796 columns and one row
-per day. Schema 7 includes 92 counts for 30-day case fatality (Figure 15)
-at the end of the main CSV. A run with the defaults also writes the regional resistance
+memory and disk available for the full run. The main CSV has 64,804 columns and one row
+per day. Schema 8 retains the 92 counts for 30-day case fatality (Figure 15)
+and appends eight inpatient and serious illness counts. A run with the defaults also writes the regional resistance
 CSV, the TOML, effective configuration and a run manifest. Wait for a
 successful exit. Keep the files together. The directory path and Git
 revision contribute to the standalone run ID.

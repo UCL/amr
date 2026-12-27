@@ -1,6 +1,138 @@
 use super::*;
 
 #[test]
+fn serious_illness_survives_discharge_and_counts_each_person_once() {
+    let store = crate::config::parameter_store().with_numeric_overrides_for_test(&[
+        ("hospitalization_base_log_odds", 40.0),
+        ("hospitalization_recovery_rate_per_day", 1.0),
+        ("background_mortality_baseline_log_odds", -40.0),
+        ("serious_illness_baseline_admission_probability", 1.0),
+        ("serious_illness_infection_admission_probability", 1.0),
+        ("serious_illness_duration_days", 30.0),
+        ("serious_illness_excess_death_probability_per_day", 1.0),
+    ]);
+    let (mut shard, program) =
+        route_test_shard_with_store_and_config(&store, route_test_config(3), false, false);
+    reset_route_test_state(
+        &mut shard,
+        3,
+        program.bacteria_count(),
+        program.mechanism_count(),
+    );
+    reset_route_test_care(&mut shard, 3);
+    shard.discharge_blocking_drugs_by_person.fill(0);
+    let day = 25_550;
+    // Initialise before treatment placement, as the normal daily loop does.
+    shard
+        .care_population
+        .initialize_timeline(day, 77, &shard.care_program, |_| true);
+    let drug = DRUG_SHORT_NAMES
+        .iter()
+        .position(|&d| d == "meropenem")
+        .unwrap();
+    assert!(shard.apply_treatment_triggered_admission(2, drug, day, 0));
+    assert!(!shard.serious_illness.contains(2));
+    assert_eq!(shard.progress_hospitalization(day, 77).0.admissions, 2);
+    assert_eq!(shard.serious_illness.len(), 2);
+    // The first patient stays for treatment. The second is discharged.
+    shard.discharge_blocking_drugs_by_person[0] = 1;
+    shard.mark_care_dirty(0);
+    shard.synchronize_care_contexts(day, 77);
+    shard.progress_hospitalization(day + 1, 77);
+    assert!(!shard.serious_illness.contains(2));
+    assert!(shard.care_population.is_hospitalized(0));
+    assert!(!shard.care_population.is_hospitalized(1));
+    assert!(shard.serious_illness.contains(1));
+    for organism in ["escherichia_coli", "staphylococcus_aureus"] {
+        push_route_test_infection(
+            &mut shard,
+            &program,
+            0,
+            route_test_bacteria_idx(organism),
+            0,
+            0,
+        );
+    }
+    shard.seed_infection_context_stocks();
+    shard.daily_summary.begin_day(true);
+    let deaths = shard.progress_mortality(day + 1, 77);
+    assert_eq!(deaths.deaths_background, 2);
+    assert_eq!(deaths.deaths_total, 2);
+    assert_eq!(shard.serious_illness.len(), 0);
+    for (field, count) in [
+        (DailyScalar::InHospitalWithActiveInfection, 1),
+        (DailyScalar::WithSeriousUnderlyingIllness, 2),
+        (DailyScalar::InHospitalWithSeriousUnderlyingIllness, 1),
+        (DailyScalar::DeathsBackgroundInHospital, 1),
+        (
+            DailyScalar::DeathsBackgroundInHospitalWithActiveInfection,
+            1,
+        ),
+        (DailyScalar::DeathsInfectionInHospital, 0),
+        (DailyScalar::DeathsWithSeriousUnderlyingIllness, 2),
+    ] {
+        assert_eq!(
+            shard.daily_summary.scalar_for_test(field),
+            count,
+            "{field:?}"
+        );
+    }
+}
+
+#[test]
+fn serious_illness_preserves_earlier_death_causes_and_does_not_double_count() {
+    let store = crate::config::parameter_store().with_numeric_overrides_for_test(&[
+        ("background_mortality_baseline_log_odds", 40.0),
+        ("serious_illness_excess_death_probability_per_day", 1.0),
+    ]);
+    let (mut shard, program) =
+        route_test_shard_with_store_and_config(&store, route_test_config(2), false, false);
+    reset_route_test_state(
+        &mut shard,
+        2,
+        program.bacteria_count(),
+        program.mechanism_count(),
+    );
+    reset_route_test_care(&mut shard, 2);
+    let day = 25_550;
+    for person in 0..2 {
+        assert!(shard.admit_person_to_hospital(person, day));
+        shard.serious_illness.start(person as u32, day, 30);
+    }
+    push_route_test_infection(
+        &mut shard,
+        &program,
+        0,
+        route_test_bacteria_idx("escherichia_coli"),
+        0,
+        0,
+    );
+    shard.seed_infection_context_stocks();
+    shard.acute_mortality.observe_non_sepsis(0, 1.0);
+    shard.daily_summary.begin_day(true);
+    let deaths = shard.progress_mortality(day, 11);
+    assert_eq!(deaths.deaths_total, 2);
+    assert_eq!(deaths.deaths_background, 1);
+    assert_eq!(deaths.deaths_infection_non_sepsis, 1);
+    for (field, count) in [
+        (DailyScalar::InHospitalBeforeMortality, 2),
+        (DailyScalar::DeathsInfectionInHospital, 1),
+        (DailyScalar::DeathsBackgroundInHospital, 1),
+        (
+            DailyScalar::DeathsBackgroundInHospitalWithActiveInfection,
+            0,
+        ),
+        (DailyScalar::DeathsWithSeriousUnderlyingIllness, 2),
+    ] {
+        assert_eq!(
+            shard.daily_summary.scalar_for_test(field),
+            count,
+            "{field:?}"
+        );
+    }
+}
+
+#[test]
 fn current_treatment_partition_and_day_five_failure_vector_are_exact() {
     let (mut shard, program) = route_test_shard(4);
     reset_route_test_state(

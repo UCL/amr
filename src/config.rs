@@ -264,13 +264,19 @@ impl std::error::Error for MatchedBaselineInputError {}
 
 // The reference identity belongs to the reviewed values, not to whatever
 // happens to be compiled today. A legitimate edit creates a new identity.
-const V1_REFERENCE_INPUT_SHA256: [u8; 32] = [
+// Check the historical file separately before adding the four disabled V3 controls.
+#[cfg(test)]
+const ORIGINAL_EQ01_SHA256: [u8; 32] = [
     0x3f, 0xdd, 0x0d, 0x4b, 0x14, 0x18, 0x23, 0x6f, 0x8c, 0xea, 0x7c, 0x07, 0x9b, 0x4c, 0xe7, 0xf2,
     0x50, 0xc9, 0xf7, 0x2c, 0x8d, 0xb2, 0x66, 0x4e, 0x15, 0xf0, 0xc6, 0xab, 0x13, 0x6c, 0x23, 0x85,
 ];
+const V1_REFERENCE_INPUT_SHA256: [u8; 32] = [
+    0x3a, 0xbb, 0x71, 0x66, 0x42, 0x72, 0xc2, 0xf5, 0x94, 0xae, 0x7e, 0x0c, 0x37, 0xb9, 0x00, 0x41,
+    0x7c, 0xbe, 0x99, 0x8f, 0x9a, 0x97, 0xf4, 0xdf, 0x19, 0x8f, 0x03, 0x8c, 0xd2, 0x66, 0xe3, 0x1e,
+];
 const V1_INPUT_LAYOUT_SHA256: [u8; 32] = [
-    0x26, 0x9f, 0xe9, 0x93, 0xdf, 0x57, 0xab, 0xd5, 0x7c, 0xf0, 0x87, 0x98, 0xf9, 0x30, 0x94, 0xdc,
-    0x68, 0x17, 0xea, 0x4a, 0x2d, 0xcc, 0x4b, 0x7e, 0xac, 0xbc, 0x72, 0xcf, 0x02, 0x60, 0xa0, 0x2f,
+    0xce, 0x44, 0xf5, 0xb5, 0x64, 0x89, 0x3a, 0x17, 0xa3, 0xa6, 0x88, 0x81, 0x1e, 0xed, 0xbd, 0x4b,
+    0x3a, 0x15, 0x3b, 0xed, 0x41, 0xb8, 0x8a, 0x7e, 0xd0, 0xbb, 0xcb, 0x77, 0x43, 0xa2, 0x8a, 0xd4,
 ];
 
 // Exact v3 construction-time `get_or_default` consumption after the EQ-01 P2
@@ -1515,8 +1521,22 @@ mod matched_baseline_input_tests {
             let mut rows = include_str!("../tests/fixtures/eq01-inputs.txt")
                 .lines()
                 .filter(|line| !line.starts_with('#'));
+            const EXTRA: [&str; 4] = [
+                "serious_illness_baseline_admission_probability",
+                "serious_illness_infection_admission_probability",
+                "serious_illness_duration_days",
+                "serious_illness_excess_death_probability_per_day",
+            ];
+            let mut numeric = reference_table(
+                PARAMETERS
+                    .keys()
+                    .filter(|key| !EXTRA.contains(&key.as_str()))
+                    .cloned(),
+                &mut rows,
+            );
+            numeric.extend(EXTRA.map(|name| (name.to_owned(), 0.0)));
             let store = build(
-                reference_table(PARAMETERS.keys().cloned(), &mut rows),
+                numeric,
                 reference_table(STRING_PARAMETERS.keys().cloned(), &mut rows),
                 reference_table(
                     DRUG_INTRODUCTION_DATES.keys().map(|key| (*key).to_owned()),
@@ -1525,6 +1545,18 @@ mod matched_baseline_input_tests {
             )
             .expect("the EQ-01 reference inputs must validate");
             assert_eq!(rows.next(), None);
+            let mut original = store.source_numeric.clone();
+            for name in EXTRA {
+                assert_eq!(original.remove(name), Some(0.0));
+            }
+            assert_eq!(
+                ParameterStore::identity_for_sources(
+                    &original,
+                    &store.source_strings,
+                    &store.source_drug_introduction_days
+                ),
+                ORIGINAL_EQ01_SHA256,
+            );
             assert_eq!(
                 store.matched_baseline_identity_sha256(),
                 V1_REFERENCE_INPUT_SHA256

@@ -289,6 +289,17 @@ fn print_global_scalars(store: &amr_project::config::ParameterStore) {
     );
 
     print_scalar_group(
+        "Serious underlying illness",
+        &[
+            "serious_illness_baseline_admission_probability",
+            "serious_illness_infection_admission_probability",
+            "serious_illness_duration_days",
+            "serious_illness_excess_death_probability_per_day",
+        ]
+        .map(|key| (key, store.required_numeric(key))),
+    );
+
+    print_scalar_group(
         "Hospitalization",
         &[
             (

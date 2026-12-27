@@ -31,9 +31,9 @@ mod time_boundaries;
 mod treatment_courses;
 
 // Current compiler on the fixed EQ-01 inputs, including the reviewed
-// flucloxacillin allergy correction and Stage 3B treatment and clinical rules.
+// flucloxacillin correction, Stage 3B rules and disabled Stage 3C inputs.
 const REFERENCE_COMPILED_ROOT: &str =
-    "f5dc6f4abd074fbf78c88d73f357ed1bf7a3ba106b3af98c694f95a1078c8838";
+    "4610d7920c0fa12ec8a391a3abf979d59cffde89ba59c34b55986eec3509c344";
 
 fn route_test_shard(people: usize) -> (GenotypeShard, Arc<V3ScientificProgram>) {
     route_test_shard_with_infection_context(people, true, true)
@@ -1894,6 +1894,14 @@ const DAILY_SCALAR_ORDER: [DailyScalar; DailyScalar::COUNT] = [
     DailyScalar::SepsisEpisodeOnsetPeopleCount,
     DailyScalar::LocalPersistenceIncorporationsInfection,
     DailyScalar::LocalPersistenceIncorporationsCarriage,
+    DailyScalar::InHospitalBeforeMortality,
+    DailyScalar::InHospitalWithActiveInfection,
+    DailyScalar::WithSeriousUnderlyingIllness,
+    DailyScalar::InHospitalWithSeriousUnderlyingIllness,
+    DailyScalar::DeathsBackgroundInHospital,
+    DailyScalar::DeathsBackgroundInHospitalWithActiveInfection,
+    DailyScalar::DeathsInfectionInHospital,
+    DailyScalar::DeathsWithSeriousUnderlyingIllness,
 ];
 
 /// Exhaustive per-bacteria count order for the normalized committed

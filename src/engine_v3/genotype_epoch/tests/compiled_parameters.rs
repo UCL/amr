@@ -2,14 +2,11 @@ use super::*;
 
 #[test]
 fn compiled_stack_parameter_accessor_consumption_audit() {
-    // EQ-01 P3 re-pin (emitted with AMR_K3_050_EMIT_ACCESSOR_MAPPING):
-    // 18147b1350652c367579f779d7495fc6f1f529f1e66a2a045a40c1d8f447a5c1.
-    // The P2 value was 9640c0e0c6293da4ebdeaf3f24e048b46cf0499ced5a4369e0560421ba4bf3f4;
-    // the only new record is the declared raw-threshold read noted below.
+    // Stage 3C adds four required numeric reads to the compiled care and mortality programs.
     const EXPECTED_ACCESSOR_SHA256: [u8; 32] = [
-        0x18, 0x14, 0x7b, 0x13, 0x50, 0x65, 0x2c, 0x36, 0x75, 0x79, 0xf7, 0x79, 0xd7, 0x49, 0x5f,
-        0xc6, 0xf1, 0xf5, 0x29, 0xf1, 0xe6, 0x6a, 0x2a, 0x04, 0x5a, 0x40, 0xc1, 0xd8, 0xf4, 0x47,
-        0xa5, 0xc1,
+        0x8c, 0x3f, 0xc1, 0x13, 0x86, 0xc1, 0x96, 0x26, 0x87, 0x89, 0x5e, 0x1f, 0x0b, 0x5d, 0x13,
+        0x60, 0x3d, 0xa6, 0xc6, 0x66, 0xf9, 0xaa, 0x9c, 0xe1, 0x79, 0xb6, 0xa5, 0xd4, 0x74, 0xfe,
+        0x50, 0x9c,
     ];
     const EXPECTED_UNCONSUMED_NUMERIC_SHA256: [u8; 32] = [
         0x99, 0xfd, 0x1b, 0xfb, 0xbb, 0xa4, 0x13, 0xe7, 0x25, 0xa9, 0xd3, 0x68, 0x43, 0x1e, 0x7c,
@@ -97,7 +94,7 @@ fn compiled_stack_parameter_accessor_consumption_audit() {
     // why they were never in the declared-inert set below. The focused
     // capture after this block proves the engine program itself now reads
     // them.
-    assert_eq!(capture.records().len(), 126_132);
+    assert_eq!(capture.records().len(), 126_136);
     assert_eq!(capture.canonical_sha256(), EXPECTED_ACCESSOR_SHA256);
     assert!(!capture.contains_accessor("undeclared_numeric_value"));
     {
@@ -122,14 +119,14 @@ fn compiled_stack_parameter_accessor_consumption_audit() {
     let numeric_source_keys = store.numeric_source_keys();
     let string_source_keys = store.string_source_keys();
     let drug_introduction_source_keys = store.drug_introduction_source_keys();
-    assert_eq!(numeric_source_keys.len(), 12_104);
+    assert_eq!(numeric_source_keys.len(), 12_108);
     assert_eq!(string_source_keys.len(), 51);
     assert_eq!(drug_introduction_source_keys.len(), 62);
 
     let accessor_numeric_source_keys = capture.source_keys("numeric");
     let accessor_drug_introduction_source_keys = capture.source_keys("drug_introduction_day");
-    // EQ-01 P3: 595 + the raw combination threshold read above.
-    assert_eq!(accessor_numeric_source_keys.len(), 596);
+    // EQ-01 P3 had 596 reads. The four Stage 3C inputs extend this set.
+    assert_eq!(accessor_numeric_source_keys.len(), 600);
     assert!(capture.source_keys("string").is_empty());
     assert_eq!(
         accessor_drug_introduction_source_keys,
@@ -142,7 +139,7 @@ fn compiled_stack_parameter_accessor_consumption_audit() {
         .union(&accessor_numeric_source_keys)
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(all_consumed_numeric_source_keys.len(), 11_941);
+    assert_eq!(all_consumed_numeric_source_keys.len(), 11_945);
     let unconsumed_numeric_source_keys = numeric_source_keys
         .difference(&all_consumed_numeric_source_keys)
         .cloned()
@@ -307,10 +304,11 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // EQ-01 C1 removes the MDR-TB row from the serious-resistance
     // marker map, changing one byte of the diagnostic_testing leaf
     // (21 records, 109 values, 1,979 bytes unchanged); every other leaf
-    // is unchanged and the root re-derives.
+    // is unchanged and the root re-derives. Stage 3C subsequently added
+    // three supportive-care inputs and one mortality input.
     assert_eq!(
         first.root_sha256_hex(),
-        "4ceac151e11c9483673522b8e9f32e18ade5aecb57cf7b9fe906642bb4b8473d"
+        "92afd6e7d6b37494ed86e01062d5ba4bb862822a9f6c7c0b039a5cbb341c5067"
     );
     assert_eq!(
         first
@@ -369,10 +367,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             ),
             (
                 "mortality",
-                28,
-                139,
-                3_327,
-                "dc91db1d7375db61ff5ed9d7337a38e3d3a7ec521b08c73f5d01b260a0e2fab1".to_string()
+                29,
+                140,
+                3_432,
+                "e0ce28b553edba42f296bfc9b82754ea7edeba301676902424f2a7d65477f66e".to_string()
             ),
             (
                 "person_lifecycle",
@@ -390,10 +388,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             ),
             (
                 "supportive_care",
-                11,
-                78,
-                1_065,
-                "82c8d5ff925f4fea9fdb0b9391a75a299ab0f394553c3daa9eb14bd77ab98646".to_string()
+                14,
+                81,
+                1_347,
+                "6c57728d08cc0b9852014b5fa3d17482bd58f06a7d89d7049c89e643a327a499".to_string()
             ),
             (
                 "syndrome_acquisition",

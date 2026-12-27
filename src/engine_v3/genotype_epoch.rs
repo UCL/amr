@@ -71,7 +71,7 @@ use crate::engine_v3::microbiome_store::{
 };
 use crate::engine_v3::mortality::{
     AcuteMortalityAccumulator, BackgroundMortalityContext, MortalityPopulation, MortalityProgram,
-    ToxicityMortalityIndex,
+    SeriousIllness, ToxicityMortalityIndex,
 };
 use crate::engine_v3::person_infection::{PersonInfectionIndex, NO_PERSON_INFECTION_LINK};
 use crate::engine_v3::post_infection::{
@@ -2072,7 +2072,10 @@ mod regional_resistance_exchange_tests {
         std::env::temp_dir().join(format!(
             "amr-f19-{label}-{}-{}.csv",
             std::process::id(),
-            std::thread::current().name().unwrap_or("thread")
+            std::thread::current()
+                .name()
+                .unwrap_or("thread")
+                .replace(':', "_")
         ))
     }
 
@@ -5904,6 +5907,7 @@ struct GenotypeShard {
     acquisition_population: AcquisitionPopulation,
     care_population: CarePopulation,
     mortality_population: MortalityPopulation,
+    serious_illness: SeriousIllness,
     acute_mortality: AcuteMortalityAccumulator,
     toxicity_mortality: ToxicityMortalityIndex,
     mortality_candidate_scratch: Vec<u32>,
@@ -6923,6 +6927,7 @@ impl GenotypeShard {
             acquisition_population,
             care_population,
             mortality_population,
+            serious_illness: SeriousIllness::default(),
             acute_mortality: AcuteMortalityAccumulator::new(people),
             toxicity_mortality: ToxicityMortalityIndex::new(global_start, people),
             mortality_candidate_scratch: Vec::new(),
@@ -9896,6 +9901,13 @@ impl GenotypeShard {
         for &(person, bacteria) in &self.pending_lingering_sepsis_clears {
             digest.update((self.global_start as u64 + person as u64).to_le_bytes());
             digest.update((bacteria as u64).to_le_bytes());
+        }
+        // Queue order determines which people the geometric draws reach.
+        for (person, end) in self.serious_illness.scheduled_episodes() {
+            digest.update(b"serious_illness");
+            digest.update((self.global_start as u64 + u64::from(person)).to_le_bytes());
+            digest.update(end.to_le_bytes());
+            digest.update([u8::from(self.serious_illness.contains(person))]);
         }
         for person in 0..self.people {
             digest.update(
@@ -14797,6 +14809,7 @@ impl GenotypeShard {
         timestep: u64,
         seed: u64,
     ) -> (HospitalAdmissionGenerationReport, u64, u64) {
+        self.serious_illness.expire(timestep);
         let index = &self.person_infections;
         let infections = &self.infections;
         let sepsis_infections = &self.sepsis_infections_by_person;
@@ -14830,6 +14843,15 @@ impl GenotypeShard {
             let person = event.person as usize;
             if !self.admit_person_to_hospital(person, timestep) {
                 continue;
+            }
+            // Only ordinary admissions can reveal a new illness. Placement
+            // for treatment alone bypasses this path and preserves any window.
+            if event.serious_illness {
+                self.serious_illness.start(
+                    event.person,
+                    timestep,
+                    care_program.serious_illness_duration_days,
+                );
             }
             let eligible = care_program.discharge_allowed(
                 regimen::needs_inpatient_care(&self.person_infections, &self.infections, person),
@@ -15593,7 +15615,37 @@ impl GenotypeShard {
         (toxicity_inputs, evaluations, stops, checksum)
     }
 
+    fn record_mortality_population(&mut self) {
+        // Live location, including treatment admissions today. Count people
+        // once, even with multiple active organisms, before any deaths.
+        let inpatients = self.care_population.hospitalized_people();
+        let infected = inpatients
+            .iter()
+            .filter(|&&person| self.active_above_eps_infections_by_person[person as usize] != 0)
+            .count() as u64;
+        let serious = self
+            .serious_illness
+            .people()
+            .filter(|&person| self.care_population.is_hospitalized(person as usize))
+            .count() as u64;
+        self.daily_summary.set_scalar(
+            DailyScalar::InHospitalBeforeMortality,
+            inpatients.len() as u64,
+        );
+        self.daily_summary
+            .set_scalar(DailyScalar::InHospitalWithActiveInfection, infected);
+        self.daily_summary.set_scalar(
+            DailyScalar::WithSeriousUnderlyingIllness,
+            self.serious_illness.len() as u64,
+        );
+        self.daily_summary
+            .set_scalar(DailyScalar::InHospitalWithSeriousUnderlyingIllness, serious);
+    }
+
     fn progress_mortality(&mut self, timestep: u64, seed: u64) -> MortalityProgressReport {
+        if self.daily_summary.enabled() {
+            self.record_mortality_population();
+        }
         let mut report = MortalityProgressReport {
             checksum: 0xCBBB_9D5D_C105_9ED8,
             ..MortalityProgressReport::default()
@@ -15725,6 +15777,21 @@ impl GenotypeShard {
                 self.mark_mortality_death(person, DEATH_CAUSE_BACKGROUND, &mut report);
             }
         }
+        // Independent of the ordinary hazard. mark_mortality_death retains
+        // the first recorded cause, including any ordinary background death.
+        self.serious_illness.death_candidates(
+            splitmix64(
+                seed ^ timestep.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ (self.global_start as u64).rotate_left(23)
+                    ^ 0xCE65_05A3_5FA3_2781,
+            ),
+            self.mortality_program
+                .serious_illness_excess_death_probability,
+            &mut candidates,
+        );
+        for &person in &candidates {
+            self.mark_mortality_death(person as usize, DEATH_CAUSE_BACKGROUND, &mut report);
+        }
         self.mortality_candidate_scratch = candidates;
 
         let deaths = std::mem::take(&mut self.mortality_death_scratch);
@@ -15780,6 +15847,29 @@ impl GenotypeShard {
         );
         let regional_hospitalized = self.care_population.is_hospitalized(person);
         if self.daily_summary.enabled() {
+            if self.serious_illness.contains(person as u32) {
+                self.daily_summary
+                    .add_scalar(DailyScalar::DeathsWithSeriousUnderlyingIllness, 1);
+            }
+            if regional_hospitalized {
+                match cause {
+                    DEATH_CAUSE_BACKGROUND => {
+                        self.daily_summary
+                            .add_scalar(DailyScalar::DeathsBackgroundInHospital, 1);
+                        if self.active_above_eps_infections_by_person[person] != 0 {
+                            self.daily_summary.add_scalar(
+                                DailyScalar::DeathsBackgroundInHospitalWithActiveInfection,
+                                1,
+                            );
+                        }
+                    }
+                    DEATH_CAUSE_SEPSIS | DEATH_CAUSE_INFECTION_NON_SEPSIS => {
+                        self.daily_summary
+                            .add_scalar(DailyScalar::DeathsInfectionInHospital, 1);
+                    }
+                    _ => {}
+                }
+            }
             let living_region = usize::from(self.v1_living_output_region(person));
             let regional_region = usize::from(regional_region);
             let contextual_cause = contextual_death_cause(cause);
@@ -15966,6 +16056,7 @@ impl GenotypeShard {
         }
         self.death_day_by_person[person] = timestep.min(u32::MAX as u64) as u32;
         self.mortality_population.remove_person(person);
+        self.serious_illness.remove_person(person as u32);
         self.toxicity_mortality.remove_person(person);
         self.age_transition_scheduler.remove_person(person);
         self.immunodeficiency_scheduler.remove_person(person);

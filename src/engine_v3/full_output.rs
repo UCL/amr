@@ -1,7 +1,7 @@
-//! V3 Full schema 7 preserves the original column positions and appends CFRs.
+//! V3 Full schema 8 appends inpatient and serious illness counts after the CFRs.
 //!
 //! The native artifact is a borrowed, allocation-free view over the seven
-//! retained typed logs. The compatibility adapter streams the pinned 64,796
+//! retained typed logs. The compatibility adapter streams the pinned 64,804
 //! column schema using bounded reusable buffers. It never materializes a
 //! second output history. Schema compatibility does not preserve documented
 //! v1 reporting defects: S03 and S35-S38 project their populated v3 daily
@@ -37,14 +37,25 @@ pub const V1_FULL_COMPAT_MECHANISM_COUNT: usize = 46;
 pub const V1_FULL_COMPAT_HEADER_SHA256: &str =
     "5768a53e2abb798cd284884ec98d7a2df1fd28218ab92364ad85ebd2e392cbd7";
 
-/// Full schema 7 keeps the schema-6 fields and adds the 30-day outcome counts.
+/// Full schema 8 keeps the schema-7 fields and adds eight person counts.
 /// These constants describe the target format only. They do not certify the
 /// observation definitions or select a production writer.
-pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 7;
+pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 8;
 const CFR_START: usize = 64_704;
-pub const CURRENT_V1_FULL_COLUMN_COUNT: usize = CFR_START + super::resistant_case_fatality::CELLS;
+const ILLNESS_FIELDS: [DailyScalar; 8] = [
+    DailyScalar::InHospitalBeforeMortality,
+    DailyScalar::InHospitalWithActiveInfection,
+    DailyScalar::WithSeriousUnderlyingIllness,
+    DailyScalar::InHospitalWithSeriousUnderlyingIllness,
+    DailyScalar::DeathsBackgroundInHospital,
+    DailyScalar::DeathsBackgroundInHospitalWithActiveInfection,
+    DailyScalar::DeathsInfectionInHospital,
+    DailyScalar::DeathsWithSeriousUnderlyingIllness,
+];
+pub const CURRENT_V1_FULL_COLUMN_COUNT: usize =
+    CFR_START + super::resistant_case_fatality::CELLS + ILLNESS_FIELDS.len();
 pub const CURRENT_V1_FULL_HEADER_SHA256: &str =
-    "8d61b26aff815230dd34ec9e6c9aa87411c8545c2e84b7b254c3d625f0965a36";
+    "69206008346326ed34bc2935bd87734e1f22a7b6885325072c9ce068316ecdbe";
 pub const CURRENT_V1_DIAGNOSTIC_COLLECTION_COLUMN: usize = 34;
 pub const CURRENT_V1_REGIONAL_COLLECTION_COLUMN: usize = 33_203;
 
@@ -800,6 +811,9 @@ fn finish_row(
     encoder.line.push_str(suffix);
     encoder.columns += 1 + groups * (1 + 2 * V1_FULL_COMPAT_DRUG_COUNT);
     encoder.push_u64_cells(row.daily.case_fatality_counts());
+    for field in ILLNESS_FIELDS {
+        encoder.push_u64(row.daily.scalar(field));
+    }
     encoder.finish()
 }
 
@@ -854,7 +868,7 @@ pub fn canonical_v1_full_header_line() -> &'static str {
     })
 }
 
-/// Current Full header, including the schema-7 additions.
+/// Current Full header, including the schema-8 additions.
 pub fn canonical_current_v1_full_header_line() -> &'static str {
     static VALIDATED: OnceLock<()> = OnceLock::new();
     VALIDATED.get_or_init(|| {
@@ -1166,6 +1180,58 @@ fn validate_native_row(
         "daily death causes",
         aggregate_checks,
     )?;
+    // The risk sets precede deaths. The existing population stock follows them.
+    let before_deaths = checked_native_sum(
+        [population, daily_death_causes],
+        row_index,
+        "population before mortality",
+    )?;
+    let hospital = daily.scalar(DailyScalar::InHospitalBeforeMortality);
+    let infected = daily.scalar(DailyScalar::InHospitalWithActiveInfection);
+    let serious = daily.scalar(DailyScalar::WithSeriousUnderlyingIllness);
+    let serious_inpatients = daily.scalar(DailyScalar::InHospitalWithSeriousUnderlyingIllness);
+    let background = daily.scalar(DailyScalar::DeathsBackgroundInHospital);
+    let background_infected =
+        daily.scalar(DailyScalar::DeathsBackgroundInHospitalWithActiveInfection);
+    let infection_deaths = daily.scalar(DailyScalar::DeathsInfectionInHospital);
+    for (count, total, label) in [
+        (hospital, before_deaths, "inpatients before mortality"),
+        (infected, hospital, "infected inpatients"),
+        (
+            serious,
+            before_deaths,
+            "people with serious underlying illness",
+        ),
+        (
+            serious_inpatients,
+            serious.min(hospital),
+            "seriously ill inpatients",
+        ),
+        (
+            background,
+            daily.scalar(DailyScalar::DeathsBackground).min(hospital),
+            "inpatient background deaths",
+        ),
+        (
+            background_infected,
+            background.min(infected),
+            "infected inpatient background deaths",
+        ),
+        (
+            infection_deaths,
+            (daily.scalar(DailyScalar::DeathsSepsis)
+                + daily.scalar(DailyScalar::DeathsInfectionNonSepsis))
+            .min(hospital.saturating_sub(background)),
+            "inpatient infection deaths",
+        ),
+        (
+            daily.scalar(DailyScalar::DeathsWithSeriousUnderlyingIllness),
+            serious.min(daily_death_causes),
+            "deaths with serious underlying illness",
+        ),
+    ] {
+        native_subset(count, total, row_index, label, aggregate_checks)?;
+    }
     let trailing_death_causes = checked_native_sum(
         [
             daily.deaths_background_past_year(),
@@ -2114,7 +2180,7 @@ mod tests {
 
     const EPOCH: u64 = 365;
     const NATIVE_COVERAGE_GOLDEN_SHA256: &str =
-        "a091843d028088306369efd91beaa0de2f1c6861ebd989f73326945f6fc0f0d7";
+        "25c9f4cc7a3f6a9bc1c7be921f26da58c1a3f2b9aa266fe49fd46c4cc20c0e77";
 
     #[test]
     fn current_header_preserves_legacy_order_and_exact_collection_positions() {
@@ -2189,7 +2255,20 @@ mod tests {
                 }
             }
         }
-        assert_eq!(column, CURRENT_V1_FULL_COLUMN_COUNT);
+        assert_eq!(
+            &header[column..],
+            &[
+                "in_hospital_before_mortality",
+                "in_hospital_with_active_infection",
+                "with_serious_underlying_illness",
+                "in_hospital_with_serious_underlying_illness",
+                "deaths_background_in_hospital",
+                "deaths_background_in_hospital_with_active_infection",
+                "deaths_infection_in_hospital",
+                "deaths_with_serious_underlying_illness",
+            ]
+        );
+        assert_eq!(column + ILLNESS_FIELDS.len(), CURRENT_V1_FULL_COLUMN_COUNT);
     }
 
     struct FixtureLogs {
@@ -2707,7 +2786,7 @@ mod tests {
                 .expect("write bounded Full-output acceptance artifact");
         }
         assert_eq!(write_attestation.sha256, NATIVE_COVERAGE_GOLDEN_SHA256);
-        assert_eq!(compatible.len(), 5_744_457);
+        assert_eq!(compatible.len(), 5_744_794);
     }
 
     #[test]
@@ -2852,7 +2931,7 @@ mod tests {
         let ranges = mapping_ranges();
         let start = |id: &str| ranges.get(id).expect("mapped record").0;
         assert_eq!(values.get(start("B01")), Some("365"));
-        assert_eq!(values.get(start("B02")), Some("7"));
+        assert_eq!(values.get(start("B02")), Some("8"));
         assert_eq!(values.get(start("B03")), Some("0"));
         assert_eq!(values.get(start("B04")), Some("42"));
         assert_eq!(values.get(start("B05")), Some("1.000"));
@@ -3177,9 +3256,15 @@ mod tests {
             Ok(output)
         };
         let output = write(&cells).unwrap();
-        // The outcome counts follow the copied text and end the row.
-        let outcomes = artifact.row(0).unwrap().daily.case_fatality_counts();
-        let outcomes = outcomes.iter().map(u64::to_string).collect::<Vec<_>>();
+        // The outcome and illness counts follow the copied regional text.
+        let daily = artifact.row(0).unwrap().daily;
+        let outcomes = daily
+            .case_fatality_counts()
+            .iter()
+            .copied()
+            .chain(ILLNESS_FIELDS.map(|field| daily.scalar(field)))
+            .map(|value| value.to_string())
+            .collect::<Vec<_>>();
         let ending = format!(",{},{}\n", cells[3..].join(","), outcomes.join(","));
         assert!(output.ends_with(ending.as_bytes()));
         for (index, value) in [(4, " 1000000"), (5, "0x"), (6, "0 "), (6, "1"), (6, "NaN")] {

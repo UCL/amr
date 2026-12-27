@@ -545,7 +545,7 @@ class NodeAnalysisProtocolTests(NodeAnalysisCLIFixture):
         raw, text, days = reader._inputs(path)
         identity = reader._scientific_identity(raw, text, days)
         matrix, introductions = reader.load_activity_tables(path, identity)
-        self.assertEqual((len(raw), len(text), len(introductions)), (12_104, 51, 62))
+        self.assertEqual((len(raw), len(text), len(introductions)), (12_108, 51, 62))
         self.assertEqual(len(matrix), 42)
         self.assertEqual(sum(len(row) for row in matrix.values()), 2_604)
         self.assertEqual(introductions, days)
@@ -678,7 +678,7 @@ class NodeAnalysisProtocolTests(NodeAnalysisCLIFixture):
             targets.return_value.target_year = 2025
             cache.return_value.get_simulation_data.return_value = pd.DataFrame({
                 "time_step": steps, "run_id": run_ids,
-                "simulation_summary_schema_version": 7, "policy_option": 0,
+                "simulation_summary_schema_version": 8, "policy_option": 0,
             })
             cache.return_value.get_simulation_csv_path.return_value = self.csv
             code, error = self.run_cli(self.argv, plots, calibration.generate_calibration_summary)

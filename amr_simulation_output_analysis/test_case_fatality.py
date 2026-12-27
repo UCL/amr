@@ -1,4 +1,4 @@
-"""Checks for the linked 30-day mortality figure and the native schema-7 header."""
+"""Checks for the linked 30-day mortality figure and the native schema-8 header."""
 import csv
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,15 +28,15 @@ class CaseFatalityTests(unittest.TestCase):
                     multiple = 2 if slug == "enterobacter_spp" else 1
                     counts.extend([4 * multiple * value, multiple, 6 * multiple * value, multiple]
                                   if i in (30, 1459) else [0] * 4)
-                row = [start + i, 7, 0, 123456, vector, *counts]
+                row = [start + i, 8, 0, 123456, vector, *counts]
                 if corrupt and i == corrupt[0]:
                     row[corrupt[1]] = corrupt[2]
                 writer.writerow(row)
 
     def test_header_and_bands(self):
         header = (paper.REPO_ROOT / "inputs/full-output-header.csv").read_text().strip().split(",")
-        self.assertEqual(len(header), 64796)
-        self.assertEqual(header[-92:], paper._CFR_COLUMNS)
+        self.assertEqual(len(header), 64804)
+        self.assertEqual(header[64704:64796], paper._CFR_COLUMNS)
         tiers = [group[-1] for group in paper._CFR_GROUPS]
         self.assertEqual([tiers.count(i) for i in range(5)], [4, 3, 8, 4, 4])
         self.assertEqual(paper._CFR_GROUPS[7][:2], ("escherichia_coli", "ceftriaxone"))
@@ -62,7 +62,7 @@ class CaseFatalityTests(unittest.TestCase):
         for change, message in [
             ((0, 5, 1), "before the first"), ((30, 6, 5), "inconsistent follow-up"),
             ((30, 5, 5), "inconsistent follow-up"), ((1459, 6, ""), "invalid count"),
-            ((0, 0, 33581), "one baseline observation"), ((30, 1, 6), "schema 7"), ((1, 3, 42), "run ID"),
+            ((0, 0, 33581), "one baseline observation"), ((30, 1, 6), "schema 8"), ((1, 3, 42), "run ID"),
             ((1459, 2, 1), "one baseline"),
         ]:
             with self.subTest(change=change):

@@ -66,6 +66,9 @@ pub(crate) struct CareProgram {
     hospitalization_serious_resistance_log_odds: f64,
     hospitalization_symptomatic_level_threshold: f64,
     hospitalization_region_log_odds: [f64; RegionParameters::REGION_COUNT],
+    serious_illness_baseline_probability: f64,
+    serious_illness_infection_probability: f64,
+    pub(crate) serious_illness_duration_days: u32,
     hospital_recovery_rate_per_day: f64,
     hospital_max_days: u32,
     prevent_discharge_with_sepsis: bool,
@@ -106,6 +109,18 @@ impl CareProgram {
             &self.hospitalization_region_log_odds,
         );
         identity.f64(
+            "admission.serious_illness_baseline_probability",
+            self.serious_illness_baseline_probability,
+        );
+        identity.f64(
+            "admission.serious_illness_infection_probability",
+            self.serious_illness_infection_probability,
+        );
+        identity.u32(
+            "admission.serious_illness_duration_days",
+            self.serious_illness_duration_days,
+        );
+        identity.f64(
             "discharge.recovery_rate_per_day",
             self.hospital_recovery_rate_per_day,
         );
@@ -144,6 +159,12 @@ impl CareProgram {
                 .hospitalization_symptomatic_infection_level_threshold,
             hospitalization_region_log_odds: REGION_ORDER
                 .map(|region| store.region.hospitalization_log_odds(region)),
+            serious_illness_baseline_probability: store
+                .required_numeric("serious_illness_baseline_admission_probability"),
+            serious_illness_infection_probability: store
+                .required_numeric("serious_illness_infection_admission_probability"),
+            serious_illness_duration_days: store.required_numeric("serious_illness_duration_days")
+                as u32,
             hospital_recovery_rate_per_day: store.globals.hospital_recovery_rate_per_day,
             hospital_max_days: store.globals.hospital_max_days.max(0.0) as u32,
             prevent_discharge_with_sepsis: store.globals.hospital_prevent_discharge_with_sepsis
@@ -180,6 +201,29 @@ impl CareProgram {
         current_v1_logistic(log_odds)
     }
 
+    /// Conditional on an accepted ordinary admission, marginalise over the
+    /// unobserved reason. The age/region baseline is contained in the full
+    /// admission probability. Only the excess is attributed to infection.
+    fn serious_illness_probability(
+        &self,
+        age_days: u32,
+        region_living: u8,
+        admission_probability: f64,
+    ) -> f64 {
+        let baseline = self.admission_probability(
+            age_days,
+            CareAdmissionContext {
+                region_living,
+                has_sepsis: false,
+                has_severe_symptomatic_infection: false,
+                has_serious_resistance: false,
+            },
+        );
+        let baseline_share = (baseline / admission_probability).min(1.0);
+        baseline_share * self.serious_illness_baseline_probability
+            + (1.0 - baseline_share) * self.serious_illness_infection_probability
+    }
+
     #[inline]
     pub(crate) fn age_probability_increases(&self) -> bool {
         self.hospitalization_age_log_odds_per_year >= 0.0
@@ -211,6 +255,7 @@ impl CareProgram {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HospitalAdmissionEvent {
     pub person: u32,
+    pub serious_illness: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -364,8 +409,21 @@ impl CarePopulation {
                         ^ 0x1319_8A2E_0370_7344,
                 );
                 if unit_f64(event_draw) < (probability / envelope_probability).clamp(0.0, 1.0) {
+                    // Separate stream, so changing the mixture never changes admission draws.
+                    let illness_draw = splitmix64(
+                        seed ^ timestep.wrapping_mul(0x94D0_49BB_1331_11EB)
+                            ^ ((self.global_start + person) as u64)
+                                .wrapping_mul(0xA076_1D64_78BD_642F)
+                            ^ 0x91CC_A829_54D1_BE23,
+                    );
                     events.push(HospitalAdmissionEvent {
                         person: person as u32,
+                        serious_illness: unit_f64(illness_draw)
+                            < program.serious_illness_probability(
+                                exact_age,
+                                context.region_living,
+                                probability,
+                            ),
                     });
                 }
                 draw = splitmix64(draw);
@@ -757,6 +815,19 @@ fn splitmix64(mut value: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serious_illness_mix_conditions_on_the_ordinary_admission_probability() {
+        let mut program = CareProgram::from_default_store();
+        program.serious_illness_baseline_probability = 0.8;
+        program.serious_illness_infection_probability = 0.1;
+        let age = 365 * 65;
+        let context = CareAdmissionContext::from_group(0);
+        let base = program.admission_probability(age, context);
+        assert_eq!(program.serious_illness_probability(age, 0, base), 0.8);
+        assert_eq!(program.serious_illness_probability(age, 0, base / 2.0), 0.8);
+        assert!((program.serious_illness_probability(age, 0, base * 2.0) - 0.45).abs() < 1e-12);
+    }
 
     #[test]
     fn admission_formula_matches_current_v1_fast_math_surface() {

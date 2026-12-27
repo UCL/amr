@@ -424,13 +424,13 @@ fn matched_baseline_initialized_state_and_full_observation_are_partition_indepen
     let mut csv = Vec::new();
     let output_attestation = artifact.write_fixture_csv(&mut csv).unwrap();
     assert_eq!(output_attestation.rows, 1);
-    assert_eq!(output_attestation.columns, 64_796);
+    assert_eq!(output_attestation.columns, 64_804);
     assert_eq!(output_attestation.bytes as usize, csv.len());
     let header = csv
         .split(|&byte| byte == b'\n')
         .next()
         .expect("Full output contains a header");
-    assert_eq!(header.split(|&byte| byte == b',').count(), 64_796);
+    assert_eq!(header.split(|&byte| byte == b',').count(), 64_804);
 
     let mut ordinary_runtime = GenotypeEpochRuntime::new_with_matched_baseline_inputs(
         matched_baseline_comparison_config(campaign_workers, campaign_worker_weights, seed, people),
@@ -725,14 +725,14 @@ fn matched_baseline_bounded_multi_day_full_output_is_complete() {
         file.sync_all()
             .unwrap_or_else(|error| panic!("cannot sync {}: {error}", output.display()));
         assert_eq!(attestation.rows, days);
-        assert_eq!(attestation.columns, 64_796);
+        assert_eq!(attestation.columns, 64_804);
         assert_eq!(attestation.first_time_step, 0);
         assert_eq!(attestation.last_time_step, u64::try_from(days - 1).unwrap());
     } else {
         let mut csv = Vec::new();
         let attestation = artifact.write_fixture_csv(&mut csv).unwrap();
         assert_eq!(attestation.rows, days);
-        assert_eq!(attestation.columns, 64_796);
+        assert_eq!(attestation.columns, 64_804);
         assert_eq!(attestation.bytes as usize, csv.len());
         assert_eq!(
             csv.split(|&byte| byte == b'\n')
@@ -740,7 +740,7 @@ fn matched_baseline_bounded_multi_day_full_output_is_complete() {
                 .expect("Full output contains a header")
                 .split(|&byte| byte == b',')
                 .count(),
-            64_796
+            64_804
         );
     }
 }
@@ -828,7 +828,7 @@ fn modern_era_current_demography_activates_treatment_testing_and_output_paths() 
     } else {
         assert_eq!(
             identity.source_identity_sha256_hex(),
-            "3fdd0d4b1418236f8cea7c079b4ce7f250c9f72c8db2664e15f0c6ab136c2385"
+            "3abb71664272c2f594ae7e0c37b900417cbe998f9a97f4df198f038cd266e31e"
         );
         assert_eq!(
             identity.compiled_program_root_sha256_hex(),
@@ -1029,7 +1029,7 @@ fn modern_era_current_demography_activates_treatment_testing_and_output_paths() 
         file.sync_all()
             .unwrap_or_else(|error| panic!("cannot sync {}: {error}", output.display()));
         assert_eq!(attestation.rows, days);
-        assert_eq!(attestation.columns, 64_796);
+        assert_eq!(attestation.columns, 64_804);
         assert_eq!(attestation.first_time_step, FIRST_DAY);
         assert_eq!(
             attestation.last_time_step,

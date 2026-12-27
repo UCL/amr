@@ -21,7 +21,7 @@ const MAX_NAME_BYTES: usize = 256;
 
 // Pin names and placement independently of editable values. This also catches
 // a missing or renamed key when the file itself defines the parameter lists.
-const SCHEMA_SHA256: &str = "ab2666fc9416e148e464118c696a1a9eb02b93066a138bd21b3bce95dfc38c33";
+const SCHEMA_SHA256: &str = "f1a1b294dc6673b54e4c1073c9459442eaacd1f8d9276adb635d9031cd59d38f";
 const INACTIVE_SHA256: &str = "7501a6345a25e58ff6642b957ed2feb2fae2fa27d8b90e1fd134769a430f86ff";
 
 /// A standalone run discovers its process budget only when requested.
@@ -212,7 +212,7 @@ fn validate_scientific_scalar(key: &str, value: f64) -> Result<(), String> {
                 Err("must be a probability between 0 and 1".into())
             };
         }
-        "hospitalization_max_days" => u32::MAX,
+        "hospitalization_max_days" | "serious_illness_duration_days" => u32::MAX,
         "test_delay_days"
         | "resistance_test_result_delay_days"
         | "bacterial_testing_available_from_day"
@@ -718,6 +718,7 @@ mod tests {
                 "a whole number",
             ),
             ("hospitalization_max_days", "4294967296", "a whole number"),
+            ("serious_illness_duration_days", "0.5", "a whole number"),
             (
                 "acinetobacter_baumannii_symptom_onset_delay_days",
                 "2.5",
@@ -764,7 +765,7 @@ mod tests {
         let parsed = parse(&windows).expect("an edited scientific value must load");
         assert_eq!(parsed.numeric[key], -14.31);
         assert_eq!(parsed.run, *committed_run_settings());
-        assert_eq!(parsed.numeric.len(), 12_104);
+        assert_eq!(parsed.numeric.len(), 12_108);
         assert_eq!(parsed.text.len(), 51);
         assert_eq!(parsed.days.len(), 62);
 

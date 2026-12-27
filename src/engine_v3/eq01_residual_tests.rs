@@ -2220,10 +2220,16 @@ mod parameter_use_audit {
         let unread_by_v3 = universe.difference(&v3_loaded).cloned().collect::<Vec<_>>();
         let loaded_not_read_by_original =
             v3_loaded.difference(&universe).cloned().collect::<Vec<_>>();
-        assert!(
-            unread_by_v3.is_empty() && loaded_not_read_by_original.is_empty(),
-            "v3 must load exactly the settings the original reads; unread by v3: {unread_by_v3:?}; \
-             loaded but not read by the original: {loaded_not_read_by_original:?}"
+        assert!(unread_by_v3.is_empty(), "unread by v3: {unread_by_v3:?}");
+        assert_eq!(
+            loaded_not_read_by_original,
+            [
+                "serious_illness_baseline_admission_probability",
+                "serious_illness_duration_days",
+                "serious_illness_excess_death_probability_per_day",
+                "serious_illness_infection_admission_probability",
+            ],
+            "Only the Stage 3C controls extend the original read set"
         );
 
         // The sweep.
