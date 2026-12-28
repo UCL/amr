@@ -706,6 +706,7 @@ impl DailySummaryLayout {
 
 #[derive(Debug, Clone)]
 pub struct DailySummaryLog {
+    sti: Option<Box<super::sti::Summary>>,
     layout: DailySummaryLayout,
     epochs: Vec<u64>,
     count_rows: Vec<u64>,
@@ -714,6 +715,7 @@ pub struct DailySummaryLog {
 impl DailySummaryLog {
     pub(crate) fn new(layout: DailySummaryLayout) -> Self {
         Self {
+            sti: None,
             layout,
             epochs: Vec::new(),
             count_rows: Vec::new(),
@@ -721,6 +723,27 @@ impl DailySummaryLog {
     }
 
     #[inline]
+    pub(crate) fn merge_sti(&mut self, worker: &super::sti::Summary) {
+        // Four small totals regardless of horizon. Require the full daily window.
+        let Some(last) = self
+            .epochs
+            .iter()
+            .rposition(|&day| day == super::sti::END - 1)
+        else {
+            return;
+        };
+        let n = (super::sti::END - super::sti::FIRST) as usize;
+        if last + 1 < n
+            || !self.epochs[last + 1 - n..=last]
+                .iter()
+                .copied()
+                .eq(super::sti::FIRST..super::sti::END)
+        {
+            return;
+        }
+        self.sti.get_or_insert_with(Default::default).merge(worker);
+    }
+
     pub fn layout(&self) -> DailySummaryLayout {
         self.layout
     }
@@ -739,10 +762,16 @@ impl DailySummaryLog {
     pub fn resident_bytes(&self) -> usize {
         self.epochs.capacity() * std::mem::size_of::<u64>()
             + self.count_rows.capacity() * std::mem::size_of::<u64>()
+            + usize::from(self.sti.is_some()) * std::mem::size_of::<super::sti::Summary>()
     }
 
     pub fn fingerprint(&self) -> u64 {
         let mut fingerprint = 0xD6E8_FEB8_6659_FD93u64;
+        if let Some(sti) = &self.sti {
+            for &n in sti.0.iter().flatten() {
+                fingerprint = fingerprint.rotate_left(7) ^ n;
+            }
+        }
         for (row, &epoch) in self.epochs.iter().enumerate() {
             fingerprint = fingerprint.rotate_left(17) ^ epoch.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             let start = row * self.layout.count_len;
@@ -761,6 +790,7 @@ impl DailySummaryLog {
         let epoch = *self.epochs.get(index)?;
         let start = index * self.layout.count_len;
         Some(DailySummaryRow {
+            sti: self.sti.as_deref().filter(|_| epoch == super::sti::END - 1),
             epoch,
             layout: self.layout,
             counts: &self.count_rows[start..start + self.layout.count_len],
@@ -821,6 +851,7 @@ impl DailySummaryLog {
 
 #[derive(Debug, Clone, Copy)]
 pub struct DailySummaryRow<'a> {
+    pub(crate) sti: Option<&'a super::sti::Summary>,
     epoch: u64,
     layout: DailySummaryLayout,
     counts: &'a [u64],
@@ -5114,6 +5145,25 @@ mod tests {
     }
 
     #[test]
+    fn sti_window_reduces_workers_once_without_duplicate_daily_storage() {
+        use crate::engine_v3::sti;
+        let mut log = DailySummaryLog::new(DailySummaryLayout::new(1));
+        let counts = vec![0; log.layout.count_len()];
+        let mut worker = sti::Summary::default();
+        worker.0[0][0] = 3;
+        for day in sti::FIRST..sti::END - 1 {
+            log.push(day, &counts);
+        }
+        log.merge_sti(&worker);
+        assert!(log.sti.is_none());
+        log.push(sti::END - 1, &counts);
+        log.merge_sti(&worker);
+        log.merge_sti(&worker);
+        assert!(log.row(0).unwrap().sti.is_none());
+        assert_eq!(log.row(log.len() - 1).unwrap().sti.unwrap().0[0][0], 6);
+    }
+
+    #[test]
     fn contextual_death_output_layout_and_exchange_memory_are_exact() {
         let layout = DailySummaryLayout::new(42);
         let syndrome_start = layout
@@ -5325,6 +5375,7 @@ mod tests {
         ));
         frame.finish_distinct_people();
         let row = DailySummaryRow {
+            sti: None,
             epoch: 7,
             layout,
             counts: frame.counts(),
@@ -5390,6 +5441,7 @@ mod tests {
         ));
         frame.finish_distinct_people();
         let next = DailySummaryRow {
+            sti: None,
             epoch: 8,
             layout,
             counts: frame.counts(),

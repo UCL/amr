@@ -1166,7 +1166,7 @@ impl V3ScientificProgram {
     /// distinct-person clinical infection counters behind
     /// `DailyScalar::TotalCurrentlyInfected`. Deliberately separate from the
     /// named microbiome-compartment policy (`has_microbiome_compartment`),
-    /// even though both exclude the same bacterium at this tip.
+    /// which now also excludes the four persistent STIs.
     #[inline]
     pub fn included_in_clinical_population_summary(&self, bacteria: usize) -> bool {
         crate::simulation::population::bacterium_is_in_general_clinical_reporting_scope(bacteria)
@@ -1174,7 +1174,7 @@ impl V3ScientificProgram {
 
     /// Named microbiome-compartment policy from official `13e99a3`
     /// (`src/simulation/population.rs:613-619`): every bacterium except
-    /// `helicobacter_pylori` has a carriage compartment. Used for the S17/S18
+    /// H. pylori and persistent STIs has a carriage compartment. Used for S17/S18
     /// microbiome-presence observation masks, the carriage
     /// initialization/acquisition gates, and the microbiome on/off-drug
     /// counter mask.

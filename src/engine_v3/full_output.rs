@@ -1,7 +1,7 @@
-//! V3 Full schema 9 appends external treatment and clinical observations.
+//! V3 Full schema 10 includes the four STI observation vectors.
 //!
 //! The native artifact is a borrowed, allocation-free view over the seven
-//! retained typed logs. The compatibility adapter streams the pinned 64,854
+//! retained typed logs. The compatibility adapter streams the pinned 64,858
 //! column schema using bounded reusable buffers. It never materializes a
 //! second output history. Schema compatibility does not preserve documented
 //! v1 reporting defects: S03 and S35-S38 project their populated v3 daily
@@ -37,10 +37,10 @@ pub const V1_FULL_COMPAT_MECHANISM_COUNT: usize = 46;
 pub const V1_FULL_COMPAT_HEADER_SHA256: &str =
     "5768a53e2abb798cd284884ec98d7a2df1fd28218ab92364ad85ebd2e392cbd7";
 
-/// Full schema 9 retains the schema-8 fields and appends the Stage 4A counts.
+/// Full schema 10 appends four STI observation vectors to schema 9.
 /// These constants describe the target format only. They do not certify the
 /// observation definitions or select a production writer.
-pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 9;
+pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 10;
 const CFR_START: usize = 64_704;
 const ILLNESS_FIELDS: [DailyScalar; 8] = [
     DailyScalar::InHospitalBeforeMortality,
@@ -55,9 +55,10 @@ const ILLNESS_FIELDS: [DailyScalar; 8] = [
 pub const CURRENT_V1_FULL_COLUMN_COUNT: usize = CFR_START
     + super::resistant_case_fatality::CELLS
     + ILLNESS_FIELDS.len()
-    + super::daily_summary::EXTERNAL_NAMES.len();
+    + super::daily_summary::EXTERNAL_NAMES.len()
+    + super::sti::COLUMNS.len();
 pub const CURRENT_V1_FULL_HEADER_SHA256: &str =
-    "5fa9d2a86629d21bfbc4f47576e0149d1be87d83fa8f38b9288cde01bee48ba3";
+    "45b74982c1a7897d97b7162b22f3145b7a3b6e7206a2223d8ad9692cc5d55c16";
 pub const CURRENT_V1_DIAGNOSTIC_COLLECTION_COLUMN: usize = 34;
 pub const CURRENT_V1_REGIONAL_COLLECTION_COLUMN: usize = 33_203;
 
@@ -817,6 +818,15 @@ fn finish_row(
         encoder.push_u64(row.daily.scalar(field));
     }
     encoder.push_u64_cells(row.daily.external_counts());
+    if let Some(sti) = row.daily.sti {
+        for counts in &sti.0 {
+            encoder.push_u64_vector(counts);
+        }
+    } else {
+        for _ in super::sti::COLUMNS {
+            encoder.push_zero_vector(super::sti::WIDTH);
+        }
+    }
     encoder.finish()
 }
 
@@ -871,7 +881,7 @@ pub fn canonical_v1_full_header_line() -> &'static str {
     })
 }
 
-/// Current Full header, including the schema-9 additions.
+/// Current Full header, including the schema-10 additions.
 pub fn canonical_current_v1_full_header_line() -> &'static str {
     static VALIDATED: OnceLock<()> = OnceLock::new();
     VALIDATED.get_or_init(|| {
@@ -2217,7 +2227,7 @@ mod tests {
 
     const EPOCH: u64 = 365;
     const NATIVE_COVERAGE_GOLDEN_SHA256: &str =
-        "112174b7ffb9f7425b72fba522aeab2215e80de645e876c9bf2e237a2dc11b70";
+        "c33548c2bb7fe799464587b26fba916e2e064d603197d20874c12fb0b5dfc76a";
 
     #[test]
     fn current_header_preserves_legacy_order_and_exact_collection_positions() {
@@ -2306,8 +2316,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            &header[column + ILLNESS_FIELDS.len()..],
+            &header[column + ILLNESS_FIELDS.len()..CURRENT_V1_FULL_COLUMN_COUNT - 4],
             &super::super::daily_summary::EXTERNAL_NAMES
+        );
+        assert_eq!(
+            &header[CURRENT_V1_FULL_COLUMN_COUNT - 4..],
+            &super::super::sti::COLUMNS
         );
     }
 
@@ -2826,7 +2840,7 @@ mod tests {
                 .expect("write bounded Full-output acceptance artifact");
         }
         assert_eq!(write_attestation.sha256, NATIVE_COVERAGE_GOLDEN_SHA256);
-        assert_eq!(compatible.len(), 5_746_643);
+        assert_eq!(compatible.len(), 5_752_031);
     }
 
     #[test]
@@ -2971,7 +2985,7 @@ mod tests {
         let ranges = mapping_ranges();
         let start = |id: &str| ranges.get(id).expect("mapped record").0;
         assert_eq!(values.get(start("B01")), Some("365"));
-        assert_eq!(values.get(start("B02")), Some("9"));
+        assert_eq!(values.get(start("B02")), Some("10"));
         assert_eq!(values.get(start("B03")), Some("0"));
         assert_eq!(values.get(start("B04")), Some("42"));
         assert_eq!(values.get(start("B05")), Some("1.000"));
@@ -3242,7 +3256,7 @@ mod tests {
                 let zero = value
                     .split(';')
                     .all(|part| part.parse::<f64>().unwrap() == 0.0);
-                assert_eq!(zero, placeholders[column] || names.get(column) == Some("policy_option"), "nonphysical routing fixture cell {} must distinguish live output from placeholders", &names[column]);
+                assert_eq!(zero, placeholders[column] || names.get(column) == Some("policy_option") || column>=CURRENT_V1_FULL_COLUMN_COUNT-4, "nonphysical routing fixture cell {} must distinguish live output from placeholders", &names[column]);
             }
         }
         if let Some(path) = std::env::var_os("AMR_SCHEMA6_ASYMMETRIC_CSV") {
@@ -3305,6 +3319,7 @@ mod tests {
             .chain(ILLNESS_FIELDS.map(|field| daily.scalar(field)))
             .chain(daily.external_counts().iter().copied())
             .map(|value| value.to_string())
+            .chain((0..4).map(|_| vec!["0"; super::super::sti::WIDTH].join(";")))
             .collect::<Vec<_>>();
         let ending = format!(",{},{}\n", cells[3..].join(","), outcomes.join(","));
         assert!(output.ends_with(ending.as_bytes()));

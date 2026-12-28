@@ -271,7 +271,7 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
         .unwrap();
     assert_eq!(
         treatment.sha256_hex(),
-        "6db4d4e501aaad40af17956202309dcb6603cd9f3a79dea9330a36a796b3acf6"
+        "69e710645fe45c2e53f3c9c55c6d69c8a237e7d676b66acf277c52557d1e4463"
     );
 
     // Reverse just that named bit in a copy of the canonical record.
@@ -307,9 +307,11 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // is unchanged and the root re-derives. Stage 3C subsequently added
     // three supportive-care inputs and one mortality input. Stage 4A
     // reserves the two retired positions even with external rates disabled.
+    // Stage 4B(i) updates acquisition, syndrome assignment, clinical rules
+    // and targeted prescribing for the four persistent STIs.
     assert_eq!(
         first.root_sha256_hex(),
-        "73090354f452ee1272316ed6bbf995cfb94be27918749283e32688ef2ac0a154"
+        "39fa4f75be1418059bd03bb0803ad81afc172e4d3fd889ed5d346c238755f233"
     );
     assert_eq!(
         first
@@ -329,14 +331,14 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
                 36,
                 7_998,
                 67_054,
-                "da4e1de81d2b52ac115501009a56b7ed3d49d5309af0ead89b92dec408bd81d6".to_string()
+                "237bfbf44a54f8ec984b51cc8e9f66c04d46bbd1c1c2bb38d1c8ec783923c9b6".to_string()
             ),
             (
                 "clinical_progression",
-                36,
-                517,
-                6_725,
-                "740c79fd6e61fbfd64edf8e4d43afbc83fe1fd91cd2c33b3176bd7d6559099e2".to_string()
+                46,
+                545,
+                7_505,
+                "15a546becc65b16c7ebf597b7f67f7544bb42534ac55549afed0c9d9d2ae33f7".to_string()
             ),
             (
                 "core_science",
@@ -397,16 +399,16 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             (
                 "syndrome_acquisition",
                 3,
-                463,
-                801,
-                "45544894f3dc5f42c35bd43d4c1dbaa89e348fa8b2fc2981b8c43ee263befeca".to_string()
+                437,
+                775,
+                "5d5dc7c557185598e608a9e8ba3679b6470a65f1bb45d07a51ae3aba68cc16a9".to_string()
             ),
             (
                 "treatment",
                 81,
                 29_096,
                 206_968,
-                "4c99602b45a506e09185a3a9717848d2a58bef9c0b8c6b86b1db8cc05daade66".to_string()
+                "05ff47a41b5c2bb7ecb27b1b1891c049d15165f40150bebe9644c99d03e72653".to_string()
             ),
         ]
     );

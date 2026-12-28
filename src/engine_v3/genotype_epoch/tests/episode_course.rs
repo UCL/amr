@@ -424,3 +424,164 @@ fn capacity_preserves_a_shared_drug_when_a_switch_cannot_release_a_slot() {
     assert_eq!(shard.infections[b].course[i].treatment_drugs, 1);
     assert_eq!(shard.treatments.current_mask(0), 7);
 }
+
+fn sti_fixture(name: &str) -> (GenotypeShard, Arc<V3ScientificProgram>, usize, usize) {
+    let (mut shard, program, _) = course_fixture();
+    reset_route_test_care(&mut shard, 2);
+    let b = route_test_bacteria_idx(name);
+    shard.infections[b].course_centre = Some(3.0);
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 8, 1);
+    shard.seed_infection_context_stocks();
+    shard.daily_summary.begin_day(true);
+    (shard, program, b, i)
+}
+
+#[test]
+fn sti_age_and_single_acquisition() {
+    let (mut shard, _, _) = course_fixture();
+    let b = route_test_bacteria_idx("mycoplasma_genitalium");
+    shard.infections[b].course_centre = Some(3.);
+    for (p, age) in [(0usize, sti::MIN_AGE - 1), (1, sti::MIN_AGE)] {
+        shard.age_days_at_anchor_by_person[p] = age as i32 - 1;
+    }
+    for _ in 0..2 {
+        shard.forced_infection_events_for_test = (0..2)
+            .map(|p| {
+                AcquisitionEvent::new_for_test(
+                    p as u32,
+                    b as u8,
+                    shard.acquisition_population.context(p),
+                    1234,
+                )
+            })
+            .collect();
+        shard.daily_summary.begin_day(true);
+        shard.treatments.rebuild_activity_snapshot();
+        shard.apply_acquisition_events(sti::FIRST, 55);
+    }
+    assert!(shard.person_infections.find_bacteria(0, b).is_none());
+    assert!(shard.person_infections.find_bacteria(1, b).is_some());
+    assert_eq!(shard.infections[b].len(), 1);
+    assert_eq!(shard.infections[b].syndrome[0], 8);
+    assert_eq!(shard.sti_summary.0[sti::MGEN][0], 1);
+    assert_eq!(shard.sti_summary.0[sti::MGEN][9], 0);
+}
+
+#[test]
+fn sti_silent_infection_persists_without_care_and_can_clear_on_incidental_treatment() {
+    let (mut shard, _, b, i) = sti_fixture("mycoplasma_genitalium");
+    shard.infections[b].course[i].immune_controlled = true;
+    shard.infections[b].level[i] = 0.05;
+    shard.infections[b].baseline_change[i] = 1.;
+    shard.infections[b].clearance_duration_days[i] = 130;
+    shard.testing = true;
+    let report = shard.progress_infections(sti::FIRST + 130, 12);
+    assert_eq!(report.bacterial_test_evaluations, 0);
+    assert_eq!(shard.infections[b].level[i], 0.05);
+    assert_eq!(shard.symptomatic_people, 0);
+    assert!(!shard.infections[b].course[i].bloodstream_involvement);
+    assert_eq!(shard.progress_sepsis_onset(sti::FIRST + 131, 555).0, 0);
+    let drug = DRUG_SHORT_NAMES
+        .iter()
+        .position(|&x| x == "doxycycline")
+        .unwrap();
+    shard.treatments.start(0, drug, sti::FIRST as u32 + 131, 1.);
+    shard.current_state_drug_started(0, drug, 0);
+    shard.treatments.rebuild_activity_snapshot();
+    shard.infections[b].antibiotic_effect[i] = 3.;
+    shard.progress_infections(sti::FIRST + 131, 12);
+    assert_eq!(shard.infections[b].len(), 0);
+    let counts = &shard.sti_summary.0[sti::MGEN];
+    assert_eq!(counts[sti::INCIDENTAL + drug], 1);
+    assert_eq!(counts[sti::DAYS + drug], 0);
+    assert_eq!(counts[2], 0);
+}
+
+#[test]
+fn sti_single_dose_has_no_opat_admission_refill_or_automatic_restart() {
+    let day = sti::FIRST + 10;
+    let (mut shard, _, b, i) = sti_fixture("neisseria_gonorrhoeae");
+    symptomatic(&mut shard, b, i, day as u32 - 1);
+    let drug = DRUG_SHORT_NAMES
+        .iter()
+        .position(|&x| x == "ceftriaxone")
+        .unwrap();
+    assert!(shard.treatment_program.opat_admission(drug, 0));
+    let context = shard.selection_for_indications(0, day, 1 << b);
+    assert_eq!(context.identified_bacteria_mask, 0);
+    assert!(shard.start_drug_for_tracked_infection(0, 1 << b, drug, day, 7, 0, context));
+    assert!(!shard.care_population.is_hospitalized(0));
+    shard.observe_sti_treatment_days(day);
+    shard.expire_sti_courses(day + 1);
+    assert!(!shard.treatments.has_current_drug(0, drug));
+    assert_eq!(shard.infections[b].course[i].treatment_drugs, 0);
+    assert!(shard.infections[b].restart_tracking_records.is_empty());
+    assert_eq!(shard.prescribing_indications(0, day + 1, 55), None);
+    let counts = &shard.sti_summary.0[sti::GONORRHOEA];
+    assert_eq!(counts[2], 1);
+    assert_eq!(counts[22], 1);
+    assert_eq!(counts[sti::DAYS + drug], 1);
+    assert_eq!(counts[sti::STARTS + drug], 1);
+}
+
+#[test]
+fn sti_recognised_chlamydia_plan_survives_clearance() {
+    let day = sti::FIRST + 10;
+    let (mut shard, _, b, i) = sti_fixture("chlamydia_trachomatis");
+    symptomatic(&mut shard, b, i, day as u32 - 1);
+    under_care_identify(&mut shard, b, i);
+    let drug = DRUG_SHORT_NAMES
+        .iter()
+        .position(|&x| x == "doxycycline")
+        .unwrap();
+    let context = shard.selection_for_indications(0, day, 1 << b);
+    assert_eq!(context.identified_bacteria_mask, 1 << b);
+    assert!(shard.start_drug_for_tracked_infection(0, 1 << b, drug, day, 7, 0, context));
+    shard.treatments.rebuild_activity_snapshot();
+    // Isolate the end-date rule from the separate random slow-response draw.
+    shard.infections[b].response_multiplier[i] = 1.0;
+    shard.infections[b].antibiotic_effect[i] = 4.;
+    shard.progress_infections(day, 29);
+    assert_eq!(shard.infections[b].len(), 0);
+    for d in 0..7 {
+        shard.expire_sti_courses(day + d);
+        assert!(shard.sti_courses.holds(0, drug));
+        assert!(shard.treatments.has_current_drug(0, drug));
+        shard.observe_sti_treatment_days(day + d);
+    }
+    shard.expire_sti_courses(day + 7);
+    assert!(!shard.treatments.has_current_drug(0, drug));
+    assert_eq!(shard.sti_summary.0[sti::CHLAMYDIA][sti::DAYS + drug], 7);
+    assert_eq!(shard.sti_summary.0[sti::CHLAMYDIA][24], 1);
+}
+
+#[test]
+fn sti_early_syphilis_depot_does_not_change_ordinary_penicillin() {
+    let day = sti::FIRST + 10;
+    let (mut shard, _, b, i) = sti_fixture("treponema_pallidum");
+    symptomatic(&mut shard, b, i, day as u32 - 1);
+    under_care_identify(&mut shard, b, i);
+    let drug = DRUG_SHORT_NAMES
+        .iter()
+        .position(|&x| x == "penicillin_g")
+        .unwrap();
+    let context = shard.selection_for_indications(0, day, 1 << b);
+    assert!(shard.start_drug_for_tracked_infection(0, 1 << b, drug, day, 7, 0, context));
+    shard.treatments.start(1, drug, day as u32, 10.);
+    shard.treatments.stop(1, drug);
+    shard.expire_sti_courses(day + 1);
+    shard.treatments.decay_and_refill(&shard.treatment_program);
+    assert_eq!(shard.treatments.current_mask(0), 0);
+    assert!(shard.treatments.records_for_person(0).next().unwrap().level > 0.0);
+    assert_eq!(
+        shard.treatments.records_for_person(1).next().unwrap().level,
+        0.
+    );
+    for _ in 1..sti::DEPOT_DAYS {
+        shard.treatments.decay_and_refill(&shard.treatment_program);
+    }
+    assert_eq!(
+        shard.treatments.records_for_person(0).next().unwrap().level,
+        0.
+    );
+}

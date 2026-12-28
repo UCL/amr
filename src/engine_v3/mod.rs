@@ -78,6 +78,7 @@ pub mod rng;
 pub mod science;
 pub mod scoped_death_output;
 pub mod state;
+pub(crate) mod sti;
 pub mod syndrome;
 pub mod testing;
 

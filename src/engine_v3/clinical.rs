@@ -156,6 +156,7 @@ impl ClinicalProgressionProgram {
             &self.sepsis_recovery_region_log_odds,
         );
         super::genotype_epoch::course::identify(&mut identity);
+        super::sti::identify(&mut identity);
         identity.finish("clinical_progression")
     }
 

@@ -134,10 +134,10 @@ fn syndrome_distribution(bacteria: &str) -> &'static [(u8, u8)] {
         "campylobacter_jejuni" => &[(7, 80), (4, 8), (5, 7), (3, 3), (10, 2)],
         "yersinia_enterocolitica" => &[(7, 80), (5, 12), (4, 4), (3, 2), (10, 2)],
         "clostridioides_difficile" => &[(7, 92), (5, 7), (10, 1)],
-        "neisseria_gonorrhoeae" => &[(8, 85), (5, 8), (4, 3), (10, 4)],
-        "chlamydia_trachomatis" => &[(8, 80), (5, 10), (4, 5), (10, 5)],
-        "mycoplasma_genitalium" => &[(8, 85), (1, 10), (5, 3), (10, 2)],
-        "treponema_pallidum" => &[(8, 55), (4, 15), (6, 15), (5, 5), (10, 10)],
+        "neisseria_gonorrhoeae" => &[(8, 100)],
+        "chlamydia_trachomatis" => &[(8, 100)],
+        "mycoplasma_genitalium" => &[(8, 100)],
+        "treponema_pallidum" => &[(8, 100)],
         "haemophilus_influenzae" => &[(3, 75), (6, 15), (4, 7), (10, 3)],
         "moraxella_catarrhalis" => &[(3, 90), (4, 7), (10, 3)],
         "neisseria_meningitidis" => &[(6, 65), (4, 25), (3, 8), (10, 2)],
@@ -172,12 +172,12 @@ mod tests {
     #[test]
     fn compiled_syndrome_rows_preserve_all_declared_probabilities() {
         let program = SyndromeAcquisitionProgram::from_current_science();
-        // Source-derived from official current-v1 `ed0243b4`
+        // Stage 4B(i) revises four STI rows from current-v1 `ed0243b4`
         // `syndrome_probabilities_for_bacterium`, preserving canonical
         // bacteria order, row order, and exact integer-percent weights.
         assert_eq!(
             program.compiled_identity().sha256_hex(),
-            "45544894f3dc5f42c35bd43d4c1dbaa89e348fa8b2fc2981b8c43ee263befeca"
+            "5d5dc7c557185598e608a9e8ba3679b6470a65f1bb45d07a51ae3aba68cc16a9"
         );
         for (bacteria_idx, &bacteria) in BACTERIA_LIST.iter().enumerate() {
             let row = syndrome_distribution(bacteria);

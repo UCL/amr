@@ -9,11 +9,10 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-Schema **9** has **64,854 columns**. It preserves the first 64,804 column
-positions from schema 8 and appends 50 counts for external treatment,
-recovery and serious illness deaths.
+Schema **10** has **64,858 columns**. It preserves the first 64,854 column
+positions from schema 9 and appends four summary vectors.
 The header-line SHA-256 is
-`5fa9d2a86629d21bfbc4f47576e0149d1be87d83fa8f38b9288cde01bee48ba3`.
+`45b74982c1a7897d97b7162b22f3145b7a3b6e7206a2223d8ad9692cc5d55c16`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -33,8 +32,8 @@ for each of 62 drugs. The regional address is
 production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
-Thirty-two cells contain semicolon-delimited vectors of 42 bacteria.
-Expanding these gives **66,166 numeric elements**. Column, expanded-element,
+Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts.
+Expanding these gives **67,042 numeric elements**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -202,7 +201,7 @@ existing cause. A zero denominator gives an undefined rate.
 
 ## External treatment and recovery
 
-Schema 9 appends these zero-based ranges. The [column map](v1_current_v3_full_field_mapping.tsv) lists individual names in order. The three indications are H. pylori eradication, drug-sensitive TB and MDR/RR-TB.
+Schema 9 introduced these zero-based ranges. The [column map](v1_current_v3_full_field_mapping.tsv) lists individual names in order. The three indications are H. pylori eradication, drug-sensitive TB and MDR/RR-TB.
 
 | Positions | Observation |
 |---|---|
@@ -220,13 +219,33 @@ Schema 9 appends these zero-based ranges. The [column map](v1_current_v3_full_fi
 
 S58 continues to count each current person-drug combination once. S60 records concurrent exposure, irrespective of indication. A patient with both ordinary and external treatment contributes to the ordinary context in Figure 9. The extra summary in the calibration report shows the observed treatment window and coverage scenarios. The scenarios do not estimate DDDs. Treat the historic rifamycin share as a reference pending recalibration.
 
+## STI window
+
+The last four columns (zero-based positions 64854–64857) are `sti_window_` followed by `chlamydia_trachomatis`, `neisseria_gonorrhoeae`, `mycoplasma_genitalium` or `treponema_pallidum`, in that order. Each is a vector of 219 semicolon-separated counts. Read the totals once, on step 35039 after a complete 2022–2025 window. Other rows carry zero vectors. A partial run cannot establish zero events. The model accumulates the totals per worker in fixed storage independent of population and number of days.
+
+| Vector indices | Definition |
+|---|---|
+| 0–6 | New infections and the numbers of those infections ever symptomatic, specifically prescribed for, identified, with an individual susceptibility result, observed in hospital, and ever septic, respectively. Follow-up ends at clearance, death or the end of 2025. |
+| 7–8 | All deaths during an active infection in the window and the subset with concurrent active infections. Includes earlier acquisitions. |
+| 9–11 | New infections at ages under 15, 65+ and 15–49. These bands do not partition all ages. |
+| 12–15 | Year-end samples at ages 15–49. Female cases, male cases, female population and male population summed over four samples. |
+| 16–19 | Deaths in cell 7 by background, sepsis, non-sepsis infection and toxicity. These record the cause of death of the person. They do not establish attribution to the STI. |
+| 20–21 | Incident episodes cleared by the end of the window and all episode-days observed during progression, including clearance days. |
+| 22–28 | Indication-drug courses begun in the window with 1, 2–3, 4–7, 8–14, 15–28 or 29+ observed treatment days, then courses censored at window end. Same-day withdrawals before any observed dose are outside the duration distribution. |
+| 29–32 | Planned single administrations, deaths before 15, deaths with sepsis in this episode and admission events triggered by a linked prescription. |
+| 33–94 | New prescription links to this organism by drug, including a new use of an already active component. |
+| 95–156 | Current drug-days for the indication, including treatment continuing after clearance. |
+| 157–218 | Incidental drug-days during infection, with no prescription link to this episode. |
+
+The three drug blocks follow the 62 S58 columns in order. A shared physical prescription can appear in more than one indication. Use S58 for totals across drugs or conditions. Treatment days are observed after the toxicity and mortality steps. Decaying residual levels can have a biological effect without adding an administration day.
+
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,854 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,858 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not
-observations. Other observed cells may legitimately be zero. There are 60,569
+observations. Other observed cells may legitimately be zero. There are 60,573
 populated or derived columns; an observed zero and S89's empty-denominator
 zero have separate meanings from a compatibility placeholder.
 

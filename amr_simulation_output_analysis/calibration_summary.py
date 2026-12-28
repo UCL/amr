@@ -25,6 +25,7 @@ if __name__ == "__main__" and not __package__:
 import numpy as np
 import pandas as pd
 
+from . import sti_treatment
 from .config import PlotConfig
 from .report_inputs import MANIFEST_SHA256, ReportInputError, ReportInputs, load_report_inputs
 from .data_loader import DataCache, get_csv_columns
@@ -1112,6 +1113,13 @@ def _gather_calibration_context(
         return table
 
     resistance_df = explicit_organisms(resistance_df)
+    if "Bacteria" in resistance_df:
+        # Retain the frozen benchmarks for inspection. Their applicability
+        # to uncomplicated acquired syphilis has not been established.
+        syphilis = resistance_df["Bacteria"].map(_slugify_bacteria_value).eq("treponema_pallidum")
+        for col in RESISTANCE_INCLUDED.values():
+            if col in resistance_df:
+                resistance_df.loc[syphilis, col] = False
     # Figure 12 only needs the global benchmark. Loading regional and
     # mortality files here would repeat the full summary's input validation
     # and table generation, even on a plots-only request.
@@ -2835,6 +2843,13 @@ def _calculate_bacteria_burden_table(
         if total_acquired_res > 0:
             ha_res_pct = (total_ha_res / total_acquired_res) * 100.0
 
+        if slug in sti_treatment.ORGANISMS:
+            # The established infection is already counted, including quiet days.
+            # The old carriage references are not independent observations.
+            carriage_target_pct = carriage_sim_pct = microbiome_res_pct = np.nan
+            deaths_target_millions = np.nan
+            if slug == "mycoplasma_genitalium":
+                infection_target_pct = np.nan
         records.append({
             "Bacteria": display_name,
             "Infection target (%)": infection_target_pct,
@@ -5283,7 +5298,7 @@ def generate_calibration_summary(
         )
         handle.write(
             "\n(3) Bacterial infection incidence target: 20% of the world population per year,\n"
-            "    with a provisional range of 15-30%. The 40 active references sum to 19.8364%\n"
+            "    with a provisional range of 15-30%. The 40 historical references sum to 19.8364%\n"
             "    annually. Organism totals count episodes. The headline counts a person once\n"
             "    per acquisition day. The 20% benchmark is provisional pending recalibration.\n"
         )
@@ -5310,7 +5325,8 @@ def generate_calibration_summary(
             "    (~291M), and ETEC (~260M, used as a conservative floor for the model's\n"
             "    broader E. coli category); earlier WHO FERG evidence remains relevant to\n"
             "    non-typhoidal Salmonella and other foodborne targets;\n"
-            "    the retired MDR-TB reference is omitted. Smaller healthcare-\n"
+            "    the retired MDR-TB reference is omitted. The M. genitalium incidence anchor\n"
+            "    is held out pending review of its denominator and source. Smaller healthcare-\n"
             "    associated pathogens (Citrobacter, Serratia, Stenotrophomonas, Morganella,\n"
             "    Providencia, B. cepacia) use placeholder estimates extrapolated from regional\n"
             "    nosocomial surveillance data with greater uncertainty.\n"
@@ -5326,7 +5342,9 @@ def generate_calibration_summary(
             "    agalactiae (~25% vaginal/rectal colonization). K. pneumoniae gut carriage\n"
             "    (20%) from Gorrie et al. (2017, PNAS 114:7655-7660) and regional point-\n"
             "    prevalence surveys. Neither H. pylori nor TB generates carriage. Their\n"
-            "    reserved rows do not enter these comparisons.\n"
+            "    reserved rows do not enter these comparisons. STIs use one infection record,\n"
+            "    with age-specific prevalence reported separately. Legacy STI carriage and mortality\n"
+            "    targets and syphilis resistance targets are excluded from scoring.\n"
         )
         handle.write(
             "\n(7) Per-bacteria mortality targets use the GBD 2019 33-pathogen central\n"
@@ -5338,7 +5356,10 @@ def generate_calibration_summary(
             "    7:4 target ratio. Bacterium-specific model death counters are non-additive\n"
             "    in polymicrobial deaths and should not be summed to reconstruct the\n"
             "    person-level headline. H. pylori and MDR-TB are excluded from the\n"
-            "    bacterium-specific mortality table and mortality score.\n"
+            "    bacterium-specific mortality table and mortality score. Each active\n"
+            "    bacterium is counted for sepsis, other infection and drug toxicity deaths,\n"
+            "    even if another illness caused the death. The separate STI summary also\n"
+            "    includes background deaths and shows the cause breakdown.\n"
         )
         handle.write(
             "\n(8) Drug class share targets are derived from multiple surveillance sources.\n"
@@ -5399,6 +5420,7 @@ def generate_calibration_summary(
 
         from .external_treatment import write_summary
         write_summary(handle, year_df, (targets.drug_class_targets or {}).get("classes", []))
+        sti_treatment.write_summary(handle, df)
 
     return output_path
 

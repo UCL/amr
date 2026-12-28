@@ -71,6 +71,8 @@ pub(super) struct Episode {
     // Inverse indication link. Each set bit is a current drug intended for this
     // episode. Retirement drops the links even on same-day reacquisition.
     pub(super) treatment_drugs: u64,
+    // Earliest routine review following completion of a planned STI course.
+    pub(super) review_after: u32,
 }
 
 impl Episode {
@@ -96,6 +98,7 @@ impl Episode {
             review_due: false,
             treatment_review: false,
             treatment_drugs: 0,
+            review_after: 0,
         }
     }
 
@@ -222,6 +225,8 @@ impl Episode {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Observation {
     pub(super) prescribed: bool,
+    pub(super) inpatient: bool,
+    pub(super) sepsis_counted: bool,
     pub(super) ever_severe: bool,
     pub(super) ever_septic: bool,
     pub(super) severe_at_onset: bool,

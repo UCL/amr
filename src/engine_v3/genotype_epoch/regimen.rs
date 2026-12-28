@@ -33,7 +33,7 @@ impl InfectionSlab {
     }
 
     // Losing one component must not cancel follow-up of continuing treatment.
-    fn detach(&mut self, i: usize, bits: u64, base: f64) -> u64 {
+    pub(super) fn detach(&mut self, i: usize, bits: u64, base: f64) -> u64 {
         let removed = self.course[i].treatment_drugs & bits;
         self.course[i].treatment_drugs &= !removed;
         if removed != 0 && self.course[i].treatment_drugs == 0 {
@@ -77,6 +77,12 @@ impl GenotypeShard {
                 continue;
             }
             let episode = &inf.course[i];
+            if day < u64::from(episode.review_after)
+                && !episode.treatment_review
+                && inf.clinical_flags[i] & INFECTION_CLINICAL_SEPSIS == 0
+            {
+                continue;
+            }
             // Do not immediately undo an ordinary stop via routine prescribing.
             // A new clinical event or sepsis can still justify urgent treatment.
             if i64::from(inf.drug_stopped_with_infection_day[i]) == day as i64
@@ -162,7 +168,19 @@ impl GenotypeShard {
             let i = r.record as usize;
             let inf = &mut self.infections[b];
             if indications & (1u64 << b) != 0 {
-                removed |= inf.detach(i, u64::MAX, base);
+                let mut bits = inf.detach(i, u64::MAX, base);
+                removed |= bits;
+                if bits != 0 {
+                    while bits != 0 {
+                        self.sti_courses.unlink(
+                            person,
+                            bits.trailing_zeros() as usize,
+                            b,
+                            &mut self.sti_summary,
+                        );
+                        bits &= bits - 1;
+                    }
+                }
             }
             if inf.ill(i) {
                 retained |= inf.course[i].treatment_drugs;
@@ -230,12 +248,18 @@ impl GenotypeShard {
                             ))));
             if unsuitable {
                 inf.detach(i, bit, base);
+                self.sti_courses
+                    .unlink(person, drug, b, &mut self.sti_summary);
                 removed = true;
             } else if inf.ill(i) {
                 retained = true;
             }
         }
-        if removed && !retained && self.treatments.stop(person, drug).is_some() {
+        if removed
+            && !retained
+            && !self.sti_courses.holds(person, drug)
+            && self.treatments.stop(person, drug).is_some()
+        {
             // Drop any residual-only links to this withdrawn course.
             self.unlink_withdrawn_drug(person, drug);
             self.current_state_drug_stopped(person, drug);

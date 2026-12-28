@@ -21,7 +21,7 @@ class ExternalReportingTests(unittest.TestCase):
         # Patient A receives rifampicin alone. B receives amoxicillin for
         # two reasons plus eradication-only clarithromycin. C receives the
         # same levofloxacin under two external indications.
-        row = dict.fromkeys(self.header[-50:], 0)
+        row = dict.fromkeys(self.header[-54:-4], 0)
         for group in self.classes:
             row.update({d + "_currently_on_drug": 0 for d in group["drugs"]})
         for drug in ["amoxicillin", "rifampicin", "clarithromycin", "levofloxacin"]:
@@ -37,8 +37,8 @@ class ExternalReportingTests(unittest.TestCase):
         return pd.DataFrame([row])
 
     def test_header_and_projection(self):
-        self.assertEqual(len(self.header), 64854)
-        self.assertEqual(len(set(self.header[-50:])), 50)
+        self.assertEqual(len(self.header), 64858)
+        self.assertEqual(len(set(self.header[-54:-4])), 50)
         self.assertTrue(set(self.frame().columns) <= set(get_required_columns(self.header)))
 
     def test_shared_components_count_once_and_survive_source_filters(self):

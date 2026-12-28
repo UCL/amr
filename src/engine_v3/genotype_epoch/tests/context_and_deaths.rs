@@ -18,32 +18,15 @@ fn route_test_microbiome_resistant_mask(
 // S18 counts resistant carriage in eligible microbiome compartments.
 
 #[test]
-fn microbiome_compartment_policy_excludes_only_h_pylori_by_name() {
-    // Official `13e99a3` (`src/simulation/population.rs:613-619` at that
-    // commit): `helicobacter_pylori` alone has no separate microbiome
-    // compartment, by name. E. cloacae and Treponema have the ordinary
-    // carriage compartment.
-    use crate::simulation::population::{
-        bacterium_has_microbiome_compartment, BACTERIA_WITHOUT_SEPARATE_MICROBIOME_COMPARTMENT,
-    };
-
-    assert_eq!(
-        BACTERIA_WITHOUT_SEPARATE_MICROBIOME_COMPARTMENT,
-        ["helicobacter_pylori"]
-    );
-    let h_pylori = route_test_bacteria_idx("helicobacter_pylori");
-    assert!(!bacterium_has_microbiome_compartment(h_pylori));
-    assert!(bacterium_has_microbiome_compartment(
-        route_test_bacteria_idx("enterobacter_cloacae")
-    ));
-    assert!(bacterium_has_microbiome_compartment(
-        route_test_bacteria_idx("treponema_pallidum")
-    ));
+fn microbiome_compartment_policy_excludes_stis_and_h_pylori_by_name() {
+    use crate::simulation::population::bacterium_has_microbiome_compartment;
+    for (b, name) in BACTERIA_LIST.iter().enumerate() {
+        assert_eq!(
+            bacterium_has_microbiome_compartment(b),
+            *name != "helicobacter_pylori" && !sti::NAMES.contains(name)
+        );
+    }
     assert!(!bacterium_has_microbiome_compartment(BACTERIA_LIST.len()));
-    let excluded = (0..BACTERIA_LIST.len())
-        .filter(|&bacteria| !bacterium_has_microbiome_compartment(bacteria))
-        .collect::<Vec<_>>();
-    assert_eq!(excluded, [h_pylori]);
 }
 
 #[test]
@@ -75,8 +58,8 @@ fn microbiome_envelope_probability_is_zero_without_compartment() {
         );
         assert_eq!(
             acquisition.microbiome_envelope_probability(treponema, context, f64::INFINITY),
-            1.0,
-            "treponema keeps its carriage compartment at 13e99a3"
+            0.0,
+            "syphilis uses only the established infection record"
         );
     }
 }
@@ -92,7 +75,11 @@ fn synthetic_stress_never_seeds_carriage_without_compartment() {
         !(0..people).any(|person| shard.microbiomes.contains(person, h_pylori)),
         "SyntheticStress must never seed H. pylori carriage"
     );
-    for name in ["enterobacter_cloacae", "treponema_pallidum"] {
+    for name in sti::NAMES {
+        let b = route_test_bacteria_idx(name);
+        assert!(!(0..people).any(|p| shard.microbiomes.contains(p, b)));
+    }
+    for name in ["enterobacter_cloacae", "escherichia_coli"] {
         let bacteria = route_test_bacteria_idx(name);
         assert!(
             (0..people).any(|person| shard.microbiomes.contains(person, bacteria)),
@@ -153,7 +140,7 @@ fn resistant_microbiome_presence_counts_follow_compartment_mask() {
     // observed post-rule. The publication mask is the named
     // microbiome-compartment policy, so even an invalidly inserted
     // resistant H. pylori record cannot reach the output; eligible
-    // controls (E. cloacae and Treponema) are counted.
+    // controls (E. cloacae) are counted.
     let people = 4usize;
     let (mut shard, program) = route_test_shard(people);
     reset_route_test_state(
@@ -201,9 +188,7 @@ fn resistant_microbiome_presence_counts_follow_compartment_mask() {
         })
         .expect("fixture needs a two-lane E. cloacae resistance mask");
     insert(&mut shard, 2, e_cloacae, multi_mask);
-    // Treponema is included by the named policy; current canonical data
-    // gives it no positive resistance lane, so its published count equals
-    // its internal count either way.
+    // Even a synthetic Treponema record must stay out of carriage outputs.
     if let Some(treponema_mask) = route_test_microbiome_resistant_mask(&program, treponema) {
         insert(&mut shard, 3, treponema, treponema_mask);
     } else {
@@ -247,14 +232,14 @@ fn resistant_microbiome_presence_counts_follow_compartment_mask() {
     let counts = row.by_bacteria(DailyBacteriaCount::MicrobiomeResistantPresence);
     assert_eq!(counts[e_cloacae], 2, "resistant E. cloacae records count");
     assert_eq!(
-        counts[treponema], internal[treponema],
-        "treponema is included by the named compartment policy"
+        counts[treponema], 0,
+        "there is no separate syphilis carriage compartment"
     );
     assert_eq!(
         counts[h_pylori], 0,
         "no H. pylori record may publish through the S18 mask"
     );
-    assert_eq!(counts.iter().sum::<u64>(), 2 + internal[treponema]);
+    assert_eq!(counts.iter().sum::<u64>(), 2);
 }
 
 // S24 classifies active infections by current context.

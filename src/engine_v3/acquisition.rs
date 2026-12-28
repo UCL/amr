@@ -377,6 +377,7 @@ impl AcquisitionProgram {
         let mut base_log_odds_by_bacteria_context =
             vec![0.0; bacteria_count * ACQUISITION_CONTEXT_COUNT];
         for bacteria_idx in 0..bacteria_count {
+            let mgen = super::sti::kind(bacteria_idx) == Some(super::sti::MGEN);
             for in_hospital in [false, true] {
                 for (region_idx, &region) in REGION_ORDER.iter().enumerate() {
                     for age_bucket in 0..ACQUISITION_AGE_BUCKET_COUNT {
@@ -385,9 +386,13 @@ impl AcquisitionProgram {
                         base_log_odds_by_bacteria_context
                             [bacteria_idx * ACQUISITION_CONTEXT_COUNT + context.index()] =
                             store.bacteria.acquisition_log_odds_baseline[bacteria_idx]
-                                + store
-                                    .age_categories
-                                    .bacteria_age_log_odds(bacteria_idx, age_bucket)
+                                + if mgen {
+                                    super::sti::MGEN_AGE[age_bucket]
+                                } else {
+                                    store
+                                        .age_categories
+                                        .bacteria_age_log_odds(bacteria_idx, age_bucket)
+                                }
                                 + store
                                     .region_bacteria
                                     .acquisition_log_odds(region, bacteria_idx)

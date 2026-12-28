@@ -3049,6 +3049,7 @@ pub(crate) enum TreatmentStartOutcome {
 /// cold history.
 pub(crate) struct TreatmentExposureStore {
     external: external::ExternalCourses,
+    depot_days: std::collections::HashMap<u32, u32>,
     head_by_person: ArenaSlice<u32>,
     active_head_by_person: ArenaSlice<u32>,
     current_mask_by_person: ArenaSlice<u64>,
@@ -3148,6 +3149,7 @@ impl TreatmentExposureStore {
 
         Self {
             external: external::ExternalCourses::default(),
+            depot_days: Default::default(),
             head_by_person,
             active_head_by_person,
             current_mask_by_person,
@@ -3340,6 +3342,7 @@ impl TreatmentExposureStore {
             .find_record(person, drug)
             .unwrap_or_else(|| self.allocate_record(person, drug));
         let idx = record as usize;
+        self.depot_days.remove(&record);
         self.record_level[idx] = level.max(0.0);
         self.record_current_start_day[idx] = day;
         self.record_last_start_day[idx] = day;
@@ -3395,6 +3398,13 @@ impl TreatmentExposureStore {
         Some(exposure)
     }
 
+    pub(crate) fn mark_depot(&mut self, p: usize, d: usize) {
+        let r = self
+            .find_record(p, d)
+            .expect("depot dose requires a course");
+        self.depot_days.insert(r, super::sti::DEPOT_DAYS - 1);
+    }
+
     /// Applies the original phase ordering: all tracked levels decay, current
     /// courses refill to the configured initial level, and exhausted traces
     /// leave the active frontier while their history remains.
@@ -3405,7 +3415,17 @@ impl TreatmentExposureStore {
             let record = self.active_records[position];
             let idx = record as usize;
             let drug = self.record_drug[idx] as usize;
-            let decayed = self.record_level[idx] * program.drug_decay_factor_per_day[drug];
+            let mut decay = program.drug_decay_factor_per_day[drug];
+            if !self.depot_days.is_empty() && DRUG_SHORT_NAMES[drug] == "penicillin_g" {
+                if let Some(left) = self.depot_days.get_mut(&record) {
+                    decay = super::sti::DEPOT_DAILY_DECAY;
+                    *left -= 1;
+                    if *left == 0 {
+                        self.depot_days.remove(&record);
+                    }
+                }
+            }
+            let decayed = self.record_level[idx] * decay;
             if self.record_current_start_day[idx] != NO_DAY {
                 self.record_level[idx] = program.drug_initial_level[drug];
                 position += 1;
@@ -4068,6 +4088,9 @@ impl TreatmentExposureStore {
     }
 
     fn deactivate_record_at(&mut self, position: usize) {
+        if !self.depot_days.is_empty() {
+            self.depot_days.remove(&self.active_records[position]);
+        }
         self.activity_snapshot_dirty = true;
         let removed = self.active_records.swap_remove(position);
         let removed_idx = removed as usize;
@@ -4950,6 +4973,14 @@ fn targeted_guideline_era(timestep: u64) -> usize {
 
 fn targeted_guideline_multiplier_for_era(era: usize, bacteria: &str, drug: &str) -> f64 {
     match (bacteria, drug) {
+        // These preferences operate only after identification. Regional access,
+        // allergy, age, historical introductions and reported AST still apply.
+        ("treponema_pallidum", "penicillin_g") => 40.0,
+        ("treponema_pallidum", "doxycycline") => 4.0,
+        ("chlamydia_trachomatis", "doxycycline") => 15.0,
+        ("chlamydia_trachomatis", "azithromycin") => 8.0,
+        ("mycoplasma_genitalium", "doxycycline" | "moxifloxacin" | "azithromycin") => 6.0,
+        ("neisseria_gonorrhoeae", "ceftriaxone") => 10.0,
         ("streptococcus_agalactiae", "penicillin_g" | "ampicillin") => 25.0,
         ("streptococcus_agalactiae", "cefazolin" | "cephalexin" | "ceftriaxone") => 10.0,
         ("streptococcus_agalactiae", "vancomycin" | "clindamycin") => 5.0,
@@ -5254,6 +5285,9 @@ fn targeted_guideline_multiplier_for_era(era: usize, bacteria: &str, drug: &str)
 
 fn is_targeted_first_second_line_drug(bacteria: &str, drug: &str) -> bool {
     match bacteria {
+        "treponema_pallidum" => matches!(drug, "penicillin_g" | "doxycycline"),
+        "chlamydia_trachomatis" => matches!(drug, "doxycycline" | "azithromycin"),
+        "mycoplasma_genitalium" => matches!(drug, "doxycycline" | "moxifloxacin" | "azithromycin"),
         "pseudomonas_aeruginosa" => matches!(
             drug,
             "piperacillin_tazobactam"

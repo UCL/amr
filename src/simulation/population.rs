@@ -358,10 +358,15 @@ pub const BACTERIA_LIST: [&str; 42] = [
 pub const BACTERIA_COUNT: usize = BACTERIA_LIST.len();
 
 /// Bacteria without a separate carriage compartment.
-pub const BACTERIA_WITHOUT_SEPARATE_MICROBIOME_COMPARTMENT: [&str; 1] = ["helicobacter_pylori"];
+pub const BACTERIA_WITHOUT_SEPARATE_MICROBIOME_COMPARTMENT: [&str; 5] = [
+    "helicobacter_pylori",
+    "chlamydia_trachomatis",
+    "neisseria_gonorrhoeae",
+    "mycoplasma_genitalium",
+    "treponema_pallidum",
+];
 
-/// Returns true when the bacterium has a microbiome compartment (every
-/// bacterium except `helicobacter_pylori`).
+/// Persistent STI presence belongs to the infection record even without symptoms.
 #[inline]
 pub fn bacterium_has_microbiome_compartment(bacteria_idx: usize) -> bool {
     BACTERIA_LIST

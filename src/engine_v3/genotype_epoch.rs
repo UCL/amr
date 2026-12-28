@@ -455,6 +455,7 @@ pub struct GenotypeEpochWorkerReport {
     /// Per-run general episode outcomes by primary syndrome (indices 1 to 10).
     /// The unresolved stock is measured at the end of the run.
     pub course_by_syndrome: Vec<CourseSummary>,
+    pub(crate) sti_summary: Box<sti::Summary>,
     #[cfg(test)]
     pub(crate) schema6_output_oracle: Option<Schema6OutputOracle>,
     #[cfg(test)]
@@ -4477,6 +4478,7 @@ impl GenotypeEpochRuntime {
         let genotype_detail_summaries = self.summary_exchange.take_genotype_detail_log();
         let mut daily_summaries = self.daily_summary_exchange.take_log();
         for worker in &mut workers {
+            daily_summaries.merge_sti(&worker.sti_summary);
             daily_summaries
                 .apply_clinical_episode_patches(&mut worker.clinical_episode_output.patches);
         }
@@ -4850,6 +4852,8 @@ pub(super) mod course;
 mod external;
 pub mod journeys;
 mod regimen;
+mod sti_courses;
+use crate::engine_v3::sti;
 pub use course::CourseSummary;
 
 #[derive(Default)]
@@ -5650,6 +5654,8 @@ struct SnapshotRebuildSites {
 struct GenotypeShard {
     journeys: Option<Box<journeys::Sampler>>,
     course_by_syndrome: Vec<CourseSummary>,
+    sti_courses: sti_courses::Courses,
+    sti_summary: Box<sti::Summary>,
     worker_id: usize,
     affinity: CpuAffinity,
     global_start: usize,
@@ -6724,6 +6730,8 @@ impl GenotypeShard {
             #[cfg(test)]
             snapshot_rebuild_sites: SnapshotRebuildSites::default(),
             treatments,
+            sti_courses: Default::default(),
+            sti_summary: Default::default(),
             course_by_syndrome: vec![CourseSummary::default(); V1_OUTPUT_SYNDROME_COUNT + 1],
             journeys: None,
             clinical_episode_outputs: None,
@@ -8718,6 +8726,7 @@ impl GenotypeShard {
             let mut treatment_stage_start = Instant::now();
             self.synchronize_treatment_contexts();
             self.expire_external_treatments(epoch);
+            self.expire_sti_courses(epoch);
             let (cessation_evaluations, stops, treatment_checksum) =
                 self.progress_treatment_cessation(epoch, seed);
             treatment_cessation_evaluations =
@@ -8772,6 +8781,7 @@ impl GenotypeShard {
 
             let stage_start = Instant::now();
             let mortality = self.progress_mortality(epoch, seed);
+            self.observe_sti_treatment_days(epoch);
             if collect_calibration {
                 self.case_fatality.finish_due(
                     epoch,
@@ -9267,6 +9277,7 @@ impl GenotypeShard {
         GenotypeEpochWorkerReport {
             journeys: self.journeys.take(),
             course_by_syndrome,
+            sti_summary: std::mem::take(&mut self.sti_summary),
             #[cfg(test)]
             schema6_output_oracle: self.schema6_output_oracle.clone(),
             #[cfg(test)]
@@ -9808,6 +9819,7 @@ impl GenotypeShard {
         self.assert_daily_stock_counters();
 
         self.daily_summary.finish_long_infection_people();
+        self.observe_sti_prevalence(timestep);
         self.record_external_stocks();
         self.finish_current_treatment_outputs(timestep);
         self.infection_genotypes.collect_potential_activity_into(
@@ -11858,6 +11870,16 @@ impl GenotypeShard {
             // pair and blocks reacquisition, irrespective of the separate
             // clinical-activity threshold. The generator applies the same
             // predicate; this writer recheck protects forced/alternate routes.
+            // Exact age in days splits the 5-17 band without changing other organisms.
+            let sti_kind = sti::kind(bacteria_idx);
+            if sti_kind.is_some()
+                && age_at_delta(
+                    self.age_days_at_anchor_by_person[person],
+                    self.age_delta_at(timestep),
+                ) < sti::MIN_AGE
+            {
+                continue;
+            }
             match self.classify_acquisition_pair(bacteria_idx, person) {
                 AcquisitionPairClassification::Active
                 | AcquisitionPairClassification::Lingering { .. } => {
@@ -12012,6 +12034,22 @@ impl GenotypeShard {
                 has_any_resistance,
                 carrier,
             );
+            if let Some(k) = sti_kind {
+                let inf = &mut self.infections[bacteria_idx];
+                let stream = inf.stream[infection_record];
+                let episode = &mut inf.course[infection_record];
+                episode.early_immune_control_propensity = false;
+                // Silent established infection has a low, stable positive level.
+                episode.immune_controlled =
+                    !sti::may_present(k, self.male_by_person[person] != 0, stream);
+                if sti::in_window(timestep) {
+                    let out = &mut self.sti_summary.0[k];
+                    out[0] += 1;
+                    out[9] += u64::from(age_days < 15 * 365);
+                    out[10] += u64::from(age_days >= 65 * 365);
+                    out[11] += u64::from((15 * 365..50 * 365).contains(&age_days));
+                }
+            }
             // The prevention gate has accepted the sampled genotype. Count incorporation
             // at this push so prevented events contribute no completed acquisition.
             if let Some(observer) = &mut self.journeys {
@@ -15131,7 +15169,9 @@ impl GenotypeShard {
                 stops += 1;
                 continue;
             }
-            if u64::from(exposure.last_start_day).saturating_add(1) == timestep {
+            if self.sti_courses.holds(person, drug)
+                || u64::from(exposure.last_start_day).saturating_add(1) == timestep
+            {
                 continue;
             }
 
@@ -15429,6 +15469,7 @@ impl GenotypeShard {
             // Continuing the same agent does not change the treatment clock,
             // dose, response draw, admission status or new-course counts.
             if self.treatments.ordinary_mask(person) & (1u64 << drug) != 0 {
+                self.register_sti_course(person, indications, drug, timestep, context, false);
                 self.link_prescription(person, indications, drug, choice_draw);
                 #[cfg(test)]
                 {
@@ -15509,10 +15550,16 @@ impl GenotypeShard {
             }
             self.current_state_drug_started(person, drug, prior_mask);
             starts += 1;
+            let single_outpatient =
+                self.register_sti_course(person, indications, drug, timestep, context, true);
             self.link_prescription(person, indications, drug, choice_draw);
             self.note_treatment_state_change(person);
             let admission_draw = splitmix64(choice_draw ^ 0xBE54_66CF_34E9_0C6C);
-            self.apply_treatment_triggered_admission(person, drug, timestep, admission_draw);
+            if !single_outpatient
+                && self.apply_treatment_triggered_admission(person, drug, timestep, admission_draw)
+            {
+                self.observe_sti_admission(indications, timestep);
+            }
         }
         (
             generation.strata_visited,
@@ -15940,6 +15987,25 @@ impl GenotypeShard {
                 let record = reference.record as usize;
                 let infection = &self.infections[bacteria];
                 let level = infection.level[record];
+                if sti::in_window(timestep) && level > INFECTION_EPS {
+                    if let Some(k) = sti::kind(bacteria) {
+                        let counts = &mut self.sti_summary.0[k];
+                        counts[7] += 1;
+                        counts[8] +=
+                            u64::from(self.active_above_eps_infections_by_person[person] > 1);
+                        counts[16
+                            + match cause {
+                                DEATH_CAUSE_BACKGROUND => 0,
+                                DEATH_CAUSE_SEPSIS => 1,
+                                DEATH_CAUSE_INFECTION_NON_SEPSIS => 2,
+                                _ => 3,
+                            }] += 1;
+                        counts[30] += u64::from(regional_age < 15 * 365);
+                        counts[31] += u64::from(
+                            infection.clinical_flags[record] & INFECTION_CLINICAL_SEPSIS != 0,
+                        );
+                    }
+                }
                 let septic = infection.clinical_flags[record] & INFECTION_CLINICAL_SEPSIS != 0;
                 let syndrome_id = usize::from(infection.syndrome[record]);
                 // The v1 Full output attributes death to a bacterium only above
@@ -16108,6 +16174,15 @@ impl GenotypeShard {
         // remove at death. Use the pre-suspension mask because the store retains residual
         // bits after suspension.
         let suspended_mask = self.treatments.current_mask(person);
+        let mut ended = suspended_mask;
+        while ended != 0 {
+            self.sti_courses.close(
+                person,
+                ended.trailing_zeros() as usize,
+                &mut self.sti_summary,
+            );
+            ended &= ended - 1;
+        }
         self.treatments.suspend_person(person);
         current_state::treatment_mask_cleared(
             &self.daily_summary_exchange,
@@ -16554,6 +16629,14 @@ impl GenotypeShard {
         selection_context: TreatmentSelectionContext,
     ) -> bool {
         if self.treatments.ordinary_mask(person) & (1u64 << drug) != 0 {
+            self.register_sti_course(
+                person,
+                indications,
+                drug,
+                timestep,
+                selection_context,
+                false,
+            );
             self.link_prescription(person, indications, drug, response_draw);
             return true;
         }
@@ -16637,9 +16720,15 @@ impl GenotypeShard {
             return false;
         }
         self.current_state_drug_started(person, drug, prior_mask);
+        let single_outpatient =
+            self.register_sti_course(person, indications, drug, timestep, selection_context, true);
         self.link_prescription(person, indications, drug, response_draw);
         self.note_treatment_state_change(person);
-        self.apply_treatment_triggered_admission(person, drug, timestep, admission_draw);
+        if !single_outpatient
+            && self.apply_treatment_triggered_admission(person, drug, timestep, admission_draw)
+        {
+            self.observe_sti_admission(indications, timestep);
+        }
         true
     }
 
@@ -16648,7 +16737,8 @@ impl GenotypeShard {
             let drug = mask.trailing_zeros() as usize;
             mask &= mask - 1;
             // Only `Some` indicates a change from 1 to 0 in the current bit.
-            if self.treatments.stop(person, drug).is_some() {
+            if !self.sti_courses.holds(person, drug) && self.treatments.stop(person, drug).is_some()
+            {
                 self.unlink_withdrawn_drug(person, drug);
                 self.current_state_drug_stopped(person, drug);
             }
@@ -16773,6 +16863,9 @@ impl GenotypeShard {
 
     /// Remove one current drug for `person`.
     fn current_state_drug_stopped(&mut self, person: usize, drug: usize) {
+        if self.treatments.ordinary_mask(person) & (1u64 << drug) == 0 {
+            self.sti_courses.close(person, drug, &mut self.sti_summary);
+        }
         if self.treatments.has_current_drug(person, drug) {
             return;
         }
@@ -17063,6 +17156,7 @@ impl GenotypeShard {
         acute_mortality.begin_day();
 
         for bacteria_idx in 0..self.program.bacteria_count() {
+            let sti_kind = sti::kind(bacteria_idx);
             let infection = &mut self.infections[bacteria_idx];
             for record in 0..infection.len() {
                 let person = infection.person[record] as usize;
@@ -17109,6 +17203,14 @@ impl GenotypeShard {
                     // Occupancy alone is insufficient.
                     active_infections: active_above_eps_infections[person],
                 };
+                // Local STIs are ineligible for acute mortality and sepsis.
+                // Clinical assessment above still applies.
+                if sti_kind.is_some()
+                    && !episode.bloodstream_involvement
+                    && infection.clinical_flags[record] & INFECTION_CLINICAL_SEPSIS == 0
+                {
+                    continue;
+                }
                 if self.clinical_progression
                     && infection.clinical_flags[record] & INFECTION_CLINICAL_SEPSIS == 0
                     && infection.level[record] > INFECTION_EPS
@@ -18236,11 +18338,18 @@ impl GenotypeShard {
             let max_level = self.program.bacteria_max_level()[bacteria_idx];
             let infection = &mut self.infections[bacteria_idx];
             let general = infection.course_centre.is_some();
+            let sti_kind = sti::kind(bacteria_idx);
             let resolution_level = course::Episode::resolution_level(
                 self.clinical_program.onset_threshold(bacteria_idx),
             );
             for infection_idx in 0..infection.len() {
                 let episode = &mut infection.course[infection_idx];
+                let incident = sti_kind.filter(|_| {
+                    sti::in_window(timestep)
+                        && timestep.saturating_sub(u64::from(
+                            infection.clearance_duration_days[infection_idx],
+                        )) >= sti::FIRST
+                });
                 // Per-record aliases (loop-local so the clearance pop loop
                 // can call the whole-`&mut self` canonical removal).
                 let worker_id = self.worker_id;
@@ -18404,6 +18513,9 @@ impl GenotypeShard {
                         );
                         checksum ^= probability.to_bits().rotate_left(19) ^ draw.rotate_left(7);
                         if unit_f64(draw) < probability {
+                            if let Some(k) = incident {
+                                self.sti_summary.0[k][3] += 1;
+                            }
                             diagnostic_slot = diagnostics.allocate();
                             infection.diagnostic_slot[infection_idx] = diagnostic_slot;
                             identified_counts[person] = identified_counts[person].saturating_add(1);
@@ -18442,7 +18554,11 @@ impl GenotypeShard {
                     {
                         let mut initiated_day = diagnostics.initiated_day(diagnostic_slot);
                         // A pending sample may complete without another consultation.
-                        if initiated_day == NO_DIAGNOSTIC_DAY && testing_opportunity {
+                        if initiated_day == NO_DIAGNOSTIC_DAY
+                            && testing_opportunity
+                            && sti_kind
+                                .is_none_or(|k| sti::ast_access(k, infection.stream[infection_idx]))
+                        {
                             resistance_test_evaluations += 1;
                             let context = testing_context(
                                 self.acquisition_population.context(person),
@@ -18511,6 +18627,9 @@ impl GenotypeShard {
                             // reported values, but readiness, not positivity,
                             // completes and publishes the result exactly once.
                             infection_genotypes.retain_profile(bacteria_idx, profile_id);
+                            if let Some(k) = incident {
+                                self.sti_summary.0[k][4] += 1;
+                            }
                             diagnostics.set_result(diagnostic_slot, profile_id, error_mask);
                             infection.clinical_flags[infection_idx] |=
                                 INFECTION_RESISTANCE_RESULT_READY;
@@ -18549,7 +18668,9 @@ impl GenotypeShard {
                         infection.clearance_duration_days[infection_idx],
                         self.program.clearance_level_log_odds_per_unit(),
                     );
-                    if general {
+                    if let Some(k) = sti_kind {
+                        sti::clearance(k)
+                    } else if general {
                         episode.immune_probability(
                             usual,
                             infection.clearance_duration_days[infection_idx],
@@ -18616,8 +18737,34 @@ impl GenotypeShard {
                 );
                 // First immune control can leave the same positive record in place.
                 // Only final clearance releases diagnostics, carriage and episode ownership.
-                let immune_clearance =
-                    immune_event && (!general || episode.immune_event(&mut next, resolution_level));
+                let immune_clearance = if sti_kind.is_some() {
+                    // The acute phase may settle before microbiological clearance.
+                    // The independent spontaneous clearance clock also runs on quiet days.
+                    let elapsed = infection.clearance_duration_days[infection_idx];
+                    let presented = episode.most_recent_symptom_onset_day != u32::MAX;
+                    if self.immune_clearance
+                        && !episode.immune_controlled
+                        && ((presented
+                            && unit_f64(splitmix64(draw ^ 0xA897_53BB_3F28_AE22))
+                                < clearance_hazard(
+                                    infection.clearance_base_log_odds[infection_idx],
+                                    previous_level,
+                                    elapsed,
+                                    self.program.clearance_level_log_odds_per_unit(),
+                                ))
+                            || (!presented && elapsed >= sti::PRESENTATION_WINDOW)
+                            || (presented && next <= resolution_level))
+                    {
+                        episode.immune_controlled = true;
+                        next = next.min(resolution_level);
+                    }
+                    if next <= INFECTION_EPS {
+                        next = 0.0;
+                    }
+                    immune_event
+                } else {
+                    immune_event && (!general || episode.immune_event(&mut next, resolution_level))
+                };
                 infection.level[infection_idx] = next;
                 let clears = next <= 0.0 || immune_clearance;
                 if general && !clears {
@@ -18626,11 +18773,13 @@ impl GenotypeShard {
                             ^ timestep.wrapping_mul(0xF12C_B01A_87C5_47AB)
                             ^ 0x91C6_D92C_67B4_2D8B,
                     );
-                    episode.update_blood(
-                        infection.syndrome[infection_idx],
-                        next,
-                        unit_f64(blood_draw),
-                    );
+                    if sti_kind.is_none() || episode.bloodstream_involvement {
+                        episode.update_blood(
+                            infection.syndrome[infection_idx],
+                            next,
+                            unit_f64(blood_draw),
+                        );
+                    }
                 }
                 // EQ-01 P3 G1: upstream `775ab76` classifies a retiring
                 // positive episode as drug-assisted when no immune event
@@ -18887,7 +19036,23 @@ impl GenotypeShard {
                                 ^ (bacteria_idx as u64).wrapping_mul(0xA0F2_EE88_DA4D_0E55)
                                 ^ 0x5BE0_CD19_137E_2179,
                         );
-                        if unit_f64(symptom_draw) < probability {
+                        // STI symptom propensity was drawn once at acquisition.
+                        // The bacterial threshold and delay still gate presentation.
+                        if sti_kind.map_or_else(
+                            || unit_f64(symptom_draw) < probability,
+                            |_| {
+                                infection.clearance_duration_days[infection_idx]
+                                    < sti::PRESENTATION_WINDOW
+                                    && episode.most_recent_symptom_onset_day == u32::MAX
+                            },
+                        ) {
+                            if let Some(k) = sti_kind {
+                                episode.bloodstream_involvement =
+                                    sti::disseminates(k, infection.stream[infection_idx]);
+                            }
+                            if let Some(k) = incident {
+                                self.sti_summary.0[k][1] += 1;
+                            }
                             episode.symptom_onset(clinical_output_day);
                             infection.clinical_flags[infection_idx] |=
                                 INFECTION_CLINICAL_SYMPTOMATIC;
@@ -18920,7 +19085,8 @@ impl GenotypeShard {
                     let is_severe = infection.clinical_flags[infection_idx]
                         & INFECTION_CLINICAL_SYMPTOMATIC
                         != 0
-                        && next > severe_threshold;
+                        && next > severe_threshold
+                        && (sti_kind.is_none() || episode.bloodstream_involvement);
                     if is_severe != was_severe {
                         if is_severe {
                             episode.review_due = true;
@@ -18942,6 +19108,30 @@ impl GenotypeShard {
                     // the final drug-assisted day. Symptoms use end-of-day state.
                     let active = !clears && next > INFECTION_EPS;
                     let flags = infection.clinical_flags[infection_idx];
+                    if let Some(k) = sti_kind.filter(|_| sti::in_window(timestep)) {
+                        let counts = &mut self.sti_summary.0[k];
+                        let person = infection.person[infection_idx] as usize;
+                        counts[21] += 1;
+                        let mut incidental =
+                            treatments.current_mask(person) & !episode.treatment_drugs;
+                        while incidental != 0 {
+                            counts[sti::INCIDENTAL + incidental.trailing_zeros() as usize] += 1;
+                            incidental &= incidental - 1;
+                        }
+                        if incident.is_some() {
+                            if care_population.is_hospitalized(person)
+                                && !episode.observed.inpatient
+                            {
+                                episode.observed.inpatient = true;
+                                counts[5] += 1;
+                            }
+                            if episode.observed.ever_septic && !episode.observed.sepsis_counted {
+                                episode.observed.sepsis_counted = true;
+                                counts[6] += 1;
+                            }
+                            counts[20] += u64::from(clears);
+                        }
+                    }
                     episode.observe_day(
                         clinical_output_day,
                         if clears { 0.0 } else { next },
