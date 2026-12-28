@@ -163,10 +163,7 @@ fn main() {
     build.file("src/engine_v3/genotype_profile_summary_avx512.c");
     build.file("src/engine_v3/acquisition_avx512.c");
     build.file("src/engine_v3/carrier_reconciliation_avx512.c");
-    if std::env::var("TARGET").unwrap_or_default().contains("msvc") {
-        // The acquisition ABI checks use C11 _Static_assert.
-        build.flag_if_supported("/std:c11");
-    } else {
+    if !std::env::var("TARGET").unwrap_or_default().contains("msvc") {
         build.flag_if_supported("-march=native");
         build.flag_if_supported("-fstrict-aliasing");
         build.flag_if_supported("-mavx512f");

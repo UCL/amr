@@ -433,8 +433,17 @@ typedef struct {
     uint64_t retain_baseline_cleared_for_observation;
 } amr_v3_acquisition_postprocess_config;
 
+#if defined(_MSC_VER) && !defined(__clang__)
+/* MSVC's default C mode rejects _Static_assert. A negative array bound
+ * enforces the same layout checks at compile time without a C11 flag. */
+typedef char amr_v3_check_exposure_size[
+    sizeof(amr_v3_treatment_activity_exposure) == 16U ? 1 : -1];
+typedef char amr_v3_check_postprocess_size[
+    sizeof(amr_v3_acquisition_postprocess_config) == 368U ? 1 : -1];
+#else
 _Static_assert(sizeof(amr_v3_treatment_activity_exposure) == 16U, "treatment exposure ABI");
 _Static_assert(sizeof(amr_v3_acquisition_postprocess_config) == 368U, "postprocess ABI");
+#endif
 
 /*
  * Traverse all active disruption groups for one bacterium. The output is a
