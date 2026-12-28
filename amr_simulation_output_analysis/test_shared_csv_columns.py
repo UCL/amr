@@ -87,7 +87,7 @@ def daily_values(step, year):
         return ";".join(str(base + count(index, 5)) for index in range(len(BACTERIA)))
 
     row = {
-        "run_id": 123456, paper._SF5_SCHEMA_COLUMN: 10, paper._SF5_COLLECTION_ENABLED_COLUMN: 1,
+        "run_id": 123456, paper._SF5_SCHEMA_COLUMN: 11, paper._SF5_COLLECTION_ENABLED_COLUMN: 1,
         "regional_resistance_collected": 1,
         paper._SF1_NUMERATOR_COLUMN: vector(3.5), paper._SF1_DENOMINATOR_COLUMN: vector(9),
         paper._F6_PEOPLE_COLUMN: 100 + count(0, 5),

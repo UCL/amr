@@ -157,6 +157,7 @@ impl ClinicalProgressionProgram {
         );
         super::genotype_epoch::course::identify(&mut identity);
         super::sti::identify(&mut identity);
+        super::bone_joint::identify(&mut identity);
         identity.finish("clinical_progression")
     }
 

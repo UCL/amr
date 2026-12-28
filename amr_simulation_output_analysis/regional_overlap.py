@@ -249,7 +249,7 @@ def _start_during_load(invocation, path, header, batches, selected, cpus, memory
         # Use only an already verified source and the complete canonical
         # header. Never allocate arrays using an untrusted manifest count.
         days = sum(batch.rows for batch in batches)
-        if (days * 256 > memory // 8 or str(path.resolve()) != source.fingerprint["path"]
+        if (days * 256 > memory // 8 or os.path.normcase(str(path.resolve())) != source.fingerprint["path"]
                 or tuple(header) != _full_schema()[0]):
             return cpus, memory, 0
         layout = summary._RegionalLayout(

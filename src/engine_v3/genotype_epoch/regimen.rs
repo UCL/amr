@@ -172,7 +172,7 @@ impl GenotypeShard {
                 removed |= bits;
                 if bits != 0 {
                     while bits != 0 {
-                        self.sti_courses.unlink(
+                        self.planned_courses.unlink(
                             person,
                             bits.trailing_zeros() as usize,
                             b,
@@ -248,7 +248,7 @@ impl GenotypeShard {
                             ))));
             if unsuitable {
                 inf.detach(i, bit, base);
-                self.sti_courses
+                self.planned_courses
                     .unlink(person, drug, b, &mut self.sti_summary);
                 removed = true;
             } else if inf.ill(i) {
@@ -257,7 +257,7 @@ impl GenotypeShard {
         }
         if removed
             && !retained
-            && !self.sti_courses.holds(person, drug)
+            && !self.planned_courses.holds(person, drug)
             && self.treatments.stop(person, drug).is_some()
         {
             // Drop any residual-only links to this withdrawn course.

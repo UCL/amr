@@ -511,8 +511,8 @@ fn sti_single_dose_has_no_opat_admission_refill_or_automatic_restart() {
     assert_eq!(context.identified_bacteria_mask, 0);
     assert!(shard.start_drug_for_tracked_infection(0, 1 << b, drug, day, 7, 0, context));
     assert!(!shard.care_population.is_hospitalized(0));
-    shard.observe_sti_treatment_days(day);
-    shard.expire_sti_courses(day + 1);
+    shard.observe_course_days(day);
+    shard.expire_planned_courses(day + 1);
     assert!(!shard.treatments.has_current_drug(0, drug));
     assert_eq!(shard.infections[b].course[i].treatment_drugs, 0);
     assert!(shard.infections[b].restart_tracking_records.is_empty());
@@ -544,12 +544,12 @@ fn sti_recognised_chlamydia_plan_survives_clearance() {
     shard.progress_infections(day, 29);
     assert_eq!(shard.infections[b].len(), 0);
     for d in 0..7 {
-        shard.expire_sti_courses(day + d);
-        assert!(shard.sti_courses.holds(0, drug));
+        shard.expire_planned_courses(day + d);
+        assert!(shard.planned_courses.holds(0, drug));
         assert!(shard.treatments.has_current_drug(0, drug));
-        shard.observe_sti_treatment_days(day + d);
+        shard.observe_course_days(day + d);
     }
-    shard.expire_sti_courses(day + 7);
+    shard.expire_planned_courses(day + 7);
     assert!(!shard.treatments.has_current_drug(0, drug));
     assert_eq!(shard.sti_summary.0[sti::CHLAMYDIA][sti::DAYS + drug], 7);
     assert_eq!(shard.sti_summary.0[sti::CHLAMYDIA][24], 1);
@@ -569,7 +569,7 @@ fn sti_early_syphilis_depot_does_not_change_ordinary_penicillin() {
     assert!(shard.start_drug_for_tracked_infection(0, 1 << b, drug, day, 7, 0, context));
     shard.treatments.start(1, drug, day as u32, 10.);
     shard.treatments.stop(1, drug);
-    shard.expire_sti_courses(day + 1);
+    shard.expire_planned_courses(day + 1);
     shard.treatments.decay_and_refill(&shard.treatment_program);
     assert_eq!(shard.treatments.current_mask(0), 0);
     assert!(shard.treatments.records_for_person(0).next().unwrap().level > 0.0);
@@ -584,4 +584,217 @@ fn sti_early_syphilis_depot_does_not_change_ordinary_penicillin() {
         shard.treatments.records_for_person(0).next().unwrap().level,
         0.
     );
+}
+
+// Stage 4B(ii). Exercise the same sparse episode and prescription code as a run.
+fn joint_fixture() -> (GenotypeShard, usize, usize, u64) {
+    let (mut shard, program, _) = course_fixture();
+    reset_route_test_care(&mut shard, 2);
+    let b = route_test_bacteria_idx("staphylococcus_aureus");
+    shard.infections[b].course_centre = Some(3.);
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, bone::SITE, 1);
+    let day = sti::FIRST + 10;
+    let stream = (0..10000)
+        .find(|&x| {
+            bone::intended_days(x) == Some(42) && (1..42).all(|j| !bone::interrupted(x, day + j))
+        })
+        .unwrap();
+    shard.infections[b].stream[i] = stream;
+    shard.seed_infection_context_stocks();
+    shard.daily_summary.begin_day(true);
+    shard.joints.acquire((0, b, stream), bone::SITE);
+    (shard, b, i, day)
+}
+
+#[test]
+fn bone_joint_switch_discharge_and_clearance_preserve_one_deadline() {
+    let (mut s, b, i, start) = joint_fixture();
+    symptomatic(&mut s, b, i, start as u32 - 1);
+    s.infections[b].course[i].contact = course::Contact::Consultation;
+    let mut d = DRUG_SHORT_NAMES
+        .iter()
+        .position(|&x| x == "amoxicillin")
+        .unwrap();
+    assert!(s.care_population.admit(0, start));
+    for j in 0..42 {
+        let day = start + j;
+        if j == 3 {
+            assert!(s
+                .care_population
+                .discharge(0, s.age_days_at_anchor_by_person[0]));
+        }
+        s.expire_planned_courses(day);
+        if j == 5 {
+            s.replace_indications(0, 1 << b);
+            assert!(!s.treatments.has_current_drug(0, d));
+            d = DRUG_SHORT_NAMES
+                .iter()
+                .position(|&x| x == "doxycycline")
+                .unwrap();
+        }
+        if j == 0 || j == 5 {
+            let ctx = s.selection_for_indications(0, day, 1 << b);
+            assert!(s.start_drug_for_tracked_infection(0, 1 << b, d, day, 2, 0, ctx));
+        }
+        assert!(s.planned_courses.holds(0, d));
+        assert!(s.treatments.has_current_drug(0, d));
+        s.observe_course_days(day);
+        if j == 6 {
+            s.treatments.rebuild_activity_snapshot();
+            s.infections[b].response_multiplier[i] = 1.;
+            s.infections[b].antibiotic_effect[i] = 4.;
+            s.progress_infections(day, 53);
+            assert_eq!(s.infections[b].len(), 0);
+        }
+    }
+    s.expire_planned_courses(start + 42);
+    s.observe_course_days(start + 42);
+    assert!(!s.treatments.has_current_drug(0, d));
+    let v = &s.joints.totals.0;
+    assert_eq!(
+        (v[11], v[12], v[13], v[14], v[17], v[43]),
+        (42, 42, 35, 1, 1, 1)
+    );
+}
+
+#[test]
+fn bone_joint_quiet_control_prevents_new_sepsis_but_preserves_active_disease() {
+    let (mut s, b, i, day) = joint_fixture();
+    s.infections[b].level[i] = 0.2;
+    s.infections[b].course[i].immune_controlled = true;
+    assert_eq!(s.progress_sepsis_onset(day, 9).0, 0);
+    s.infections[b].course[i].bloodstream_involvement = true;
+    assert_eq!(s.progress_sepsis_onset(day, 10).0, 1);
+    let mut e = course::Episode::new(123, 1, 3.);
+    e.immune_controlled = true;
+    assert!(e.quiet_control(0));
+    assert!(!e.quiet_control(INFECTION_CLINICAL_SEPSIS));
+    assert!(!e.quiet_control(INFECTION_CLINICAL_SYMPTOMATIC));
+    e.immune_controlled = false;
+    assert!(!e.quiet_control(0));
+}
+
+#[test]
+fn bone_joint_no_clinical_assessment_no_plan() {
+    let (mut s, b, i, day) = joint_fixture();
+    symptomatic(&mut s, b, i, day as u32 - 1);
+    let ctx = s.selection_for_indications(0, day, 1 << b);
+    assert!(s.start_drug_for_tracked_infection(0, 1 << b, 3, day, 2, 0, ctx));
+    assert!(!s.planned_courses.holds(0, 3));
+    assert_eq!(s.joints.totals.0[21], 1);
+}
+
+// Matched synthetic cohorts isolate progression from prescribing, access,
+// sepsis and mortality. Effects are in model level units, not drug doses.
+#[test]
+fn bone_joint_matched_duration_scenarios() {
+    const N: usize = 512;
+    let (mut s, program) = route_test_shard(N);
+    let b = route_test_bacteria_idx("staphylococcus_aureus");
+    s.testing = false;
+    s.steady_state_clearance_replacement = false;
+    let mut results = Vec::new();
+    for (duration, effect) in [
+        (0, 0.),
+        (14, 0.65),
+        (42, 0.65),
+        (14, 1.5),
+        (42, 1.5),
+        (14, 2.),
+        (42, 2.),
+    ] {
+        reset_route_test_state(
+            &mut s,
+            N,
+            program.bacteria_count(),
+            program.mechanism_count(),
+        );
+        reset_route_test_care(&mut s, N);
+        s.joints = Default::default();
+        s.infections[b].course_centre = Some(3.);
+        for p in 0..N {
+            let i =
+                push_route_test_infection_with_syndrome(&mut s, &program, p, b, 0, bone::SITE, 1);
+            let stream = splitmix64(p as u64);
+            let inf = &mut s.infections[b];
+            inf.stream[i] = stream;
+            inf.course[i] = course::Episode::new(stream, bone::SITE, 3.);
+            inf.baseline_change[i] = 0.51;
+            inf.clearance_base_log_odds[i] = -4.2;
+            symptomatic(&mut s, b, i, sti::FIRST as u32);
+            s.joints.acquire((p, b, stream), bone::SITE);
+            s.joints
+                .day((p, b, stream), 1, true, false, false, false, false, false);
+        }
+        s.seed_infection_context_stocks();
+        for j in 0..112u64 {
+            s.daily_summary.begin_day(true);
+            let day = sti::FIRST + j;
+            for i in 0..s.infections[b].len() {
+                let inf = &mut s.infections[b];
+                inf.antibiotic_effect[i] = if j < duration { effect } else { 0. };
+                if j < duration {
+                    s.joints
+                        .treatment((inf.person[i] as usize, b, inf.stream[i]), 1, false);
+                }
+            }
+            s.progress_infections(day, 2923 ^ day.rotate_left(17));
+        }
+        let v = &s.joints.totals.0;
+        let cleared = v[34..40].iter().sum::<u64>();
+        if effect >= 1.5 {
+            assert_eq!(
+                v[8], 0,
+                "steady high activity must not cause symptom cycling"
+            );
+        }
+        eprintln!("joint scenario {duration} {effect} cleared={cleared} lost={} recurrences={:?} resolution/control/clearance={:?}",v[7], &v[8..11], &v[22..40]);
+        assert_eq!(cleared + s.infections[b].len() as u64, N as u64);
+        results.push((cleared, v[8] + v[9] + v[10], v[7]));
+    }
+    assert!(results[0].2 > 0);
+    assert!(results[0].1 > 0);
+    assert!(results[2].0 > results[1].0);
+    assert!(results[2].1 < results[1].1);
+    assert!(results[4].1 < results[3].1);
+    assert_eq!(results[5], (N as u64, 0, 0));
+    assert_eq!(results[5], results[6]);
+}
+
+#[test]
+fn bone_joint_interrupted_plan_releases_all_components() {
+    let (mut s, b, i, day) = joint_fixture();
+    let stream = (1..100000)
+        .find(|&v| bone::intended_days(v).is_some() && bone::interrupted(v, day + 1))
+        .unwrap();
+    s.infections[b].stream[i] = stream;
+    s.infections[b].course[i].contact = course::Contact::Consultation;
+    symptomatic(&mut s, b, i, day as u32 - 1);
+    let ctx = s.selection_for_indications(0, day, 1 << b);
+    for d in [3, 6] {
+        assert!(s.start_drug_for_tracked_infection(0, 1 << b, d, day, 2, 0, ctx));
+        assert!(s.planned_courses.holds(0, d));
+    }
+    s.observe_course_days(day);
+    s.expire_planned_courses(day + 1);
+    s.observe_course_days(day + 1);
+    assert_eq!(s.treatments.current_mask(0), 0);
+    assert_eq!(s.infections[b].course[i].treatment_drugs, 0);
+    let v = &s.joints.totals.0;
+    assert_eq!((v[11], v[12], v[14], v[20], v[40]), (1, 2, 1, 1, 1));
+}
+
+#[test]
+fn bone_joint_still_ill_at_planned_end_releases_hold_and_requests_review() {
+    let (mut s, b, i, day) = joint_fixture();
+    symptomatic(&mut s, b, i, day as u32 - 1);
+    s.infections[b].course[i].contact = course::Contact::Consultation;
+    s.infections[b].course[i].review_due = false;
+    let ctx = s.selection_for_indications(0, day, 1 << b);
+    assert!(s.start_drug_for_tracked_infection(0, 1 << b, 3, day, 2, 0, ctx));
+    s.expire_planned_courses(day + 42);
+    assert!(s.treatments.has_current_drug(0, 3));
+    assert!(!s.planned_courses.holds(0, 3));
+    assert!(s.infections[b].course[i].review_due);
+    assert_eq!(s.joints.totals.0[14], 1);
 }

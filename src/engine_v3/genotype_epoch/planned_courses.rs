@@ -1,5 +1,5 @@
 //! Ordinary indications live independently of physical exposure. Keep only
-//! currently prescribed STI links, including any remaining days after cure.
+//! STI and bone/joint prescription links, including any remaining days after cure.
 use super::*;
 use std::collections::HashMap;
 
@@ -7,6 +7,7 @@ use std::collections::HashMap;
 struct Link {
     bacterium: usize,
     kind: Option<usize>,
+    joint: bool,
     stream: u64,
     start: u64,
     due: Option<u64>,
@@ -33,8 +34,18 @@ impl Link {
     }
 }
 
+// One calendar deadline per indication, independent of its current drugs.
+// The sparse record also survives a gap between withdrawal and replacement.
+#[derive(Debug)]
+struct JointCourse {
+    first: u64,
+    due: Option<u64>,
+    observed_days: u32,
+    today: u64,
+}
 #[derive(Default)]
 pub(super) struct Courses {
+    joints: HashMap<bone::Key, JointCourse>,
     links: HashMap<(usize, usize), Vec<Link>>,
     // A plan never withdraws a component already held for another indication.
     owned: std::collections::HashSet<(usize, usize)>,
@@ -88,7 +99,7 @@ impl GenotypeShard {
 
     /// Must be called before linking, so a continuation cannot extend the clock.
     /// Return true only if the placement rule for this prescription is outpatient.
-    pub(super) fn register_sti_course(
+    pub(super) fn register_course(
         &mut self,
         p: usize,
         indications: u64,
@@ -112,36 +123,69 @@ impl GenotypeShard {
             let b = remaining.trailing_zeros() as usize;
             remaining &= remaining - 1;
             let kind = sti::kind(b);
-            // The same empirical decision applies to any clinically
-            // indistinguishable genital presentation.
-            if kind.is_none() && plan.is_none() {
-                continue;
-            }
             let Some(r) = self.person_infections.find_bacteria(p, b) else {
                 continue;
             };
             let i = r.record as usize;
             let inf = &self.infections[b];
+            let joint = inf.syndrome[i] == bone::SITE && inf.course_centre.is_some();
+            if !joint && kind.is_none() && plan.is_none() {
+                continue;
+            }
             if inf.course[i].treatment_drugs & (1u64 << drug) != 0 {
                 continue;
             }
             linked = true;
             let stream = inf.stream[i];
-            self.sti_courses.unlink(p, drug, b, &mut self.sti_summary);
-            self.sti_courses
+            let due = if joint {
+                // The clinical syndrome is visible at assessment. A prescription
+                // without clinical contact gets ordinary stopping, as does an
+                // unplanned course. Hidden species, AST and clearance are irrelevant.
+                let assessed = inf.course[i].consulted() || self.care_population.is_hospitalized(p);
+                self.planned_courses
+                    .joints
+                    .entry((p, b, stream))
+                    .or_insert_with(|| {
+                        let duration = if assessed && inf.course[i].review_after == 0 {
+                            bone::intended_days(stream)
+                        } else {
+                            None
+                        };
+                        if sti::in_window(day) {
+                            if let Some(days) = duration {
+                                self.joints.totals.plan(days);
+                            } else {
+                                self.joints.totals.0[21] += 1;
+                            }
+                        }
+                        JointCourse {
+                            first: day,
+                            due: duration.map(|days| day + days),
+                            observed_days: 0,
+                            today: 0,
+                        }
+                    })
+                    .due
+            } else {
+                plan.map(|x| day + u64::from(x.days))
+            };
+            self.planned_courses
+                .unlink(p, drug, b, &mut self.sti_summary);
+            self.planned_courses
                 .links
                 .entry((p, drug))
                 .or_default()
                 .push(Link {
                     bacterium: b,
                     kind,
+                    joint,
                     stream,
                     start: day,
                     days: 0,
-                    due: plan.map(|x| day + u64::from(x.days)),
+                    due,
                 });
             if new_ordinary {
-                self.sti_courses.owned.insert((p, drug));
+                self.planned_courses.owned.insert((p, drug));
             }
             if let Some(k) = kind.filter(|_| sti::in_window(day)) {
                 let out = &mut self.sti_summary.0[k];
@@ -162,20 +206,59 @@ impl GenotypeShard {
 
     // End planned therapy before the daily refill. Do not open the ordinary
     // relapse/restart lottery just because a planned component reached its end.
-    pub(super) fn expire_sti_courses(&mut self, day: u64) {
+    pub(super) fn expire_planned_courses(&mut self, day: u64) {
         let mut due = Vec::new();
-        for (&(p, d), links) in &self.sti_courses.links {
+        for (&(p, d), links) in &mut self.planned_courses.links {
             for link in links {
-                if link.due.is_some_and(|end| end <= day) {
-                    due.push((p, d, link.bacterium, link.stream, link.start));
+                let Some(end) = link.due else {
+                    continue;
+                };
+                let interrupted = link.joint && day < end && bone::interrupted(link.stream, day);
+                if day < end && !interrupted {
+                    continue;
+                }
+                if link.joint && !interrupted {
+                    if let Some(r) = self.person_infections.find_bacteria(p, link.bacterium) {
+                        let inf = &mut self.infections[link.bacterium];
+                        let i = r.record as usize;
+                        if inf.stream[i] == link.stream && inf.ill(i) {
+                            // Still ill at the deadline. Release the hold and
+                            // review, without forcing either a stop or a new plan.
+                            inf.course[i].review_due = true;
+                            inf.course[i].treatment_review = inf.course[i].consulted();
+                            link.due = None;
+                            continue;
+                        }
+                    }
+                }
+                due.push((p, d, link.bacterium, link.stream, link.start, link.joint));
+            }
+        }
+        for (&(p, b, stream), course) in &mut self.planned_courses.joints {
+            if let Some(end) = course.due {
+                let interrupted = day < end && bone::interrupted(stream, day);
+                if interrupted || day >= end {
+                    if interrupted && sti::in_window(day) && course.observed_days > 0 {
+                        self.joints.totals.0[20] += 1;
+                    }
+                    // A gap after a toxicity stop or a resistance result may
+                    // leave no live link at expiry. Retire the deadline once.
+                    if let Some(r) = self.person_infections.find_bacteria(p, b) {
+                        let i = r.record as usize;
+                        let inf = &mut self.infections[b];
+                        if inf.stream[i] == stream {
+                            inf.course[i].review_after = (day + u64::from(interrupted)) as u32;
+                        }
+                    }
+                    course.due = None;
                 }
             }
         }
         // Changes to the sparse treatment lists must have deterministic order.
         due.sort_unstable();
-        for (p, d, b, stream, start) in due {
-            let owned = self.sti_courses.owned.contains(&(p, d));
-            self.sti_courses.unlink(p, d, b, &mut self.sti_summary);
+        for (p, d, b, stream, start, joint) in due {
+            let owned = self.planned_courses.owned.contains(&(p, d));
+            self.planned_courses.unlink(p, d, b, &mut self.sti_summary);
             if let Some(r) = self.person_infections.find_bacteria(p, b) {
                 let i = r.record as usize;
                 let inf = &mut self.infections[b];
@@ -185,10 +268,12 @@ impl GenotypeShard {
                         1u64 << d,
                         self.program.drug_activity_to_bacteria_level_multiplier(),
                     );
-                    inf.course[i].review_after = day.max(start + 7) as u32;
+                    if !joint {
+                        inf.course[i].review_after = day.max(start + 7) as u32;
+                    }
                 }
             }
-            if !owned || self.sti_courses.links.contains_key(&(p, d)) {
+            if !owned || self.planned_courses.links.contains_key(&(p, d)) {
                 continue;
             }
             let shared = self.person_infections.records_for_person(p).any(|r| {
@@ -202,9 +287,16 @@ impl GenotypeShard {
         }
     }
 
-    pub(super) fn observe_sti_treatment_days(&mut self, day: u64) {
-        for (&(_, d), links) in &mut self.sti_courses.links {
+    pub(super) fn observe_course_days(&mut self, day: u64) {
+        for (&(p, d), links) in &mut self.planned_courses.links {
             for link in links {
+                if link.joint {
+                    let key = (p, link.bacterium, link.stream);
+                    if let Some(c) = self.planned_courses.joints.get_mut(&key) {
+                        c.today |= 1u64 << d;
+                    }
+                    continue;
+                }
                 link.days += 1;
                 if let Some(k) = link.kind.filter(|_| sti::in_window(day)) {
                     self.sti_summary.0[k][sti::DAYS + d] += 1;
@@ -220,6 +312,28 @@ impl GenotypeShard {
                 }
             }
         }
+        self.planned_courses
+            .joints
+            .retain(|&key @ (p, b, stream), c| {
+                let mask = std::mem::take(&mut c.today);
+                c.observed_days += u32::from(mask != 0);
+                let keep = self.alive_by_person[p] != 0 && (mask != 0 || c.due.is_some());
+                if sti::in_window(day) && mask != 0 {
+                    let cleared = self
+                        .person_infections
+                        .find_bacteria(p, b)
+                        .is_none_or(|r| self.infections[b].stream[r.record as usize] != stream);
+                    self.joints.treatment(key, mask, cleared);
+                }
+                if sti::in_window(c.first) && day < sti::END {
+                    if !keep && c.observed_days > 0 {
+                        self.joints.totals.0[40 + bone::band(c.observed_days)] += 1;
+                    } else if keep && day + 1 == sti::END {
+                        self.joints.totals.0[19] += 1;
+                    }
+                }
+                keep
+            });
     }
 
     // Four point-prevalence snapshots. Use exact ages without adding any

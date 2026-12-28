@@ -309,9 +309,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // reserves the two retired positions even with external rates disabled.
     // Stage 4B(i) updates acquisition, syndrome assignment, clinical rules
     // and targeted prescribing for the four persistent STIs.
+    // Stage 4B(ii) revises clinical progression and the per-mille site table.
     assert_eq!(
         first.root_sha256_hex(),
-        "39fa4f75be1418059bd03bb0803ad81afc172e4d3fd889ed5d346c238755f233"
+        "18f0ede02620468f2084c4e12eb2da13e71c1925a7b8e29166b67fcedf1374cc"
     );
     assert_eq!(
         first
@@ -335,10 +336,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             ),
             (
                 "clinical_progression",
-                46,
-                545,
-                7_505,
-                "15a546becc65b16c7ebf597b7f67f7544bb42534ac55549afed0c9d9d2ae33f7".to_string()
+                55,
+                560,
+                8_088,
+                "a8fa2a4853ed64a298a1bce6146027604844e7befc84966175081ae219842927".to_string()
             ),
             (
                 "core_science",
@@ -399,9 +400,9 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             (
                 "syndrome_acquisition",
                 3,
-                437,
-                775,
-                "5d5dc7c557185598e608a9e8ba3679b6470a65f1bb45d07a51ae3aba68cc16a9".to_string()
+                443,
+                987,
+                "4fa105d8a3245a68ab4d09bca06639fdf2b273fc1b71fade44ab418f653892ef".to_string()
             ),
             (
                 "treatment",

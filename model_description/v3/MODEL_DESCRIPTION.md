@@ -6,6 +6,8 @@ This manual explains how AMR follows people through infection, treatment and rec
 
 **Stage 4A.** The model follows infections for 40 bacterial categories. It represents [antibiotic exposure for H. pylori and TB](#external-treatment) separately. Both sources of prescribing contribute to the same drug levels.
 
+**Stage 4B(ii).** [Bone and joint infections](#bone-joint) can persist under immune control and become symptomatic again. A [treatment plan](#joint-plans) can continue after recovery. The [outcome report](#joint-observations) records these times separately.
+
 **Stage 4B(i).** [Four persistent STIs](#persistent-stis) share a single-record infection framework. The [short-course rules](#sti-plans) and [prescribing summary](#sti-observations) distinguish intended treatment from exposure to antibiotics used for other reasons.
 
 ## Contents
@@ -634,7 +636,7 @@ The 10 syndromes correspond to the major infectious disease presentations encoun
 | Bone/joint | 9 | Osteomyelitis, septic arthritis — slow to resolve, needs prolonged treatment |
 | Other | 10 | Device-related infections, undifferentiated febrile illness |
 
-One syndrome is sampled once when a new infection episode is accepted. The integer values below are both the configured raw weights and percentages: every organism row sums to 100, so no further normalisation changes them. They are $P(\text{syndrome}\mid\text{organism})$, not weights for inferring an organism from a syndrome. Within each row, the displayed order is the configured order. The sampler maps its uniform 64-bit draw to an integer roll from 0 through 99 and selects the first cumulative weight strictly greater than that roll. Omitted syndrome cells therefore have probability zero. The selected syndrome remains attached to the episode until it clears.
+One syndrome is sampled once when a new infection episode is accepted. The table shows percentages. Each organism row sums to 100%. The sampler uses weights per 1,000 so that a small probability can be represented for common organisms. They are $P(\text{syndrome}\mid\text{organism})$, not weights for inferring an organism from a syndrome. Within each row, the displayed order is the configured order. The sampler maps its uniform 64-bit draw to an integer roll from 0 through 999 and selects the first cumulative weight strictly greater than that roll. Omitted syndrome cells therefore have probability zero. The selected syndrome remains attached to the episode until it clears.
 
 **How to read the bloodstream row.** These are the primary syndromes assigned by [the current sampler](../../src/engine_v3/syndrome.rs). For example, a urinary *E. coli* episode that later involves the blood still counts once as a urinary acquisition. It retains one level, one resistance profile and urinary drug penetration. The table and the daily counts by syndrome exclude secondary involvement from the primary bloodstream category. The alternative allocations examined in the incidence review have not been adopted.
 
@@ -642,14 +644,14 @@ All 40 active organisms have a row below. The two reserved catalogue positions a
 
 | Organism | Syndrome probabilities (%) |
 |----------|----------------------------|
-| *S. aureus* | skin 35; bloodstream 25; bone/joint 15; respiratory 10; intra-abdominal 8; UTI 5; CNS 2 |
+| *S. aureus* | skin 46; bloodstream 25; bone/joint 4; respiratory 10; intra-abdominal 8; UTI 5; CNS 2 |
 | *S. pneumoniae* | respiratory 74; CNS 16; bloodstream 8; other 2 |
-| *S. pyogenes* | skin 50; respiratory 25; bloodstream 15; bone/joint 5; intra-abdominal 3; UTI 2 |
-| *S. agalactiae* | bloodstream 40; CNS 25; UTI 15; skin 10; respiratory 5; intra-abdominal 5 |
+| *S. pyogenes* | skin 50; respiratory 28; bloodstream 15; bone/joint 2; intra-abdominal 3; UTI 2 |
+| *S. agalactiae* | bloodstream 40; CNS 25; UTI 15; skin 7; bone/joint 3; respiratory 5; intra-abdominal 5 |
 | *E. faecalis* | UTI 50; bloodstream 25; intra-abdominal 15; skin 5; respiratory 3; bone/joint 2 |
 | *E. faecium* | UTI 45; bloodstream 30; intra-abdominal 15; skin 5; respiratory 3; bone/joint 2 |
-| *E. coli* | UTI 55; bloodstream 20; intra-abdominal 12; gastrointestinal 8; skin 3; respiratory 2 |
-| *K. pneumoniae* | respiratory 40; UTI 25; bloodstream 20; intra-abdominal 10; skin 3; gastrointestinal 2 |
+| *E. coli* | UTI 54.9; bone/joint 0.1; bloodstream 20; intra-abdominal 12; gastrointestinal 8; skin 3; respiratory 2 |
+| *K. pneumoniae* | respiratory 40; UTI 25; bloodstream 20; intra-abdominal 10; skin 2; bone/joint 1; gastrointestinal 2 |
 | *Enterobacter* spp. | UTI 35; respiratory 25; bloodstream 20; intra-abdominal 10; gastrointestinal 5; skin 5 |
 | *E. cloacae* | bloodstream 30; respiratory 25; UTI 25; intra-abdominal 12; gastrointestinal 5; skin 3 |
 | *Citrobacter* spp. | UTI 30; respiratory 25; bloodstream 20; intra-abdominal 15; gastrointestinal 5; skin 5 |
@@ -657,7 +659,7 @@ All 40 active organisms have a row below. The two reserved catalogue positions a
 | *Proteus* spp. | UTI 60; bloodstream 15; respiratory 10; intra-abdominal 8; skin 4; gastrointestinal 3 |
 | *Morganella* spp. | UTI 50; bloodstream 20; respiratory 15; intra-abdominal 8; skin 4; gastrointestinal 3 |
 | *Providencia stuartii* | UTI 70; bloodstream 18; skin 7; intra-abdominal 3; respiratory 2 |
-| *P. aeruginosa* | respiratory 45; bloodstream 25; UTI 15; skin 8; intra-abdominal 5; bone/joint 2 |
+| *P. aeruginosa* | respiratory 45; bloodstream 25; UTI 15; skin 5; intra-abdominal 5; bone/joint 5 |
 | *A. baumannii* | respiratory 40; bloodstream 25; UTI 15; intra-abdominal 10; skin 5; gastrointestinal 5 |
 | *S. maltophilia* | respiratory 50; bloodstream 32; skin 10; UTI 5; intra-abdominal 3 |
 | *S. epidermidis* | bloodstream 55; bone/joint 20; skin 15; UTI 5; CNS 3; other 2 |
@@ -751,6 +753,8 @@ This mechanism matters for AMR because there is a window between acquiring an in
 
 Sepsis — the dysregulated host response to infection carrying high mortality (Singer M et al., 2016; Evans L et al., 2021) — is modelled as a distinct state that substantially increases both treatment urgency and death risk.
 
+**Eligibility during recovery.** An ordinary infection under immune control with neither symptoms nor current bloodstream involvement cannot initiate new sepsis. This applies across primary sites. The check leaves continuing sepsis, its recovery, other infections and non-septic mortality intact. Current bloodstream involvement is distinct from a past positive finding. Loss of control restores ordinary eligibility on the next daily assessment. In particular, the pre-existing enterococcal sepsis intercepts remain provisional and need separate review.
+
 Each day, for each eligible active infection that is not already septic, the model calculates the probability of progression to sepsis using a logistic model. The daily log-odds of sepsis onset combine organism virulence, bacterial burden, infection duration, infection site/syndrome, host vulnerability, region, and medical-care status. These terms are additive on the log-odds scale.
 
 | Component | Parameter(s) | Current value / pattern | Interpretation |
@@ -804,11 +808,11 @@ This part of the model contains two related but distinct processes:
   A successful draw clears carriage presence, the carriage acquisition date, the carriage mechanisms and `microbiome_r`, and counts as a carriage clearance on that day. Otherwise carriage resumes ordinary updates from the next day. The 0.80 is therefore a conditional probability per drug-assisted resolution in a carrier of the same bacterium. It does not mean that 80% of all treated infections clear carriage. Immune-clearance resolutions, and resolutions whose final drug effect is 1e-6 or less, get no extra carriage draw. The draw follows the earlier engine at `775ab76`. Earlier revisions of the current engine resumed carriage without it.
 - **Carriage reporting.** The reporting split for new carriage uses the exposure snapshot above 0.1. The clearance split uses current treatment membership. These two counts can classify residual drug exposure differently. See [the reporting reference](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences).
 
-**Immune action before control.** The daily draw uses the bacterial level at the start of step 11. The usual probability `p` is the logistic transform of the base, organism, age and immunodeficiency terms plus `clearance_level_log_odds_per_unit × max(level, 0)` (coefficient −0.3 by default) and `0.25 × d`, where `d` is the number of completed daily updates since acquisition. The duration term has no cap. An immune event may establish control or clear the infection completely.
+**Immune action before control.** The daily draw uses the bacterial level at the start of step 11. The usual probability `p` is the logistic transform of the base, organism, age and immunodeficiency terms plus `clearance_level_log_odds_per_unit × max(level, 0)` (coefficient −0.3 by default) and `0.25 × d`, where `d` is the number of completed daily updates since acquisition. The ordinary duration term has no cap. Syndrome 9 uses the bounded term below. An immune event may establish control or clear the infection completely.
 
 The model assigns a higher propensity for early immune control once per episode. The assignment is hidden from prescribing and testing. For an episode with this propensity, the draw on updates `d = 0` through `6` uses `p + (1 − p) × 0.25 × (d + 1) / 7`. The additional opportunity begins on acquisition day and can precede symptoms. The last of these seven updates uses an extra chance of 0.25 conditional on escaping the usual event. This is separate from the daily clearance probability after control.
 
-**Effect of a successful draw.** The model first computes the tentative level after growth and drug activity. For an uncontrolled general episode, if that level is above the symptom-resolution threshold and the threshold exceeds 0.001, the level falls to the threshold and the episode comes under immune control. Otherwise the event clears the episode. A drug-induced zero stays zero. Once under control, the infection has no baseline growth. Each subsequent day has a 0.25 chance of complete immune clearance, independent of when control began. Drug activity can still clear the infection.
+**Effect of a successful draw.** The model first computes the tentative level after growth and drug activity. For an uncontrolled general episode, if that level is above the symptom-resolution threshold and the threshold exceeds 0.001, the level falls to the threshold and the episode comes under immune control. Otherwise the event clears the episode. A drug-induced zero stays zero. Once under control, the infection has no baseline growth. Outside the bone and joint exception, each subsequent day has a 0.25 chance of complete immune clearance, independent of when control began. Drug activity can still clear the infection.
 
 Physical resolution occurs only when the updated level reaches exact zero or the immune event produces complete clearance. A positive level at or below `INFECTION_EPS` is instead a retained low-level episode: the physical owner and progression state remain, ordinary same-pair reacquisition stays blocked, and the episode may later grow above the active threshold again. On the down-crossing, active clinical, symptom and diagnostic state is removed; sepsis follows the next-onset-stage clear in Section 4.3. A rebound must earn those states again through the ordinary rules. This infection process is not controlled by `default_microbiome_clearance_probability_per_day`.
 
@@ -824,7 +828,7 @@ These values are compiled in [course.rs](../../src/engine_v3/genotype_epoch/cour
 |---|---|---|
 | Higher early-control propensity | 0.80 for gastrointestinal, 0.10 for bloodstream, intra-abdominal, CNS and bone/joint, 0.45 for the remaining sites | One draw at acquisition by primary syndrome |
 | Additional early control | Rises to 0.25 over 7 updates | Only for episodes with the higher propensity, starting at acquisition |
-| Complete clearance after immune control | 0.25 | Each subsequent day |
+| Complete clearance after immune control | 0.25 | Each subsequent day under the ordinary rule. See below for syndrome 9. |
 | Symptom resolution | 0.5 × onset threshold | After the level update, with no current sepsis |
 | Severe-symptom threshold | Uniform around the configured centre, half-width 0.75 at the current centre of 3.0 | One draw per general episode, giving 2.25–3.75. The half-width cannot exceed a non-negative centre. |
 | Secondary blood involvement | 0.005 | Daily above the severity threshold for ordinary infections. The separate STI rule makes a single draw only for symptomatic gonorrhoea (§4.5). |
@@ -835,6 +839,22 @@ These values are compiled in [course.rs](../../src/engine_v3/genotype_epoch/cour
 | Access before consultation | 0.05 | Per eligible community episode among routine prescribing candidates without prior contact (§6.1) |
 
 This distinction matters for AMR because there can be a delay between infection acquisition and symptom-driven treatment. During that untreated interval, bacteria continue replicating, and resistant subclones can emerge or expand within the infecting population before antibiotics are started. Before treatment begins, the dominant process is therefore untreated growth and diversification rather than antibiotic selection.
+
+<a name="bone-joint"></a>
+
+#### Bone and joint infection (syndrome 9)
+
+**Scope.** The primary site covers arthritis, osteomyelitis and hardware-associated infection. Clinical trajectories can differ within this group. The model keeps one infection record and one bacterial level. Secondary blood involvement can resolve while the original site remains infected. Primary bloodstream infections retain their existing logic. The model does not separately simulate endocarditis, dissemination to new anatomical sites, implants, biofilms or surgery.
+
+**Review of incidence.** Multiplying the [V3 annual incidence references](../../data/v3/infection_incidence_by_bacteria.csv) for the 40 active organisms by their former site probabilities implied 167.6 bone or joint episodes per 100,000 person-years, including 150 from *S. aureus* (89.5%). These are projections conditional on matching each reference. They do not measure incidence in a simulation. A [French national hospital study](https://pubmed.ncbi.nlm.nih.gov/22738613/) found 54.6 cases per 100,000 residents in 2008. A [US population study](https://pubmed.ncbi.nlm.nih.gov/25995495/) estimated 21.8 per 100,000 person-years for osteomyelitis alone. Their populations, dates and case definitions limit direct comparison. A [French joint-fluid study](https://pubmed.ncbi.nlm.nih.gov/38600997/) found a substantial contribution from streptococci, enterococci and Gram-negative bacteria. A [joint infection series](https://jbji.copernicus.org/articles/11/123/2026/) also documented *E. coli*, *K. pneumoniae* and *P. aeruginosa*.
+
+The revised site table gives provisional bone/joint shares of 4% for *S. aureus*, 2% for *S. pyogenes*, 3% for group B streptococci, 0.1% for *E. coli*, 1% for *K. pneumoniae* and 5% for *P. aeruginosa*. The other shares remain unchanged. The same calculation now gives 58.4 per 100,000, including 40 from *S. aureus* (68.5%). These are working assumptions. Local hospital series cannot determine global incidence or the site probabilities for each organism. Changes redistribute acquisitions between sites within an organism. The incidence references and primary bloodstream shares are unchanged.
+
+**Progression.** The growth multiplier stays at 0.85. Site penetration continues to modify antibiotic activity. The [WikiGuidelines review](https://pmc.ncbi.nlm.nih.gov/articles/PMC9092201/) highlights limited evidence relating penetration measurements to clinical outcomes. Persistence can occur even with a susceptible organism. Resistance, drug potency and the reporting of susceptibility are unchanged.
+
+For syndrome 9 the duration contribution to the immune event log odds is 0.05 times the lesser of elapsed days and 30. This cap prevents an old infection returning to near-certain immune control immediately after relapse. The existing early-control draw and host and level terms still apply. Successful immune action can clear infection directly. Otherwise control suppresses baseline growth. After control, one daily draw gives a 2% chance of definitive immune clearance and a separate, mutually exclusive 1% chance of losing control if viable burden remains above 0.001 after drug activity. Drug clearance takes precedence over loss of control. Growth can resume on the following day. Symptoms must recur through the usual level-dependent process. A cleared episode cannot reactivate. These probabilities are exploratory.
+
+A numerical safeguard applies only to uncontrolled bone/joint infection below level 1. If total drug activity times response exceeds 1, the unmodified update would give a higher next level for a smaller starting level. This could alternate symptoms on unchanged therapy. V3 bounds the resulting level by the nonnegative result at a starting level of 1 with the same growth and activity. Lower activity, other sites and the upper part of the level curve are unchanged.
 
 <a name="persistent-stis"></a>
 
@@ -912,7 +932,7 @@ For each identified infection the AST state is unrequested, pending or ready. An
 
 For example, the reliability of susceptibility results for *Stenotrophomonas maltophilia* varies with the drug and testing method ([Rhoads DD, 2021](https://doi.org/10.1128/JCM.01094-21)). The common 2% error probability simplifies this variation. It should not be interpreted as a measured error rate for each organism–drug pair.
 
-The schema-10 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
+The schema-11 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
 
 
 ### 5.3 Testing criteria and rates
@@ -1191,6 +1211,14 @@ For example, with an unchanged probability of 0.0045 and no other reason to stop
 | CAP-IT ([Bielicki JA et al., 2021](https://doi.org/10.1001/jama.2021.17843)) | Children discharged with community-acquired pneumonia, 3 versus 7 days of oral amoxicillin | Antibiotic re-treatment for respiratory infection within 28 days |
 
 None of these comparisons directly estimates the daily probability of stopping a course while infection persists.
+
+<a name="joint-plans"></a>
+
+#### Planned bone and joint treatment
+
+The first prescription linked to a bone/joint episode at a clinical assessment, or in hospital, has an 80% chance of a plan. Prescribing without assessment follows ordinary stopping. The draw uses no hidden organism or resistance information. The provisional distribution among plans is 14 days (15%), 28 days (25%), 42 days (50%) and 84 days (10%). These represent heterogeneity within a single syndrome. Clinical examples include selected rapidly improving [paediatric arthritis](https://www.idsociety.org/practice-guideline/acute-bacterial-arthritis-in-pediatrics2/), [adult vertebral osteomyelitis](https://www.idsociety.org/practice-guideline/vertebral-osteomyelitis/) and [prosthetic joint infection](https://www.nejm.org/doi/full/10.1056/NEJMoa2020198). The mixture weights and completion probabilities are model assumptions.
+
+All components linked to one planned indication share a calendar end date, with the first prescription counting as day 1. Switching drug or discharging the patient does not reset the date. Gaps consume calendar time. Hospital-only restrictions remain. Clinical recovery, immune control and bacterial clearance permit treatment to continue. Reported susceptibility, treatment failure and toxicity can change or withdraw treatment. A further 0.5% daily chance of early interruption applies after the first day and before the planned end. At the deadline a recovered patient's prescription ends unless the same drug has another indication. Continuing clinical illness prompts review and ordinary stopping. An expired plan neither creates an automatic repeat course nor reassigns treatment to a new infection with the same organism.
 
 <a name="sti-plans"></a>
 
@@ -2350,7 +2378,7 @@ The [manifest](../../data/v3/v3_summary_references_v2.json) binds the reference 
 
 12. **No systematic screening of asymptomatic infections.** Identification requires symptoms or sepsis and the timing, access and availability conditions in §5.3. The existing diagnostic cascade still requires symptomatic eligibility. Sepsis without the ordinary symptom flag can therefore produce an identification outside that denominator.
 
-13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 10, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
+13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 11, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
 
 14. **Clinical course and calibration.** The new clinical rules use provisional values. The incidence references and primary-syndrome allocations remain those of the baseline. Some sources measure symptomatic illness or diagnosed cases, whereas the simulation counts acquisitions that may never produce symptoms. Interpret both the source and the denominator when comparing rates. The framework paper aims to show the fit achieved with one plausible parameter set. Repeating a run with different seeds assesses stochastic variability. Later policy comparisons will require evaluation across plausible parameter sets.
 
@@ -23241,7 +23269,7 @@ The field mapping and the reporting reference mark some points of the day with s
 | D22 | Adding together the counts of the parallel workers |
 | D24 | Calculating past-year totals |
 
-For the current compatible adapter, a row is identified within its artifact by `simulation_summary_schema_version`, `policy_option`, `run_id`, and `time_step`. The native Full adapter emits schema version 10 and policy option 0, with one run identifier for the artifact. `policy_option` is therefore a reported identity field on this route, not evidence that multiple policy histories occur in one file or that policy-comparison functionality has been validated. A run identifier distinguishes the declared output identity only when interpreted with the separate source/configuration record described above.
+For the current compatible adapter, a row is identified within its artifact by `simulation_summary_schema_version`, `policy_option`, `run_id`, and `time_step`. The native Full adapter emits schema version 11 and policy option 0, with one run identifier for the artifact. `policy_option` is therefore a reported identity field on this route, not evidence that multiple policy histories occur in one file or that policy-comparison functionality has been validated. A run identifier distinguishes the declared output identity only when interpreted with the separate source/configuration record described above.
 
 
 ### C.3 Column Categories
@@ -23260,7 +23288,7 @@ The compatibility surface starts with 89 base columns (including `diagnostic_cas
 | Activity/resistance/MIC | applied/potential activity, positive counts, any-R sums, MIC sums, mechanism counts | raw counts or sums; `*_sum` fields are not implicit means |
 | Rolling windows | acquisition and cause-specific death `*_past_year` fields | current retained row plus at most 364 prior retained rows |
 
-Mortality cause totals are mutually exclusive daily person flows. In schema 10, the sepsis and non-sepsis infection cells in regional and region-by-age death partitions use the headline model-contributor scope; background and toxicity cells retain their broad cause scope. Thus those two regional infection-cause sums reconcile with the corresponding S98 headline counts, rather than with every broadly attributed infection death. Organism, syndrome, acquisition-context and similar death planes are contextual attributions and can contain multiple cells for one person when more than one active infection record qualifies. They must not be summed as a distinct-person total; §10 and the reporting reference describe the accounting boundary.
+Mortality cause totals are mutually exclusive daily person flows. In schema 11, the sepsis and non-sepsis infection cells in regional and region-by-age death partitions use the headline model-contributor scope; background and toxicity cells retain their broad cause scope. Thus those two regional infection-cause sums reconcile with the corresponding S98 headline counts, rather than with every broadly attributed infection death. Organism, syndrome, acquisition-context and similar death planes are contextual attributions and can contain multiple cells for one person when more than one active infection record qualifies. They must not be summed as a distinct-person total; §10 and the reporting reference describe the accounting boundary.
 
 The only ratio family is S89, the 30 region-by-age proportions. Its denominator is the living population of the corresponding region across the five age groups. An empty region emits `0.000000`; otherwise values use six decimal places. Other rates or means must be derived downstream with an explicit denominator.
 
@@ -23288,6 +23316,23 @@ provide context for the resistant group. See the [reporting rules](../../docs/v3
 
 **External treatment and recovery.** The [50 Stage 4A fields](../../docs/v3_full_output_reporting_reference.md#external-treatment-and-recovery) measure treatment and outcomes. Each start counts once per indication before toxicity and death. Each daily total counts people still alive and receiving treatment at the end of that day. A person who takes two drugs contributes one treated person and two drug-days. A shared drug contributes only one physical drug-day even when both indication summaries include it.
 
+<a name="joint-observations"></a>
+
+**Bone and joint observations.** The [2022–2025 summary](../../docs/v3_full_output_reporting_reference.md#bone-and-joint-window) separates the incident cohort from calendar-time exposure. It reports first resolution of symptoms, first immune control and complete clearance separately. Counts of recurrent symptoms distinguish treatment for this episode from other exposure. Death and end of follow-up can prevent observing later events. The prescribing section reports intended lengths, observed days on treatment, interruptions, individual drug-days and continued treatment after clearance. No new infection characteristic is required for clinical decisions.
+
+**Structural check on treatment duration.** The [matched episode test](../../src/engine_v3/genotype_epoch/tests/episode_course.rs) follows the same 512 synthetic symptomatic *S. aureus* episodes for 112 updates in each scenario. Starting burden is 1, daily baseline growth is 0.51 and the response multiplier is 1. Treatment starts immediately with a fixed effect in model units. Matched random draws allow the duration to change independently of patient characteristics. The test isolates infection progression and excludes prescribing decisions, admission, sepsis and mortality.
+
+| Fixed effect per treatment day | Treatment days | Definitive clearances by 112 updates | Symptom recurrence events |
+|---|---:|---:|---:|
+| 0 | 0 | 236 | 103 |
+| 0.65 | 14 | 270 | 94 |
+| 0.65 | 42 | 348 | 60 |
+| 1.5 | 14 | 312 | 415 |
+| 1.5 | 42 | 467 | 81 |
+| 2 | 14 or 42 | 512 in each | 0 in each |
+
+This checks whether extra treatment days can change outcomes and whether the difference vanishes after early eradication. Symptoms can recur only after first resolving. Ongoing symptomatic infection can therefore generate fewer recurrences than temporary suppression. The high recurrence count after the shorter course at 1.5 merits review against full-run trajectories. These illustrative checks cannot determine appropriate patient treatment durations or clinical effect sizes.
+
 <a name="sti-observations"></a>
 
 **STI observations.** The [four observation vectors](../../docs/v3_full_output_reporting_reference.md#sti-window) summarise 2022–2025 on the last day of that window. Earlier rows contain zero vectors. An acquisition is counted once. Symptom, treatment, identification and susceptibility percentages use acquisitions in the window followed to clearance, death or the end of 2025. They are observed proportions with incomplete follow-up for recent acquisitions. Prevalence pools four year-end counts among living people aged 15–49 by sex.
@@ -23302,7 +23347,7 @@ For symptomatic recoveries and the subset that never became severe or septic, th
 
 ### C.4 Total Column Count
 
-The main CSV layout is schema version 10 with exactly **64,858 columns** and header-line SHA-256 `45b74982c1a7897d97b7162b22f3145b7a3b6e7206a2223d8ad9692cc5d55c16`. Expanding all semicolon vectors yields **67,042 numeric elements**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
+The main CSV layout is schema version 11 with exactly **64,859 columns** and header-line SHA-256 `a4eb10f4efc6cb2377a424241a04955e30a8be2151afb16652e88f06dcad5a2c`. Expanding all semicolon vectors yields **67,192 numeric elements**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
 
 The [eight inpatient and serious illness fields](../../docs/v3_full_output_reporting_reference.md#hospitalisation-and-serious-underlying-illness) count people once per day. To estimate the background death rate per 1,000 infected inpatient-days, divide the total of `deaths_background_in_hospital_with_active_infection` by the total of `in_hospital_with_active_infection` over the same days and multiply by 1,000. Leave the rate undefined if the denominator is zero. The denominator is measured immediately before mortality and includes any active organism, wherever acquired. A death after discharge can still contribute to `deaths_with_serious_underlying_illness`.
 
@@ -23447,6 +23492,7 @@ Current drugs, drug levels and toxicity are recorded for each person and drug. T
 | Quantity | Meaning | When it is set and changes | Program name |
 |---|---|---|---|
 | Current drugs | The drugs the person is taking, up to three ordinary drugs plus distinct external components. | None at the start of the run. A drug can start in step 6 and stop in steps 5, 6 and 7. | `current_mask_by_person` |
+| Bone and joint plan | One intended end day shared across drugs for a particular treated episode. | Stored only for relevant treatment records. A change of agent retains the deadline. The same person's other infections have their own decisions. |
 | External indications and end dates | Per-person component lists for eradication, drug-sensitive TB and MDR/RR-TB. An antibiotic can have several indications. | Added at a treatment start. Each component expires on its planned date unless stopped early. | [`ExternalCourses`](../../src/engine_v3/treatment/external.rs) |
 | Drugs in the body and their levels | The current drugs, and stopped drugs that have not yet left the body. A level below 0.001 counts as zero. | A new course sets the level in step 6. Levels change every day in step 5. | `active_mask_by_person`, `record_level` |
 | Course start date | Day on which the current course actually started. The last start is also retained for recent-use decisions. | Set on a genuine start. Unchanged continuation keeps both dates. Stopping clears only the current date. | `record_current_start_day`, `record_last_start_day` |
@@ -23531,7 +23577,7 @@ The tables use the step numbers of the day in [§1.1](#11-framework-structure). 
 | Rule | Step | Depends on | What happens | Program name |
 |---|---|---|---|---|
 | Review and ordinary stop | 5 | Linked illness, recognised blood involvement, available identification and reported AST, primary syndrome and current region (§6.2). | The model reviews suitability first. Routine stopping uses the lowest applicable probability or the post-recovery probability if no indication remains. | `reconsider_existing`, `primary_cessation_infection`, `progress_treatment_cessation` |
-| Planned short courses | 5 and 6 | Drug, genital presentation, clinical information and start day (§6.2). | Keep an indication until its end day even after clearance. Release it before the next refill. | [`Courses`](../../src/engine_v3/genotype_epoch/sti_courses.rs) |
+| Planned courses | 5 and 6 | Drug, clinical assessment, indication and start day (§6.2). | Genital short courses and bone/joint plans can survive clearance. Review the deadline before the next refill. | [`Courses`](../../src/engine_v3/genotype_epoch/planned_courses.rs) |
 | Drug levels | 5 | Whether the drug is still being taken, its level and its half-life (§6.3). | A current drug returns to its starting level. The level of a stopped drug falls until it counts as zero. | [treatment.rs](../../src/engine_v3/treatment.rs): `decay_and_refill` |
 | Response to treatment | 6 | The level now and at the latest treatment change for a continuing indication, the elapsed days, bacterium and primary syndrome (§6.2). | The model records all due failures after step 5 stopping decisions and before acting on failures. It can then replace treatment, withdraw it for the affected indications or continue. | `progress_treatment_tracking`, `process_treatment_failure` |
 | Restart | 6 | Elapsed days since the last linked drug stopped, clinical recurrence, sepsis, symptoms and level (§6.2). | One return draw at the first qualifying event in the window. Ordinary eligibility and the toxicity exclusion apply. | `progress_treatment_tracking`, `process_treatment_restart` |

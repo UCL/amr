@@ -9,10 +9,10 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-Schema **10** has **64,858 columns**. It preserves the first 64,854 column
-positions from schema 9 and appends four summary vectors.
+Schema **11** has **64,859 columns**. It preserves the first 64,858 column
+positions from schema 10 and appends one bone and joint window vector.
 The header-line SHA-256 is
-`45b74982c1a7897d97b7162b22f3145b7a3b6e7206a2223d8ad9692cc5d55c16`.
+`a4eb10f4efc6cb2377a424241a04955e30a8be2151afb16652e88f06dcad5a2c`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -32,8 +32,8 @@ for each of 62 drugs. The regional address is
 production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
-Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts.
-Expanding these gives **67,042 numeric elements**. Column, expanded-element,
+Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts.
+Expanding these gives **67,192 numeric elements**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -221,7 +221,7 @@ S58 continues to count each current person-drug combination once. S60 records co
 
 ## STI window
 
-The last four columns (zero-based positions 64854–64857) are `sti_window_` followed by `chlamydia_trachomatis`, `neisseria_gonorrhoeae`, `mycoplasma_genitalium` or `treponema_pallidum`, in that order. Each is a vector of 219 semicolon-separated counts. Read the totals once, on step 35039 after a complete 2022–2025 window. Other rows carry zero vectors. A partial run cannot establish zero events. The model accumulates the totals per worker in fixed storage independent of population and number of days.
+The four STI columns (zero-based positions 64854–64857) are `sti_window_` followed by `chlamydia_trachomatis`, `neisseria_gonorrhoeae`, `mycoplasma_genitalium` or `treponema_pallidum`, in that order. Each is a vector of 219 semicolon-separated counts. Read the totals once, on step 35039 after a complete 2022–2025 window. Other rows carry zero vectors. A partial run cannot establish zero events. The model accumulates the totals per worker in fixed storage independent of population and number of days.
 
 | Vector indices | Definition |
 |---|---|
@@ -239,9 +239,28 @@ The last four columns (zero-based positions 64854–64857) are `sti_window_` fol
 
 The three drug blocks follow the 62 S58 columns in order. A shared physical prescription can appear in more than one indication. Use S58 for totals across drugs or conditions. Treatment days are observed after the toxicity and mortality steps. Decaying residual levels can have a biological effect without adding an administration day.
 
+## Bone and joint window
+
+The last column (`bone_joint_window`, index 64858) contains 150 nonnegative counts separated by semicolons. As for the STI fields, only day 35039 of a run covering the whole 2022–2025 window reports totals. A partial run is insufficient. Select baseline rows before interpreting the vector.
+
+| Zero-based cells | Meaning |
+|---|---|
+| 0–2 | Incident syndrome 9 episodes, the subset due to *S. aureus*, and all *S. aureus* acquisitions at any site. The incidence denominator is the sum of daily population divided by 365. |
+| 3–6 | Incident episodes ever symptomatic, ever observed in hospital, ever septic and ending in death. A hospital stay or death can have another cause. |
+| 7–10 | Losses of immune control and counts of returns of symptoms during linked therapy, off therapy after a linked exposure, or before any linked exposure. Multiple events per episode are possible. |
+| 11–13 | Treated episode-days, indication-linked drug-days and the subset of episode-days following complete clearance. Two simultaneous drugs for one indication count as one treated day. A shared drug can have more than one indication. |
+| 14–18 | New plans, then plans for 14, 28, 42 and 84 days. |
+| 19–21 | Courses started during the window still open at the last observation, early interruptions drawn during the window and new courses using ordinary stopping. |
+| 22–27, 28–33, 34–39 | Time from acquisition to first symptom resolution, first immune control and definitive clearance respectively. Day 1 includes acquisition. Direct clearance can bypass immune control. |
+| 40–45 | Observed treatment days per closed course begun in the window. Counts include treatment after clearance. A gap contributes no treatment days. Withdrawals before the first observed dose are excluded. |
+| 46–87 | Incident episodes in the same 42-organism order as the acquisition vector. |
+| 88–149 | Linked drug-days in the 62-drug S58 order. |
+
+Each six-cell distribution uses 1–7, 8–14, 15–28, 29–42, 43–84 and 85+ days. Follow-up of incident episodes stops at clearance, death or the end of 2025. The distributions include only events observed by that point. Calendar drug exposure includes earlier acquisitions and treatment after clearance. Episode-level prescribing counts are unsuitable for summing across concurrent indications to estimate unique people.
+
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,858 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,859 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not

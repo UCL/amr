@@ -26,7 +26,7 @@ const FOLLOWUP_DAYS: u32 = 3;
 const WITHOUT_CONTACT: f64 = 0.05;
 
 pub(crate) fn identify(id: &mut crate::engine_v3::compiled_identity::CanonicalComponentBuilder) {
-    id.u32("episode.rules", 2);
+    id.u32("episode.rules", 3);
     id.f64_slice("episode.propensity", &HIGH_PROPENSITY);
     id.u32("episode.early_days", EARLY_DAYS.into());
     id.u32("episode.review_interval", FOLLOWUP_DAYS);
@@ -71,7 +71,7 @@ pub(super) struct Episode {
     // Inverse indication link. Each set bit is a current drug intended for this
     // episode. Retirement drops the links even on same-day reacquisition.
     pub(super) treatment_drugs: u64,
-    // Earliest routine review following completion of a planned STI course.
+    // Earliest routine review following completion of a planned course.
     pub(super) review_after: u32,
 }
 
@@ -193,6 +193,13 @@ impl Episode {
 
     pub(super) fn resolution_level(onset: f64) -> f64 {
         onset * RESOLUTION_FRACTION
+    }
+
+    // Clinical recovery under immune control is not a daily sepsis exposure.
+    // A symptomatic episode, current blood involvement or continuing sepsis
+    // still uses the ordinary clinical pathway.
+    pub(super) fn quiet_control(&self, flags: u8) -> bool {
+        self.immune_controlled && !self.bloodstream_involvement && flags & (SYMPTOMS | SEPSIS) == 0
     }
 
     pub(super) fn immune_probability(&self, usual: f64, elapsed: u16) -> f64 {

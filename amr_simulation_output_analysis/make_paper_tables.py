@@ -2397,7 +2397,7 @@ def make_figure_2_calibration_resistance_fit(
 # Figures 2A and 2B — Resistance among active-infection person-days by care setting
 # ---------------------------------------------------------------------------
 
-# Schema 10 records two matching daily counts for each care setting: the active
+# Schema 11 records two matching daily counts for each care setting: the active
 # infection records of a bacterium, and those with a positive stored resistance
 # value for a drug. Both are counted at the end of the day and use the person's
 # hospital tag from the start of that day, so their sums over days are person-days.
@@ -2635,8 +2635,8 @@ def _f2_setting_person_days(
             window = baseline.loc[selected]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("10").all():
-                raise ValueError("schema 10 is required on each selected day")
+            if not window["simulation_summary_schema_version"].eq("11").all():
+                raise ValueError("schema 11 is required on each selected day")
             days.extend(step[selected].tolist())
             run_ids.update(window["run_id"])
             infected = {
@@ -2813,7 +2813,7 @@ def _make_figure_2_setting_resistance_fit(
         unavailable(
             "no-eligible-runs",
             f"No run supplied measured {setting} active-infection person-days for 2022–2025. "
-            "Each run needs the schema 10 simulation CSV recorded by its own calibration summary, "
+            "Each run needs the schema 11 simulation CSV recorded by its own calibration summary, "
             f"with valid daily {setting} counts on every baseline day. Nothing is substituted "
             "for a run that lacks them.",
             problems,
@@ -3439,7 +3439,7 @@ def _figure_7_rows_from_simulation_csv(
 
     header = _simulation_csv_columns(csv_path)
     if not header or not set(_F7_REQUIRED_COLUMNS).issubset(header):
-        report("missing required schema-10 regional observations or run metadata")
+        report("missing required schema-11 regional observations or run metadata")
         return []
     if any(f"{name}.1" in header for name in _F7_REQUIRED_COLUMNS):
         report("duplicate regional input columns")
@@ -3469,8 +3469,8 @@ def _figure_7_rows_from_simulation_csv(
             or not 1 <= int(ids.iloc[0]) <= 1_000_000):
         report("expected one valid baseline run ID")
         return []
-    if not window["simulation_summary_schema_version"].eq("10").all():
-        report("schema 10 is required throughout the baseline window")
+    if not window["simulation_summary_schema_version"].eq("11").all():
+        report("schema 11 is required throughout the baseline window")
         return []
     if not window["regional_resistance_collected"].eq("1").all():
         report("regional observations were not collected throughout the baseline window")
@@ -8548,7 +8548,7 @@ _SF5_TITLE = "Supplementary Figure S5. Diagnostic testing and targeted-treatment
 _SF5_STEM = _report_stem("make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade")
 _SF5_COLLECTION_ENABLED_COLUMN = "diagnostic_cascade_collection_enabled"
 _SF5_SCHEMA_COLUMN = "simulation_summary_schema_version"
-_SF5_REQUIRED_MESSAGE = "S5 requires a schema-10 simulation summary with diagnostic-cascade collection enabled."
+_SF5_REQUIRED_MESSAGE = "S5 requires a schema-11 simulation summary with diagnostic-cascade collection enabled."
 _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "eligible",
@@ -8747,8 +8747,8 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             problems.append(f"{csv_path.name}: simulation CSV has no rows.")
             continue
 
-        if not df[_SF5_SCHEMA_COLUMN].eq("10").all():
-            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 10.")
+        if not df[_SF5_SCHEMA_COLUMN].eq("11").all():
+            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 11.")
             continue
         run_id = csv_path.stem
         if "run_id" in df.columns:
@@ -10738,8 +10738,8 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
             window = baseline.loc[days.ge(first) & days.lt(stop)]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("10").all():
-                raise ValueError("schema 10 required")
+            if not window["simulation_summary_schema_version"].eq("11").all():
+                raise ValueError("schema 11 required")
             run_ids.update(window["run_id"])
             counts = [_f2_setting_exact_counts(window[name]) for name in _CFR_COLUMNS]
             for day, vector, values in zip(window["time_step"], window[acquisitions], zip(*counts)):
@@ -10882,7 +10882,7 @@ def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict
 
     if not included:
         _save_figure(None, out_dir, _CFR_STEM, _CFR_TITLE,
-                     "Figure 15 requires a complete 2022–2025 baseline window with schema 10 follow-up counts.",
+                     "Figure 15 requires a complete 2022–2025 baseline window with schema 11 follow-up counts.",
                      excluded, status="no-eligible-runs")
         return
 
@@ -11126,12 +11126,17 @@ def _columns_for_figures(csv_path: Path) -> set[str]:
         # Figure 12 also reads the active infection-days of Supplementary Figure S8.
         *_ST1_REQUIRED_VECTOR_COLUMNS, *_ST1_REQUIRED_SEPSIS_COLUMNS, *_ST1_OPTIONAL_VECTOR_COLUMNS,
     }
+    # The overall resistance series also reads the acquisition totals and
+    # the two reserved organism rows when decoding complete setting counts.
+    for name in (_F6_PEOPLE_COLUMN, _F6_ANY_RESISTANCE_COLUMN,
+                 _F6_SERIOUS_RESISTANCE_COLUMN, _F6B_DENOMINATOR_COLUMN):
+        if (column := _f6_column(name, available)) is not None:
+            wanted.add(column)
     for _, suffix in _SF5_SETTINGS:
         wanted.update(_sf5_stage_columns_for_suffix(suffix))
     for slug in _F15_KNOWN_BACTERIA_SLUGS:
         wanted.update(_sf6_hospital_columns_for_slug(slug, available))
-        if slug not in _F6_EXCLUDED_BACTERIA_SLUGS:
-            wanted.update(_f6b_any_r_columns_for_slug(slug, available))
+        wanted.update(_f6b_any_r_columns_for_slug(slug, available))
     for pair in _figure_15_applied_pairs(header)[0].values():  # Figure 11
         wanted.update(pair)
     return wanted & available

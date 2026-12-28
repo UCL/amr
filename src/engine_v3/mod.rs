@@ -49,6 +49,7 @@ pub mod acquisition;
 pub mod affinity;
 #[cfg(feature = "v3-b17-mode-observer")]
 pub(crate) mod b17_mode_observer;
+pub(crate) mod bone_joint;
 pub mod care;
 pub mod clinical;
 mod clinical_episode;

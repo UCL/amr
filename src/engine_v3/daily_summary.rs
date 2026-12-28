@@ -707,6 +707,7 @@ impl DailySummaryLayout {
 #[derive(Debug, Clone)]
 pub struct DailySummaryLog {
     sti: Option<Box<super::sti::Summary>>,
+    bone: Option<Box<super::bone_joint::Summary>>,
     layout: DailySummaryLayout,
     epochs: Vec<u64>,
     count_rows: Vec<u64>,
@@ -716,6 +717,7 @@ impl DailySummaryLog {
     pub(crate) fn new(layout: DailySummaryLayout) -> Self {
         Self {
             sti: None,
+            bone: None,
             layout,
             epochs: Vec::new(),
             count_rows: Vec::new(),
@@ -723,7 +725,11 @@ impl DailySummaryLog {
     }
 
     #[inline]
-    pub(crate) fn merge_sti(&mut self, worker: &super::sti::Summary) {
+    pub(crate) fn merge_window(
+        &mut self,
+        worker: &super::sti::Summary,
+        bone: &super::bone_joint::Summary,
+    ) {
         // Four small totals regardless of horizon. Require the full daily window.
         let Some(last) = self
             .epochs
@@ -742,6 +748,7 @@ impl DailySummaryLog {
             return;
         }
         self.sti.get_or_insert_with(Default::default).merge(worker);
+        self.bone.get_or_insert_with(Default::default).merge(bone);
     }
 
     pub fn layout(&self) -> DailySummaryLayout {
@@ -762,11 +769,17 @@ impl DailySummaryLog {
     pub fn resident_bytes(&self) -> usize {
         self.epochs.capacity() * std::mem::size_of::<u64>()
             + self.count_rows.capacity() * std::mem::size_of::<u64>()
+            + usize::from(self.bone.is_some()) * std::mem::size_of::<super::bone_joint::Summary>()
             + usize::from(self.sti.is_some()) * std::mem::size_of::<super::sti::Summary>()
     }
 
     pub fn fingerprint(&self) -> u64 {
         let mut fingerprint = 0xD6E8_FEB8_6659_FD93u64;
+        if let Some(bone) = &self.bone {
+            for &n in &bone.0 {
+                fingerprint = fingerprint.rotate_left(7) ^ n;
+            }
+        }
         if let Some(sti) = &self.sti {
             for &n in sti.0.iter().flatten() {
                 fingerprint = fingerprint.rotate_left(7) ^ n;
@@ -790,6 +803,10 @@ impl DailySummaryLog {
         let epoch = *self.epochs.get(index)?;
         let start = index * self.layout.count_len;
         Some(DailySummaryRow {
+            bone: self
+                .bone
+                .as_deref()
+                .filter(|_| epoch == super::sti::END - 1),
             sti: self.sti.as_deref().filter(|_| epoch == super::sti::END - 1),
             epoch,
             layout: self.layout,
@@ -852,6 +869,7 @@ impl DailySummaryLog {
 #[derive(Debug, Clone, Copy)]
 pub struct DailySummaryRow<'a> {
     pub(crate) sti: Option<&'a super::sti::Summary>,
+    pub(crate) bone: Option<&'a super::bone_joint::Summary>,
     epoch: u64,
     layout: DailySummaryLayout,
     counts: &'a [u64],
@@ -5150,16 +5168,19 @@ mod tests {
         let mut log = DailySummaryLog::new(DailySummaryLayout::new(1));
         let counts = vec![0; log.layout.count_len()];
         let mut worker = sti::Summary::default();
+        let mut bone = crate::engine_v3::bone_joint::Summary::default();
+        bone.0[0] = 2;
         worker.0[0][0] = 3;
         for day in sti::FIRST..sti::END - 1 {
             log.push(day, &counts);
         }
-        log.merge_sti(&worker);
+        log.merge_window(&worker, &bone);
         assert!(log.sti.is_none());
         log.push(sti::END - 1, &counts);
-        log.merge_sti(&worker);
-        log.merge_sti(&worker);
+        log.merge_window(&worker, &bone);
+        log.merge_window(&worker, &bone);
         assert!(log.row(0).unwrap().sti.is_none());
+        assert_eq!(log.row(log.len() - 1).unwrap().bone.unwrap().0[0], 4);
         assert_eq!(log.row(log.len() - 1).unwrap().sti.unwrap().0[0][0], 6);
     }
 
@@ -5376,6 +5397,7 @@ mod tests {
         frame.finish_distinct_people();
         let row = DailySummaryRow {
             sti: None,
+            bone: None,
             epoch: 7,
             layout,
             counts: frame.counts(),
@@ -5442,6 +5464,7 @@ mod tests {
         frame.finish_distinct_people();
         let next = DailySummaryRow {
             sti: None,
+            bone: None,
             epoch: 8,
             layout,
             counts: frame.counts(),
