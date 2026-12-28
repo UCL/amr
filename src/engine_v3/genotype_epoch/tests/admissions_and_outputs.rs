@@ -57,6 +57,10 @@ fn serious_illness_survives_discharge_and_counts_each_person_once() {
     shard.daily_summary.begin_day(true);
     let deaths = shard.progress_mortality(day + 1, 77);
     assert_eq!(deaths.deaths_background, 2);
+    assert_eq!(
+        shard.daily_summary.external_counts_mut()[external::SERIOUS_EXCESS],
+        2
+    );
     assert_eq!(deaths.deaths_total, 2);
     assert_eq!(shard.serious_illness.len(), 0);
     for (field, count) in [
@@ -114,6 +118,10 @@ fn serious_illness_preserves_earlier_death_causes_and_does_not_double_count() {
     assert_eq!(deaths.deaths_total, 2);
     assert_eq!(deaths.deaths_background, 1);
     assert_eq!(deaths.deaths_infection_non_sepsis, 1);
+    assert_eq!(
+        shard.daily_summary.external_counts_mut()[external::SERIOUS_EXCESS],
+        0
+    );
     for (field, count) in [
         (DailyScalar::InHospitalBeforeMortality, 2),
         (DailyScalar::DeathsInfectionInHospital, 1),

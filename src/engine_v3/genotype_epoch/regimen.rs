@@ -25,6 +25,7 @@ impl InfectionSlab {
             return;
         }
         self.course[i].treatment_drugs |= bit;
+        self.course[i].observed.prescribed = true;
         if self.restart_tracking_position[i] != NO_TRACKING_POSITION {
             self.clear_restart_tracking(i);
         }
@@ -64,7 +65,7 @@ impl GenotypeShard {
         if self.symptomatic_infections_by_person[person] == 0
             && self.sepsis_infections_by_person[person] == 0
         {
-            return (!self.treatments.on_any_current_drug(person)).then_some(0);
+            return (self.treatments.ordinary_mask(person) == 0).then_some(0);
         }
         let inpatient = self.care_population.is_hospitalized(person);
         let mut indications = 0;
@@ -131,7 +132,7 @@ impl GenotypeShard {
     // Replacing a shared drug need not release a slot. Check capacity before
     // touching the failed indication so a failed start cannot orphan it.
     pub(super) fn can_replace(&self, person: usize, indications: u64) -> bool {
-        if self.treatments.current_mask(person).count_ones()
+        if self.treatments.ordinary_mask(person).count_ones()
             < crate::engine_v3::treatment::MAX_CURRENT_DRUGS
         {
             return true;

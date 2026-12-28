@@ -1,8 +1,10 @@
 # AMR simulation
 
 The AMR model follows simulated people through infection, treatment, resistance and
-death. It covers 42 bacteria, 62 antibiotics, 46 resistance mechanisms and
-six regions. The historical baseline (policy 0) starts in 1930 and runs
+death. It covers 40 bacterial infection categories, 62 antibiotics, 46 resistance
+mechanisms and six regions. H. pylori eradication and treatment for drug-sensitive
+and resistant TB contribute antibiotic exposure separately. The files retain
+42 organism positions for compatibility. The historical baseline (policy 0) starts in 1930 and runs
 for up to 35,040 days through 2025.
 
 **Research use only.** The AMR model has never been scientifically calibrated.
@@ -88,9 +90,9 @@ The build checks the revision and tracked file bytes, including line endings.
 ```
 
 The preview does not start the simulation or measure free memory. Check the
-memory and disk available for the full run. The main CSV has 64,804 columns and one row
-per day. Schema 8 retains the 92 counts for 30-day case fatality (Figure 15)
-and appends eight inpatient and serious illness counts. A run with the defaults also writes the regional resistance
+memory and disk available for the full run. The main CSV has 64,854 columns and one row
+per day. Schema 9 retains the 92 counts for 30-day case fatality (Figure 15)
+and the eight hospital and serious illness counts, then adds 50 external treatment and recovery fields. A run with the defaults also writes the regional resistance
 CSV, the TOML, effective configuration and a run manifest. Wait for a
 successful exit. Keep the files together. The directory path and Git
 revision contribute to the standalone run ID.

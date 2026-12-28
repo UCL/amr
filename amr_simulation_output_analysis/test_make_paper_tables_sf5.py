@@ -26,7 +26,7 @@ SCHEMA = "simulation_summary_schema_version"
 def entry(counts=(100, 80, 20, 60, 50), community=None):
     if community is None:
         community = [n // 2 for n in counts]
-    data = {SCHEMA: 8, FLAG: 1, "time_in_years": 92, "policy_option": 0, "run_id": 7}
+    data = {SCHEMA: 9, FLAG: 1, "time_in_years": 92, "policy_option": 0, "run_id": 7}
     for column, total, local in zip(COLUMNS, counts, community, strict=True):
         data[column] = total
         data[column + "_community"] = local
@@ -75,7 +75,7 @@ class StandaloneS5Tests(unittest.TestCase):
             self.assertIn(label, labels)
             self.assertIn(label, page)
         self.assertNotIn("-onset", labels)
-        self.assertIn("excludes H. pylori. T. pallidum remains included.", page)
+        self.assertIn("excludes H. pylori and TB. T. pallidum remains included.", page)
         overall, settings = map(table_rows, re.findall(r"<table>.*?</table>", page, re.S)[:2])
         self.assertEqual([r["Prerequisite denominator"] for r in overall], ["—", "100", "80", "80", "60"])
         self.assertEqual([r["% of prerequisite stage"] for r in overall], ["—", "80.0", "25.0", "75.0", "83.3"])

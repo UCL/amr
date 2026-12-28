@@ -282,6 +282,32 @@ workers = "auto"
 "treatment_failure_assessment_day" = 4.0
 "treatment_failure_threshold" = 0.5
 
+# External antibiotic exposure only. Provisional annual starts per 100,000
+# aged 15-59 at full uptake. See section 6 of the V3 model description.
+[parameters.external_treatment]
+"external_treatment_enabled" = 1
+"external_h_pylori_days" = 14
+"external_ds_tb_days" = 180
+"external_rr_tb_injectable_days" = 90
+"external_h_pylori_rate_north_america" = 220
+"external_h_pylori_rate_south_america" = 380
+"external_h_pylori_rate_africa" = 120
+"external_h_pylori_rate_asia" = 350
+"external_h_pylori_rate_europe" = 220
+"external_h_pylori_rate_oceania" = 160
+"external_ds_tb_rate_north_america" = 4
+"external_ds_tb_rate_south_america" = 45
+"external_ds_tb_rate_africa" = 220
+"external_ds_tb_rate_asia" = 150
+"external_ds_tb_rate_europe" = 10
+"external_ds_tb_rate_oceania" = 45
+"external_rr_tb_rate_north_america" = 0.1
+"external_rr_tb_rate_south_america" = 1.3
+"external_rr_tb_rate_africa" = 3.5
+"external_rr_tb_rate_asia" = 2.7
+"external_rr_tb_rate_europe" = 2
+"external_rr_tb_rate_oceania" = 0.6
+
 # Toxicity
 # Default exposure and toxicity effects. Individual drug entries are under 09.
 [parameters.toxicity]

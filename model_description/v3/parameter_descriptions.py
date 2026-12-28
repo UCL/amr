@@ -9,6 +9,10 @@ import re
 
 # See config/committed.rs, lifecycle.rs, care.rs, mortality.rs and clinical.rs.
 SETTINGS = {
+    "external_treatment_enabled": "Enable external H. pylori and TB treatment. Zero switches off the exposures while keeping both disease models inactive.",
+    "external_h_pylori_days": "Duration of modern eradication treatment in days from 2013.",
+    "external_ds_tb_days": "Duration of rifampicin exposure for drug-sensitive TB in days.",
+    "external_rr_tb_injectable_days": "Maximum days of the injectable component when included in a resistant TB course.",
     "format_version": "Version of the input file format that AMR and Job Runner read.",
     "population_size": "Number of people represented over the run, including future births.",
     "time_steps": "Number of simulated days from the start of 1930. Each year has 365 days.",
@@ -359,6 +363,10 @@ def inactive_description(section: str, key: str) -> str:
 
 def describe(section: str, key: str, value: int | float | str) -> str:
     """Resolve the meaning by section and role. Fail on an unreviewed family."""
+    if section == "parameters.external_treatment" and "_rate_" in key:
+        name, region = key.removeprefix("external_").split("_rate_")
+        condition = {"h_pylori": "H. pylori eradication", "ds_tb": "drug-sensitive TB", "rr_tb": "MDR/RR-TB"}[name]
+        return f"Provisional {condition} starts per 100,000 per year at ages 15-59 in {region.replace('_', ' ').title()} at full uptake."
     if section.startswith("inactive."):
         return inactive_description(section, key)
     if section == "introduction_days":

@@ -9,11 +9,11 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-Schema **8** has **64,804 columns**. It preserves the first 64,796 column
-positions from schema 7, including the 92 case fatality counts, and appends
-eight counts for hospitalisation and serious underlying illness.
+Schema **9** has **64,854 columns**. It preserves the first 64,804 column
+positions from schema 8 and appends 50 counts for external treatment,
+recovery and serious illness deaths.
 The header-line SHA-256 is
-`69206008346326ed34bc2935bd87734e1f22a7b6885325072c9ce068316ecdbe`.
+`5fa9d2a86629d21bfbc4f47576e0149d1be87d83fa8f38b9288cde01bee48ba3`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -34,7 +34,7 @@ production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
 Thirty-two cells contain semicolon-delimited vectors of 42 bacteria.
-Expanding these gives **66,116 numeric elements**. Column, expanded-element,
+Expanding these gives **66,166 numeric elements**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -200,13 +200,33 @@ For all-cause mortality during serious illness use
 These counts can overlap the inpatient counts. All deaths retain their
 existing cause. A zero denominator gives an undefined rate.
 
+## External treatment and recovery
+
+Schema 9 appends these zero-based ranges. The [column map](v1_current_v3_full_field_mapping.tsv) lists individual names in order. The three indications are H. pylori eradication, drug-sensitive TB and MDR/RR-TB.
+
+| Positions | Observation |
+|---|---|
+| 64804–64806 | Accepted courses by indication before toxicity and mortality. |
+| 64807–64809 | People receiving each treatment at the end of the day. |
+| 64810–64812 | Drug discontinuations due to toxicity by indication. |
+| 64813–64815 | Toxicity deaths during each continuing indication, without assigning causation to a particular component. |
+| 64816–64818 | External only, both ordinary and external, and all ordinary users including those with both. Only the first and third sum to total users. The external-only group is part of Other. |
+| 64819–64820 | Users after excluding rifampicin, then also excluding eradication-only components. |
+| 64821 | Deaths selected only by the extra serious-illness check after ordinary mortality checks. A subset of background deaths. |
+| 64822–64827 | Two groups of three counts. Symptomatic recoveries and the never-severe, never-septic subset. Each includes a total, those without a prescription for this episode and those without any concurrent exposure. |
+| 64828–64840 | Drug-days by external indication and component. A component can be shared across indications. |
+| 64841–64852 | Unique drug-days by component with only external indications. Subtract from the corresponding S58 field for ordinary exposure. |
+| 64853 | Levofloxacin days exclusively for eradication, excluding overlap with TB or ordinary use. |
+
+S58 continues to count each current person-drug combination once. S60 records concurrent exposure, irrespective of indication. A patient with both ordinary and external treatment contributes to the ordinary context in Figure 9. The extra summary in the calibration report shows the observed treatment window and coverage scenarios. The scenarios do not estimate DDDs. Treat the historic rifamycin share as a reference pending recalibration.
+
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,804 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,854 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not
-observations. Other observed cells may legitimately be zero. There are 60,519
+observations. Other observed cells may legitimately be zero. There are 60,569
 populated or derived columns; an observed zero and S89's empty-denominator
 zero have separate meanings from a compatibility placeholder.
 

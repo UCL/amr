@@ -1,7 +1,7 @@
-//! V3 Full schema 8 appends inpatient and serious illness counts after the CFRs.
+//! V3 Full schema 9 appends external treatment and clinical observations.
 //!
 //! The native artifact is a borrowed, allocation-free view over the seven
-//! retained typed logs. The compatibility adapter streams the pinned 64,804
+//! retained typed logs. The compatibility adapter streams the pinned 64,854
 //! column schema using bounded reusable buffers. It never materializes a
 //! second output history. Schema compatibility does not preserve documented
 //! v1 reporting defects: S03 and S35-S38 project their populated v3 daily
@@ -37,10 +37,10 @@ pub const V1_FULL_COMPAT_MECHANISM_COUNT: usize = 46;
 pub const V1_FULL_COMPAT_HEADER_SHA256: &str =
     "5768a53e2abb798cd284884ec98d7a2df1fd28218ab92364ad85ebd2e392cbd7";
 
-/// Full schema 8 keeps the schema-7 fields and adds eight person counts.
+/// Full schema 9 retains the schema-8 fields and appends the Stage 4A counts.
 /// These constants describe the target format only. They do not certify the
 /// observation definitions or select a production writer.
-pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 8;
+pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 9;
 const CFR_START: usize = 64_704;
 const ILLNESS_FIELDS: [DailyScalar; 8] = [
     DailyScalar::InHospitalBeforeMortality,
@@ -52,10 +52,12 @@ const ILLNESS_FIELDS: [DailyScalar; 8] = [
     DailyScalar::DeathsInfectionInHospital,
     DailyScalar::DeathsWithSeriousUnderlyingIllness,
 ];
-pub const CURRENT_V1_FULL_COLUMN_COUNT: usize =
-    CFR_START + super::resistant_case_fatality::CELLS + ILLNESS_FIELDS.len();
+pub const CURRENT_V1_FULL_COLUMN_COUNT: usize = CFR_START
+    + super::resistant_case_fatality::CELLS
+    + ILLNESS_FIELDS.len()
+    + super::daily_summary::EXTERNAL_NAMES.len();
 pub const CURRENT_V1_FULL_HEADER_SHA256: &str =
-    "69206008346326ed34bc2935bd87734e1f22a7b6885325072c9ce068316ecdbe";
+    "5fa9d2a86629d21bfbc4f47576e0149d1be87d83fa8f38b9288cde01bee48ba3";
 pub const CURRENT_V1_DIAGNOSTIC_COLLECTION_COLUMN: usize = 34;
 pub const CURRENT_V1_REGIONAL_COLLECTION_COLUMN: usize = 33_203;
 
@@ -814,6 +816,7 @@ fn finish_row(
     for field in ILLNESS_FIELDS {
         encoder.push_u64(row.daily.scalar(field));
     }
+    encoder.push_u64_cells(row.daily.external_counts());
     encoder.finish()
 }
 
@@ -868,7 +871,7 @@ pub fn canonical_v1_full_header_line() -> &'static str {
     })
 }
 
-/// Current Full header, including the schema-8 additions.
+/// Current Full header, including the schema-9 additions.
 pub fn canonical_current_v1_full_header_line() -> &'static str {
     static VALIDATED: OnceLock<()> = OnceLock::new();
     VALIDATED.get_or_init(|| {
@@ -1149,7 +1152,8 @@ fn validate_native_row(
             DailyScalar::CurrentlyTakingDrugCountOtherUnknownOrLegacy,
         ]
         .into_iter()
-        .map(|field| daily.scalar(field)),
+        .map(|field| daily.scalar(field))
+        .chain([daily.external_counts()[12]]),
         row_index,
         "other treatment contexts",
     )?;
@@ -1232,6 +1236,39 @@ fn validate_native_row(
     ] {
         native_subset(count, total, row_index, label, aggregate_checks)?;
     }
+    let ext = daily.external_counts();
+    for (n, limit, label) in [
+        (
+            ext[17],
+            daily.scalar(DailyScalar::DeathsBackground),
+            "excess serious illness deaths",
+        ),
+        (
+            ext[13],
+            ext[14],
+            "concurrent ordinary and external treatment",
+        ),
+        (ext[16], ext[15], "restricted antibiotic exposure"),
+        (
+            ext[15],
+            daily.scalar(DailyScalar::CurrentlyTakingDrugCount),
+            "antibiotic exposure",
+        ),
+        (ext[19], ext[18], "recovered without prescription"),
+        (ext[20], ext[18], "recovered without exposure"),
+        (ext[21], ext[18], "nonsevere recoveries"),
+        (ext[22], ext[21], "nonsevere without prescription"),
+        (ext[23], ext[21], "nonsevere without exposure"),
+    ] {
+        native_subset(n, limit, row_index, label, aggregate_checks)?;
+    }
+    native_equal(
+        checked_native_sum([ext[14], ext[12]], row_index, "exposure partition")?,
+        daily.scalar(DailyScalar::CurrentlyTakingDrugCount),
+        row_index,
+        "exposure partition",
+        aggregate_checks,
+    )?;
     let trailing_death_causes = checked_native_sum(
         [
             daily.deaths_background_past_year(),
@@ -2180,7 +2217,7 @@ mod tests {
 
     const EPOCH: u64 = 365;
     const NATIVE_COVERAGE_GOLDEN_SHA256: &str =
-        "25c9f4cc7a3f6a9bc1c7be921f26da58c1a3f2b9aa266fe49fd46c4cc20c0e77";
+        "112174b7ffb9f7425b72fba522aeab2215e80de645e876c9bf2e237a2dc11b70";
 
     #[test]
     fn current_header_preserves_legacy_order_and_exact_collection_positions() {
@@ -2256,7 +2293,7 @@ mod tests {
             }
         }
         assert_eq!(
-            &header[column..],
+            &header[column..column + ILLNESS_FIELDS.len()],
             &[
                 "in_hospital_before_mortality",
                 "in_hospital_with_active_infection",
@@ -2268,7 +2305,10 @@ mod tests {
                 "deaths_with_serious_underlying_illness",
             ]
         );
-        assert_eq!(column + ILLNESS_FIELDS.len(), CURRENT_V1_FULL_COLUMN_COUNT);
+        assert_eq!(
+            &header[column + ILLNESS_FIELDS.len()..],
+            &super::super::daily_summary::EXTERNAL_NAMES
+        );
     }
 
     struct FixtureLogs {
@@ -2786,7 +2826,7 @@ mod tests {
                 .expect("write bounded Full-output acceptance artifact");
         }
         assert_eq!(write_attestation.sha256, NATIVE_COVERAGE_GOLDEN_SHA256);
-        assert_eq!(compatible.len(), 5_744_794);
+        assert_eq!(compatible.len(), 5_746_643);
     }
 
     #[test]
@@ -2931,7 +2971,7 @@ mod tests {
         let ranges = mapping_ranges();
         let start = |id: &str| ranges.get(id).expect("mapped record").0;
         assert_eq!(values.get(start("B01")), Some("365"));
-        assert_eq!(values.get(start("B02")), Some("8"));
+        assert_eq!(values.get(start("B02")), Some("9"));
         assert_eq!(values.get(start("B03")), Some("0"));
         assert_eq!(values.get(start("B04")), Some("42"));
         assert_eq!(values.get(start("B05")), Some("1.000"));
@@ -3263,6 +3303,7 @@ mod tests {
             .iter()
             .copied()
             .chain(ILLNESS_FIELDS.map(|field| daily.scalar(field)))
+            .chain(daily.external_counts().iter().copied())
             .map(|value| value.to_string())
             .collect::<Vec<_>>();
         let ending = format!(",{},{}\n", cells[3..].join(","), outcomes.join(","));

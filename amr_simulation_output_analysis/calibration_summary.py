@@ -1104,6 +1104,14 @@ def _gather_calibration_context(
         expanded_label=resistance_expanded_label,
     )
 
+    # Preserve the full 42-slot layout for reading vectors. Drop the two
+    # inactive organisms only after decoding them, before comparisons.
+    def explicit_organisms(table):
+        if isinstance(table, pd.DataFrame) and "Bacteria" in table:
+            return table.loc[~table["Bacteria"].map(_is_infection_death_excluded_bacteria)].copy()
+        return table
+
+    resistance_df = explicit_organisms(resistance_df)
     # Figure 12 only needs the global benchmark. Loading regional and
     # mortality files here would repeat the full summary's input validation
     # and table generation, even on a plots-only request.
@@ -1149,6 +1157,7 @@ def _gather_calibration_context(
             resistance_average_targets,
         )
         regional_unavailable = regional_unavailable or calculated_unavailable
+    regional_resistance_df = explicit_organisms(regional_resistance_df)
     overall_resistance = _calculate_overall_resistance(resistance_df)
     bacteria_burden_df = _calculate_bacteria_burden_table(year_df, targets, scale_factor, window_years)
     (
@@ -1158,6 +1167,8 @@ def _gather_calibration_context(
     ) = _calculate_calibration_window_new_infection_totals(year_df)
     resistance_incidence_locus_df = _calculate_resistance_incidence_locus_table(year_df)
     serious_resistance_locus_df = _calculate_serious_resistance_locus_table(year_df)
+    resistance_incidence_locus_df = explicit_organisms(resistance_incidence_locus_df)
+    serious_resistance_locus_df = explicit_organisms(serious_resistance_locus_df)
     death_observations, scoped_death_unavailable = load_scoped_death_observations(
         simulation_csv_path,
         df,
@@ -1430,6 +1441,8 @@ def _calculate_calibration_window_new_infection_totals(
     rows = []
     for idx, total in enumerate(totals):
         slug = slugs[idx] if idx < len(slugs) else f"bacterium_index_{idx + 1}"
+        if slug in INFECTION_DEATH_EXCLUDED_BACTERIA_SLUGS:
+            continue
         label = _display_bacteria_slug(slug) if not slug.startswith("bacterium_index_") else slug.replace("_", " ")
         rows.append({
             "Bacteria": label,
@@ -1483,7 +1496,7 @@ def _calculate_testing_summary_table(
                 "Metric": "Bacterial identification done",
                 mean_column: bacterial_identification_mean,
                 "Window": window_label,
-                "Notes": "Excludes H. pylori; descriptive metric only",
+                "Notes": "Descriptive measure across the 40 active categories",
             }
         )
 
@@ -1494,7 +1507,7 @@ def _calculate_testing_summary_table(
                 "Metric": "Resistance testing done",
                 mean_column: resistance_testing_mean,
                 "Window": window_label,
-                "Notes": "Excludes H. pylori; descriptive metric only",
+                "Notes": "Descriptive measure across the 40 active categories",
             }
         )
 
@@ -2701,6 +2714,7 @@ def _calculate_bacteria_burden_table(
     combo_slugs.update(carriage_target_map.keys())
     combo_slugs.update(deaths_target_map.keys())
 
+    combo_slugs -= INFECTION_DEATH_EXCLUDED_BACTERIA_SLUGS
     if not combo_slugs:
         return pd.DataFrame(columns=columns)
 
@@ -3939,6 +3953,10 @@ def _calculate_calibration_score(
             label = str(row.get("Class") or "").strip()
             if simulation is None or target is None or not label:
                 continue
+            # Frozen J04AB share predates explicit TB consumption. Its
+            # old value stays visible for audit but cannot define a fit.
+            if label == "Rifamycins (J04AB)":
+                continue
             distance = _capped_distance(simulation - target, drug_tolerance, cap)
             if distance is None:
                 continue
@@ -4956,9 +4974,8 @@ def generate_calibration_summary(
                 "below repeats the expert-informed any-R benchmark as shared context.\n"
             )
             handle.write(
-                "- Note: MDR-TB is excluded from serious-R summaries because rifampicin "
-                "resistance is definitional/guaranteed in the MDR-TB model; additional "
-                "TB resistance beyond MDR would need a separate marker metric.\n"
+                "- H. pylori and TB contribute treatment exposure only. Their reserved "
+                "organism slots are excluded from clinical comparisons.\n"
             )
             handle.write("\n")
             handle.write("Serious Resistance Locus (marker-drug hospital vs community resistance gap)\n")
@@ -5058,9 +5075,8 @@ def generate_calibration_summary(
             handle.write("No eligible bacteria/drug combinations with defined targets\n")
 
         handle.write(
-            "Note: MDR-TB and rifampicin combinations are excluded from these fit metrics because "
-            "all TB cases are modelled as rifampicin-resistant by definition, which would skew "
-            "overall resistance metrics. Listeria monocytogenes is also excluded because its very "
+            "H. pylori and TB have no explicit infection outcomes. Rifampicin is excluded "
+            "from resistance fit metrics. Listeria monocytogenes is also excluded because its very "
             "low infection incidence yields unstable resistance percentages at simulation scale.\n"
         )
         handle.write(
@@ -5267,18 +5283,9 @@ def generate_calibration_summary(
         )
         handle.write(
             "\n(3) Bacterial infection incidence target: 20% of the world population per year,\n"
-            "    with a derived plausible range of 15-30%. The 42 organism-specific targets sum\n"
-            "    to 22.34% after selectively updating E. coli, Shigella, and Campylobacter using\n"
-            "    the WHO FERG 2021 estimates (Majowicz et al. 2026, Lancet Global Health,\n"
-            "    doi:10.1016/j.langlo.2026.103997). That analysis estimated 426 million Shigella\n"
-            "    illnesses (95% uncertainty interval 234-711 million), 291 million Campylobacter\n"
-            "    illnesses (169-459 million), and 260 million ETEC illnesses (152-423 million).\n"
-            "    The E. coli target uses ETEC as a conservative source-informed floor, while the\n"
-            "    model category also includes other E. coli syndromes; the Campylobacter source\n"
-            "    category is broader than the model's C. jejuni category. The person-level headline\n"
-            "    counts at most one acquisition day per person, so 20% allows for same-day\n"
-            "    polymicrobial acquisitions present in the summed organism targets. This is a\n"
-            "    derived model-scope benchmark, not a published estimate of all bacterial infections.\n"
+            "    with a provisional range of 15-30%. The 40 active references sum to 19.8364%\n"
+            "    annually. Organism totals count episodes. The headline counts a person once\n"
+            "    per acquisition day. The 20% benchmark is provisional pending recalibration.\n"
         )
         handle.write(
             "\n(4) Sepsis target: 70 million incident cases per year (bacterial sepsis only),\n"
@@ -5303,7 +5310,7 @@ def generate_calibration_summary(
             "    (~291M), and ETEC (~260M, used as a conservative floor for the model's\n"
             "    broader E. coli category); earlier WHO FERG evidence remains relevant to\n"
             "    non-typhoidal Salmonella and other foodborne targets;\n"
-            "    WHO Global TB Report 2024 for MDR-TB (~400-500K/yr). Smaller healthcare-\n"
+            "    the retired MDR-TB reference is omitted. Smaller healthcare-\n"
             "    associated pathogens (Citrobacter, Serratia, Stenotrophomonas, Morganella,\n"
             "    Providencia, B. cepacia) use placeholder estimates extrapolated from regional\n"
             "    nosocomial surveillance data with greater uncertainty.\n"
@@ -5318,8 +5325,8 @@ def generate_calibration_summary(
             "    (~35% population-weighted average); CDC GBS screening guidelines for S.\n"
             "    agalactiae (~25% vaginal/rectal colonization). K. pneumoniae gut carriage\n"
             "    (20%) from Gorrie et al. (2017, PNAS 114:7655-7660) and regional point-\n"
-            "    prevalence surveys. H. pylori and L. pneumophila set to zero carriage by\n"
-            "    model design (infection-only pathway, no microbiome colonization).\n"
+            "    prevalence surveys. Neither H. pylori nor TB generates carriage. Their\n"
+            "    reserved rows do not enter these comparisons.\n"
         )
         handle.write(
             "\n(7) Per-bacteria mortality targets use the GBD 2019 33-pathogen central\n"
@@ -5335,6 +5342,9 @@ def generate_calibration_summary(
         )
         handle.write(
             "\n(8) Drug class share targets are derived from multiple surveillance sources.\n"
+            "    The 100 million daily users and class shares are provisional historical references.\n"
+            "    The frozen rifamycin target excludes the new TB exposure from its rationale and\n"
+            "    is omitted from scoring. The coverage scenarios below do not alter the full totals.\n"
             "    Shares use all 62 antibiotics. Nalidixic acid contributes to the quinolone\n"
             "    group (J01M) and the total drug-days. Each concurrent drug counts separately.\n"
             "    The model's 17-drug reserve group is separate from the WHO AWaRe categories.\n"
@@ -5386,6 +5396,9 @@ def generate_calibration_summary(
             "     authoritative bacteria/drug/mechanism logic is defined in src/rules/mod.rs\n"
             "     via mechanism_applies_to_drug(...).\n"
         )
+
+        from .external_treatment import write_summary
+        write_summary(handle, year_df, (targets.drug_class_targets or {}).get("classes", []))
 
     return output_path
 

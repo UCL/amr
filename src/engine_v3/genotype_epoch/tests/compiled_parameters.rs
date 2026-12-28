@@ -2,11 +2,11 @@ use super::*;
 
 #[test]
 fn compiled_stack_parameter_accessor_consumption_audit() {
-    // Stage 3C adds four required numeric reads to the compiled care and mortality programs.
+    // Stage 3C and Stage 4A add 4 and 22 required numeric reads, respectively.
     const EXPECTED_ACCESSOR_SHA256: [u8; 32] = [
-        0x8c, 0x3f, 0xc1, 0x13, 0x86, 0xc1, 0x96, 0x26, 0x87, 0x89, 0x5e, 0x1f, 0x0b, 0x5d, 0x13,
-        0x60, 0x3d, 0xa6, 0xc6, 0x66, 0xf9, 0xaa, 0x9c, 0xe1, 0x79, 0xb6, 0xa5, 0xd4, 0x74, 0xfe,
-        0x50, 0x9c,
+        0x55, 0xaa, 0xd3, 0xc8, 0x8f, 0x1b, 0x41, 0xfb, 0x2c, 0x6c, 0x03, 0x8d, 0xd9, 0xe8, 0x1f,
+        0xfc, 0xa8, 0xd3, 0xb6, 0xb7, 0x51, 0x04, 0xaf, 0x01, 0x4a, 0xd7, 0x7c, 0xc9, 0xbb, 0x44,
+        0x2e, 0x98,
     ];
     const EXPECTED_UNCONSUMED_NUMERIC_SHA256: [u8; 32] = [
         0x99, 0xfd, 0x1b, 0xfb, 0xbb, 0xa4, 0x13, 0xe7, 0x25, 0xa9, 0xd3, 0x68, 0x43, 0x1e, 0x7c,
@@ -94,7 +94,7 @@ fn compiled_stack_parameter_accessor_consumption_audit() {
     // why they were never in the declared-inert set below. The focused
     // capture after this block proves the engine program itself now reads
     // them.
-    assert_eq!(capture.records().len(), 126_136);
+    assert_eq!(capture.records().len(), 126_158);
     assert_eq!(capture.canonical_sha256(), EXPECTED_ACCESSOR_SHA256);
     assert!(!capture.contains_accessor("undeclared_numeric_value"));
     {
@@ -119,14 +119,14 @@ fn compiled_stack_parameter_accessor_consumption_audit() {
     let numeric_source_keys = store.numeric_source_keys();
     let string_source_keys = store.string_source_keys();
     let drug_introduction_source_keys = store.drug_introduction_source_keys();
-    assert_eq!(numeric_source_keys.len(), 12_108);
+    assert_eq!(numeric_source_keys.len(), 12_130);
     assert_eq!(string_source_keys.len(), 51);
     assert_eq!(drug_introduction_source_keys.len(), 62);
 
     let accessor_numeric_source_keys = capture.source_keys("numeric");
     let accessor_drug_introduction_source_keys = capture.source_keys("drug_introduction_day");
-    // EQ-01 P3 had 596 reads. The four Stage 3C inputs extend this set.
-    assert_eq!(accessor_numeric_source_keys.len(), 600);
+    // EQ-01 P3 had 596 reads. The later stages add 26 inputs.
+    assert_eq!(accessor_numeric_source_keys.len(), 622);
     assert!(capture.source_keys("string").is_empty());
     assert_eq!(
         accessor_drug_introduction_source_keys,
@@ -139,7 +139,7 @@ fn compiled_stack_parameter_accessor_consumption_audit() {
         .union(&accessor_numeric_source_keys)
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(all_consumed_numeric_source_keys.len(), 11_945);
+    assert_eq!(all_consumed_numeric_source_keys.len(), 11_967);
     let unconsumed_numeric_source_keys = numeric_source_keys
         .difference(&all_consumed_numeric_source_keys)
         .cloned()
@@ -305,10 +305,11 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // marker map, changing one byte of the diagnostic_testing leaf
     // (21 records, 109 values, 1,979 bytes unchanged); every other leaf
     // is unchanged and the root re-derives. Stage 3C subsequently added
-    // three supportive-care inputs and one mortality input.
+    // three supportive-care inputs and one mortality input. Stage 4A
+    // reserves the two retired positions even with external rates disabled.
     assert_eq!(
         first.root_sha256_hex(),
-        "92afd6e7d6b37494ed86e01062d5ba4bb862822a9f6c7c0b039a5cbb341c5067"
+        "73090354f452ee1272316ed6bbf995cfb94be27918749283e32688ef2ac0a154"
     );
     assert_eq!(
         first
@@ -325,10 +326,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
         [
             (
                 "acquisition",
-                35,
-                7_997,
-                66_986,
-                "b4b6f85e3c2b4c3bef57489416698c6ed3883e90139028af8b2c500a1ebed8bc".to_string()
+                36,
+                7_998,
+                67_054,
+                "da4e1de81d2b52ac115501009a56b7ed3d49d5309af0ead89b92dec408bd81d6".to_string()
             ),
             (
                 "clinical_progression",

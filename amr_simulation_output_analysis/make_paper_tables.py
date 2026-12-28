@@ -629,7 +629,7 @@ _T1_ROWS: list[tuple[str, str, str]] = [
     ("Model", "Design",
      "The AMR simulation follows individuals in six world regions in daily steps."),
     ("Model", "Scope",
-     "The model represents 42 bacterial species or groups, 62 antibiotics and 46 resistance mechanisms."),
+     "The model represents 40 bacterial infection categories, 62 antibiotics and 46 resistance mechanisms. It includes additional exposure from treatment for H. pylori and TB."),
     ("Run", "Period",
      "A complete base run covers 1930–2025 in 35,040 daily steps. "
      "The full 2022–2025 summary window contains 1,460 steps."),
@@ -941,7 +941,7 @@ _F6_SERIOUS_R_MISSING_NOTE = (
 _F6_TOP_SELECTION_YEAR = 2025
 _F6B_TOP_N_BACTERIA = 15
 # Rifampicin resistance defines MDR-TB, so its any-R percentage is not comparable.
-_F6_EXCLUDED_BACTERIA_SLUGS = frozenset({"mdr_mycobacterium_tuberculosis"})
+_F6_EXCLUDED_BACTERIA_SLUGS = frozenset({"mdr_mycobacterium_tuberculosis", "helicobacter_pylori"})
 _F6_HOSPITAL_REGIONS = [
     "north_america",
     "south_america",
@@ -1324,8 +1324,7 @@ def make_figure_6_resistance_trend(csv_paths: list[Path], out_dir: Path) -> None
             "resistance is the percentage whose bacterium-specific serious-R marker drug has "
             "infection-level any-R above the infection threshold at infection establishment. "
             "Both metrics use the same denominator: all people who acquire an active bacterial "
-            "infection that day. Every line includes MDR Mycobacterium tuberculosis, which "
-            "Figure 6 excludes.",
+            "infection that day. H. pylori and TB contribute treatment exposure only.",
             "Daily percentages are averaged within each calendar year. Days without a new "
             "infection do not contribute. A year without usable days in any run leaves a gap.",
             "Full 1930-2025 data require a simulation run spanning the complete historical period, "
@@ -1605,8 +1604,7 @@ def _f6_report_bacterium_trends(
         "Each run's annual percentage divides its event totals for the days recorded in that "
         "calendar year. A run contributes only where it recorded at least one event for that "
         "bacterium and year, so run counts can vary. A year without a contributing run leaves a gap.",
-        "MDR Mycobacterium tuberculosis is excluded because rifampicin resistance is part of its "
-        "definition.",
+        "H. pylori and TB are represented only through antibiotic exposure.",
     ]
     if axis_note:
         footnotes.append(axis_note)
@@ -1734,7 +1732,6 @@ _F2_PAPER_PARTS: dict[str, tuple[str, str, tuple[str, ...]]] = {
             "Campylobacter jejuni",
             "Citrobacter spp.",
             "Enterobacter spp.",
-            "Helicobacter pylori",
             "Invasive non-typhoidal Salmonella spp.",
             "Morganella spp.",
             "Proteus spp.",
@@ -1844,7 +1841,7 @@ _F2_DISPLAY_NOTE = (
     "No additional class-level potency threshold was applied."
 )
 _F2_EXCLUDED_CLASSES = {"Rifamycins (J04AB)"}
-_F2_EXCLUDED_BACTERIA_SLUGS = {"mdr_mycobacterium_tuberculosis"}
+_F2_EXCLUDED_BACTERIA_SLUGS = {"mdr_mycobacterium_tuberculosis", "helicobacter_pylori"}
 _F2_SUMMARY_MEDIAN_RANGE = "median_range"
 _F2_SUMMARY_MEAN_CI = "mean_ci"
 _F2_BACTERIA_SLUG_NORMALIZATION_OVERRIDES = {
@@ -2400,7 +2397,7 @@ def make_figure_2_calibration_resistance_fit(
 # Figures 2A and 2B — Resistance among active-infection person-days by care setting
 # ---------------------------------------------------------------------------
 
-# Schema 8 records two matching daily counts for each care setting: the active
+# Schema 9 records two matching daily counts for each care setting: the active
 # infection records of a bacterium, and those with a positive stored resistance
 # value for a drug. Both are counted at the end of the day and use the person's
 # hospital tag from the start of that day, so their sums over days are person-days.
@@ -2638,8 +2635,8 @@ def _f2_setting_person_days(
             window = baseline.loc[selected]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("8").all():
-                raise ValueError("schema 8 is required on each selected day")
+            if not window["simulation_summary_schema_version"].eq("9").all():
+                raise ValueError("schema 9 is required on each selected day")
             days.extend(step[selected].tolist())
             run_ids.update(window["run_id"])
             infected = {
@@ -2816,7 +2813,7 @@ def _make_figure_2_setting_resistance_fit(
         unavailable(
             "no-eligible-runs",
             f"No run supplied measured {setting} active-infection person-days for 2022–2025. "
-            "Each run needs the schema 8 simulation CSV recorded by its own calibration summary, "
+            "Each run needs the schema 9 simulation CSV recorded by its own calibration summary, "
             f"with valid daily {setting} counts on every baseline day. Nothing is substituted "
             "for a run that lacks them.",
             problems,
@@ -3267,7 +3264,9 @@ def make_figure_3_calibration_drug_class_share(
     has_simulation = plot_df["_sim_med"].notna().any()
     _save_figure(
         fig, out_dir, stem, title,
-        "Each share divides a class's active drug-days by the total across configured classes. "
+        "Each share divides a class's active drug-days by all modelled drug-days, including "
+        "treatment for H. pylori and TB. The historical rifamycin target predates this change "
+        "and is excluded from scoring pending review. "
         + f"{_paper_run_note(n, has_simulation)} {_PAPER_SHORT_BAR_NOTE}",
         footnotes + _DRUG_CLASS_TARGET_SOURCE_NOTES,
         agg=agg,
@@ -3436,7 +3435,7 @@ def _figure_7_rows_from_simulation_csv(
 
     header = _simulation_csv_columns(csv_path)
     if not header or not set(_F7_REQUIRED_COLUMNS).issubset(header):
-        report("missing required schema-8 regional observations or run metadata")
+        report("missing required schema-9 regional observations or run metadata")
         return []
     if any(f"{name}.1" in header for name in _F7_REQUIRED_COLUMNS):
         report("duplicate regional input columns")
@@ -3466,8 +3465,8 @@ def _figure_7_rows_from_simulation_csv(
             or not 1 <= int(ids.iloc[0]) <= 1_000_000):
         report("expected one valid baseline run ID")
         return []
-    if not window["simulation_summary_schema_version"].eq("8").all():
-        report("schema 8 is required throughout the baseline window")
+    if not window["simulation_summary_schema_version"].eq("9").all():
+        report("schema 9 is required throughout the baseline window")
         return []
     if not window["regional_resistance_collected"].eq("1").all():
         report("regional observations were not collected throughout the baseline window")
@@ -3632,6 +3631,7 @@ _F8_DETAILED_CONTEXT_COLUMNS: list[tuple[str, str]] = [
         "Other: no active infection",
         "currently_taking_drug_count_other_no_active_modelled_infection",
     ),
+    ("External treatment only", "external_only_users"),
     ("Unknown / legacy", "currently_taking_drug_count_other_unknown_or_legacy"),
 ]
 
@@ -3642,6 +3642,7 @@ _F8_CONTEXT_COLOURS: dict[str, str] = {
     "Other": "#76183B",
     "Other: active asymptomatic infection": "#B64D6E",
     "Other: no active infection": "#76183B",
+    "External treatment only": "#406E82",
     "Unknown / legacy": "#300713",
 }
 
@@ -3894,13 +3895,11 @@ def make_figure_8_antibiotic_use_by_context(
         out_dir,
         _F8_STEM,
         _F8_TITLE,
-        "Context is assigned when each antibiotic course starts and is retained until that "
-        "course stops. People taking multiple antibiotics are assigned to one category using "
-        "priority: targeted, empiric, prophylaxis, other active asymptomatic modelled bacterial "
-        "infection, other no active modelled infection, then unknown/legacy. 'Other: no active "
-        "modelled infection' is a proxy for non-bacterial, non-modelled, or background prescribing, "
-        "not a direct viral diagnosis. 'Unknown/legacy' indicates missing or legacy context labels "
-        "and should be near zero in new runs.",
+        "Each person counts once. Ordinary prescribing takes priority over concurrent "
+        "H. pylori or TB treatment. The external-only group includes people whose only "
+        "current antibiotics are for these conditions. Ordinary contexts are prioritised "
+        "in the order targeted, empiric, prophylaxis, other active asymptomatic infection, "
+        "other without active infection and unknown.",
         footnotes,
         agg=agg if not problems else None,
         extra_html=_paper_caption(_F8_TITLE) + summary_table_html,
@@ -8545,7 +8544,7 @@ _SF5_TITLE = "Supplementary Figure S5. Diagnostic testing and targeted-treatment
 _SF5_STEM = _report_stem("make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade")
 _SF5_COLLECTION_ENABLED_COLUMN = "diagnostic_cascade_collection_enabled"
 _SF5_SCHEMA_COLUMN = "simulation_summary_schema_version"
-_SF5_REQUIRED_MESSAGE = "S5 requires a schema-8 simulation summary with diagnostic-cascade collection enabled."
+_SF5_REQUIRED_MESSAGE = "S5 requires a schema-9 simulation summary with diagnostic-cascade collection enabled."
 _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "eligible",
@@ -8618,7 +8617,7 @@ def _sf5_definitions_table_html() -> str:
             "AST result availability records completion of resistance/susceptibility testing.",
             "A genuinely new course is attributed to the active identified bacteria considered at selection. Effectiveness is not restricted to the newly selected drug.",
             "All downstream stages are assigned back to the episode's cascade-entry timestep/year. The model uses daily timesteps, so same-day order is not a precise sub-day clinical timestamp.",
-            "The diagnostic cascade excludes H. pylori. T. pallidum remains included.",
+            "The diagnostic cascade excludes H. pylori and TB. T. pallidum remains included.",
             "Counts are raw simulated counts. Episodes that resolve, die, or are censored before a later stage remain in the earlier-stage denominator and are not imputed into later stages.",
         ],
     })
@@ -8744,8 +8743,8 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             problems.append(f"{csv_path.name}: simulation CSV has no rows.")
             continue
 
-        if not df[_SF5_SCHEMA_COLUMN].eq("8").all():
-            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 8.")
+        if not df[_SF5_SCHEMA_COLUMN].eq("9").all():
+            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 9.")
             continue
         run_id = csv_path.stem
         if "run_id" in df.columns:
@@ -8981,8 +8980,7 @@ _SF6_REQUIRED_MESSAGE = (
 )
 _SF6_SPECIAL_ORGANISM_NOTES = {
     "mdr_mycobacterium_tuberculosis": (
-        "special organism; MDR-TB is excluded from serious-R summaries because "
-        "rifampicin resistance is definitional in the MDR-TB model"
+        "External treatment only"
     ),
 }
 
@@ -10736,8 +10734,8 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
             window = baseline.loc[days.ge(first) & days.lt(stop)]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("8").all():
-                raise ValueError("schema 8 required")
+            if not window["simulation_summary_schema_version"].eq("9").all():
+                raise ValueError("schema 9 required")
             run_ids.update(window["run_id"])
             counts = [_f2_setting_exact_counts(window[name]) for name in _CFR_COLUMNS]
             for day, vector, values in zip(window["time_step"], window[acquisitions], zip(*counts)):
@@ -10880,7 +10878,7 @@ def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict
 
     if not included:
         _save_figure(None, out_dir, _CFR_STEM, _CFR_TITLE,
-                     "Figure 15 requires a complete 2022–2025 baseline window with schema 8 follow-up counts.",
+                     "Figure 15 requires a complete 2022–2025 baseline window with schema 9 follow-up counts.",
                      excluded, status="no-eligible-runs")
         return
 

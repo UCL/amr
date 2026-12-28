@@ -375,6 +375,31 @@ pub(super) fn death(cause: u8) -> &'static str {
 }
 
 // Use model names and actual patient exposures. No inferred prescribing indication.
+#[cfg(test)]
+#[test]
+fn external_therapy_shows_both_indications_on_one_line() {
+    let mut store = TreatmentExposureStore::new(1);
+    store.enable_context_tracking();
+    let drug = DRUG_SHORT_NAMES
+        .iter()
+        .position(|&d| d == "amoxicillin")
+        .unwrap();
+    store.begin_external(0, 0, drug, 100, 14, 1.0);
+    store.start_with_context(
+        0,
+        drug,
+        103,
+        1.0,
+        crate::engine_v3::treatment::TreatmentUseContext::Targeted,
+    );
+    assert_eq!(
+        drug_list(&store, 0),
+        "amoxicillin:1.00000:Targeted + H. pylori:100"
+    );
+    store.stop(0, drug);
+    assert_eq!(drug_list(&store, 0), "amoxicillin:1.00000:H. pylori:100");
+}
+
 fn drug_list(store: &TreatmentExposureStore, p: usize) -> String {
     let mut current = store
         .records_for_person(p)
@@ -384,9 +409,22 @@ fn drug_list(store: &TreatmentExposureStore, p: usize) -> String {
     current
         .iter()
         .map(|r| {
+            let mut labels = Vec::new();
+            let bit = 1u64 << r.drug;
+            if store.ordinary_mask(p) & bit != 0 {
+                labels.push(format!("{:?}", r.context));
+            }
+            for (kind, mask) in store.external_masks(p).into_iter().enumerate() {
+                if mask & bit != 0 {
+                    labels.push(["H. pylori", "DS-TB", "MDR/RR-TB"][kind].to_owned());
+                }
+            }
             format!(
-                "{}:{:.5}:{:?}:{}",
-                DRUG_SHORT_NAMES[r.drug as usize], r.level, r.context, r.current_start_day
+                "{}:{:.5}:{}:{}",
+                DRUG_SHORT_NAMES[r.drug as usize],
+                r.level,
+                labels.join(" + "),
+                r.current_start_day
             )
         })
         .collect::<Vec<_>>()

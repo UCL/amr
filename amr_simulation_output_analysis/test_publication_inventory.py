@@ -129,7 +129,7 @@ def daily_stocks(bacterium, hospital, community):
 
 def write_csv(path, counts):
     """Record the same counts on every baseline day of 2022–2025."""
-    daily_frame().assign(simulation_summary_schema_version=8, **counts).to_csv(path, index=False)
+    daily_frame().assign(simulation_summary_schema_version=9, **counts).to_csv(path, index=False)
 
 
 def table(heading, columns, rows):
@@ -359,14 +359,14 @@ class PublishedFigureTests(unittest.TestCase):
         reference = paper.REPO_ROOT / DATA_DIR / "resistance_targets_v2.csv"
         bacteria = pd.read_csv(reference)["bacteria"].unique().tolist()
         run = benchmark_run(bacteria)
-        # Figure 2 excludes MDR tuberculosis as a special case.
-        eligible = {name for name in bacteria if "tuberculosis" not in name}
+        # Figure 2 measures resistance in the 40 explicit organisms.
+        eligible = {name for name in bacteria if "tuberculosis" not in name and "pylori" not in name}
         expected = {
             "2i": {name for name in eligible if GRAM_POSITIVE_GENERA & set(name.split())},
             "2ii": {name for name in eligible if ENTERIC_GENERA & set(name.split())},
         }
         expected["2iii"] = eligible - expected["2i"] - expected["2ii"]
-        self.assertEqual([len(group) for group in expected.values()], [9, 17, 15])
+        self.assertEqual([len(group) for group in expected.values()], [9, 16, 15])
         for part, group in expected.items():
             with self.subTest(part=part), TemporaryDirectory() as temporary:
                 with redirect_stdout(StringIO()):

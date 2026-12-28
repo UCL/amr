@@ -264,19 +264,19 @@ impl std::error::Error for MatchedBaselineInputError {}
 
 // The reference identity belongs to the reviewed values, not to whatever
 // happens to be compiled today. A legitimate edit creates a new identity.
-// Check the historical file separately before adding the four disabled V3 controls.
+// Check the historical file separately before adding the disabled V3 controls.
 #[cfg(test)]
 const ORIGINAL_EQ01_SHA256: [u8; 32] = [
     0x3f, 0xdd, 0x0d, 0x4b, 0x14, 0x18, 0x23, 0x6f, 0x8c, 0xea, 0x7c, 0x07, 0x9b, 0x4c, 0xe7, 0xf2,
     0x50, 0xc9, 0xf7, 0x2c, 0x8d, 0xb2, 0x66, 0x4e, 0x15, 0xf0, 0xc6, 0xab, 0x13, 0x6c, 0x23, 0x85,
 ];
 const V1_REFERENCE_INPUT_SHA256: [u8; 32] = [
-    0x3a, 0xbb, 0x71, 0x66, 0x42, 0x72, 0xc2, 0xf5, 0x94, 0xae, 0x7e, 0x0c, 0x37, 0xb9, 0x00, 0x41,
-    0x7c, 0xbe, 0x99, 0x8f, 0x9a, 0x97, 0xf4, 0xdf, 0x19, 0x8f, 0x03, 0x8c, 0xd2, 0x66, 0xe3, 0x1e,
+    0x8f, 0x51, 0x58, 0x03, 0x94, 0x27, 0x6a, 0xae, 0x9f, 0x69, 0x42, 0xe0, 0x35, 0xfc, 0xed, 0xf0,
+    0xb7, 0x41, 0x5a, 0x6a, 0x62, 0xd6, 0xd2, 0x61, 0x7b, 0xba, 0x1f, 0x56, 0xce, 0xb7, 0x12, 0x52,
 ];
 const V1_INPUT_LAYOUT_SHA256: [u8; 32] = [
-    0xce, 0x44, 0xf5, 0xb5, 0x64, 0x89, 0x3a, 0x17, 0xa3, 0xa6, 0x88, 0x81, 0x1e, 0xed, 0xbd, 0x4b,
-    0x3a, 0x15, 0x3b, 0xed, 0x41, 0xb8, 0x8a, 0x7e, 0xd0, 0xbb, 0xcb, 0x77, 0x43, 0xa2, 0x8a, 0xd4,
+    0x19, 0x37, 0xde, 0xf5, 0xd1, 0xa0, 0x26, 0x87, 0x83, 0x1e, 0x29, 0xd5, 0x17, 0xd2, 0xb8, 0xe2,
+    0x9b, 0xc9, 0xd3, 0xaa, 0x8d, 0x84, 0x79, 0xe0, 0x5e, 0x9c, 0x0d, 0x53, 0x72, 0xf9, 0xbb, 0xbb,
 ];
 
 // Exact v3 construction-time `get_or_default` consumption after the EQ-01 P2
@@ -1521,7 +1521,29 @@ mod matched_baseline_input_tests {
             let mut rows = include_str!("../tests/fixtures/eq01-inputs.txt")
                 .lines()
                 .filter(|line| !line.starts_with('#'));
-            const EXTRA: [&str; 4] = [
+            const EXTRA: [&str; 26] = [
+                "external_ds_tb_days",
+                "external_ds_tb_rate_africa",
+                "external_ds_tb_rate_asia",
+                "external_ds_tb_rate_europe",
+                "external_ds_tb_rate_north_america",
+                "external_ds_tb_rate_oceania",
+                "external_ds_tb_rate_south_america",
+                "external_h_pylori_days",
+                "external_h_pylori_rate_africa",
+                "external_h_pylori_rate_asia",
+                "external_h_pylori_rate_europe",
+                "external_h_pylori_rate_north_america",
+                "external_h_pylori_rate_oceania",
+                "external_h_pylori_rate_south_america",
+                "external_rr_tb_injectable_days",
+                "external_rr_tb_rate_africa",
+                "external_rr_tb_rate_asia",
+                "external_rr_tb_rate_europe",
+                "external_rr_tb_rate_north_america",
+                "external_rr_tb_rate_oceania",
+                "external_rr_tb_rate_south_america",
+                "external_treatment_enabled",
                 "serious_illness_baseline_admission_probability",
                 "serious_illness_infection_admission_probability",
                 "serious_illness_duration_days",

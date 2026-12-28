@@ -400,6 +400,62 @@ pub struct DailySummaryLayout {
     count_len: usize,
 }
 
+/// Ordered schema-9 tail. Four blocks of three follow the indication order
+/// in treatment::external, followed by unique users, deaths, recoveries and
+/// component counts. Kept outside the earlier families to preserve offsets.
+pub(crate) const EXTERNAL_NAMES: [&str; 50] = [
+    "h_pylori_treatment_starts",
+    "ds_tb_treatment_starts",
+    "rr_tb_treatment_starts",
+    "h_pylori_on_treatment",
+    "ds_tb_on_treatment",
+    "rr_tb_on_treatment",
+    "h_pylori_toxicity_stops",
+    "ds_tb_toxicity_stops",
+    "rr_tb_toxicity_stops",
+    "h_pylori_deaths_toxicity_during_treatment",
+    "ds_tb_deaths_toxicity_during_treatment",
+    "rr_tb_deaths_toxicity_during_treatment",
+    "external_only_users",
+    "ordinary_and_external_users",
+    "ordinary_users",
+    "users_excluding_rifampicin",
+    "users_excluding_rifampicin_and_h_pylori",
+    "deaths_background_excess_serious_illness",
+    "symptomatic_recovered",
+    "symptomatic_recovered_without_prescription",
+    "symptomatic_recovered_without_exposure",
+    "nonsevere_recovered",
+    "nonsevere_recovered_without_prescription",
+    "nonsevere_recovered_without_exposure",
+    "h_pylori_drug_days_amoxicillin",
+    "h_pylori_drug_days_clarithromycin",
+    "h_pylori_drug_days_metronidazole",
+    "h_pylori_drug_days_tetracycline",
+    "h_pylori_drug_days_furazolidone",
+    "h_pylori_drug_days_levofloxacin",
+    "ds_tb_drug_days_rifampicin",
+    "rr_tb_drug_days_levofloxacin",
+    "rr_tb_drug_days_amikacin",
+    "rr_tb_drug_days_ciprofloxacin",
+    "rr_tb_drug_days_ofloxacin",
+    "rr_tb_drug_days_linezolid",
+    "rr_tb_drug_days_moxifloxacin",
+    "external_only_drug_days_amoxicillin",
+    "external_only_drug_days_clarithromycin",
+    "external_only_drug_days_metronidazole",
+    "external_only_drug_days_tetracycline",
+    "external_only_drug_days_furazolidone",
+    "external_only_drug_days_levofloxacin",
+    "external_only_drug_days_rifampicin",
+    "external_only_drug_days_amikacin",
+    "external_only_drug_days_ciprofloxacin",
+    "external_only_drug_days_ofloxacin",
+    "external_only_drug_days_linezolid",
+    "external_only_drug_days_moxifloxacin",
+    "h_pylori_only_drug_days_levofloxacin",
+];
+
 impl DailySummaryLayout {
     pub fn new(bacteria_count: usize) -> Self {
         assert_eq!(DailyDeathCause::COUNT, V1_OUTPUT_DEATH_CAUSE_COUNT);
@@ -442,6 +498,7 @@ impl DailySummaryLayout {
             DailyClinicalEpisodeCount::COUNT,
             DailyTrailingWindowCount::COUNT,
             super::resistant_case_fatality::CELLS,
+            EXTERNAL_NAMES.len(),
         ]
         .into_iter()
         .try_fold(DailyScalar::COUNT, usize::checked_add)
@@ -571,7 +628,11 @@ impl DailySummaryLayout {
 
     #[inline]
     fn case_fatality_range(self) -> std::ops::Range<usize> {
-        self.trailing_window_range().end..self.count_len
+        self.trailing_window_range().end..self.count_len - EXTERNAL_NAMES.len()
+    }
+
+    fn external_range(self) -> std::ops::Range<usize> {
+        self.count_len - EXTERNAL_NAMES.len()..self.count_len
     }
 
     #[inline]
@@ -2298,6 +2359,10 @@ impl<'a> DailyInfectionContextSummaryRow<'a> {
 }
 
 impl<'a> DailySummaryRow<'a> {
+    pub(crate) fn external_counts(self) -> &'a [u64] {
+        &self.counts[self.layout.external_range()]
+    }
+
     pub(crate) fn case_fatality_counts(self) -> &'a [u64] {
         &self.counts[self.layout.case_fatality_range()]
     }
@@ -2611,6 +2676,16 @@ pub(crate) struct WorkerDailySummary {
 }
 
 impl WorkerDailySummary {
+    pub(crate) fn external_counts_mut(&mut self) -> &mut [u64] {
+        &mut self.counts[self.layout.external_range()]
+    }
+
+    pub(crate) fn add_external(&mut self, index: usize, n: u64) {
+        if self.enabled() {
+            self.external_counts_mut()[index] += n;
+        }
+    }
+
     pub(crate) fn case_fatality_counts_mut(&mut self) -> &mut [u64] {
         &mut self.counts[self.layout.case_fatality_range()]
     }
@@ -5101,14 +5176,14 @@ mod tests {
             layout.count_len() + 3 * person_words,
             "worker allocation includes current-drug and two B09 person bitsets"
         );
-        assert_eq!(frame.counts.len(), 2_667);
+        assert_eq!(frame.counts.len(), 2_717);
         assert_eq!(frame.s82_scratch_resident_bytes(), 0);
         let exchange = DailySummaryExchange::new(
             3, layout, false, false, false, false, false, false, 62, false, false,
         );
-        assert_eq!(exchange.slot_stride, 2_512);
-        assert_eq!(exchange.slot_counts.len(), 3 * 2_512);
-        assert_eq!(exchange.global_counts.len(), 2_511);
+        assert_eq!(exchange.slot_stride, 2_568);
+        assert_eq!(exchange.slot_counts.len(), 3 * 2_568);
+        assert_eq!(exchange.global_counts.len(), 2_561);
     }
 
     #[test]
@@ -5133,7 +5208,7 @@ mod tests {
         assert_eq!(layout.clinical_episode_range(), 2_380..2_413);
         assert_eq!(layout.trailing_window_range(), 2_413..2_419);
         assert_eq!(layout.case_fatality_range(), 2_419..2_511);
-        assert_eq!(layout.count_len(), 2_511);
+        assert_eq!(layout.count_len(), 2_561);
         assert_eq!(
             (layout.acquisition_hospital_region_range().end - layout.acquisition_context_start())
                 * std::mem::size_of::<u64>(),
@@ -5145,7 +5220,7 @@ mod tests {
             264,
             "B20-B22 add exactly 33 scalar cells to each semantic row"
         );
-        assert_eq!(layout.count_len().next_multiple_of(CACHE_LINE_WORDS), 2_512);
+        assert_eq!(layout.count_len().next_multiple_of(CACHE_LINE_WORDS), 2_568);
         assert_eq!(
             DailyTrailingWindowCount::COUNT * std::mem::size_of::<u64>(),
             48,
@@ -5162,14 +5237,14 @@ mod tests {
         let people = 3_328usize;
         let person_words = people.div_ceil(u64::BITS as usize);
         let frame = WorkerDailySummary::new(layout, people, u64::MAX >> (64 - 42));
-        assert_eq!(frame.counts.len(), 2_511 + 3 * person_words);
+        assert_eq!(frame.counts.len(), 2_561 + 3 * person_words);
         assert_eq!(frame.s82_scratch_resident_bytes(), 0);
         let exchange = DailySummaryExchange::new(
             3, layout, false, false, false, false, false, false, 62, false, false,
         );
-        assert_eq!(exchange.slot_stride, 2_512);
-        assert_eq!(exchange.slot_counts.len(), 3 * 2_512);
-        assert_eq!(exchange.global_counts.len(), 2_511);
+        assert_eq!(exchange.slot_stride, 2_568);
+        assert_eq!(exchange.slot_counts.len(), 3 * 2_568);
+        assert_eq!(exchange.global_counts.len(), 2_561);
 
         let mut log = DailySummaryLog::new(layout);
         log.push(7, &vec![0; layout.count_len()]);

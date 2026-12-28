@@ -194,6 +194,7 @@ pub struct AcquisitionProgram {
     cdiff_carrier_progression_max_log_odds: f64,
     hospital_log_odds_by_bacteria: Vec<f64>,
     microbiome_vs_infection_log_odds_by_bacteria: Vec<f64>,
+    external_only_mask: u64,
     tb_bacteria_idx: Option<usize>,
     gonorrhoeae_bacteria_idx: Option<usize>,
     tb_era_multiplier: [f64; 3],
@@ -353,6 +354,7 @@ impl AcquisitionProgram {
             "resistance.tb_guaranteed_rifampicin_probability",
             self.tb_guaranteed_rifampicin_resistance,
         );
+        identity.u64("external_only_bacteria", self.external_only_mask);
         identity.finish("acquisition")
     }
 
@@ -421,6 +423,17 @@ impl AcquisitionProgram {
                 .bacteria
                 .microbiome_vs_infection_log_odds
                 .clone(),
+            // These positions are reserved even in a no-exposure sensitivity run.
+            external_only_mask: BACTERIA_LIST
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| {
+                    matches!(
+                        **b,
+                        "helicobacter_pylori" | "mdr_mycobacterium_tuberculosis"
+                    )
+                })
+                .fold(0, |m, (i, _)| m | (1u64 << i)),
             tb_bacteria_idx: BACTERIA_LIST
                 .iter()
                 .position(|&bacteria| bacteria == "mdr_mycobacterium_tuberculosis"),
@@ -811,7 +824,15 @@ impl AcquisitionProgram {
     }
 
     #[inline]
+    pub(crate) fn active_organisms(&self, mask: u64) -> u64 {
+        mask & !self.external_only_mask
+    }
+
+    #[inline]
     pub fn special_multiplier(&self, bacteria_idx: usize, year: f64) -> f64 {
+        if self.external_only_mask & (1u64 << bacteria_idx) != 0 {
+            return 0.0;
+        }
         if self.tb_bacteria_idx == Some(bacteria_idx) {
             if year < 1944.0 {
                 self.tb_era_multiplier[0]
@@ -854,6 +875,9 @@ impl AcquisitionProgram {
 
     #[inline]
     fn maximum_special_multiplier(&self, bacteria_idx: usize) -> f64 {
+        if self.external_only_mask & (1u64 << bacteria_idx) != 0 {
+            return 0.0;
+        }
         if self.tb_bacteria_idx == Some(bacteria_idx) {
             self.tb_era_multiplier.into_iter().fold(0.0, f64::max)
         } else if self.gonorrhoeae_bacteria_idx == Some(bacteria_idx) {
@@ -3766,9 +3790,8 @@ impl ExpectedHazardStratumReport {
 /// Env-gated prevention-gate telemetry constants (development diagnostic).
 pub(crate) const PREVENTION_GATE_CUT_STEP: u64 = 2_555;
 pub(crate) const PREVENTION_GATE_CELL_COUNT: usize = 8;
-/// v3 caps concurrent current courses at three (`MAX_CURRENT_DRUGS`), so
-/// per-event drug counts are histogrammed exactly in bins 0..=3.
-pub(crate) const PREVENTION_GATE_MAX_CURRENT_DRUGS: usize = 3;
+/// Three ordinary drugs, up to three eradication components and up to three TB components.
+pub(crate) const PREVENTION_GATE_MAX_CURRENT_DRUGS: usize = 3 + 3 + 3;
 const PREVENTION_GATE_DRUG_LANES: usize = 62;
 
 /// Cell index encoding: `carrier << 2 | post_cut << 1 | hospital`.
@@ -6736,6 +6759,25 @@ mod tests {
     }
 
     #[test]
+    fn external_only_infections_and_carriage_have_zero_envelopes() {
+        let program = AcquisitionProgram::from_default_store();
+        for name in ["helicobacter_pylori", "mdr_mycobacterium_tuberculosis"] {
+            let b = BACTERIA_LIST.iter().position(|&x| x == name).unwrap();
+            for c in 0..ACQUISITION_CONTEXT_COUNT {
+                let context = context_from_index(c);
+                assert_eq!(program.infection_envelope_probability(b, context), 0.0);
+                assert_eq!(
+                    program.microbiome_envelope_probability(b, context, 10.0),
+                    0.0
+                );
+            }
+            for year in [1930., 1970., 2000., 2025.] {
+                assert_eq!(program.special_multiplier(b, year), 0.0);
+            }
+        }
+    }
+
+    #[test]
     fn acquisition_envelopes_dominate_every_supported_state() {
         let program = AcquisitionProgram::from_default_store();
         for bacteria_idx in 0..program.bacteria_count() {
@@ -8478,10 +8520,10 @@ mod tests {
         assert!(cell.bounds_ok());
 
         // Histograms: one observation per event per kind.
-        assert_eq!(cell.k_current, [1, 3, 1, 0]);
-        assert_eq!(cell.k_base_qualifying, [2, 2, 1, 0]);
-        assert_eq!(cell.k_resistance_blocked, [3, 2, 0, 0]);
-        assert_eq!(cell.k_final_qualifying, [3, 2, 0, 0]);
+        assert_eq!(cell.k_current, [1, 3, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cell.k_base_qualifying, [2, 2, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cell.k_resistance_blocked, [3, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cell.k_final_qualifying, [3, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
         // Zero bins bind to the input arms.
         assert_eq!(cell.k_current[0], cell.no_current);
         assert_eq!(

@@ -423,7 +423,8 @@ class PaperMainFigureTests(unittest.TestCase):
         self.assertAlmostEqual(axis.patches[0].get_width(), 3.0)
         self.assertEqual(axis.child_axes[0].get_xlabel(), "Percentage of people on antibiotics (%)")
         key = [text.get_text() for text in page["figure"].legends[0].get_texts()]
-        self.assertIn("Prophylaxis (16.7%)", key)
+        self.assertIn("Prophylaxis (14.3%)", key)
+        self.assertIn("External treatment only (14.3%)", key)
 
         page = self.render(
             paper.make_figure_8_antibiotic_use_by_context,

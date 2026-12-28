@@ -177,7 +177,12 @@ function draw(c){
  const drugs=[...new Set(a.flatMap(d=>d.current_drugs.map(r=>r[0])))];
  yy+=8;
  if(!drugs.length)lane("No current drug",()=>null);
- for(const name of drugs)lane(nice(name),d=>{const r=d.current_drugs.find(x=>x[0]===name);return r?[teal,r[3]===d.step?"+":""]:null});
+ for(const name of drugs)lane(nice(name),d=>{
+   const r=d.current_drugs.find(x=>x[0]===name);
+   if(!r)return null;
+   const external=/H\. pylori|DS-TB|MDR\/RR-TB/.test(r[2]);
+   return [external?"#7353a3":teal,r[3]===d.step?"+":""];
+ });
  const H=yy;
  let back="",front="";
  if(c.out.startsWith("cleared")){
@@ -226,8 +231,8 @@ function detail(day){
  $("details").innerHTML=values;
  $("panel").hidden=d.ast!=="ready";
  $("panel").textContent="AST · reported positive drugs · "+(d.reported_positive_drugs?.split("|").map(nice).join(", ")||"None");
- const therapy=d.current_drugs.map(([drug,level,context,start])=>nice(drug)+" · level "+format(level)+(context==="None"?"":" · "+nice(context.replace(/([a-z])([A-Z])/g,"$1 $2")))+" · course start day "+(start-c.acquisition_day));
- $("drugs").textContent=(follow?"The original infection has cleared. ":"")+
+ const therapy=d.current_drugs.map(([drug,level,context,start])=>nice(drug)+" · level "+format(level)+(context==="None"?"":" · "+context.split(" + ").map(c=>/TB$|pylori$/.test(c)?c:nice(c.replace(/([a-z])([A-Z])/g,"$1 $2"))).join(" + "))+" · course start day "+(start-c.acquisition_day));
+ $("drugs").textContent=(therapy.length?"Purple indicates treatment for H. pylori or TB, including shared courses. ":"")+(follow?"The original infection has cleared. ":"")+
   (follow&&d.state.startsWith("death")?"Treatment details unavailable after death.":therapy.length?"Current treatment · "+therapy.join("   |   "):"No current antibiotic recorded.")+
   (d.state.startsWith("death")&&!follow?" Death preceded today's level update.":"");
 }

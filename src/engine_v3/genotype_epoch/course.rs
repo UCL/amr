@@ -221,6 +221,7 @@ impl Episode {
 // An exposure means any current antibiotic during the episode, irrespective of indication.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Observation {
+    pub(super) prescribed: bool,
     pub(super) ever_severe: bool,
     pub(super) ever_septic: bool,
     pub(super) severe_at_onset: bool,
@@ -244,6 +245,9 @@ pub struct CourseSummary {
     pub unresolved: u64,
     // Subsets or totals for completed, non-death episodes.
     pub nonsevere_without_antibiotic: u64,
+    pub nonsevere_without_prescription: u64,
+    pub symptomatic_without_prescription: u64,
+    pub symptomatic_without_exposure: u64,
     pub severe_at_onset: u64,
     pub sought_attention: u64,
     pub ever_symptomatic: u64,
@@ -295,12 +299,16 @@ impl CourseSummary {
             self.severe_recovered += 1;
         } else if symptomatic {
             self.nonsevere_recovered += 1;
+            self.nonsevere_without_prescription += u64::from(!h.prescribed);
             self.nonsevere_without_antibiotic += u64::from(h.first_antibiotic_day.is_none());
         } else {
             self.never_symptomatic_recovered += 1;
         }
         self.severe_at_onset += u64::from(h.severe_at_onset);
         self.sought_attention += u64::from(episode.has_sought_medical_attention);
+        self.symptomatic_without_prescription += u64::from(symptomatic && !h.prescribed);
+        self.symptomatic_without_exposure +=
+            u64::from(symptomatic && h.first_antibiotic_day.is_none());
         self.ever_symptomatic += u64::from(symptomatic);
         self.ever_residual += u64::from(h.residual_days > 0);
         self.ever_exposed += u64::from(h.first_antibiotic_day.is_some());
@@ -315,6 +323,25 @@ impl CourseSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_exposure_is_not_a_prescription_for_the_episode() {
+        let mut summary = CourseSummary::default();
+        let mut incidental = Episode::new(8, 7, 3.0);
+        incidental.symptom_onset(11);
+        incidental.observe_day(11, 1.0, SYMPTOMS, true);
+        summary.recovered(&incidental, 0);
+        assert_eq!(summary.nonsevere_without_antibiotic, 0);
+        assert_eq!(summary.nonsevere_without_prescription, 1);
+        assert_eq!(summary.symptomatic_without_prescription, 1);
+        assert_eq!(summary.symptomatic_without_exposure, 0);
+        let mut untreated = Episode::new(16, 7, 3.0);
+        untreated.symptom_onset(12);
+        untreated.observe_day(12, 1.0, SYMPTOMS, false);
+        summary.recovered(&untreated, 0);
+        assert_eq!(summary.nonsevere_without_antibiotic, 1);
+        assert_eq!(summary.nonsevere_without_prescription, 2);
+    }
 
     #[test]
     fn severity_is_fixed_per_episode_and_centred_on_the_existing_threshold() {

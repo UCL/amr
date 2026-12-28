@@ -2224,12 +2224,34 @@ mod parameter_use_audit {
         assert_eq!(
             loaded_not_read_by_original,
             [
+                "external_ds_tb_days",
+                "external_ds_tb_rate_africa",
+                "external_ds_tb_rate_asia",
+                "external_ds_tb_rate_europe",
+                "external_ds_tb_rate_north_america",
+                "external_ds_tb_rate_oceania",
+                "external_ds_tb_rate_south_america",
+                "external_h_pylori_days",
+                "external_h_pylori_rate_africa",
+                "external_h_pylori_rate_asia",
+                "external_h_pylori_rate_europe",
+                "external_h_pylori_rate_north_america",
+                "external_h_pylori_rate_oceania",
+                "external_h_pylori_rate_south_america",
+                "external_rr_tb_injectable_days",
+                "external_rr_tb_rate_africa",
+                "external_rr_tb_rate_asia",
+                "external_rr_tb_rate_europe",
+                "external_rr_tb_rate_north_america",
+                "external_rr_tb_rate_oceania",
+                "external_rr_tb_rate_south_america",
+                "external_treatment_enabled",
                 "serious_illness_baseline_admission_probability",
                 "serious_illness_duration_days",
                 "serious_illness_excess_death_probability_per_day",
                 "serious_illness_infection_admission_probability",
             ],
-            "Only the Stage 3C controls extend the original read set"
+            "Only the Stage 3C and 4A controls extend the original read set"
         );
 
         // The sweep.

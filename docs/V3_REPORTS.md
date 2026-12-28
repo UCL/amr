@@ -42,7 +42,7 @@ for the snapshot alone. Both standalone commands require `--simulation-csv`.
 Job Runner supplies its own `--csv`, selection and cache directory
 automatically.
 
-A run with the committed defaults produces a 64,804-column main CSV
+A run with the committed defaults produces a 64,854-column main CSV
 (`simulation_summary_<id>.csv`) and a 31,504-column regional resistance CSV.
 A local run from a settings JSON omits the regional file. Keep the run
 manifest (`run_manifest_<id>.json`) beside the main CSV. The plot reader uses
@@ -111,6 +111,8 @@ for a snapshot. The [earlier engine](../README.md#runs-from-the-earlier-engine)
 wrote a different output format with a shorter reporting window. Use the
 reader from its own revision for its reports.
 
+[Stage 4A treatment outputs](v3_full_output_reporting_reference.md#external-treatment-and-recovery) are in the main CSV and the calibration text report. The 42 organism positions are retained. Two are reserved and excluded from clinical comparisons. The 40 active incidence references sum to 19.8364% per year. Drug shares include external treatment and the historical rifamycin share is excluded from scoring until recalibration. Scores should only be compared within the same model and reporting revision.
+
 The current definition, `amr.v3.summary.v2`, takes its targets from commit
 `c437b6721039a0a21d61745ce94d68e81a767003` and compares them with current
 model output. The [reference manifest](../data/v3/v3_summary_references_v2.json)
@@ -130,7 +132,7 @@ Do not combine snapshots or compare scores across definitions.
 The death benchmark covers 33 bacterial pathogens in GBD 2019. The model covers
 a different set and excludes deaths involving only H. pylori or MDR-TB from
 the headline. The organism mortality score also excludes these two rows.
-The infection and carriage comparisons retain them. The sepsis point and
+Stage 4A excludes both from infection and carriage comparisons. The sepsis point and
 range are assumptions about the bacterial subset of all-cause sepsis.
 The [range registry](../data/v3/calibration_target_ranges_v1.csv) records
 which intervals come from studies and which are derived. The seven
@@ -244,7 +246,7 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   people per year in 2022–2025, without targets. The calibration snapshot compares
   incidence with targets. Incidence is set by parameters, so close agreement there
   is not independent evidence for the model.
-- **Figure 15** uses the 92 `cfr30_` columns of the schema-8 main CSV. Each row
+- **Figure 15** uses the 92 `cfr30_` columns of the schema-9 main CSV. Each row
   of the figure compares resistant (red) and susceptible (blue) episodes for
   one model marker. Shading gives the broad mortality band for the resistant
   group in [WHO BPPL 2024, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43).
@@ -368,7 +370,7 @@ scope. Background and toxicity counts have broader coverage. The combined
 curve adds the reported causes. It does not estimate regional all-cause
 mortality. The same distinction applies to the regional age charts.
 
-The calibration snapshot and paper Figure 14 can use the schema-8 main CSV
+The calibration snapshot and paper Figure 14 can use the schema-9 main CSV
 without the optional scoped-death CSV. Keep its matching run manifest.
 The reader checks the main CSV digest, run and repeat, ordered header, source
 commit and executable identity. Each day, age counts must sum to their region

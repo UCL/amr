@@ -45,7 +45,7 @@ GROUPS = {
 
 SCALARS = {
     "health": {"age", "immune_status", "hospital_and_travel", "mortality", "sepsis", "vaccination"},
-    "care": {"diagnostics", "antibiotic_initiation", "treatment_selection", "course_and_followup", "toxicity"},
+    "care": {"diagnostics", "antibiotic_initiation", "treatment_selection", "course_and_followup", "external_treatment", "toxicity"},
     "dynamics": {"bacterial_load", "microbiome", "transmission", "pathways", "resistance", "horizontal_transfer"},
 }
 

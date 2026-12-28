@@ -1,3 +1,4 @@
+pub(crate) mod external;
 #[cfg(test)]
 use crate::config::parameter_store;
 use crate::config::{ParameterStore, RegionParameters};
@@ -1003,6 +1004,7 @@ impl TreatmentInitiationContext {
 }
 
 pub(crate) struct TreatmentProgram {
+    pub(crate) external: external::ExternalProgram,
     drug_initial_level: Vec<f64>,
     drug_decay_factor_per_day: Vec<f64>,
     drug_introduction_day: Vec<u32>,
@@ -1433,6 +1435,7 @@ impl TreatmentProgram {
             self.slow_clearance_probability,
         );
         identity.f64("clearance.slow_multiplier", self.slow_clearance_multiplier);
+        self.external.identity(&mut identity);
         identity.finish("treatment")
     }
 
@@ -1665,6 +1668,7 @@ impl TreatmentProgram {
         Self {
             drug_initial_level,
             drug_decay_factor_per_day,
+            external: external::ExternalProgram::new(store),
             drug_introduction_day,
             drug_regional_availability,
             drug_availability_timeline,
@@ -3044,6 +3048,7 @@ pub(crate) enum TreatmentStartOutcome {
 /// records live in `active_records`, so daily decay and activity never visit
 /// cold history.
 pub(crate) struct TreatmentExposureStore {
+    external: external::ExternalCourses,
     head_by_person: ArenaSlice<u32>,
     active_head_by_person: ArenaSlice<u32>,
     current_mask_by_person: ArenaSlice<u64>,
@@ -3142,6 +3147,7 @@ impl TreatmentExposureStore {
         person_toxicity_snapshot_day.fill(NO_DAY);
 
         Self {
+            external: external::ExternalCourses::default(),
             head_by_person,
             active_head_by_person,
             current_mask_by_person,
@@ -3305,16 +3311,30 @@ impl TreatmentExposureStore {
             "v3 treatment drug mask supports at most 64 drugs"
         );
         let bit = drug_bit(drug);
-        let already_current = self.current_mask_by_person[person] & bit != 0;
-        let previous_count = self.current_mask_by_person[person].count_ones();
-        // A decision to continue cannot re-dose, re-date or reclassify a course.
-        if already_current {
+        let ordinary = self.ordinary_mask(person);
+        if ordinary & bit != 0 {
             return TreatmentStartOutcome::Refreshed;
         }
-        if previous_count >= MAX_CURRENT_DRUGS {
+        if ordinary.count_ones() >= MAX_CURRENT_DRUGS {
             return TreatmentStartOutcome::AtCapacity;
         }
+        if self.has_current_drug(person, drug) {
+            self.join_ordinary(person, drug, day, context);
+            return TreatmentStartOutcome::Started;
+        }
+        self.start_physical(person, drug, day, level, context)
+    }
 
+    fn start_physical(
+        &mut self,
+        person: usize,
+        drug: usize,
+        day: u32,
+        level: f64,
+        context: TreatmentUseContext,
+    ) -> TreatmentStartOutcome {
+        let bit = drug_bit(drug);
+        let previous_count = self.current_mask(person).count_ones();
         self.activity_snapshot_dirty = true;
         let record = self
             .find_record(person, drug)
@@ -3337,7 +3357,18 @@ impl TreatmentExposureStore {
         TreatmentStartOutcome::Started
     }
 
+    /// End ordinary prescribing. A shared exposure remains biologically active.
     pub(crate) fn stop(&mut self, person: usize, drug: usize) -> Option<TreatmentExposure> {
+        if self.ordinary_mask(person) & drug_bit(drug) == 0 {
+            return None;
+        }
+        if self.retain_external(person, drug) {
+            return self.find_record(person, drug).map(|r| self.exposure(r));
+        }
+        self.stop_physical(person, drug)
+    }
+
+    fn stop_physical(&mut self, person: usize, drug: usize) -> Option<TreatmentExposure> {
         if !self.has_current_drug(person, drug) {
             return None;
         }
@@ -3605,6 +3636,7 @@ impl TreatmentExposureStore {
     }
 
     pub(crate) fn suspend_person(&mut self, person: usize) {
+        self.forget_external(person);
         if self.suspended_by_person[person] != 0 {
             return;
         }
@@ -3778,7 +3810,8 @@ impl TreatmentExposureStore {
                     .push(Reverse((expiration_day, record)));
             }
         }
-        self.stop(person, drug)
+        self.cancel_external(person, drug);
+        self.stop_physical(person, drug)
     }
 
     pub(crate) fn advance_toxicity_avoidance(&mut self, day: u64, days: i32) {
@@ -4096,7 +4129,15 @@ impl TreatmentExposureStore {
                 record = self.record_next[idx];
             }
             assert_eq!(active_record, NO_RECORD);
-            assert!(expected_masks[person].count_ones() <= MAX_CURRENT_DRUGS);
+            assert!(self.ordinary_mask(person).count_ones() <= MAX_CURRENT_DRUGS);
+            assert_eq!(
+                expected_masks[person],
+                self.ordinary_mask(person)
+                    | self
+                        .external_masks(person)
+                        .into_iter()
+                        .fold(0, |a, b| a | b)
+            );
         }
         assert_eq!(
             expected_masks.as_slice(),

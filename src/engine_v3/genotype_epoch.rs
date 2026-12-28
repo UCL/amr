@@ -4847,6 +4847,7 @@ impl Drop for GenotypeEpochRuntime {
 }
 
 pub(super) mod course;
+mod external;
 pub mod journeys;
 mod regimen;
 pub use course::CourseSummary;
@@ -8716,6 +8717,7 @@ impl GenotypeShard {
             clinical_elapsed = clinical_elapsed.saturating_add(stage_start.elapsed());
             let mut treatment_stage_start = Instant::now();
             self.synchronize_treatment_contexts();
+            self.expire_external_treatments(epoch);
             let (cessation_evaluations, stops, treatment_checksum) =
                 self.progress_treatment_cessation(epoch, seed);
             treatment_cessation_evaluations =
@@ -9609,6 +9611,7 @@ impl GenotypeShard {
         let daily_summary = &mut self.daily_summary;
         for &person in treatments.current_people() {
             let person = person as usize;
+            let ordinary = treatments.ordinary_mask(person);
             let mut saw_targeted = false;
             let mut saw_empiric = false;
             let mut saw_prophylaxis = false;
@@ -9631,9 +9634,11 @@ impl GenotypeShard {
                     telemetry_on_drug[exposure.drug as usize] += 1;
                 }
                 started_today |= u64::from(exposure.current_start_day) == timestep;
-                due_courses += u64::from(
-                    u64::from(exposure.current_start_day).checked_add(5) == Some(timestep),
-                );
+                if ordinary & (1u64 << exposure.drug) == 0 {
+                    continue;
+                }
+                due_courses +=
+                    u64::from(u64::from(exposure.last_start_day).checked_add(5) == Some(timestep));
                 match exposure.context {
                     TreatmentUseContext::Targeted => saw_targeted = true,
                     TreatmentUseContext::Empiric => saw_empiric = true,
@@ -9649,7 +9654,9 @@ impl GenotypeShard {
                     TreatmentUseContext::None => saw_unknown = true,
                 }
             }
-            if saw_targeted {
+            if ordinary == 0 {
+                // External-only users have a separate subtype within Other.
+            } else if saw_targeted {
                 targeted += 1;
                 #[cfg(feature = "prophylaxis-pool-telemetry")]
                 {
@@ -9719,6 +9726,7 @@ impl GenotypeShard {
                 }
             }
         }
+        let external_only = daily_summary.external_counts_mut()[external::EXTERNAL_ONLY];
         daily_summary.set_scalar(DailyScalar::NewDrugInitiationsCount, new_drug_initiations);
         daily_summary.set_scalar(
             DailyScalar::NewDrugInitiationsCountInfected,
@@ -9732,7 +9740,7 @@ impl GenotypeShard {
         );
         daily_summary.set_scalar(
             DailyScalar::CurrentlyTakingDrugCountOther,
-            other_active + other_no_active + other_unknown,
+            other_active + other_no_active + other_unknown + external_only,
         );
         daily_summary.set_scalar(
             DailyScalar::CurrentlyTakingDrugCountOtherNoActiveModelledInfection,
@@ -9800,6 +9808,7 @@ impl GenotypeShard {
         self.assert_daily_stock_counters();
 
         self.daily_summary.finish_long_infection_people();
+        self.record_external_stocks();
         self.finish_current_treatment_outputs(timestep);
         self.infection_genotypes.collect_potential_activity_into(
             &self.program,
@@ -15038,7 +15047,7 @@ impl GenotypeShard {
             has_sepsis: self.sepsis_infections_by_person[person] != 0,
             hospitalized: self.care_population.is_hospitalized(person),
             immunodeficient: self.immunodeficient_by_person[person] != 0,
-            current_drug_count: self.treatments.current_count(person),
+            current_drug_count: self.treatments.ordinary_mask(person).count_ones() as u8,
             dominant_syndrome_class: self
                 .treatment_program
                 .dominant_syndrome_class(active_syndromes),
@@ -15115,11 +15124,14 @@ impl GenotypeShard {
             let exposure = self.treatment_active_scratch[scratch_idx];
             let person = exposure.person as usize;
             let drug = exposure.drug as usize;
+            if self.treatments.ordinary_mask(person) & (1u64 << drug) == 0 {
+                continue;
+            }
             if self.reconsider_existing(person, drug) {
                 stops += 1;
                 continue;
             }
-            if u64::from(exposure.current_start_day).saturating_add(1) == timestep {
+            if u64::from(exposure.last_start_day).saturating_add(1) == timestep {
                 continue;
             }
 
@@ -15159,6 +15171,7 @@ impl GenotypeShard {
             let blocking = u8::from(self.treatments.active_records_for_person(person).any(
                 |active| {
                     active.is_current()
+                        && self.treatments.ordinary_mask(person) & (1u64 << active.drug) != 0
                         && self
                             .care_program
                             .discharge_blocking_drug(active.drug as usize)
@@ -15296,7 +15309,9 @@ impl GenotypeShard {
             active_syndromes,
             identified_bacteria_mask,
             identified_ast_results_ready,
-            regional_surveillance_bacteria_mask,
+            regional_surveillance_bacteria_mask: self
+                .acquisition_program
+                .active_organisms(regional_surveillance_bacteria_mask),
             detected_resistance_drug_mask,
             recent_failure_bacteria_mask,
             any_recent_treatment_failure: recent_failure_bacteria_mask != 0,
@@ -15323,6 +15338,7 @@ impl GenotypeShard {
         let tracking = self.progress_treatment_tracking(timestep, seed);
         self.synchronize_treatment_contexts();
         let initiation = self.progress_treatment_initiation(timestep, seed);
+        self.initiate_external_treatments(timestep, seed);
         let toxicity = self.progress_toxicity(timestep);
         self.synchronize_treatment_contexts();
         (tracking, initiation, toxicity)
@@ -15412,7 +15428,7 @@ impl GenotypeShard {
 
             // Continuing the same agent does not change the treatment clock,
             // dose, response draw, admission status or new-course counts.
-            if self.treatments.has_current_drug(person, drug) {
+            if self.treatments.ordinary_mask(person) & (1u64 << drug) != 0 {
                 self.link_prescription(person, indications, drug, choice_draw);
                 #[cfg(test)]
                 {
@@ -15584,12 +15600,19 @@ impl GenotypeShard {
             else {
                 continue;
             };
+            let external_masks = self.treatments.external_masks(person);
             if self
                 .treatments
                 .stop_for_toxicity(person, drug as usize, timestep, &self.treatment_program)
                 .is_none()
             {
                 continue;
+            }
+            for (k, mask) in external_masks.into_iter().enumerate() {
+                if mask & (1u64 << drug) != 0 {
+                    self.daily_summary
+                        .add_external(external::TOXICITY_STOPS + k, 1);
+                }
             }
             self.current_state_drug_stopped(person, drug as usize);
             stops += 1;
@@ -15601,6 +15624,7 @@ impl GenotypeShard {
             let blocking = u8::from(self.treatments.active_records_for_person(person).any(
                 |active| {
                     active.is_current()
+                        && self.treatments.ordinary_mask(person) & (1u64 << active.drug) != 0
                         && self
                             .care_program
                             .discharge_blocking_drug(active.drug as usize)
@@ -15790,6 +15814,11 @@ impl GenotypeShard {
             &mut candidates,
         );
         for &person in &candidates {
+            if self.alive_by_person[person as usize] != 0
+                && self.death_cause_by_person[person as usize] == DEATH_CAUSE_NONE
+            {
+                self.daily_summary.add_external(external::SERIOUS_EXCESS, 1);
+            }
             self.mark_mortality_death(person as usize, DEATH_CAUSE_BACKGROUND, &mut report);
         }
         self.mortality_candidate_scratch = candidates;
@@ -15847,6 +15876,19 @@ impl GenotypeShard {
         );
         let regional_hospitalized = self.care_population.is_hospitalized(person);
         if self.daily_summary.enabled() {
+            if cause == DEATH_CAUSE_DRUG_TOXICITY {
+                for (k, mask) in self
+                    .treatments
+                    .external_masks(person)
+                    .into_iter()
+                    .enumerate()
+                {
+                    if mask != 0 {
+                        self.daily_summary
+                            .add_external(external::TOXICITY_DEATHS + k, 1);
+                    }
+                }
+            }
             if self.serious_illness.contains(person as u32) {
                 self.daily_summary
                     .add_scalar(DailyScalar::DeathsWithSeriousUnderlyingIllness, 1);
@@ -16328,7 +16370,7 @@ impl GenotypeShard {
         timestep: u64,
         seed: u64,
     ) -> (bool, bool) {
-        let current_mask = self.treatments.current_mask(person);
+        let current_mask = self.treatments.ordinary_mask(person);
         if current_mask == 0 || indications == 0 {
             return (false, false);
         }
@@ -16511,7 +16553,7 @@ impl GenotypeShard {
         admission_draw: u64,
         selection_context: TreatmentSelectionContext,
     ) -> bool {
-        if self.treatments.has_current_drug(person, drug) {
+        if self.treatments.ordinary_mask(person) & (1u64 << drug) != 0 {
             self.link_prescription(person, indications, drug, response_draw);
             return true;
         }
@@ -16712,6 +16754,10 @@ impl GenotypeShard {
     /// Add a current drug for `person` only on `TreatmentStartOutcome::Started`. A
     /// same-drug `Refreshed` start leaves membership unchanged.
     fn current_state_drug_started(&mut self, person: usize, drug: usize, prior_mask: u64) {
+        // A second indication can start without another physical drug.
+        if prior_mask & (1u64 << drug) != 0 {
+            return;
+        }
         current_state::treatment_drug_started(
             &self.daily_summary_exchange,
             &self.current_state,
@@ -16727,6 +16773,9 @@ impl GenotypeShard {
 
     /// Remove one current drug for `person`.
     fn current_state_drug_stopped(&mut self, person: usize, drug: usize) {
+        if self.treatments.has_current_drug(person, drug) {
+            return;
+        }
         current_state::treatment_drug_stopped(
             &self.daily_summary_exchange,
             &self.current_state,
@@ -16797,6 +16846,7 @@ impl GenotypeShard {
                 .active_records_for_person(person)
                 .any(|active| {
                     active.is_current()
+                        && self.treatments.ordinary_mask(person) & (1u64 << active.drug) != 0
                         && self
                             .care_program
                             .discharge_blocking_drug(active.drug as usize)
@@ -18903,6 +18953,21 @@ impl GenotypeShard {
                         treatments.on_any_current_drug(infection.person[infection_idx] as usize),
                     );
                     if clears {
+                        if episode.most_recent_symptom_onset_day != u32::MAX {
+                            let h = &episode.observed;
+                            let nonsevere = !h.ever_severe
+                                && !h.ever_septic
+                                && flags & INFECTION_CLINICAL_SEPSIS == 0;
+                            for offset in 0..=usize::from(nonsevere) {
+                                let start = external::RECOVERIES + 3 * offset;
+                                daily_summary.add_external(start, 1);
+                                daily_summary.add_external(start + 1, u64::from(!h.prescribed));
+                                daily_summary.add_external(
+                                    start + 2,
+                                    u64::from(h.first_antibiotic_day.is_none()),
+                                );
+                            }
+                        }
                         self.course_by_syndrome[infection.syndrome[infection_idx] as usize]
                             .recovered(episode, flags);
                     }
