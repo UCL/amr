@@ -397,7 +397,7 @@ def get_required_columns(
         include_patterns.extend(GROUPED_PLOT_PATTERNS)
     if include_calibration:
         include_patterns.extend(CALIBRATION_PATTERNS)
-        include_patterns.extend([r"^sti_window_", r"^bone_joint_window$"])
+        include_patterns.extend([r"^sti_window_", r"^bone_joint_window$", r"^cdi_window$"])
         include_patterns.append(
             r"^(?:h_pylori_|ds_tb_|rr_tb_|external_only_|ordinary_|users_excluding_|"
             r"deaths_background_excess_serious_illness$|(?:symptomatic|nonsevere)_recovered)"

@@ -1472,7 +1472,10 @@ impl TreatmentProgram {
                     .all(|factor| factor.to_bits() == first.to_bits())
             });
         let drug_microbiome_disruption_log_odds = (0..DRUG_SHORT_NAMES.len())
-            .map(|drug| store.drug.microbiome_disruption_log_odds(drug))
+            .map(|drug| {
+                store.drug.microbiome_disruption_log_odds(drug)
+                    * super::cdi::disruption_weight(DRUG_SHORT_NAMES[drug])
+            })
             .collect();
         let drug_introduction_day = DRUG_SHORT_NAMES
             .iter()
@@ -2465,7 +2468,11 @@ impl TreatmentProgram {
             && context.immunodeficient;
         let empiric = !targeted;
 
-        let reserve = drug_flags & DRUG_RESERVE != 0;
+        let known_cdi = context.identified_bacteria_mask & super::cdi::BIT != 0;
+        if drug == super::cdi::FID && !known_cdi {
+            return None;
+        }
+        let reserve = drug_flags & DRUG_RESERVE != 0 && !(known_cdi && drug == super::cdi::FID);
         let spectrum = self.drug_spectrum_breadth[drug];
         let mut score = 1.0f64;
         let mut empiric_signal = false;
@@ -3050,6 +3057,8 @@ pub(crate) enum TreatmentStartOutcome {
 pub(crate) struct TreatmentExposureStore {
     external: external::ExternalCourses,
     depot_days: std::collections::HashMap<u32, u32>,
+    // Sparse oral vancomycin courses. The boolean records concurrent IV use.
+    oral_vancomycin: std::collections::HashMap<usize, bool>,
     head_by_person: ArenaSlice<u32>,
     active_head_by_person: ArenaSlice<u32>,
     current_mask_by_person: ArenaSlice<u64>,
@@ -3150,6 +3159,7 @@ impl TreatmentExposureStore {
         Self {
             external: external::ExternalCourses::default(),
             depot_days: Default::default(),
+            oral_vancomycin: Default::default(),
             head_by_person,
             active_head_by_person,
             current_mask_by_person,
@@ -3379,6 +3389,10 @@ impl TreatmentExposureStore {
         self.activity_snapshot_dirty = true;
         let idx = record as usize;
         let exposure = self.exposure(record);
+        // An oral course ending cannot leave a systemic vancomycin tail.
+        if drug == super::cdi::VAN && self.oral_vancomycin.remove(&person) == Some(false) {
+            self.record_level[idx] = 0.;
+        }
         let previous_count = self.current_mask_by_person[person].count_ones();
         self.record_current_start_day[idx] = NO_DAY;
         if let Some(contexts) = self.record_context.as_mut() {
@@ -3398,6 +3412,44 @@ impl TreatmentExposureStore {
         Some(exposure)
     }
 
+    pub(crate) fn begin_oral(&mut self, p: usize, shared: bool) {
+        self.oral_vancomycin.entry(p).or_insert(shared);
+    }
+    pub(crate) fn has_oral(&self, p: usize) -> bool {
+        self.oral_vancomycin.contains_key(&p)
+    }
+    pub(crate) fn oral_only(&self, p: usize) -> bool {
+        self.oral_vancomycin.get(&p) == Some(&false)
+    }
+    pub(crate) fn join_iv(&mut self, p: usize) -> bool {
+        self.oral_vancomycin
+            .get_mut(&p)
+            .is_some_and(|iv| !std::mem::replace(iv, true))
+    }
+    pub(crate) fn release_iv(&mut self, p: usize) {
+        if let Some(iv) = self.oral_vancomycin.get_mut(&p) {
+            *iv = false;
+        }
+    }
+    pub(crate) fn release_shared_oral(&mut self, p: usize) -> bool {
+        if self.oral_vancomycin.get(&p) == Some(&true) {
+            self.oral_vancomycin.remove(&p);
+            true
+        } else {
+            false
+        }
+    }
+    // The GI drugs can act on CDI without granting systemic treatment or
+    // systemic prophylaxis. Prevention uses the organism, before site sampling.
+    #[inline]
+    pub(crate) fn reaches_infection(&self, p: usize, b: usize, d: usize) -> bool {
+        match d {
+            super::cdi::VAN if b == super::cdi::CDI => self.has_oral(p),
+            super::cdi::VAN => !self.oral_only(p),
+            super::cdi::FID => b == super::cdi::CDI,
+            _ => true,
+        }
+    }
     pub(crate) fn mark_depot(&mut self, p: usize, d: usize) {
         let r = self
             .find_record(p, d)
@@ -3657,6 +3709,7 @@ impl TreatmentExposureStore {
 
     pub(crate) fn suspend_person(&mut self, person: usize) {
         self.forget_external(person);
+        self.oral_vancomycin.remove(&person);
         if self.suspended_by_person[person] != 0 {
             return;
         }
@@ -3697,7 +3750,10 @@ impl TreatmentExposureStore {
             let drug = self.record_drug[idx] as usize;
             let level = self.record_level[idx];
             self.materialize_record_toxicity(record, day, program);
-            if level > 0.0 {
+            if level > 0.0
+                && drug != super::cdi::FID
+                && !(drug == super::cdi::VAN && self.oral_only(person))
+            {
                 let input = level * program.toxicity_hazard_per_unit(drug);
                 if input > 0.0 {
                     self.record_toxicity_reservoir[idx] += input;
@@ -3710,7 +3766,17 @@ impl TreatmentExposureStore {
                 }
             }
             if level > 0.1 {
-                add_disruption(person, program.microbiome_disruption_input(drug));
+                let mut amount = program.microbiome_disruption_input(drug);
+                if drug == super::cdi::VAN && self.has_oral(person) {
+                    let oral = amount * super::cdi::ORAL_WEIGHT
+                        / super::cdi::disruption_weight("vancomycin");
+                    amount = if self.oral_only(person) {
+                        oral
+                    } else {
+                        oral + amount
+                    };
+                }
+                add_disruption(person, amount);
             }
         }
         inputs
@@ -3786,6 +3852,7 @@ impl TreatmentExposureStore {
                 let drug = self.record_drug[idx];
                 let reservoir = self.record_toxicity_reservoir[idx];
                 if reservoir > 0.0
+                    && !(drug as usize == super::cdi::VAN && self.oral_only(person))
                     && worst.is_none_or(|(worst_drug, worst_reservoir)| {
                         reservoir > worst_reservoir
                             || (reservoir == worst_reservoir && drug < worst_drug)
@@ -4973,6 +5040,9 @@ fn targeted_guideline_era(timestep: u64) -> usize {
 
 fn targeted_guideline_multiplier_for_era(era: usize, bacteria: &str, drug: &str) -> f64 {
     match (bacteria, drug) {
+        // Regional availability still applies. Retain restricted access to
+        // fidaxomicin without stacking the non-CDI reserve penalties.
+        ("clostridioides_difficile", "fidaxomicin") => 0.5,
         // These preferences operate only after identification. Regional access,
         // allergy, age, historical introductions and reported AST still apply.
         ("treponema_pallidum", "penicillin_g") => 40.0,
@@ -5285,6 +5355,9 @@ fn targeted_guideline_multiplier_for_era(era: usize, bacteria: &str, drug: &str)
 
 fn is_targeted_first_second_line_drug(bacteria: &str, drug: &str) -> bool {
     match bacteria {
+        "clostridioides_difficile" => {
+            matches!(drug, "vancomycin" | "metronidazole" | "fidaxomicin")
+        }
         "treponema_pallidum" => matches!(drug, "penicillin_g" | "doxycycline"),
         "chlamydia_trachomatis" => matches!(drug, "doxycycline" | "azithromycin"),
         "mycoplasma_genitalium" => matches!(drug, "doxycycline" | "moxifloxacin" | "azithromycin"),

@@ -271,7 +271,7 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
         .unwrap();
     assert_eq!(
         treatment.sha256_hex(),
-        "69e710645fe45c2e53f3c9c55c6d69c8a237e7d676b66acf277c52557d1e4463"
+        "0b14699d891a8722278e73845871abef39e2ba423ef7a682e13a3efe4392db95"
     );
 
     // Reverse just that named bit in a copy of the canonical record.
@@ -310,9 +310,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // Stage 4B(i) updates acquisition, syndrome assignment, clinical rules
     // and targeted prescribing for the four persistent STIs.
     // Stage 4B(ii) revises clinical progression and the per-mille site table.
+    // 4B(iii) adds the carriage response, CDI clinical rules and drug weights.
     assert_eq!(
         first.root_sha256_hex(),
-        "18f0ede02620468f2084c4e12eb2da13e71c1925a7b8e29166b67fcedf1374cc"
+        "fa146d060074f228606a9a15b4bffdb5745cb81127ac22762eef3bd13d9f8495"
     );
     assert_eq!(
         first
@@ -329,17 +330,17 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
         [
             (
                 "acquisition",
-                36,
-                7_998,
-                67_054,
-                "237bfbf44a54f8ec984b51cc8e9f66c04d46bbd1c1c2bb38d1c8ec783923c9b6".to_string()
+                37,
+                7_999,
+                67_133,
+                "0eba079a78f9869937d084a292f2ed7ff231047301d9efda9876e1abfad52c61".to_string()
             ),
             (
                 "clinical_progression",
-                55,
-                560,
-                8_088,
-                "a8fa2a4853ed64a298a1bce6146027604844e7befc84966175081ae219842927".to_string()
+                60,
+                566,
+                8_388,
+                "c69412eb238c6bddd895f15536e2e4eceab6e686fbfa624f2eba52ab19575182".to_string()
             ),
             (
                 "core_science",
@@ -409,7 +410,7 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
                 81,
                 29_096,
                 206_968,
-                "05ff47a41b5c2bb7ecb27b1b1891c049d15165f40150bebe9644c99d03e72653".to_string()
+                "1001f228d9ee83c767374863524c9ae70a3f3f4ffa771f2716c45b40f501edd3".to_string()
             ),
         ]
     );

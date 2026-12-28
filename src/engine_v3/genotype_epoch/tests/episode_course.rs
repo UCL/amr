@@ -798,3 +798,141 @@ fn bone_joint_still_ill_at_planned_end_releases_hold_and_requests_review() {
     assert!(s.infections[b].course[i].review_due);
     assert_eq!(s.joints.totals.0[14], 1);
 }
+
+fn cdi_fixture() -> (GenotypeShard, usize, usize, u64) {
+    let (mut s, program, _) = course_fixture();
+    reset_route_test_care(&mut s, 2);
+    let b = route_test_bacteria_idx("clostridioides_difficile");
+    assert_eq!(b, cdi::CDI);
+    s.infections[b].course_centre = Some(3.);
+    let i = push_route_test_infection_with_syndrome(&mut s, &program, 0, b, 0, 7, 1);
+    s.seed_infection_context_stocks();
+    s.daily_summary.begin_day(true);
+    let day = sti::FIRST + 120;
+    symptomatic(&mut s, b, i, day as u32 - 2);
+    under_care_identify(&mut s, b, i);
+    (s, b, i, day)
+}
+
+#[test]
+fn cdi_oral_and_iv_vancomycin_have_distinct_effects_and_can_overlap() {
+    let (mut s, b, _, day) = cdi_fixture();
+    let ctx = s.selection_for_indications(0, day, 1 << b);
+    assert_eq!(ctx.identified_bacteria_mask, cdi::BIT);
+    assert!(s.treatment_program.opat_admission(cdi::VAN, 0));
+    assert!(s.start_drug_for_tracked_infection(0, 1 << b, cdi::VAN, day, 21, 0, ctx));
+    assert!(!s.care_population.is_hospitalized(0));
+    assert!(s.treatments.reaches_infection(0, b, cdi::VAN));
+    assert!(!s.treatments.reaches_infection(0, 13, cdi::VAN));
+    assert!(!s.treatments.reaches_infection(0, 13, cdi::FID));
+    let mut delta = 0.;
+    let toxicity =
+        s.treatments
+            .apply_toxicity_inputs(day, &s.treatment_program, |_, x| delta += x, |_| {});
+    assert_eq!(toxicity, 0);
+    assert!(delta > 0.);
+    assert!(s.treatments.join_iv(0));
+    assert!(s.treatments.reaches_infection(0, b, cdi::VAN));
+    assert!(s.treatments.reaches_infection(0, 13, cdi::VAN));
+    s.expire_planned_courses(day + 10);
+    assert!(s.treatments.has_current_drug(0, cdi::VAN));
+    assert!(!s.treatments.reaches_infection(0, b, cdi::VAN));
+    assert!(s.treatments.reaches_infection(0, 13, cdi::VAN));
+}
+
+#[test]
+fn cdi_directed_courses_survive_recovery_and_end_without_systemic_tail() {
+    let (mut s, b, i, day) = cdi_fixture();
+    let ctx = s.selection_for_indications(0, day, 1 << b);
+    assert!(s.start_drug_for_tracked_infection(0, 1 << b, cdi::VAN, day, 21, 0, ctx));
+    s.treatments.rebuild_activity_snapshot();
+    s.infections[b].response_multiplier[i] = 1.;
+    s.infections[b].antibiotic_effect[i] = 4.;
+    s.progress_infections(day, 33);
+    assert_eq!(s.infections[b].len(), 0);
+    for j in 0..10 {
+        s.expire_planned_courses(day + j);
+        assert!(s.treatments.has_current_drug(0, cdi::VAN));
+        s.observe_course_days(day + j);
+    }
+    s.expire_planned_courses(day + 10);
+    assert!(!s.treatments.has_current_drug(0, cdi::VAN));
+    assert_eq!(s.treatments.active_mask(0), 0);
+}
+
+#[test]
+fn cdi_recognition_reviews_other_drugs_and_preserves_active_indications() {
+    let (mut s, b, i, day) = cdi_fixture();
+    s.immunodeficient_by_person[0] = 0;
+    s.cdi.begin_day(day, &[], |_| 0);
+    for d in [3, 6] {
+        let mask = s.treatments.current_mask(0);
+        assert_eq!(
+            s.treatments.start(0, d, day as u32, 1.),
+            TreatmentStartOutcome::Started
+        );
+        s.current_state_drug_started(0, d, mask);
+    }
+    s.link_prescription(0, 1 << b, 3, 9);
+    let other = s.treatments.current_mask(0);
+    s.cdi.clinical(
+        0,
+        s.infections[b].stream[i],
+        true,
+        true,
+        45 * 365,
+        false,
+        true,
+        other,
+    );
+    s.review_cdi_prescriptions(day + 1);
+    assert!(s.treatments.has_current_drug(0, 3));
+    assert!(!s.treatments.has_current_drug(0, 6));
+    s.review_cdi_prescriptions(day + 2);
+    assert_eq!(&s.cdi.totals.0[24..26], &[1, 1]);
+}
+
+#[test]
+fn cdi_unidentified_vancomycin_is_systemic_even_with_hidden_cdi() {
+    let (mut s, _, _, day) = cdi_fixture();
+    let ctx = s.selection_for_indications(0, day, 0);
+    assert_eq!(ctx.identified_bacteria_mask, 0);
+    assert!(s.start_drug_for_tracked_infection(0, 0, cdi::VAN, day, 8, 0, ctx));
+    assert!(!s.treatments.has_oral(0));
+    assert!(!s.treatments.reaches_infection(0, cdi::CDI, cdi::VAN));
+    assert!(s.treatments.reaches_infection(0, 13, cdi::VAN));
+}
+
+#[test]
+fn cdi_declining_risk_never_overwrites_an_active_record() {
+    let (mut s, b, i, day) = cdi_fixture();
+    s.cdi.begin_day(day, &[], |_| 0);
+    s.cdi.clinical(
+        0,
+        s.infections[b].stream[i],
+        true,
+        true,
+        45 * 365,
+        false,
+        true,
+        0,
+    );
+    s.cdi.clinical(
+        0,
+        s.infections[b].stream[i],
+        false,
+        true,
+        45 * 365,
+        false,
+        true,
+        0,
+    );
+    s.cdi.begin_day(day + 1, &[], |_| 0);
+    let seed = (0..100000)
+        .find(|&n| !s.cdi.challenges(n, |_| 0.).is_empty())
+        .unwrap();
+    let stream = s.infections[b].stream[i];
+    s.apply_acquisition_events(day + 1, seed);
+    assert_eq!(s.infections[b].len(), 1);
+    assert_eq!(s.infections[b].stream[i], stream);
+}

@@ -172,6 +172,13 @@ impl GenotypeShard {
                 removed |= bits;
                 if bits != 0 {
                     while bits != 0 {
+                        if bits.trailing_zeros() as usize == cdi::VAN {
+                            if b == cdi::CDI {
+                                self.treatments.release_shared_oral(person);
+                            } else {
+                                self.treatments.release_iv(person);
+                            }
+                        }
                         self.planned_courses.unlink(
                             person,
                             bits.trailing_zeros() as usize,
@@ -248,6 +255,13 @@ impl GenotypeShard {
                             ))));
             if unsuitable {
                 inf.detach(i, bit, base);
+                if drug == cdi::VAN {
+                    if b == cdi::CDI {
+                        self.treatments.release_shared_oral(person);
+                    } else {
+                        self.treatments.release_iv(person);
+                    }
+                }
                 self.planned_courses
                     .unlink(person, drug, b, &mut self.sti_summary);
                 removed = true;

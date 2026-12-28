@@ -457,6 +457,7 @@ pub struct GenotypeEpochWorkerReport {
     pub course_by_syndrome: Vec<CourseSummary>,
     pub(crate) sti_summary: Box<sti::Summary>,
     pub(crate) bone_summary: Box<bone::Summary>,
+    pub(crate) cdi_summary: Box<cdi::Summary>,
     #[cfg(test)]
     pub(crate) schema6_output_oracle: Option<Schema6OutputOracle>,
     #[cfg(test)]
@@ -4479,7 +4480,11 @@ impl GenotypeEpochRuntime {
         let genotype_detail_summaries = self.summary_exchange.take_genotype_detail_log();
         let mut daily_summaries = self.daily_summary_exchange.take_log();
         for worker in &mut workers {
-            daily_summaries.merge_window(&worker.sti_summary, &worker.bone_summary);
+            daily_summaries.merge_window(
+                &worker.sti_summary,
+                &worker.bone_summary,
+                &worker.cdi_summary,
+            );
             daily_summaries
                 .apply_clinical_episode_patches(&mut worker.clinical_episode_output.patches);
         }
@@ -4854,7 +4859,7 @@ mod external;
 pub mod journeys;
 mod planned_courses;
 mod regimen;
-use crate::engine_v3::{bone_joint as bone, sti};
+use crate::engine_v3::{bone_joint as bone, cdi, sti};
 pub use course::CourseSummary;
 
 #[derive(Default)]
@@ -5658,6 +5663,7 @@ struct GenotypeShard {
     planned_courses: planned_courses::Courses,
     sti_summary: Box<sti::Summary>,
     joints: bone::Observations,
+    cdi: cdi::Study,
     worker_id: usize,
     affinity: CpuAffinity,
     global_start: usize,
@@ -6735,6 +6741,7 @@ impl GenotypeShard {
             planned_courses: Default::default(),
             sti_summary: Default::default(),
             joints: Default::default(),
+            cdi: Default::default(),
             course_by_syndrome: vec![CourseSummary::default(); V1_OUTPUT_SYNDROME_COUNT + 1],
             journeys: None,
             clinical_episode_outputs: None,
@@ -8625,6 +8632,10 @@ impl GenotypeShard {
                 )
                 .expect("v3 terminal-day invariant: epoch overflows u64 after preflight");
             let seed = config.seed ^ epoch.rotate_left(17);
+            self.cdi
+                .begin_day(epoch, self.treatments.current_people(), |p| {
+                    self.treatments.current_mask(p)
+                });
             let collect_calibration = config.calibration_collect_stride != 0
                 && pass % config.calibration_collect_stride == 0;
             self.daily_summary.begin_day(collect_calibration);
@@ -8730,6 +8741,7 @@ impl GenotypeShard {
             self.synchronize_treatment_contexts();
             self.expire_external_treatments(epoch);
             self.expire_planned_courses(epoch);
+            self.review_cdi_prescriptions(epoch);
             let (cessation_evaluations, stops, treatment_checksum) =
                 self.progress_treatment_cessation(epoch, seed);
             treatment_cessation_evaluations =
@@ -9023,6 +9035,10 @@ impl GenotypeShard {
 
             let stage_start = Instant::now();
             let progression = self.progress_infections(epoch, seed);
+            self.cdi.finish(
+                |p| self.microbiomes.contains(p, cdi::CDI),
+                |p| self.treatments.current_mask(p),
+            );
             if epoch + 1 == sti::END {
                 self.joints.end_window();
             }
@@ -9285,6 +9301,7 @@ impl GenotypeShard {
             course_by_syndrome,
             sti_summary: std::mem::take(&mut self.sti_summary),
             bone_summary: std::mem::take(&mut self.joints.totals),
+            cdi_summary: std::mem::take(&mut self.cdi.totals),
             #[cfg(test)]
             schema6_output_oracle: self.schema6_output_oracle.clone(),
             #[cfg(test)]
@@ -11198,6 +11215,40 @@ impl GenotypeShard {
                 )
             }
         };
+        // An independent, sparse opportunity after symptomatic recovery. Never
+        // submit the same person twice, and preserve the ordinary prevention,
+        // profile and ownership checks for accepted new acquisitions.
+        for p in self
+            .cdi
+            .challenges(seed, |p| self.acquisition_population.disruption(p))
+        {
+            let person = p as usize;
+            if self.alive_by_person[person] == 0 {
+                continue;
+            }
+            if let Some(r) = self.person_infections.find_bacteria(person, cdi::CDI) {
+                let inf = &mut self.infections[cdi::CDI];
+                let i = r.record as usize;
+                if inf.level[i] > INFECTION_EPS && !inf.ill(i) && inf.course[i].immune_controlled {
+                    inf.course[i].immune_controlled = false;
+                }
+                continue;
+            }
+            if infection_events
+                .iter()
+                .any(|e| e.person == p && e.bacteria as usize == cdi::CDI)
+            {
+                continue;
+            }
+            let stream =
+                splitmix64(seed ^ (self.global_start + person) as u64 ^ 0x65ba_31c7_af0c_998e);
+            infection_events.push(AcquisitionEvent::recurrent_cdi(
+                p,
+                self.acquisition_population.context(person),
+                stream,
+            ));
+            infection_report.events += 1;
+        }
         // S26-S29 use the v1 pre-rule carriage snapshot. Same-day microbiome events may
         // change the carriage observed by S53/S54 at acquisition. For retained output,
         // preserve the earlier bit outside the event's checksum-position and treatment
@@ -12852,6 +12903,13 @@ impl GenotypeShard {
         let mut blocked_count = 0usize;
         let mut final_count = 0usize;
         for exposure in self.treatments.activity_exposures_for_person(person) {
+            if !self.treatments.reaches_infection(
+                person,
+                event.bacteria as usize,
+                exposure.drug as usize,
+            ) {
+                continue;
+            }
             if exposure.level <= 0.0 {
                 continue;
             }
@@ -12911,6 +12969,13 @@ impl GenotypeShard {
         let person = event.person as usize;
         let bacteria_idx = event.bacteria as usize;
         for exposure in self.treatments.activity_exposures_for_person(person) {
+            if !self.treatments.reaches_infection(
+                person,
+                event.bacteria as usize,
+                exposure.drug as usize,
+            ) {
+                continue;
+            }
             if exposure.level <= 0.0 {
                 continue;
             }
@@ -12995,7 +13060,14 @@ impl GenotypeShard {
                     treatments
                         .activity_exposures_for_person(person)
                         .iter()
-                        .filter(|exposure| exposure.level > 0.0)
+                        .filter(|exposure| {
+                            exposure.level > 0.0
+                                && treatments.reaches_infection(
+                                    person,
+                                    bacteria_idx,
+                                    exposure.drug as usize,
+                                )
+                        })
                         .map(|exposure| ResistanceExposure {
                             drug: exposure.drug as u8,
                             level: exposure.level,
@@ -14950,6 +15022,7 @@ impl GenotypeShard {
             {
                 continue;
             }
+            self.cdi.discharge(person);
             if self.daily_summary.enabled() {
                 self.schema6_classification_tags
                     .entry(person)
@@ -15483,9 +15556,21 @@ impl GenotypeShard {
                 ^ ((self.global_start + person) as u64).rotate_left(23)
                 ^ (drug as u64).rotate_left(41);
 
+            let indications = if cdi::oral_choice(context.identified_bacteria_mask, drug) {
+                indications & cdi::BIT
+            } else {
+                indications
+            };
             // Continuing the same agent does not change the treatment clock,
             // dose, response draw, admission status or new-course counts.
             if self.treatments.ordinary_mask(person) & (1u64 << drug) != 0 {
+                self.continue_route(
+                    person,
+                    drug,
+                    timestep,
+                    context.identified_bacteria_mask,
+                    splitmix64(choice_draw ^ 0xBE54_66CF_34E9_0C6C),
+                );
                 self.register_course(person, indications, drug, timestep, context, false);
                 self.link_prescription(person, indications, drug, choice_draw);
                 #[cfg(test)]
@@ -16189,6 +16274,7 @@ impl GenotypeShard {
         self.death_day_by_person[person] = timestep.min(u32::MAX as u64) as u32;
         self.mortality_population.remove_person(person);
         self.serious_illness.remove_person(person as u32);
+        self.cdi.death(person as u32);
         self.toxicity_mortality.remove_person(person);
         self.age_transition_scheduler.remove_person(person);
         self.immunodeficiency_scheduler.remove_person(person);
@@ -16652,7 +16738,19 @@ impl GenotypeShard {
         admission_draw: u64,
         selection_context: TreatmentSelectionContext,
     ) -> bool {
+        let indications = if cdi::oral_choice(selection_context.identified_bacteria_mask, drug) {
+            indications & cdi::BIT
+        } else {
+            indications
+        };
         if self.treatments.ordinary_mask(person) & (1u64 << drug) != 0 {
+            self.continue_route(
+                person,
+                drug,
+                timestep,
+                selection_context.identified_bacteria_mask,
+                admission_draw,
+            );
             self.register_course(
                 person,
                 indications,
@@ -16873,6 +16971,7 @@ impl GenotypeShard {
         if prior_mask & (1u64 << drug) != 0 {
             return;
         }
+        self.cdi.start(person, drug);
         current_state::treatment_drug_started(
             &self.daily_summary_exchange,
             &self.current_state,
@@ -16895,6 +16994,7 @@ impl GenotypeShard {
         if self.treatments.has_current_drug(person, drug) {
             return;
         }
+        self.cdi.stop(person, drug);
         current_state::treatment_drug_stopped(
             &self.daily_summary_exchange,
             &self.current_state,
@@ -18312,6 +18412,7 @@ impl GenotypeShard {
     }
 
     fn progress_infections(&mut self, timestep: u64, seed: u64) -> InfectionProgressReport {
+        let cdi_age_delta = self.age_delta_at(timestep);
         // Only steady-state replacement can schedule a new evaluation here. When enabled,
         // validate the post-infection day before reading testing rates, progressing or
         // retiring records, or changing profiles, counters or indexes. Skip this check
@@ -18749,7 +18850,14 @@ impl GenotypeShard {
                     self.treatments
                         .activity_exposures_for_person(infection.person[infection_idx] as usize)
                         .iter()
-                        .filter(|exposure| exposure.level > 0.0)
+                        .filter(|exposure| {
+                            exposure.level > 0.0
+                                && treatments.reaches_infection(
+                                    infection.person[infection_idx] as usize,
+                                    bacteria_idx,
+                                    exposure.drug as usize,
+                                )
+                        })
                         .map(|exposure| (exposure.drug as usize, exposure.level)),
                 );
                 let reversion = self.resistance_program.infection_reversion_transition(
@@ -19167,6 +19275,23 @@ impl GenotypeShard {
                     // the final drug-assisted day. Symptoms use end-of-day state.
                     let active = !clears && next > INFECTION_EPS;
                     let flags = infection.clinical_flags[infection_idx];
+                    if bacteria_idx == cdi::CDI {
+                        let p = infection.person[infection_idx];
+                        let person = p as usize;
+                        self.cdi.clinical(
+                            p,
+                            infection.stream[infection_idx],
+                            active
+                                && (flags & INFECTION_CLINICAL_SYMPTOMATIC != 0
+                                    || (flags & INFECTION_CLINICAL_SEPSIS != 0
+                                        && episode.most_recent_symptom_onset_day != u32::MAX)),
+                            infection.diagnostic_slot[infection_idx] != NO_DIAGNOSTIC_SLOT,
+                            age_at_delta(self.age_days_at_anchor_by_person[person], cdi_age_delta),
+                            care_population.is_hospitalized(person),
+                            self.microbiomes.contains(person, cdi::CDI),
+                            treatments.current_mask(person) & !episode.treatment_drugs,
+                        );
+                    }
                     if bone_joint && sti::in_window(timestep) {
                         let person = infection.person[infection_idx] as usize;
                         self.joints.day(

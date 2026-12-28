@@ -227,6 +227,7 @@ impl AcquisitionProgram {
     ) -> crate::engine_v3::compiled_identity::CompiledProgramArtifact {
         let mut identity = crate::engine_v3::compiled_identity::CanonicalComponentBuilder::new();
         identity.usize("dimension.bacteria", self.bacteria_count);
+        identity.f64("carriage.disruption_limit", super::cdi::LIMIT);
         identity.f64_slice(
             "acquisition.base_log_odds[bacteria,context]",
             &self.base_log_odds_by_bacteria_context,
@@ -736,7 +737,7 @@ impl AcquisitionProgram {
         }
         let mut log_odds = self.base_log_odds(bacteria_idx, context.index())
             + self.microbiome_vs_infection_log_odds_by_bacteria[bacteria_idx]
-            + disruption
+            + super::cdi::carriage_effect(disruption)
             + sanitation_log_odds(simulation_year(timestep), context.in_hospital);
         if vaccinated {
             log_odds += self.vaccinated_log_odds_by_bacteria[bacteria_idx];
@@ -814,12 +815,9 @@ impl AcquisitionProgram {
         if !crate::simulation::population::bacterium_has_microbiome_compartment(bacteria_idx) {
             return 0.0;
         }
-        if disruption_upper_bound.is_infinite() {
-            return 1.0;
-        }
         let mut log_odds = self.base_log_odds(bacteria_idx, context.index())
             + self.microbiome_vs_infection_log_odds_by_bacteria[bacteria_idx]
-            + disruption_upper_bound
+            + super::cdi::carriage_effect(disruption_upper_bound)
             + MAX_SANITATION_LOG_ODDS
             + self.vaccinated_log_odds_by_bacteria[bacteria_idx].max(0.0);
         if context.in_hospital {
@@ -4266,6 +4264,21 @@ const ACQUISITION_EVENT_CHECKSUM_POSITION_MASK: u8 = 63;
 const ACQUISITION_EVENT_BASELINE_CLEARED_FOR_OBSERVATION: u8 = 1;
 
 impl AcquisitionEvent {
+    pub(crate) fn recurrent_cdi(
+        person: u32,
+        context: AcquisitionPersonContext,
+        stream: u64,
+    ) -> Self {
+        Self {
+            person,
+            bacteria: super::cdi::CDI as u8,
+            metadata: 0,
+            context: context.index() as u8,
+            observation: 0,
+            stream,
+        }
+    }
+
     /// Test-only constructor for route tests that drive acquisition apply paths
     /// with a hand-built event (the production construction sites all live in
     /// this module's generation code).
@@ -8346,12 +8359,11 @@ mod tests {
 
     #[test]
     fn microbiome_acquisition_generation_excludes_compartmentless_bacteria() {
-        // Official `13e99a3` (`rules/mod.rs:5511`): H. pylori has no carriage
-        // compartment, so no acquisition path may emit an H. pylori carriage
-        // event, while E. cloacae and Treponema remain eligible controls.
-        // Exercise scalar envelopes, shared decomposition and native cross-group
-        // AVX-512 under a saturating disruption tier.
-        let program = AcquisitionProgram::from_default_store();
+        // Both external organisms and the four STIs have no separate
+        // carriage. Force high baseline probabilities in this fixture only.
+        // Even a very high disruption tier now has a finite contribution.
+        let mut program = AcquisitionProgram::from_default_store();
+        program.base_log_odds_by_bacteria_context.fill(2.0);
         let envelopes = AcquisitionEnvelopeTable::new(&program, 0.5, 64);
         let bacteria_index = |name: &str| {
             crate::simulation::population::BACTERIA_LIST
@@ -8362,6 +8374,7 @@ mod tests {
         let h_pylori = bacteria_index("helicobacter_pylori");
         let e_cloacae = bacteria_index("enterobacter_cloacae");
         let treponema = bacteria_index("treponema_pallidum");
+        let cd = bacteria_index("clostridioides_difficile");
         let people = 512usize;
         let population = AcquisitionPopulation::new(
             0,
@@ -8388,10 +8401,14 @@ mod tests {
                 "E. cloacae control must stay eligible in {path}"
             );
             assert!(
-                events
+                !events
                     .iter()
                     .any(|event| event.bacteria as usize == treponema),
-                "Treponema control must stay eligible in {path}"
+                "Treponema has no carriage in {path}"
+            );
+            assert!(
+                events.iter().any(|event| event.bacteria as usize == cd),
+                "CDI remains eligible in {path}"
             );
         };
         for seed in [1u64, 42, 1_000_000] {

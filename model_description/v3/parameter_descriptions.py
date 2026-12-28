@@ -132,7 +132,7 @@ SETTINGS = {
     "cdiff_carrier_progression_log_odds_per_disruption": "Additional C. difficile infection log-odds per unit of microbiome disruption in carriers.",
     "cdiff_carrier_progression_max_log_odds": "Cap on the extra infection log-odds attributed to disruption in C. difficile carriers.",
     "default_microbiome_clearance_probability_per_day": "Default daily chance of losing carriage before duration and drug adjustments.",
-    "default_microbiome_disruption_log_odds": "Default daily contribution of a qualifying drug to the accumulated disruption term used for carriage acquisition.",
+    "default_microbiome_disruption_log_odds": "Base daily disruption input before the V3 drug and route weights (§6.3).",
     "infection_from_microbiome_dampening": "Chance that each eligible mechanism from carriage is also recorded in the infection after the inheritance check.",
     "log_odds_microbiome_present": "Adjustment to infection log-odds when the person already carries the same bacterium.",
     "microbiome_clearance_probability_on_drug_treatment": "Probability of also clearing same-organism carriage when treatment helps resolve the infection.",

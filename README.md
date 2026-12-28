@@ -90,10 +90,12 @@ The build checks the revision and tracked file bytes, including line endings.
 ```
 
 The preview does not start the simulation or measure free memory. Check the
-memory and disk available for the full run. The main CSV has 64,859 columns and one row
-per day. Schema 11 retains the 92 counts for 30-day case fatality (Figure 15)
-and 50 external treatment and recovery fields. Five vectors summarise the four
-persistent STIs and [bone and joint infections](docs/v3_full_output_reporting_reference.md#bone-and-joint-window) over 2022–2025. See the [field definitions](docs/v3_full_output_reporting_reference.md#sti-window). A run with the defaults also writes the regional resistance
+memory and disk available for the full run. The main CSV has 64,860 columns and one row
+per day. Schema 12 retains the 92 counts for 30-day case fatality (Figure 15)
+and 50 external treatment and recovery fields. Six vectors summarise the four
+persistent STIs, [bone and joint infections](docs/v3_full_output_reporting_reference.md#bone-and-joint-window)
+and [CDI](docs/v3_full_output_reporting_reference.md#cdi-window) over 2022–2025.
+The [calibration checklist](docs/V3_CALIBRATION_CHECKLIST.md) includes the deferred simulated comparisons. See the [field definitions](docs/v3_full_output_reporting_reference.md#sti-window). A run with the defaults also writes the regional resistance
 CSV, the TOML, effective configuration and a run manifest. Wait for a
 successful exit. Keep the files together. The directory path and Git
 revision contribute to the standalone run ID.

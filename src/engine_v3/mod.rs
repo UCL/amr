@@ -51,6 +51,7 @@ pub mod affinity;
 pub(crate) mod b17_mode_observer;
 pub(crate) mod bone_joint;
 pub mod care;
+pub(crate) mod cdi;
 pub mod clinical;
 mod clinical_episode;
 pub mod comparison_identity;

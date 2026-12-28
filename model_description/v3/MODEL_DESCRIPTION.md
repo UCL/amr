@@ -6,6 +6,8 @@ This manual explains how AMR follows people through infection, treatment and rec
 
 **Stage 4A.** The model follows infections for 40 bacterial categories. It represents [antibiotic exposure for H. pylori and TB](#external-treatment) separately. Both sources of prescribing contribute to the same drug levels.
 
+**Stage 4B(iii).** The model now distinguishes [drug effects on carriage](#cdi-disruption), [temporary susceptibility after symptomatic CDI](#cdi-recurrence) and [intestinal treatment](#cdi-treatment). The [CDI report](#cdi-report) separates recurrence after identification, treatment completion and symptom resolution.
+
 **Stage 4B(ii).** [Bone and joint infections](#bone-joint) can persist under immune control and become symptomatic again. A [treatment plan](#joint-plans) can continue after recovery. The [outcome report](#joint-observations) records these times separately.
 
 **Stage 4B(i).** [Four persistent STIs](#persistent-stis) share a single-record infection framework. The [short-course rules](#sti-plans) and [prescribing summary](#sti-observations) distinguish intended treatment from exposure to antibiotics used for other reasons.
@@ -487,6 +489,22 @@ does not change carriage acquisition or clearance, other organisms, resistance
 inheritance, treatment, existing-therapy prevention, state shape, or draw
 multiplicity.
 
+<a name="cdi-recurrence"></a>
+
+#### Susceptibility following clinical recovery from CDI
+
+The original acquisition equations gave little opportunity for a recent case in the community to experience another episode after clearance. For example, in Europe at age 70 or above, with continuing carriage, maximum disruption effect, no competing mortality and no antibiotic prevention, the calculated chance of a new acquisition over 56 days was approximately 0.063% outside hospital and 11.79% during continuous hospitalisation. These are conditional acquisition calculations. Surveillance counts symptomatic or test-positive episodes with different follow-up rules.
+
+The model records the most recent clinical recovery day for people with symptomatic CDI. Recovery means symptoms and any accompanying sepsis have ended, or the infection has cleared. The additional daily probability on day *t* after recovery (1–56 inclusive) is:
+
+$$
+p_{\rm extra}(t,D)=\frac{57-t}{56}\left(0.003+0.006\frac{D}{3+D}\right).
+$$
+
+The extra probability is zero outside this period. This temporary susceptibility represents unobserved factors that can persist after illness. It is an opportunity for renewed infection and cannot force symptoms, a diagnosis or a prescription. Its provisional coefficients are structural assumptions. The ordinary hospital term continues to affect new acquisitions only through the usual equation. The additional opportunity does not require recorded carriage and has its own random draw, independent of the general acquisition sampler.
+
+An existing, clinically recovered record above 0.001 may lose immune control and resume the usual progression. The opportunity cannot create a second owner or replace its resistance profile. Where the original infection has completely cleared, the model offers at most one new acquisition for that organism and person on a given day. A simultaneous ordinary opportunity takes precedence. The same profile sampling, antibiotic prevention, symptom and care rules then apply. A new symptomatic episode ends the current susceptibility window. A later recovery can start another. An episode classified as a new acquisition need not reflect acquisition of a new strain. Spores, strain identity, toxins and direct transmission are outside this representation.
+
 #### Inheritance from existing carriage
 
 Two probabilities govern the carriage contribution to a candidate infection. They do not govern the disruption term above.
@@ -932,7 +950,7 @@ For each identified infection the AST state is unrequested, pending or ready. An
 
 For example, the reliability of susceptibility results for *Stenotrophomonas maltophilia* varies with the drug and testing method ([Rhoads DD, 2021](https://doi.org/10.1128/JCM.01094-21)). The common 2% error probability simplifies this variation. It should not be interpreted as a measured error rate for each organism–drug pair.
 
-The schema-11 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
+The schema-12 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
 
 
 ### 5.3 Testing criteria and rates
@@ -1353,7 +1371,19 @@ The tetracycline side is handled similarly: `tet_m` is retained only as a small 
 
 **Penicillin allergy.** A recorded penicillin allergy excludes the six penicillins in Appendix A.3, including flucloxacillin, and the four penicillin combinations in `bli`, `bli_anti_pseudomonal` and `bli_sulbactam`. The separate exception to the regional resistance penalty applies only to the other nine drugs.
 
-**Reserve agents.** In targeted therapy, the model strongly discourages reserve drugs unless there is recent treatment failure or a severe hospitalised Gram-negative context. Empirical use requires one of those conditions and can also depend on regional resistance. After this check, the global reserve penalty applies (`reserve_drug_score_penalty = 0.35`).
+<a name="cdi-treatment"></a>
+
+#### CDI prescribing, treatment and route
+
+The clinical indication must be known before V3 selects intestinal vancomycin or fidaxomicin. Empirical vancomycin remains systemic. Identification triggers a review on the following step of other current antibiotics. The model stops ordinary drugs without a continuing clinical indication and preserves active indications, planned courses, external treatment, prophylaxis and prescriptions in immunodeficient people. This approximates reassessment without inferring which antibiotic caused CDI.
+
+For recognised CDI, oral vancomycin, fidaxomicin and metronidazole are preferred candidates. A newly directed component has a planned duration of 10 days. Unchanged treatment retains its end date. A replacement agent can start its own course. The component can continue through clinical recovery, complete clearance or discharge. Reported susceptibility, failure, toxicity and concurrent indications still apply. After expiry, persisting illness can prompt another clinical decision. Recurrent episodes do not have separate taper or pulse regimens.
+
+Fidaxomicin retains its reserve classification for reporting. It is restricted to identified CDI and receives a provisional access weight of 0.5 in place of the stacked general reserve penalties of 0.02 and 0.35. Regional availability, introduction dates, other selection weights and the configured CDI preferences still apply. This captures heterogeneity in practice. [NICE NG199](https://www.nice.org.uk/guidance/ng199/chapter/Recommendations) and [IDSA/SHEA](https://www.idsociety.org/practice-guideline/clostridioides-difficile-2021-focused-update/) differ in their treatment preferences. This model does not represent individual treatment advice.
+
+V3 keeps one drug identity for vancomycin. A sparse oral-course record allows concurrent systemic use. An oral course alone does not induce admission for parenteral treatment or add systemic toxicity. Simultaneous routes count once in the general drug-day totals, with separate disruption contributions. The same route rule applies to prevention before syndrome allocation and to activity against active infection. Oral vancomycin and fidaxomicin can act on CDI, with no ordinary systemic treatment or prevention. IV vancomycin alone cannot treat or prevent CDI. These are simplified indication-based rules. See the product information for [vancomycin](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=ae6efaaf-37eb-4510-ba71-5f3dc3abdbd3) and [fidaxomicin](https://www.dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=70769fe5-5505-4de7-837b-02eb6de09a5a).
+
+**Reserve agents.** In targeted therapy, the model strongly discourages reserve drugs unless there is recent treatment failure or a severe hospitalised Gram-negative context. Empirical use requires one of those conditions and can also depend on regional resistance. Outside the CDI exception, the global reserve penalty applies (`reserve_drug_score_penalty = 0.35`).
 
 The [prescribing rule](../../src/engine_v3/treatment.rs) and the [analysis](../../amr_simulation_output_analysis/calibration_summary.py) use the same 17 model reserve drugs. These are meropenem, meropenem–vaborbactam, imipenem–cilastatin, ertapenem, colistin, linezolid, tedizolid, dalbavancin, teicoplanin, quinupristin–dalfopristin, daptomycin, ceftolozane–tazobactam, cefiderocol, ceftazidime–avibactam, aztreonam–avibactam, fidaxomicin and tigecycline. This model grouping spans several drug classes and is separate from WHO AWaRe.
 
@@ -1361,7 +1391,7 @@ Recent toxicity excludes the drug from empirical and targeted selection, includi
 
 A new course of a drug requiring hospital care can itself cause admission. This applies to routine starts, replacements and restarts. A decision to continue a current drug causes no additional admission trial, dose or treatment-start event.
 
-Always-inpatient drugs and hospital-restricted reserve drugs force admission and block discharge while active. OPAT-eligible drugs such as selected cephalosporins, ertapenem, dalbavancin, and vancomycin trigger admission probabilistically (`opat_admission_probability = 0.70`) but do not block discharge once the patient is otherwise eligible. The planned single-administration exception is described in [§6.2](#sti-plans).
+Always-inpatient drugs and hospital-restricted reserve drugs force admission and block discharge while active. OPAT-eligible drugs such as selected cephalosporins, ertapenem, dalbavancin, and systemic vancomycin trigger admission probabilistically (`opat_admission_probability = 0.70`) but do not block discharge once the patient is otherwise eligible. The planned single-administration exception is described in [§6.2](#sti-plans).
 
 **Route and place of care.** The OVIVA trial compared oral and intravenous therapy during the first six weeks of treatment for bone and joint infection, assessing definitive treatment failure within one year ([Li HK et al., 2019](https://doi.org/10.1056/NEJMoa1710926)). An observational study of clinically stable patients with uncomplicated Gram-negative bacteraemia examined early oral switching and 90-day mortality ([Tingsgård S et al., 2024](https://doi.org/10.1001/jamanetworkopen.2023.52314)). Both comparisons concern route of administration. Estimating the admission probability above would require data on where patients received intravenous therapy.
 
@@ -1401,14 +1431,28 @@ Half-lives vary enormously — from penicillin G (cleared within about an hour, 
 | dalbavancin | 10.0 (~10 days) | Ultra-long — allows single-dose outpatient treatment | Dunne MW et al., 2016 |
 
 
+<a name="cdi-disruption"></a>
+
 #### Spectrum breadth and ecological disruption
 
 Two drug properties enter different calculations.
 
 1. **Spectrum breadth** affects prescribing. Under empiric treatment the score can favour broad agents. Under targeted treatment, a candidate with adequate potency receives the narrow bonus for breadth at most 2.5 or the broad penalty for breadth at least 4.0.
-2. **Microbiome disruption** accumulates separately. Each drug with a level above 0.1 contributes its disruption input (currently 0.3 for each of the 62 drugs) to the person-level reservoir. The default decay half-life is 30 days. This reservoir can affect carriage acquisition after treatment ends and contributes to the carrier-specific term in §3.3.
+2. **Microbiome disruption** accumulates separately. The person-level reservoir D decays daily with the existing 30-day half-life. Each drug above level 0.1 adds the input below, including residual levels while they qualify. Concurrent agents add to the same reservoir. The values use the current base input of 0.3 and the [V3 drug weights](../../src/engine_v3/cdi.rs). Appendix B gives the configured base before these weights.
 
-The two properties are independently configurable. In this revision drugs with different breadth scores have the same disruption input per qualifying day.
+| Band | Daily contribution | Drugs |
+|---|---:|---|
+| Very low | 0.05 | fidaxomicin, retapamulin, fusidic a |
+| Low | 0.15 | doxycycline, minocycline, tetracycline, nitrofurantoin, fosfomycin, gentamicin, tobramycin, amikacin, vancomycin (systemic), teicoplanin, dalbavancin, daptomycin, aztreonam, aztreonam avibactam |
+| Intermediate | 0.30 | penicillin g, ampicillin, amoxicillin, cephalexin, cefazolin, erythromycin, azithromycin, clarithromycin, trim sulf, sulfanilamide, linezolid, tedizolid, quinu dalfo, chloramphenicol, metronidazole, furazolidone, rifampicin, flucloxacillin, colistin, nalidixic acid, vancomycin (oral) |
+| High | 0.45 | piperacillin, ticarcillin, amoxicillin clavulanate, piperacillin tazobactam, ampicillin sulbactam, ticarcillin clavulanate, meropenem, imipenem c, ertapenem, meropenem vaborbactam, ciprofloxacin, levofloxacin, moxifloxacin, ofloxacin, tigecycline, ceftaroline, cefiderocol, ceftolozane tazobactam, ceftazidime avibactam |
+| Very high | 0.60 | clindamycin, cefuroxime, cefixime, ceftriaxone, ceftazidime, cefepime |
+
+The bands express provisional relative effects. [Miller et al.](https://pubmed.ncbi.nlm.nih.gov/37622034/) and [Zhang et al.](https://journals.asm.org/doi/full/10.1128/aac.01129-22) describe differences in observed CDI risk. Associations can also reflect direct activity, exposure duration and patient selection. [Dingle et al.](https://pubmed.ncbi.nlm.nih.gov/28130063/) illustrate why strain resistance and ecological disruption need separate interpretation. The fidaxomicin band is informed by a [microbiome substudy](https://pmc.ncbi.nlm.nih.gov/articles/PMC3388020/). None of these estimates directly determines a model weight.
+
+**Acquisition of carriage.** For every organism with a carriage compartment, add $3D/(3+D)$ to carriage acquisition log odds. This limits the added log odds to 3, or at most about 20-fold on the odds scale. The same transformation applies to the sampling bounds and the accelerated calculation. A 42-day course with input 0.3 from zero disruption gives D of about 8, for which the new contribution multiplies carriage acquisition odds by about 9. This limits compounding during prolonged therapy, concurrent treatment and the external TB and *H. pylori* courses. The separate carrier-to-CDI effect in §3.3 retains its existing cap.
+
+**Carriage clearance.** The general carriage activity calculation and the additional 80% clearance draw for existing carriage on drug-assisted eradication remain provisional. The oral/systemic distinction for treatment of active infection is not a compartment-specific pharmacokinetic model of carriage. The report tracks carriage through treatment and follow-up. The [Sethi study](https://pubmed.ncbi.nlm.nih.gov/19929371/) illustrates why detection during treatment and carriage weeks later can differ. Neither a single follow-up prevalence nor treatment response identifies the clearance parameter.
 
 **Recovery after exposure.** In 12 healthy men, gut microbial composition approached its pre-treatment state about six weeks after antibiotic exposure, although some previously common species remained undetectable in most participants at six months ([Palleja A et al., 2018](https://doi.org/10.1038/s41564-018-0257-9)). This illustrates why disruption can persist after a course ends and why a single 30-day half-life can only approximate recovery across species.
 
@@ -1580,7 +1624,7 @@ Toxicity can cause two outcomes:
 
 **Implemented event law.** The code first lets a prospective acquisition pass the incidence draw and assembles its complete incoming resistance-mechanism profile. For each positive-level current drug course it calculates effective activity as baseline bacterium-drug potency × current drug level × $(1-r)$, where $r$ is the incoming profile's resistance level normalised to the configured maximum. If no current drug has activity strictly greater than 0.5, prevention probability is zero and no prevention draw is evaluated. Each qualifying current drug receives an independent, canonically drug-keyed draw with probability 0.7. For $k$ qualifying drugs the probability that at least one draw prevents the prospective infection is $1-(1-0.7)^k$: 0, 0.7, 0.91 and 0.973 for $k=0,1,2,3$. Stopped courses with residual level do not qualify, and partial resistance can move a drug across the strict activity threshold. Syndrome penetration is absent because this gate precedes syndrome assignment.
 
-Prevention is evaluated before syndrome assignment and episode incorporation, so at most one prevented outcome is recorded and a prevented candidate creates no infection episode or accepted acquisition-incidence event. The global 0.7 coefficient remains a model assumption and this correction does not establish its empirical validity.
+The [intestinal treatment rule](#cdi-treatment) first excludes exposures that cannot act on the prospective infection. Prevention is evaluated before syndrome assignment and episode incorporation, so at most one prevented outcome is recorded and a prevented candidate creates no infection episode or accepted acquisition-incidence event. The global 0.7 coefficient remains a model assumption and this correction does not establish its empirical validity.
 
 <a name="external-treatment"></a>
 
@@ -2378,7 +2422,7 @@ The [manifest](../../data/v3/v3_summary_references_v2.json) binds the reference 
 
 12. **No systematic screening of asymptomatic infections.** Identification requires symptoms or sepsis and the timing, access and availability conditions in §5.3. The existing diagnostic cascade still requires symptomatic eligibility. Sepsis without the ordinary symptom flag can therefore produce an identification outside that denominator.
 
-13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 11, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
+13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 12, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
 
 14. **Clinical course and calibration.** The new clinical rules use provisional values. The incidence references and primary-syndrome allocations remain those of the baseline. Some sources measure symptomatic illness or diagnosed cases, whereas the simulation counts acquisitions that may never produce symptoms. Interpret both the source and the denominator when comparing rates. The framework paper aims to show the fit achieved with one plausible parameter set. Repeating a run with different seeds assesses stochastic variability. Later policy comparisons will require evaluation across plausible parameter sets.
 
@@ -10035,7 +10079,7 @@ Infection level is a model measure of burden. Carriage, active infection and sep
 | `cdiff_carrier_progression_log_odds_per_disruption` | `0.25` | Additional C. difficile infection log-odds per unit of microbiome disruption in carriers. |
 | `cdiff_carrier_progression_max_log_odds` | `1.0` | Cap on the extra infection log-odds attributed to disruption in C. difficile carriers. |
 | `default_microbiome_clearance_probability_per_day` | `0.01` | Default daily chance of losing carriage before duration and drug adjustments. |
-| `default_microbiome_disruption_log_odds` | `0.3` | Default daily contribution of a qualifying drug to the accumulated disruption term used for carriage acquisition. |
+| `default_microbiome_disruption_log_odds` | `0.3` | Base daily disruption input before the V3 drug and route weights (§6.3). |
 | `infection_from_microbiome_dampening` | `0.7` | Chance that each eligible mechanism from carriage is also recorded in the infection after the inheritance check. |
 | `log_odds_microbiome_present` | `0.5` | Adjustment to infection log-odds when the person already carries the same bacterium. |
 | `microbiome_clearance_probability_on_drug_treatment` | `0.8` | Probability of also clearing same-organism carriage when treatment helps resolve the infection. |
@@ -23269,7 +23313,7 @@ The field mapping and the reporting reference mark some points of the day with s
 | D22 | Adding together the counts of the parallel workers |
 | D24 | Calculating past-year totals |
 
-For the current compatible adapter, a row is identified within its artifact by `simulation_summary_schema_version`, `policy_option`, `run_id`, and `time_step`. The native Full adapter emits schema version 11 and policy option 0, with one run identifier for the artifact. `policy_option` is therefore a reported identity field on this route, not evidence that multiple policy histories occur in one file or that policy-comparison functionality has been validated. A run identifier distinguishes the declared output identity only when interpreted with the separate source/configuration record described above.
+For the current compatible adapter, a row is identified within its artifact by `simulation_summary_schema_version`, `policy_option`, `run_id`, and `time_step`. The native Full adapter emits schema version 12 and policy option 0, with one run identifier for the artifact. `policy_option` is therefore a reported identity field on this route, not evidence that multiple policy histories occur in one file or that policy-comparison functionality has been validated. A run identifier distinguishes the declared output identity only when interpreted with the separate source/configuration record described above.
 
 
 ### C.3 Column Categories
@@ -23288,7 +23332,7 @@ The compatibility surface starts with 89 base columns (including `diagnostic_cas
 | Activity/resistance/MIC | applied/potential activity, positive counts, any-R sums, MIC sums, mechanism counts | raw counts or sums; `*_sum` fields are not implicit means |
 | Rolling windows | acquisition and cause-specific death `*_past_year` fields | current retained row plus at most 364 prior retained rows |
 
-Mortality cause totals are mutually exclusive daily person flows. In schema 11, the sepsis and non-sepsis infection cells in regional and region-by-age death partitions use the headline model-contributor scope; background and toxicity cells retain their broad cause scope. Thus those two regional infection-cause sums reconcile with the corresponding S98 headline counts, rather than with every broadly attributed infection death. Organism, syndrome, acquisition-context and similar death planes are contextual attributions and can contain multiple cells for one person when more than one active infection record qualifies. They must not be summed as a distinct-person total; §10 and the reporting reference describe the accounting boundary.
+Mortality cause totals are mutually exclusive daily person flows. In schema 12, the sepsis and non-sepsis infection cells in regional and region-by-age death partitions use the headline model-contributor scope; background and toxicity cells retain their broad cause scope. Thus those two regional infection-cause sums reconcile with the corresponding S98 headline counts, rather than with every broadly attributed infection death. Organism, syndrome, acquisition-context and similar death planes are contextual attributions and can contain multiple cells for one person when more than one active infection record qualifies. They must not be summed as a distinct-person total; §10 and the reporting reference describe the accounting boundary.
 
 The only ratio family is S89, the 30 region-by-age proportions. Its denominator is the living population of the corresponding region across the five age groups. An empty region emits `0.000000`; otherwise values use six decimal places. Other rates or means must be derived downstream with an explicit denominator.
 
@@ -23315,6 +23359,12 @@ provide context for the resistant group. See the [reporting rules](../../docs/v3
 <a name="external-outputs"></a>
 
 **External treatment and recovery.** The [50 Stage 4A fields](../../docs/v3_full_output_reporting_reference.md#external-treatment-and-recovery) measure treatment and outcomes. Each start counts once per indication before toxicity and death. Each daily total counts people still alive and receiving treatment at the end of that day. A person who takes two drugs contributes one treated person and two drug-days. A shared drug contributes only one physical drug-day even when both indication summaries include it.
+
+<a name="cdi-report"></a>
+
+**CDI observations.** The [CDI window](../../docs/v3_full_output_reporting_reference.md#cdi-window) reports new symptomatic episodes per person-time by age, setting and antibiotic exposure in the preceding 30 and 90 days. Drug and class groups can overlap. Community onset within 84 days of discharge is a proxy for recent hospital exposure. Hospital status on the symptom day, healthcare association and hospital acquisition are distinct. The model lacks stool specimen dates and long-term-care residence. See the [CDC EIP definitions](https://www.cdc.gov/healthcare-associated-infections/php/haic-eip/cdiff.html).
+
+The report separates identification-based recurrence at 14–56 days, symptom return within 56 days after recovery, and recurrence within 28 days of completing a linked course after directed treatment among those recovered by the first drug-free assessment. Death before recurrence competes with that event. Administrative censoring is shown separately. These descriptive counts do not compare randomly allocated therapies. The [calibration checklist](../../docs/V3_CALIBRATION_CHECKLIST.md) defers simulated treatment comparisons, including comparison with the [Louie trial](https://www.nejm.org/doi/full/10.1056/NEJMoa0910812).
 
 <a name="joint-observations"></a>
 
@@ -23347,7 +23397,7 @@ For symptomatic recoveries and the subset that never became severe or septic, th
 
 ### C.4 Total Column Count
 
-The main CSV layout is schema version 11 with exactly **64,859 columns** and header-line SHA-256 `a4eb10f4efc6cb2377a424241a04955e30a8be2151afb16652e88f06dcad5a2c`. Expanding all semicolon vectors yields **67,192 numeric elements**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
+The main CSV layout is schema version 12 with exactly **64,860 columns** and header-line SHA-256 `b401a304c4192d77fafa47d3ab08ad73cd46c8a30b0907ed09f4b5e074636f9a`. Expanding all semicolon vectors yields **67,820 numeric elements on the complete window row (67,194 on other rows)**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
 
 The [eight inpatient and serious illness fields](../../docs/v3_full_output_reporting_reference.md#hospitalisation-and-serious-underlying-illness) count people once per day. To estimate the background death rate per 1,000 infected inpatient-days, divide the total of `deaths_background_in_hospital_with_active_infection` by the total of `in_hospital_with_active_infection` over the same days and multiply by 1,000. Leave the rate undefined if the denominator is zero. The denominator is measured immediately before mortality and includes any active organism, wherever acquired. A death after discharge can still contribute to `deaths_with_serious_underlying_illness`.
 
@@ -23517,6 +23567,7 @@ Carriage and its mechanisms are recorded for each person and bacterium. Microbio
 | Carriage | Whether the person carries the bacterium. Carriage without any resistance mechanism also counts. | None at the start of a standard run. Begins and ends in step 9. It can also end in step 11, when drugs have ended an infection with the same bacterium (§4.4). | `DenseMicrobiomeStore.contains`, `microbiome_present` |
 | Whether infection or carriage can begin | An episode, active or fading, prevents a new infection and new carriage with the same bacterium. Existing carriage prevents only new carriage. | Updated when an episode or carriage begins or ends. | `infection_present`, `microbiome_acquisition_blocked` |
 | Start of carriage | The day on which carriage began. | Set when carriage begins. An infection with the same bacterium does not change it. | `acquired_day` |
+| Recent symptomatic CDI recovery | Last recovery day, held for up to 56 days after recovery. | The extra opportunity declines with elapsed time. A new symptomatic episode replaces the prior period. Further dates and exposure histories support reporting only. | [CDI follow-up](../../src/engine_v3/cdi.rs) |
 | Microbiome disruption | How strongly recent drugs have disturbed the person's normal bacteria (§3.3 and §6.3). | Starts at zero and is updated in step 7. It can remain after treatment has ended. | `AcquisitionPopulation.disruption` |
 | Planned changes in carriage | The days on which carriage is due to end, or to gain or lose a mechanism. | Planned in advance and planned again when circumstances change. An infection with the same bacterium interrupts the plan. A new plan starts on the day after the infection ends. | `microbiome_clearance_wheel`, `microbiome_resistance_wheel` |
 | Mechanisms in the infection | The full set of mechanisms, and those in the main strain. The full set determines resistance to each drug. The main strain supplies the profile for the library (§3.4). | Both are set when the episode begins. The full set can only grow during the episode. The main strain can gain mechanisms in step 10 and lose them in step 11. | `any_mask`, `majority_mask`, `profile` |
@@ -23591,7 +23642,7 @@ The tables use the step numbers of the day in [§1.1](#11-framework-structure). 
 
 | Rule | Step | Depends on | What happens | Program name |
 |---|---|---|---|---|
-| Chance of a new infection | 9 | The current region, age, hospital status, vaccination, calendar year and carriage before this step. For *C. difficile*, also microbiome disruption (§3). | A possible infection can arise. It becomes an episode only if the next rule does not prevent it. | [acquisition.rs](../../src/engine_v3/acquisition.rs): `infection_probability` |
+| Chance of a new infection | 9 | The current region, age, hospital status, vaccination, calendar year and carriage before this step. For *C. difficile*, also microbiome disruption and the separate temporary post-recovery opportunity (§3). | A possible infection can arise. It becomes an episode only if the next rule does not prevent it. | [acquisition.rs](../../src/engine_v3/acquisition.rs): `infection_probability` |
 | Profile and prevention | 9 | The care setting, the library, carriage of the same bacterium and current drugs (§3.4 and §6.8). | The possible infection receives its mechanisms. Some can come from carriage, as it is after today's carriage changes. If current drugs prevent the infection, no episode begins and no new infection is counted. Otherwise the syndrome is drawn and the episode begins. | `apply_acquisition_events_internal` |
 | Carriage | 9 and 11 | For a new start: the current region, age, hospital status, vaccination, calendar year and microbiome disruption. For its end: how long it has lasted, and drugs (§4.4). For its mechanisms: drugs and hospital status (§8.2). | Carriage can begin, end, or gain or lose mechanisms. An infection with the same bacterium interrupts these changes until the day after it ends. When drugs end that infection in step 11, a separate chance decides whether carriage ends too. | [acquisition.rs](../../src/engine_v3/acquisition.rs): `microbiome_probability`. Main program: `progress_microbiomes`, `resume_carriage_after_infection_episode`, `clear_carriage_after_drug_assisted_resolution` |
 | Resistance and drug effect | 10 | The mechanisms in the infection and in carriage, the drugs in the body and the syndrome (§6, §7 and §8.2). | This applies to infections that began before today. Mechanisms can pass between infection and carriage, new ones can emerge, and mechanisms can spread to the main strain. A mechanism that emerges today can already spread today. The drug effect is calculated last. On the day an infection begins, the results can therefore count its exposure to drugs but not yet an effect. | `apply_activity` |

@@ -109,9 +109,12 @@ static inline double amr_v3_unit_f64(uint64_t draw) {
     return (double)(draw >> 11U) * (1.0 / (double)(1ULL << 53U));
 }
 
+// Only the Linux vector path uses the 128-bit multiply.
+#if defined(__linux__) && defined(__x86_64__)
 static inline size_t amr_v3_bounded_index(uint64_t draw, size_t length) {
     return (size_t)(((__uint128_t)draw * (__uint128_t)length) >> 64U);
 }
+#endif
 
 static inline size_t amr_v3_disruption_tier_scalar(
     double value,
@@ -1670,7 +1673,11 @@ size_t amr_v3_postprocess_acquisition_candidates_avx512(
                 (const void *)baseline->disruption,
                 8
             );
-            __m512d log_odds = _mm512_add_pd(base_log_odds, disruption);
+            // Same bounded carriage increment and operation order as cdi::carriage_effect.
+            const __m512d limit = _mm512_set1_pd(3.0);
+            const __m512d effect = _mm512_div_pd(
+                _mm512_mul_pd(limit, disruption), _mm512_add_pd(limit, disruption));
+            __m512d log_odds = _mm512_add_pd(base_log_odds, effect);
             const __m512d sanitation = _mm512_mask_mov_pd(
                 _mm512_set1_pd(baseline->sanitation_community),
                 in_hospital,

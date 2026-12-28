@@ -1,6 +1,6 @@
 first_index	width	step	blocks	block_stride	first_column	first_accessor	type	observation_phase	classification_tag	unit	status_class	record_id
 0	1	1	1	0	time_step	src/engine_v3/daily_summary.rs::DailySummaryRow::epoch()	uint	completed retained model step	row identity	zero-based model step	derived	B01
-1	1	1	1	0	simulation_summary_schema_version	src/engine_v3/full_output.rs::CURRENT_V1_FULL_SCHEMA_VERSION (=11)	uint	artifact-wide constant on every retained row	format identity	schema version integer	derived	B02
+1	1	1	1	0	simulation_summary_schema_version	src/engine_v3/full_output.rs::CURRENT_V1_FULL_SCHEMA_VERSION (=12)	uint	artifact-wide constant on every retained row	format identity	schema version integer	derived	B02
 2	1	1	1	0	policy_option	src/engine_v3/full_output.rs::V3FullOutputIdentity::policy_option()	uint	artifact-wide identity on every retained row	baseline policy 0	policy integer	derived	B03
 3	1	1	1	0	run_id	src/engine_v3/full_output.rs::V3FullOutputIdentity::run_id()	uint	artifact-wide identity on every retained row	one declared run identifier for the artifact	run identifier 1..1000000	derived	B04
 4	1	1	1	0	time_in_years	src/engine_v3/daily_summary.rs::DailySummaryRow::epoch() as f64 / 365.0; fixed 3 decimal places	float	row epoch converted without shifting	elapsed time, not calendar year	elapsed model years	derived	B05
@@ -288,3 +288,4 @@ first_index	width	step	blocks	block_stride	first_column	first_accessor	type	obse
 64856	1	1	1	0	sti_window_mycoplasma_genitalium	src/engine_v3/daily_summary.rs::DailySummaryRow::sti.0[2]	uint_vector	step 35039 for complete 2022-25 window, otherwise zero	sti window mycoplasma genitalium	219 semicolon-separated counts on the reporting day	observed	STI_03
 64857	1	1	1	0	sti_window_treponema_pallidum	src/engine_v3/daily_summary.rs::DailySummaryRow::sti.0[3]	uint_vector	step 35039 for complete 2022-25 window, otherwise zero	sti window treponema pallidum	219 semicolon-separated counts on the reporting day	observed	STI_04
 64858	1	1	1	0	bone_joint_window	src/engine_v3/daily_summary.rs::DailySummaryRow::bone.0	uint_vector	step 35039 for complete 2022-25 window, otherwise zero	bone and joint infection outcomes and prescribing	150 semicolon-separated counts on the reporting day	observed	BJI_01
+64859	1	1	1	0	cdi_window	src/engine_v3/daily_summary.rs::DailySummaryRow::cdi.0	uint_vector	step 35039 for complete 2022-25 window, otherwise 0;0	CDI incidence and recurrence	628 semicolon-separated counts on the reporting day	observed	CDI_01

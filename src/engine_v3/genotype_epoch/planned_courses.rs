@@ -1,5 +1,5 @@
 //! Ordinary indications live independently of physical exposure. Keep only
-//! STI and bone/joint prescription links, including any remaining days after cure.
+//! STI, CDI and bone/joint prescription links, including any remaining days after cure.
 use super::*;
 use std::collections::HashMap;
 
@@ -85,6 +85,51 @@ impl Courses {
 }
 
 impl GenotypeShard {
+    /// Reconsider continuing, unrelated prescriptions on the next review.
+    /// Limit withdrawal to ordinary drugs with no active indication. Preserve
+    /// planned therapy, immune-compromise prophylaxis and external courses.
+    pub(super) fn review_cdi_prescriptions(&mut self, day: u64) {
+        for (p, prior) in self.cdi.reviews() {
+            if self.alive_by_person[p] == 0 {
+                continue;
+            }
+            let mut bits = prior & self.treatments.ordinary_mask(p);
+            let mut stops = 0;
+            while bits != 0 {
+                let d = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if self.immunodeficient_by_person[p] != 0
+                    || self.planned_courses.holds(p, d)
+                    || self.primary_cessation_infection(p, d, day).is_some()
+                    || self
+                        .treatments
+                        .external_masks(p)
+                        .iter()
+                        .any(|m| m & (1u64 << d) != 0)
+                    || self.treatments.records_for_person(p).any(|a| {
+                        a.drug as usize == d && a.context == TreatmentUseContext::Prophylaxis
+                    })
+                {
+                    continue;
+                }
+                self.stop_treatment_mask(p, 1u64 << d);
+                stops += 1;
+            }
+            if stops != 0 {
+                self.note_treatment_state_change(p);
+            }
+            self.cdi.reviewed(stops);
+        }
+    }
+
+    // A second route can join a current exposure without a second
+    // drug-day. Only the systemic component can prompt OPAT admission.
+    pub(super) fn continue_route(&mut self, p: usize, d: usize, day: u64, known: u64, draw: u64) {
+        if d == cdi::VAN && !cdi::oral_choice(known, d) && self.treatments.join_iv(p) {
+            self.apply_treatment_triggered_admission(p, d, day, draw);
+        }
+    }
+
     pub(super) fn observe_sti_admission(&mut self, mut reasons: u64, day: u64) {
         if !sti::in_window(day) {
             return;
@@ -129,15 +174,48 @@ impl GenotypeShard {
             let i = r.record as usize;
             let inf = &self.infections[b];
             let joint = inf.syndrome[i] == bone::SITE && inf.course_centre.is_some();
-            if !joint && kind.is_none() && plan.is_none() {
+            let cdi_course = b == cdi::CDI;
+            let identified = cdi_course && context.identified_bacteria_mask & cdi::BIT != 0;
+            let directed = identified && matches!(drug, cdi::VAN | cdi::FID | cdi::MET);
+            if !joint && kind.is_none() && plan.is_none() && !cdi_course {
                 continue;
             }
             if inf.course[i].treatment_drugs & (1u64 << drug) != 0 {
-                continue;
+                // An empiric agent can acquire a directed indication at
+                // identification. Confirming the same plan never renews it.
+                if !directed
+                    || self
+                        .planned_courses
+                        .links
+                        .get(&(p, drug))
+                        .is_some_and(|links| {
+                            links.iter().any(|l| {
+                                l.bacterium == b && l.stream == inf.stream[i] && l.due.is_some()
+                            })
+                        })
+                {
+                    continue;
+                }
             }
             linked = true;
             let stream = inf.stream[i];
-            let due = if joint {
+            let due = if directed {
+                if drug == cdi::VAN {
+                    let preexisting = inf.course[i].treatment_drugs & (1u64 << drug) != 0;
+                    let shared = !new_ordinary
+                        && (!preexisting
+                            || self.person_infections.records_for_person(p).any(|r| {
+                                r.bacteria as usize != b
+                                    && self.infections[r.bacteria as usize].course
+                                        [r.record as usize]
+                                        .treatment_drugs
+                                        & (1u64 << drug)
+                                        != 0
+                            }));
+                    self.treatments.begin_oral(p, shared);
+                }
+                Some(day + cdi::COURSE)
+            } else if joint {
                 // The clinical syndrome is visible at assessment. A prescription
                 // without clinical contact gets ordinary stopping, as does an
                 // unplanned course. Hidden species, AST and clearance are irrelevant.
@@ -184,7 +262,7 @@ impl GenotypeShard {
                     days: 0,
                     due,
                 });
-            if new_ordinary {
+            if new_ordinary || directed {
                 self.planned_courses.owned.insert((p, drug));
             }
             if let Some(k) = kind.filter(|_| sti::in_window(day)) {
@@ -201,7 +279,9 @@ impl GenotypeShard {
         if linked && plan.is_some_and(|x| x.depot) && new_ordinary {
             self.treatments.mark_depot(p, drug);
         }
-        linked && plan.is_some_and(|x| x.days == 1)
+        (linked && plan.is_some_and(|x| x.days == 1))
+            || (indications & cdi::BIT != 0
+                && cdi::oral_choice(context.identified_bacteria_mask, drug))
     }
 
     // End planned therapy before the daily refill. Do not open the ordinary
@@ -273,6 +353,12 @@ impl GenotypeShard {
                     }
                 }
             }
+            if d == cdi::VAN && b == cdi::CDI && self.treatments.release_shared_oral(p) {
+                continue;
+            }
+            if d == cdi::VAN && b != cdi::CDI && self.treatments.has_oral(p) {
+                self.treatments.release_iv(p);
+            }
             if !owned || self.planned_courses.links.contains_key(&(p, d)) {
                 continue;
             }
@@ -290,6 +376,10 @@ impl GenotypeShard {
     pub(super) fn observe_course_days(&mut self, day: u64) {
         for (&(p, d), links) in &mut self.planned_courses.links {
             for link in links {
+                if link.bacterium == cdi::CDI {
+                    self.cdi.link(p, d, link.due.is_some());
+                    continue;
+                }
                 if link.joint {
                     let key = (p, link.bacterium, link.stream);
                     if let Some(c) = self.planned_courses.joints.get_mut(&key) {

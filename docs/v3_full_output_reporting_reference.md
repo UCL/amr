@@ -9,10 +9,10 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-Schema **11** has **64,859 columns**. It preserves the first 64,858 column
-positions from schema 10 and appends one bone and joint window vector.
+Schema **12** has **64,860 columns**. It preserves the first 64,859 column
+positions from schema 11 and appends one CDI vector.
 The header-line SHA-256 is
-`a4eb10f4efc6cb2377a424241a04955e30a8be2151afb16652e88f06dcad5a2c`.
+`b401a304c4192d77fafa47d3ab08ad73cd46c8a30b0907ed09f4b5e074636f9a`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -32,8 +32,8 @@ for each of 62 drugs. The regional address is
 production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
-Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts.
-Expanding these gives **67,192 numeric elements**. Column, expanded-element,
+Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts. The CDI field holds 628 counts on the reporting day and a two-zero marker otherwise.
+Expanding these gives **67,820 numeric elements on the complete window row (67,194 on other rows)**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -241,7 +241,7 @@ The three drug blocks follow the 62 S58 columns in order. A shared physical pres
 
 ## Bone and joint window
 
-The last column (`bone_joint_window`, index 64858) contains 150 nonnegative counts separated by semicolons. As for the STI fields, only day 35039 of a run covering the whole 2022–2025 window reports totals. A partial run is insufficient. Select baseline rows before interpreting the vector.
+The bone and joint column (`bone_joint_window`, index 64858) contains 150 nonnegative counts separated by semicolons. As for the STI fields, only day 35039 of a run covering the whole 2022–2025 window reports totals. A partial run is insufficient. Select baseline rows before interpreting the vector.
 
 | Zero-based cells | Meaning |
 |---|---|
@@ -258,9 +258,40 @@ The last column (`bone_joint_window`, index 64858) contains 150 nonnegative coun
 
 Each six-cell distribution uses 1–7, 8–14, 15–28, 29–42, 43–84 and 85+ days. Follow-up of incident episodes stops at clearance, death or the end of 2025. The distributions include only events observed by that point. Calendar drug exposure includes earlier acquisitions and treatment after clearance. Episode-level prescribing counts are unsuitable for summing across concurrent indications to estimate unique people.
 
+## CDI window
+
+The last field (`cdi_window`, index 64859) is a semicolon-delimited vector. Read the 628 counts once, on step 35039 of a full 2022–2025 window. Other days contain the short marker `0;0` to avoid storing over 600 unused zeros each day. A missing window cannot establish zero events. Allow at least 90 days of preceding history. The analysis reader flags a short lead-in.
+
+**Cohorts.** A symptom onset includes a return of symptoms after clinical recovery. A symptom-free interval with continuing sepsis alone does not constitute recovery. The calendar-year numerator is the number of episodes, and several episodes can belong to one person. Incidence uses person-days divided by 365. The clinical and surveillance definitions are proxies. V3 does not store stool specimen dates, toxin results or a microbiological distinction between relapse and reinfection.
+
+| Cells, zero-based | Contents |
+|---|---|
+| 0–7 | Symptom onsets, community onsets, inpatient onsets, community onsets within 84 days of discharge, cases aged under 18, 18–64 and 65+, and identifications during symptomatic episodes. |
+| 8–11 | Surveillance proxy. An index identification follows a gap of over 56 days. Look for another identified symptomatic episode 14–56 days later. |
+| 12–15 | Clinical proxy. Return of symptoms within 28 days from the final linked treatment day among people recovered by the first drug-free assessment after a course with a directed agent. |
+| 16–19 | Symptom return 1–56 days after clinical recovery regardless of treatment or identification. |
+| 20–23 | Of the returns counted at 16, same record or new acquisition, then the subset following an earlier recurrence. Cell 23 counts follow-up days with additional antibiotics. |
+| 24–28 | Reviews of concomitant treatment, drugs withdrawn by review, linked courses starting, treated days and the subset on treatment for recurrent episodes. |
+| 32–45 | Pairs of assessed and positive carriage counts at linked treatment start, clinical recovery, first drug-free assessment and 7, 14, 28 and 56 days after the last linked treatment day. Death and administrative end truncate observations. |
+| 48–55 | Recovery and return pairs, by community under 65, community aged 65+, hospital under 65 and hospital aged 65+ at recovery. |
+| 56–61 | Clinically eligible course and return pairs by first directed agent, in order oral vancomycin, fidaxomicin and metronidazole. |
+| 64–71 | Starts by first linked agent, then linked drug-days after identification. Each set uses vancomycin, fidaxomicin, metronidazole and other. A linked drug can be empirical. |
+| 72–76 | Courses ending during the window with fewer than 8, 8–10, 11–14, 15–28 and 29+ treatment days. Concurrent components count as one treated day per person. |
+| 77–81 | Onsets in the five population age bands, 0–5, 6–14, 15–49, 50–79 and 80+. |
+| 82–85 | Returns before and after the first additional antibiotic day following recovery, then person-days at risk in these groups. Exposure status changes the next day. |
+| 86–88 | First directed agent starts in the three-agent order above. |
+| 90–95 | Entry and return pairs with complete calendar opportunity for follow-up, in surveillance, clinical and recovery order. Death remains a competing event. |
+| 96–197, 198–299 | Symptomatic episodes and exposed person-days respectively for a 30-day lookback. |
+| 300–401, 402–503 | The corresponding two blocks for a 90-day lookback. |
+| 504–565, 566–627 | CDI-linked drug-days and their recurrent subset in the usual 62-drug order. |
+
+Unlisted positions are reserved zeros. Each block of 102 contains any prior antibiotic, the 62 individual drugs in catalogue order and the 39 internal classes in enum order. For each exposure, merge overlapping intervals separately within each person. A prescription active from day S up to but excluding day E contributes prior exposure on days S+1 up to but excluding E plus the lookback length. Exclude the symptom day from the lookback. Incidence without exposure uses the complement of the any-antibiotic group. A person can contribute to several drug or class rows. The onset setting uses the hospital state on the symptom day. Recent discharge does not identify the origin of infection.
+
+Each four-cell outcome block at 8, 12 or 16 is ordered as return, death before return, completion without either event and administrative censoring. The reported headline percentages use cells 90–95 to exclude late entrants consistently, even if their outcome was already observed. Stratified descriptive counts retain all entrants. A new course can follow clearance, and follow-up of a previous course can overlap later therapy. Counts cannot establish the causal effect of an antibiotic.
+
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,859 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,860 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not

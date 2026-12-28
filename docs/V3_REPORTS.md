@@ -42,7 +42,7 @@ for the snapshot alone. Both standalone commands require `--simulation-csv`.
 Job Runner supplies its own `--csv`, selection and cache directory
 automatically.
 
-A run with the committed defaults produces a 64,859-column main CSV
+A run with the committed defaults produces a 64,860-column main CSV
 (`simulation_summary_<id>.csv`) and a 31,504-column regional resistance CSV.
 A local run from a settings JSON omits the regional file. Keep the run
 manifest (`run_manifest_<id>.json`) beside the main CSV. The plot reader uses
@@ -111,7 +111,9 @@ for a snapshot. The [earlier engine](../README.md#runs-from-the-earlier-engine)
 wrote a different output format with a shorter reporting window. Use the
 reader from its own revision for its reports.
 
-[Stage 4B(ii)](../model_description/v3/MODEL_DESCRIPTION.md#bone-joint) adds one [bone and joint observation vector](v3_full_output_reporting_reference.md#bone-and-joint-window) to the main CSV. The calibration summary uses it for incidence, clinical outcomes, treatment lengths and antibiotic use in 2022–25. Use a fresh run with the schema 11 analysis code.
+[Stage 4B(iii)](../model_description/v3/MODEL_DESCRIPTION.md#cdi-report) adds the [CDI window](v3_full_output_reporting_reference.md#cdi-window) to the main CSV. The last section of the calibration text covers symptomatic incidence, carriage after treatment, 30- and 90-day exposure histories and three definitions of recurrence. Use a fresh simulation with the matching schema 12 analysis. The [calibration checklist](V3_CALIBRATION_CHECKLIST.md) records the planned comparisons.
+
+[Stage 4B(ii)](../model_description/v3/MODEL_DESCRIPTION.md#bone-joint) adds one [bone and joint observation vector](v3_full_output_reporting_reference.md#bone-and-joint-window) to the main CSV. The calibration summary uses it for incidence, clinical outcomes, treatment lengths and antibiotic use in 2022–25. Use a fresh run with the schema 12 analysis code.
 
 [Stage 4B(i)](../model_description/v3/MODEL_DESCRIPTION.md#persistent-stis) retains all four STI categories, including acquired syphilis, within the 40 active categories. Use the new STI section of the calibration snapshot for prevalence, treatment choice, duration, incidental exposure and susceptibility information. The reader uses [four summary vectors](v3_full_output_reporting_reference.md#sti-window) on day 35,039. It excludes the historical STI carriage and mortality comparisons, the M. genitalium incidence placeholder and syphilis resistance benchmarks from fitting. The frozen reference files themselves are unchanged.
 
@@ -250,7 +252,7 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   people per year in 2022–2025, without targets. The calibration snapshot compares
   incidence with targets. Incidence is set by parameters, so close agreement there
   is not independent evidence for the model.
-- **Figure 15** uses the 92 `cfr30_` columns of the schema-11 main CSV. Each row
+- **Figure 15** uses the 92 `cfr30_` columns of the schema-12 main CSV. Each row
   of the figure compares resistant (red) and susceptible (blue) episodes for
   one model marker. Shading gives the broad mortality band for the resistant
   group in [WHO BPPL 2024, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43).
@@ -374,7 +376,7 @@ scope. Background and toxicity counts have broader coverage. The combined
 curve adds the reported causes. It does not estimate regional all-cause
 mortality. The same distinction applies to the regional age charts.
 
-The calibration snapshot and paper Figure 14 can use the schema-11 main CSV
+The calibration snapshot and paper Figure 14 can use the schema-12 main CSV
 without the optional scoped-death CSV. Keep its matching run manifest.
 The reader checks the main CSV digest, run and repeat, ordered header, source
 commit and executable identity. Each day, age counts must sum to their region
