@@ -458,6 +458,7 @@ pub struct GenotypeEpochWorkerReport {
     pub(crate) sti_summary: Box<sti::Summary>,
     pub(crate) bone_summary: Box<bone::Summary>,
     pub(crate) cdi_summary: Box<cdi::Summary>,
+    pub(crate) bloodstream_summary: Box<bloodstream::Summary>,
     #[cfg(test)]
     pub(crate) schema6_output_oracle: Option<Schema6OutputOracle>,
     #[cfg(test)]
@@ -4484,6 +4485,7 @@ impl GenotypeEpochRuntime {
                 &worker.sti_summary,
                 &worker.bone_summary,
                 &worker.cdi_summary,
+                &worker.bloodstream_summary,
             );
             daily_summaries
                 .apply_clinical_episode_patches(&mut worker.clinical_episode_output.patches);
@@ -4854,6 +4856,7 @@ impl Drop for GenotypeEpochRuntime {
     }
 }
 
+pub(crate) mod bloodstream;
 pub(super) mod course;
 mod external;
 pub mod journeys;
@@ -5664,6 +5667,7 @@ struct GenotypeShard {
     course_by_syndrome: Vec<CourseSummary>,
     planned_courses: planned_courses::Courses,
     sti_summary: Box<sti::Summary>,
+    bloodstream_summary: Box<bloodstream::Summary>,
     joints: bone::Observations,
     cdi: cdi::Study,
     worker_id: usize,
@@ -6745,6 +6749,7 @@ impl GenotypeShard {
             treatments,
             planned_courses: Default::default(),
             sti_summary: Default::default(),
+            bloodstream_summary: Default::default(),
             joints: Default::default(),
             cdi: Default::default(),
             course_by_syndrome: vec![CourseSummary::default(); V1_OUTPUT_SYNDROME_COUNT + 1],
@@ -9298,6 +9303,7 @@ impl GenotypeShard {
             sti_summary: std::mem::take(&mut self.sti_summary),
             bone_summary: std::mem::take(&mut self.joints.totals),
             cdi_summary: std::mem::take(&mut self.cdi.totals),
+            bloodstream_summary: std::mem::take(&mut self.bloodstream_summary),
             #[cfg(test)]
             schema6_output_oracle: self.schema6_output_oracle.clone(),
             #[cfg(test)]
@@ -12095,6 +12101,11 @@ impl GenotypeShard {
                 carrier,
             );
             if sti::in_window(timestep) {
+                self.bloodstream_summary.acquire(
+                    bacteria_idx,
+                    syndrome_idx as u8,
+                    &mut self.infections[bacteria_idx].course[infection_record],
+                );
                 self.joints.acquire(
                     (
                         person,
@@ -18984,6 +18995,7 @@ impl GenotypeShard {
                     );
                     if sti_kind.is_none() || episode.bloodstream_involvement {
                         episode.update_blood(
+                            bacteria_idx,
                             infection.syndrome[infection_idx],
                             next,
                             unit_f64(blood_draw),
@@ -19313,6 +19325,15 @@ impl GenotypeShard {
                     }
                 }
                 if general {
+                    // Both the general and STI-specific dissemination decisions
+                    // have run. Clinical recognition is a separate event.
+                    if episode.bloodstream_involvement && sti::in_window(timestep) {
+                        self.bloodstream_summary.observe(
+                            bacteria_idx,
+                            infection.syndrome[infection_idx],
+                            episode,
+                        );
+                    }
                     // Current exposure includes treatment for any indication, including
                     // the final drug-assisted day. Symptoms use end-of-day state.
                     let active = !clears && next > INFECTION_EPS;

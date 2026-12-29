@@ -25,7 +25,7 @@ if __name__ == "__main__" and not __package__:
 import numpy as np
 import pandas as pd
 
-from . import bone_joint, cdi, sti_treatment
+from . import bloodstream, bone_joint, cdi, sti_treatment
 from .config import PlotConfig
 from .report_inputs import MANIFEST_SHA256, ReportInputError, ReportInputs, load_report_inputs
 from .data_loader import DataCache, get_csv_columns
@@ -134,10 +134,7 @@ MODEL_SCOPE_DEATH_COLUMNS = (
     "deaths_sepsis_model_scope",
     "deaths_infection_non_sepsis_model_scope",
 )
-SYNDROME_ACQUISITION_COLUMNS = tuple(
-    f"syndrome_{syndrome_id}_infection_acquisition_people_count"
-    for syndrome_id in range(1, 11)
-)
+SYNDROME_ACQUISITION_COLUMNS = bloodstream.EVENT_COLUMNS
 
 DRUG_CLASS_TABLE_COLUMNS = [
     "Class",
@@ -5423,6 +5420,7 @@ def generate_calibration_summary(
         sti_treatment.write_summary(handle, df)
         bone_joint.write_summary(handle, df, _ordered_bacteria_slugs_from_columns(df))
         cdi.write_summary(handle,df)
+        bloodstream.write_summary(handle, df, _ordered_bacteria_slugs_from_columns(df))
 
     return output_path
 

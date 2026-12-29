@@ -34,7 +34,7 @@ def daily_frame(steps=None, *, policy=0, run_id=123456):
         "deaths_infection_non_sepsis_model_scope": 0,
     }
     data.update({
-        f"syndrome_{syndrome_id}_infection_acquisition_people_count": 0
+        f"syndrome_{syndrome_id}_infection_acquisition_events": 0
         for syndrome_id in range(1, 11)
     })
     return pd.DataFrame(data)

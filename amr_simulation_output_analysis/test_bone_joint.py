@@ -19,7 +19,7 @@ class BoneJointReportTests(unittest.TestCase):
         cls.header = header
 
     def test_binding(self):
-        self.assertEqual(self.header[-2], bj.COLUMN)
+        self.assertEqual(self.header[64858], bj.COLUMN)
         self.assertIn(bj.COLUMN, get_required_columns(self.header))
         self.assertEqual(len(self.names), 42)
         self.assertEqual(self.names.index("staphylococcus_aureus"),

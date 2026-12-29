@@ -134,8 +134,8 @@ CALIBRATION_PATTERNS = [
     r'^deaths_sepsis_model_scope$',
     r'^deaths_infection_non_sepsis_model_scope$',
 
-    # Complete S82 syndrome acquisition vector (all ten are admission-required)
-    r'^syndrome_(1|2|3|4|5|6|7|8|9|10)_infection_acquisition_people_count$',
+    # Count every accepted episode for incidence. S82 retains distinct people.
+    r'^syndrome_(1|2|3|4|5|6|7|8|9|10)_infection_acquisition_events$',
 
     # Complete S52 organism-event plane used by the descriptive F25 regional
     # incidence report. S84 regional populations are selected below.
@@ -397,7 +397,7 @@ def get_required_columns(
         include_patterns.extend(GROUPED_PLOT_PATTERNS)
     if include_calibration:
         include_patterns.extend(CALIBRATION_PATTERNS)
-        include_patterns.extend([r"^sti_window_", r"^bone_joint_window$", r"^cdi_window$"])
+        include_patterns.extend([r"^sti_window_", r"^bone_joint_window$", r"^cdi_window$", r"^bloodstream_window$"])
         include_patterns.append(
             r"^(?:h_pylori_|ds_tb_|rr_tb_|external_only_|ordinary_|users_excluding_|"
             r"deaths_background_excess_serious_illness$|(?:symptomatic|nonsevere)_recovered)"

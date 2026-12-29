@@ -13,7 +13,7 @@ from .wide_csv import vector_columns
 class StiReportTests(unittest.TestCase):
     def test_binding(self):
         header = (Path(__file__).resolve().parents[1] / "inputs/full-output-header.csv").read_text().strip().split(",")
-        self.assertEqual(tuple(header[-6:-2]), sti.COLUMNS)
+        self.assertEqual(tuple(header[64854:64858]), sti.COLUMNS)
         self.assertEqual(tuple(header[3212:3274]), tuple(f"{d}_currently_on_drug" for d in sti.DRUGS))
         self.assertEqual(len(sti.DRUGS), 62)
         self.assertTrue(set(sti.COLUMNS) <= set(get_required_columns(header)))

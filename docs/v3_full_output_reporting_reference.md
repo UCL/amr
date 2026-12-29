@@ -9,10 +9,10 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-Schema **12** has **64,860 columns**. It preserves the first 64,859 column
-positions from schema 11 and appends one CDI vector.
+Schema **13** has **64,871 columns**. It preserves the first 64,860 column
+positions from schema 12 and appends ten daily syndrome counts and the bloodstream window vector.
 The header-line SHA-256 is
-`b401a304c4192d77fafa47d3ab08ad73cd46c8a30b0907ed09f4b5e074636f9a`.
+`9deccfe9cbe411b637f564353512c3c532edb3adc1efbc376dde5dd7623fd786`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -32,8 +32,8 @@ for each of 62 drugs. The regional address is
 production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
-Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts. The CDI field holds 628 counts on the reporting day and a two-zero marker otherwise.
-Expanding these gives **67,820 numeric elements on the complete window row (67,194 on other rows)**. Column, expanded-element,
+Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts. The CDI field holds 628 counts on the reporting day and a two-zero marker otherwise. The bloodstream field holds 840 counts on that day and the same two-zero marker otherwise.
+Expanding these gives **68,670 numeric elements on the complete window row (67,206 on other rows)**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -260,7 +260,7 @@ Each six-cell distribution uses 1–7, 8–14, 15–28, 29–42, 43–84 and 85+
 
 ## CDI window
 
-The last field (`cdi_window`, index 64859) is a semicolon-delimited vector. Read the 628 counts once, on step 35039 of a full 2022–2025 window. Other days contain the short marker `0;0` to avoid storing over 600 unused zeros each day. A missing window cannot establish zero events. Allow at least 90 days of preceding history. The analysis reader flags a short lead-in.
+The field (`cdi_window`, index 64859) is a semicolon-delimited vector. Read the 628 counts once, on step 35039 of a full 2022–2025 window. Other days contain the short marker `0;0` to avoid storing over 600 unused zeros each day. A missing window cannot establish zero events. Allow at least 90 days of preceding history. The analysis reader flags a short lead-in.
 
 **Cohorts.** A symptom onset includes a return of symptoms after clinical recovery. A symptom-free interval with continuing sepsis alone does not constitute recovery. The calendar-year numerator is the number of episodes, and several episodes can belong to one person. Incidence uses person-days divided by 365. The clinical and surveillance definitions are proxies. V3 does not store stool specimen dates, toxin results or a microbiological distinction between relapse and reinfection.
 
@@ -289,9 +289,23 @@ Unlisted positions are reserved zeros. Each block of 102 contains any prior anti
 
 Each four-cell outcome block at 8, 12 or 16 is ordered as return, death before return, completion without either event and administrative censoring. The reported headline percentages use cells 90–95 to exclude late entrants consistently, even if their outcome was already observed. Stratified descriptive counts retain all entrants. A new course can follow clearance, and follow-up of a previous course can overlap later therapy. Counts cannot establish the causal effect of an antibiotic.
 
+## Bloodstream window
+
+Columns 64860–64869 (zero-based indices) are `syndrome_1_infection_acquisition_events` through `syndrome_10_infection_acquisition_events`. They count every accepted organism episode by primary syndrome on each day. Their daily sum matches the sum of `infection_acquisition_events_by_bacteria`. The existing S82 `..._people_count` fields still select one valid syndrome per person-day. Use the new event fields for syndrome incidence.
+
+Column 64870, `bloodstream_window`, contains a single semicolon-delimited vector of 840 unsigned counts at step 35039 when all 1,460 daily steps from 33580 through 35039 are present. Every other row contains `0;0`. The analysis requires the complete observation window. A missing window cannot establish a zero rate.
+
+For zero-based bacterium index `b` in catalogue order and primary syndrome number `s` from 1 through 10, the offset is `2 * (10 * b + s - 1)`. The first count is all episodes acquired in the window in that cell. The next is the subset with bloodstream involvement by the end of the window. Both counts agree for site 4. The two inactive catalogue entries remain zero. The analysis checks the acquisition totals against both the daily syndrome and the daily organism counts.
+
+Each cell follows incident infections to clearance, death or 31 December 2025. Prior infections are excluded even if they first spread during follow-up. Late acquisitions have less time to spread. The second count records a biological event regardless of recognition. A later return of blood involvement within one episode cannot increment it again.
+
+- Primary, secondary and combined rates use the sum of daily living populations divided by 365 as person-years. Primary counts come from site 4. Secondary counts sum the involved subset over the other nine sites.
+- For the distribution of origins, divide each involved subset by the total involved across all sites for that organism. Include primary systemic disease. Report the three Salmonella groups separately and as a subtotal because site 4 includes systemic proxies.
+- For the proportion spreading, divide each secondary count by all acquisitions at that site and for that organism. The denominator includes asymptomatic infections. An empty denominator is reported as `n/a`.
+
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,860 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,871 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not
@@ -315,7 +329,7 @@ the definition of MDR-TB (upstream `95c9a51`; DR-08, aligned 19 October
 
 ### Sepsis episodes from Stage 4C(i)
 
-The Full schema 12 layout is unchanged. For comparisons across revisions, check the source commit. Earlier runs could count a one-day interruption as a new onset and miss effective therapy on the day of definitive clearance. Regenerate the simulation to use the revised definitions.
+The Stage 4C(i) sepsis fields retain their earlier positions in schema 13. For comparisons across revisions, check the source commit. Earlier runs could count a one-day interruption as a new onset and miss effective therapy on the day of definitive clearance. Regenerate the simulation to use the revised definitions.
 
 - B07 counts new episodes per person. The person's last septic flag must have been clear for two consecutive days before another onset counts. The recovery day counts as the first day. A new organism can have its own onset during the same person-level episode.
 - S10 and B21–B22 use organism episodes. If the same infection resumes sepsis after one clear day, the original onset, antibiotic context, time to first effective treatment and mortality clock are retained. Clinical assessment and treatment remain immediate. The minimum time to another recovery draw uses the current uninterrupted spell.

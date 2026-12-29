@@ -1,6 +1,7 @@
 use std::cell::UnsafeCell;
 
 use crate::engine_v3::genotype::ResistanceCompartment;
+use crate::engine_v3::genotype_epoch::bloodstream;
 
 const CACHE_LINE_WORDS: usize = 64 / std::mem::size_of::<u64>();
 pub const V1_OUTPUT_SYNDROME_COUNT: usize = 10;
@@ -499,6 +500,7 @@ impl DailySummaryLayout {
             DailyTrailingWindowCount::COUNT,
             super::resistant_case_fatality::CELLS,
             EXTERNAL_NAMES.len(),
+            V1_OUTPUT_SYNDROME_COUNT,
         ]
         .into_iter()
         .try_fold(DailyScalar::COUNT, usize::checked_add)
@@ -628,11 +630,16 @@ impl DailySummaryLayout {
 
     #[inline]
     fn case_fatality_range(self) -> std::ops::Range<usize> {
-        self.trailing_window_range().end..self.count_len - EXTERNAL_NAMES.len()
+        self.trailing_window_range().end..self.external_range().start
     }
 
     fn external_range(self) -> std::ops::Range<usize> {
-        self.count_len - EXTERNAL_NAMES.len()..self.count_len
+        let end = self.syndrome_event_range().start;
+        end - EXTERNAL_NAMES.len()..end
+    }
+
+    fn syndrome_event_range(self) -> std::ops::Range<usize> {
+        self.count_len - V1_OUTPUT_SYNDROME_COUNT..self.count_len
     }
 
     #[inline]
@@ -709,6 +716,7 @@ pub struct DailySummaryLog {
     sti: Option<Box<super::sti::Summary>>,
     bone: Option<Box<super::bone_joint::Summary>>,
     cdi: Option<Box<super::cdi::Summary>>,
+    bloodstream: Option<Box<bloodstream::Summary>>,
     layout: DailySummaryLayout,
     epochs: Vec<u64>,
     count_rows: Vec<u64>,
@@ -720,6 +728,7 @@ impl DailySummaryLog {
             sti: None,
             bone: None,
             cdi: None,
+            bloodstream: None,
             layout,
             epochs: Vec::new(),
             count_rows: Vec::new(),
@@ -732,8 +741,9 @@ impl DailySummaryLog {
         worker: &super::sti::Summary,
         bone: &super::bone_joint::Summary,
         cdi: &super::cdi::Summary,
+        blood: &bloodstream::Summary,
     ) {
-        // Four small totals regardless of horizon. Require the full daily window.
+        // One set of totals regardless of horizon. Require the full daily window.
         let Some(last) = self
             .epochs
             .iter()
@@ -753,6 +763,9 @@ impl DailySummaryLog {
         self.sti.get_or_insert_with(Default::default).merge(worker);
         self.bone.get_or_insert_with(Default::default).merge(bone);
         self.cdi.get_or_insert_with(Default::default).merge(cdi);
+        self.bloodstream
+            .get_or_insert_with(Default::default)
+            .merge(blood);
     }
 
     pub fn layout(&self) -> DailySummaryLayout {
@@ -773,6 +786,7 @@ impl DailySummaryLog {
     pub fn resident_bytes(&self) -> usize {
         self.epochs.capacity() * std::mem::size_of::<u64>()
             + self.count_rows.capacity() * std::mem::size_of::<u64>()
+            + usize::from(self.bloodstream.is_some()) * std::mem::size_of::<bloodstream::Summary>()
             + usize::from(self.cdi.is_some()) * std::mem::size_of::<super::cdi::Summary>()
             + usize::from(self.bone.is_some()) * std::mem::size_of::<super::bone_joint::Summary>()
             + usize::from(self.sti.is_some()) * std::mem::size_of::<super::sti::Summary>()
@@ -780,6 +794,11 @@ impl DailySummaryLog {
 
     pub fn fingerprint(&self) -> u64 {
         let mut fingerprint = 0xD6E8_FEB8_6659_FD93u64;
+        if let Some(blood) = &self.bloodstream {
+            for &n in &blood.0 {
+                fingerprint = fingerprint.rotate_left(7) ^ n;
+            }
+        }
         if let Some(cd) = &self.cdi {
             for &n in &cd.0 {
                 fingerprint = fingerprint.rotate_left(7) ^ n;
@@ -813,6 +832,10 @@ impl DailySummaryLog {
         let epoch = *self.epochs.get(index)?;
         let start = index * self.layout.count_len;
         Some(DailySummaryRow {
+            bloodstream: self
+                .bloodstream
+                .as_deref()
+                .filter(|_| epoch == super::sti::END - 1),
             cdi: self.cdi.as_deref().filter(|_| epoch == super::sti::END - 1),
             bone: self
                 .bone
@@ -882,6 +905,7 @@ pub struct DailySummaryRow<'a> {
     pub(crate) sti: Option<&'a super::sti::Summary>,
     pub(crate) bone: Option<&'a super::bone_joint::Summary>,
     pub(crate) cdi: Option<&'a super::cdi::Summary>,
+    pub(crate) bloodstream: Option<&'a bloodstream::Summary>,
     epoch: u64,
     layout: DailySummaryLayout,
     counts: &'a [u64],
@@ -2496,6 +2520,11 @@ impl<'a> DailySummaryRow<'a> {
         &self.counts[range]
     }
 
+    /// All accepted episodes, including additional infections on the same person-day.
+    pub fn infection_acquisition_events_by_syndrome(self) -> &'a [u64] {
+        &self.counts[self.layout.syndrome_event_range()]
+    }
+
     /// S82 `syndrome_<1..10>_infection_acquisition_people_count`.
     #[inline]
     pub fn infection_acquisition_people_by_syndrome(self) -> &'a [u64] {
@@ -2937,6 +2966,11 @@ impl WorkerDailySummary {
         let bacteria = u8::try_from(bacteria).expect("v3 daily infection bacteria index overflow");
         let syndrome = u8::try_from(syndrome).expect("v3 daily infection syndrome overflow");
         debug_assert_eq!(flags & PACKED_ACQUISITION_KEY_MASK, 0);
+        // Count before the distinct-person reduction used by S82.
+        if (1..=V1_OUTPUT_SYNDROME_COUNT).contains(&usize::from(syndrome)) {
+            let ix = self.layout.syndrome_event_range().start + usize::from(syndrome) - 1;
+            self.counts[ix] += 1;
+        }
         self.newly_infected_people.push(person);
         self.accepted_infection_acquisitions.push(
             flags | (u64::from(person) << 16) | (u64::from(bacteria) << 8) | u64::from(syndrome),
@@ -5149,6 +5183,10 @@ mod tests {
             frame
         };
         let forward = build(&events);
+        assert_eq!(
+            &forward.counts()[layout.syndrome_event_range()],
+            &[0, 1, 0, 1, 0, 2, 1, 0, 1, 2]
+        );
         let reversed_events = events.into_iter().rev().collect::<Vec<_>>();
         let reversed = build(&reversed_events);
         assert_eq!(
@@ -5183,17 +5221,25 @@ mod tests {
         let mut bone = crate::engine_v3::bone_joint::Summary::default();
         bone.0[0] = 2;
         let mut cd = crate::engine_v3::cdi::Summary::default();
+        let mut blood = bloodstream::Summary::default();
+        blood.0[1] = 6;
         cd.0[1] = 5;
         worker.0[0][0] = 3;
         for day in sti::FIRST..sti::END - 1 {
             log.push(day, &counts);
         }
-        log.merge_window(&worker, &bone, &cd);
+        log.merge_window(&worker, &bone, &cd, &blood);
         assert!(log.sti.is_none());
+        assert!(log.bloodstream.is_none());
         log.push(sti::END - 1, &counts);
-        log.merge_window(&worker, &bone, &cd);
-        log.merge_window(&worker, &bone, &cd);
+        log.merge_window(&worker, &bone, &cd, &blood);
+        log.merge_window(&worker, &bone, &cd, &blood);
         assert!(log.row(0).unwrap().sti.is_none());
+        assert!(log.row(0).unwrap().bloodstream.is_none());
+        assert_eq!(
+            log.row(log.len() - 1).unwrap().bloodstream.unwrap().0[1],
+            12
+        );
         assert_eq!(log.row(log.len() - 1).unwrap().cdi.unwrap().0[1], 10);
         assert_eq!(log.row(log.len() - 1).unwrap().bone.unwrap().0[0], 4);
         assert_eq!(log.row(log.len() - 1).unwrap().sti.unwrap().0[0][0], 6);
@@ -5262,14 +5308,14 @@ mod tests {
             layout.count_len() + 3 * person_words,
             "worker allocation includes current-drug and two B09 person bitsets"
         );
-        assert_eq!(frame.counts.len(), 2_717);
+        assert_eq!(frame.counts.len(), 2_727);
         assert_eq!(frame.s82_scratch_resident_bytes(), 0);
         let exchange = DailySummaryExchange::new(
             3, layout, false, false, false, false, false, false, 62, false, false,
         );
-        assert_eq!(exchange.slot_stride, 2_568);
-        assert_eq!(exchange.slot_counts.len(), 3 * 2_568);
-        assert_eq!(exchange.global_counts.len(), 2_561);
+        assert_eq!(exchange.slot_stride, 2_576);
+        assert_eq!(exchange.slot_counts.len(), 3 * 2_576);
+        assert_eq!(exchange.global_counts.len(), 2_571);
     }
 
     #[test]
@@ -5294,7 +5340,7 @@ mod tests {
         assert_eq!(layout.clinical_episode_range(), 2_380..2_413);
         assert_eq!(layout.trailing_window_range(), 2_413..2_419);
         assert_eq!(layout.case_fatality_range(), 2_419..2_511);
-        assert_eq!(layout.count_len(), 2_561);
+        assert_eq!(layout.count_len(), 2_571);
         assert_eq!(
             (layout.acquisition_hospital_region_range().end - layout.acquisition_context_start())
                 * std::mem::size_of::<u64>(),
@@ -5306,7 +5352,7 @@ mod tests {
             264,
             "B20-B22 add exactly 33 scalar cells to each semantic row"
         );
-        assert_eq!(layout.count_len().next_multiple_of(CACHE_LINE_WORDS), 2_568);
+        assert_eq!(layout.count_len().next_multiple_of(CACHE_LINE_WORDS), 2_576);
         assert_eq!(
             DailyTrailingWindowCount::COUNT * std::mem::size_of::<u64>(),
             48,
@@ -5323,14 +5369,14 @@ mod tests {
         let people = 3_328usize;
         let person_words = people.div_ceil(u64::BITS as usize);
         let frame = WorkerDailySummary::new(layout, people, u64::MAX >> (64 - 42));
-        assert_eq!(frame.counts.len(), 2_561 + 3 * person_words);
+        assert_eq!(frame.counts.len(), 2_571 + 3 * person_words);
         assert_eq!(frame.s82_scratch_resident_bytes(), 0);
         let exchange = DailySummaryExchange::new(
             3, layout, false, false, false, false, false, false, 62, false, false,
         );
-        assert_eq!(exchange.slot_stride, 2_568);
-        assert_eq!(exchange.slot_counts.len(), 3 * 2_568);
-        assert_eq!(exchange.global_counts.len(), 2_561);
+        assert_eq!(exchange.slot_stride, 2_576);
+        assert_eq!(exchange.slot_counts.len(), 3 * 2_576);
+        assert_eq!(exchange.global_counts.len(), 2_571);
 
         let mut log = DailySummaryLog::new(layout);
         log.push(7, &vec![0; layout.count_len()]);
@@ -5414,6 +5460,7 @@ mod tests {
             sti: None,
             bone: None,
             cdi: None,
+            bloodstream: None,
             epoch: 7,
             layout,
             counts: frame.counts(),
@@ -5482,6 +5529,7 @@ mod tests {
             sti: None,
             bone: None,
             cdi: None,
+            bloodstream: None,
             epoch: 8,
             layout,
             counts: frame.counts(),

@@ -25,7 +25,7 @@ def identity(path):
 
 
 def full(days):
-    return full_frame(steps=range(days)).assign(simulation_summary_schema_version=12, policy_option=0)
+    return full_frame(steps=range(days)).assign(simulation_summary_schema_version=13, policy_option=0)
 
 
 class RegionalOverlapTests(unittest.TestCase):

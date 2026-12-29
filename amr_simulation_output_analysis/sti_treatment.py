@@ -1,4 +1,4 @@
-"""Stage 4B(i) totals for the 2022-25 observation window, schema 12."""
+"""Stage 4B(i) totals for the 2022-25 observation window, schema 13."""
 from __future__ import annotations
 
 import re

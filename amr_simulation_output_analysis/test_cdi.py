@@ -15,7 +15,7 @@ class CdiTests(unittest.TestCase):
     def test_binding(self):
         root = Path(__file__).resolve().parents[1]
         header = (root / "inputs/full-output-header.csv").read_text().strip().split(",")
-        self.assertEqual(header[-1], cdi.COLUMN)
+        self.assertEqual(header[64859], cdi.COLUMN)
         self.assertIn(cdi.COLUMN, get_required_columns(header))
         self.assertEqual(cdi.WIDTH, 628)
         source = (root / "src/simulation/population.rs").read_text()

@@ -29,7 +29,7 @@ const FOLLOWUP_DAYS: u32 = 3;
 const WITHOUT_CONTACT: f64 = 0.05;
 
 pub(crate) fn identify(id: &mut crate::engine_v3::compiled_identity::CanonicalComponentBuilder) {
-    id.u32("episode.rules", 4);
+    id.u32("episode.rules", 5); // No generic secondary spread from cholera.
     id.u32("episode.sepsis_clear_days", SEPSIS_CLEAR_DAYS as u32);
     id.f64_slice("episode.propensity", &HIGH_PROPENSITY);
     id.u32("episode.early_days", EARLY_DAYS.into());
@@ -212,7 +212,7 @@ impl Episode {
         }
     }
 
-    pub(super) fn update_blood(&mut self, primary: u8, level: f64, draw: f64) {
+    pub(super) fn update_blood(&mut self, bacteria_idx: usize, primary: u8, level: f64, draw: f64) {
         if primary == BLOOD {
             return;
         }
@@ -223,6 +223,9 @@ impl Episode {
         } else if !self.immune_controlled
             && level > f64::from(self.severe_symptom_threshold)
             && draw < SECONDARY_BLOOD
+            // This catalogue entry represents diarrhoeal cholera. Keep its
+            // sepsis assessment, without inferring bacteraemia from severity.
+            && crate::simulation::population::BACTERIA_LIST[bacteria_idx] != "vibrio_cholerae"
         {
             self.bloodstream_involvement = true;
         }
@@ -271,6 +274,7 @@ pub(super) struct Observation {
     pub(super) prescribed: bool,
     pub(super) inpatient: bool,
     pub(super) sepsis_counted: bool,
+    pub(super) awaiting_first_spread: bool,
     pub(super) ever_severe: bool,
     pub(super) ever_septic: bool,
     pub(super) severe_at_onset: bool,
@@ -461,16 +465,34 @@ mod tests {
     #[test]
     fn secondary_blood_involvement_and_clinical_evidence_have_separate_lifetimes() {
         let mut e = Episode::new(7, 1, 3.0);
-        e.update_blood(1, 4.0, 0.0);
+        e.update_blood(0, 1, 4.0, 0.0);
         assert!(e.bloodstream_involvement && !e.bloodstream_involvement_known);
         e.assess_blood_evidence(1, SYMPTOMS, 0.0);
         assert!(!e.bloodstream_involvement_known);
         e.assess_blood_evidence(1, SYMPTOMS | SEVERE, 0.0);
-        e.update_blood(1, 2.0, 0.0);
+        e.update_blood(0, 1, 2.0, 0.0);
         assert!(!e.bloodstream_involvement && e.bloodstream_involvement_known);
         let mut primary = Episode::new(8, BLOOD, 3.0);
-        primary.update_blood(BLOOD, 0.2, 0.0);
+        primary.update_blood(0, BLOOD, 0.2, 0.0);
         assert!(primary.bloodstream_involvement);
         assert!(!primary.bloodstream_involvement_known);
+    }
+    #[test]
+    fn cholera_is_not_assigned_generic_secondary_bacteraemia() {
+        let cholera = crate::simulation::population::BACTERIA_LIST
+            .iter()
+            .position(|&name| name == "vibrio_cholerae")
+            .unwrap();
+        let mut gi = Episode::new(10, 7, 3.0);
+        gi.update_blood(cholera, 7, 5.0, 0.0);
+        assert!(!gi.bloodstream_involvement);
+        gi.immune_controlled = true;
+        gi.update_blood(0, 7, 5.0, 0.0);
+        assert!(!gi.bloodstream_involvement);
+        gi.immune_controlled = false;
+        gi.update_blood(0, 7, 5.0, SECONDARY_BLOOD);
+        assert!(!gi.bloodstream_involvement);
+        gi.update_blood(0, 7, 5.0, 0.0);
+        assert!(gi.bloodstream_involvement);
     }
 }
