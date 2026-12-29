@@ -564,6 +564,7 @@ fn failure_switch_routes_through_ordinary_selector_and_replaces_regimen() {
     let choice = shard
         .treatment_program
         .choose_drug(
+            shard.empiric.causes(region, hospitalized),
             &program,
             ordinary_context,
             day,

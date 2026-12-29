@@ -687,6 +687,7 @@ impl ReservoirBarrier {
 
 #[derive(Debug)]
 pub struct ProfileReservoirExchange {
+    pub(crate) presentations: super::treatment::empiric::Exchange,
     worker_count: usize,
     bacteria_count: usize,
     hospital_prune_susceptible_percent: Vec<f64>,
@@ -818,6 +819,7 @@ impl ProfileReservoirExchange {
             &applicable_mechanism_mask_by_pair,
         );
         Self {
+            presentations: Default::default(),
             worker_count,
             bacteria_count,
             hospital_prune_susceptible_percent,

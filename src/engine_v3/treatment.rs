@@ -1,3 +1,4 @@
+pub(crate) mod empiric;
 pub(crate) mod external;
 #[cfg(test)]
 use crate::config::parameter_store;
@@ -1382,6 +1383,12 @@ impl TreatmentProgram {
             "microbiome.disruption_decay_factor_per_day",
             self.microbiome_disruption_decay_factor_per_day,
         );
+        identity.u32("selection.empiric_weighting_and_reserve_rule", 1);
+        identity.u64("selection.empiric_update_days", empiric::PERIOD);
+        identity.u64(
+            "selection.empiric_min_presentations",
+            empiric::MIN_PRESENTATIONS,
+        );
         identity.f64_slice(
             "selection.regional_resistance_threshold[band]",
             &self.regional_resistance_thresholds,
@@ -2085,6 +2092,7 @@ impl TreatmentProgram {
 
     pub(crate) fn choose_drug<F>(
         &self,
+        causes: &empiric::Causes,
         science: &V3ScientificProgram,
         context: TreatmentSelectionContext,
         timestep: u64,
@@ -2120,10 +2128,28 @@ impl TreatmentProgram {
             ),
         );
         let mut candidate_mask = actual_candidate_mask;
+        // Run the escalation check once for the whole selection, after
+        // patient, formulary and failure exclusions, on every trigger.
+        if context.identified_bacteria_mask == 0
+            && candidate_mask & self.reserve_drug_mask != 0
+            && !severe_hospital_gram_negative_context(context)
+            && (!context.any_recent_treatment_failure
+                || !self.ordinary_options_compromised(
+                    causes,
+                    context,
+                    timestep,
+                    candidate_mask,
+                    availability_region,
+                    &mut regional_resistance_prevalence,
+                ))
+        {
+            candidate_mask &= !self.reserve_drug_mask;
+        }
         while candidate_mask != 0 {
             let drug = candidate_mask.trailing_zeros() as usize;
             candidate_mask &= candidate_mask - 1;
             if let Some(base_score) = self.drug_selection_score(
+                causes,
                 science,
                 context,
                 timestep,
@@ -2450,8 +2476,66 @@ impl TreatmentProgram {
         mask
     }
 
+    // Use the usual empirical preference and access before applying any
+    // regional penalty. Reserve agents never contribute to this comparison.
+    fn ordinary_options_compromised(
+        &self,
+        causes: &empiric::Causes,
+        context: TreatmentSelectionContext,
+        timestep: u64,
+        candidates: u64,
+        region: u8,
+        prevalence: &mut impl FnMut(usize, usize) -> f64,
+    ) -> bool {
+        let mut ordinary = candidates & !self.reserve_drug_mask;
+        let threshold = self.regional_resistance_thresholds[1];
+        let mut excess = 0.0;
+        let mut has_alternative = false;
+        while ordinary != 0 {
+            let drug = ordinary.trailing_zeros() as usize;
+            ordinary &= ordinary - 1;
+            let (signal, base) = self.empiric_template(context, drug, timestep);
+            if !signal {
+                continue;
+            }
+            let weight = base * self.drug_availability(drug, timestep, region);
+            if weight > 0.0 {
+                let resistance = causes.pressure(
+                    context.active_syndromes,
+                    context.has_sepsis,
+                    context.regional_surveillance_bacteria_mask,
+                    drug,
+                    prevalence,
+                );
+                has_alternative = true;
+                excess += weight * (resistance - threshold);
+            }
+        }
+        // Equivalent to comparing the weighted mean with the high threshold.
+        // An empty set supplies no regional evidence to justify escalation.
+        has_alternative && excess >= 0.0
+    }
+
+    #[inline]
+    fn empiric_template(
+        &self,
+        context: TreatmentSelectionContext,
+        drug: usize,
+        timestep: u64,
+    ) -> (bool, f64) {
+        if context.active_syndromes.is_empty() {
+            // Sepsis without a visible source uses the systemic template.
+            let site = if context.has_sepsis { 4 } else { 0 };
+            let score = self.syndrome_empiric_score_at_timestep(site, drug, timestep);
+            (empiric_score_is_signal(score), score)
+        } else {
+            self.active_syndrome_empiric_multiplier(context.active_syndromes, drug, timestep)
+        }
+    }
+
     fn drug_selection_score<F>(
         &self,
+        causes: &empiric::Causes,
         science: &V3ScientificProgram,
         context: TreatmentSelectionContext,
         timestep: u64,
@@ -2481,17 +2565,9 @@ impl TreatmentProgram {
                 let prophylaxis_score = self.drug_prophylaxis_score[drug];
                 empiric_signal = true;
                 score *= prophylaxis_score;
-            } else if context.active_syndromes.is_empty() {
-                // A septic person without a visible focus uses the systemic empiric
-                // template. This never labels the source as bloodstream disease.
-                let template = if context.has_sepsis { 4 } else { 0 };
-                let syndrome_score =
-                    self.syndrome_empiric_score_at_timestep(template, drug, timestep);
-                empiric_signal = empiric_score_is_signal(syndrome_score);
-                score *= syndrome_score;
             } else {
-                let (syndrome_signal, syndrome_multiplier) = self
-                    .active_syndrome_empiric_multiplier(context.active_syndromes, drug, timestep);
+                let (syndrome_signal, syndrome_multiplier) =
+                    self.empiric_template(context, drug, timestep);
                 empiric_signal = syndrome_signal;
                 score *= syndrome_multiplier;
             }
@@ -2578,32 +2654,8 @@ impl TreatmentProgram {
                 score *= 1.25;
             }
         } else {
-            if reserve {
-                // Current v1 requires recent failure plus high regional resistance,
-                // except that severe hospitalized empiric starts may escalate
-                // immediately and retain a 0.5 stewardship multiplier.
-                let severe_hospital_gram_negative = severe_hospital_gram_negative_context(context);
-                if !context.any_recent_treatment_failure && !severe_hospital_gram_negative {
-                    return None;
-                }
-                let mut surveillance = context.regional_surveillance_bacteria_mask;
-                let mut high_resistance_observed = false;
-                while surveillance != 0 {
-                    let bacteria = surveillance.trailing_zeros() as usize;
-                    surveillance &= surveillance - 1;
-                    if regional_resistance_prevalence(bacteria, drug)
-                        >= self.regional_resistance_thresholds[1]
-                    {
-                        high_resistance_observed = true;
-                        break;
-                    }
-                }
-                if !high_resistance_observed && !severe_hospital_gram_negative {
-                    return None;
-                }
-                if severe_hospital_gram_negative {
-                    score *= 0.5;
-                }
+            if reserve && severe_hospital_gram_negative_context(context) {
+                score *= 0.5;
             }
             if empiric_signal {
                 if spectrum >= 3.5 {
@@ -2617,6 +2669,7 @@ impl TreatmentProgram {
         }
 
         score *= self.regional_resistance_penalty(
+            causes,
             context,
             drug,
             targeted,
@@ -2772,6 +2825,7 @@ impl TreatmentProgram {
 
     fn regional_resistance_penalty<F>(
         &self,
+        causes: &empiric::Causes,
         context: TreatmentSelectionContext,
         drug: usize,
         targeted: bool,
@@ -2780,6 +2834,15 @@ impl TreatmentProgram {
     where
         F: FnMut(usize, usize) -> f64,
     {
+        if !targeted {
+            return self.resistance_penalty_for_prevalence(causes.pressure(
+                context.active_syndromes,
+                context.has_sepsis,
+                context.regional_surveillance_bacteria_mask,
+                drug,
+                prevalence,
+            ));
+        }
         let drug_flags = self.drug_flags[drug];
         // A complete identified AST panel replaces regional surveillance:
         // every positively resistant candidate was already removed upstream.
@@ -5659,6 +5722,7 @@ mod tests {
         assert!(program.initiation_probability(context(), 1) > 0.0);
         assert!(program
             .choose_drug(
+                &Default::default(),
                 &science,
                 blocked,
                 35_039,
@@ -5901,6 +5965,7 @@ mod tests {
             let mut regional_prevalence = |_bacteria: usize, _drug: usize| 0.0;
             program
                 .drug_selection_score(
+                    &Default::default(),
                     &science,
                     context,
                     timestep,
@@ -5948,6 +6013,7 @@ mod tests {
         let score = |program: &TreatmentProgram| {
             let mut regional_prevalence = |_bacteria: usize, _drug: usize| 0.0;
             program.drug_selection_score(
+                &Default::default(),
                 &science,
                 context,
                 timestep,
@@ -5984,7 +6050,14 @@ mod tests {
         let score = |program: &TreatmentProgram| {
             let mut regional_prevalence = |_bacteria: usize, _drug: usize| 0.0;
             program
-                .drug_selection_score(&science, context, timestep, drug, &mut regional_prevalence)
+                .drug_selection_score(
+                    &Default::default(),
+                    &science,
+                    context,
+                    timestep,
+                    drug,
+                    &mut regional_prevalence,
+                )
                 .unwrap()
         };
 
@@ -6128,7 +6201,14 @@ mod tests {
         program.drug_regional_availability[amoxicillin][region as usize] = 0.4;
         let mut no_resistance = |_bacteria: usize, _drug: usize| 0.0;
         let pre_availability_score = program
-            .drug_selection_score(&science, prophylaxis, day, amoxicillin, &mut no_resistance)
+            .drug_selection_score(
+                &Default::default(),
+                &science,
+                prophylaxis,
+                day,
+                amoxicillin,
+                &mut no_resistance,
+            )
             .unwrap();
         assert_eq!(pre_availability_score.to_bits(), 0.125f64.to_bits());
 
@@ -6150,6 +6230,7 @@ mod tests {
             };
             let choice = program
                 .choose_drug(
+                    &Default::default(),
                     &science,
                     context,
                     day,
@@ -6171,6 +6252,7 @@ mod tests {
         };
         assert!(program
             .choose_drug(
+                &Default::default(),
                 &science,
                 excluded_failure,
                 day,
@@ -6226,8 +6308,13 @@ mod tests {
             pending_calls += 1;
             1.0
         };
-        let pending_penalty =
-            program.regional_resistance_penalty(pending, drug, true, &mut pending_prevalence);
+        let pending_penalty = program.regional_resistance_penalty(
+            &Default::default(),
+            pending,
+            drug,
+            true,
+            &mut pending_prevalence,
+        );
         assert_eq!(pending_calls, 1);
         assert_eq!(pending_penalty, program.regional_resistance_penalties[0]);
 
@@ -6237,52 +6324,79 @@ mod tests {
         };
         let mut forbidden_prevalence =
             |_bacteria, _drug| panic!("ready AST must bypass regional prevalence");
-        let ready_penalty =
-            program.regional_resistance_penalty(ready, drug, true, &mut forbidden_prevalence);
+        let ready_penalty = program.regional_resistance_penalty(
+            &Default::default(),
+            ready,
+            drug,
+            true,
+            &mut forbidden_prevalence,
+        );
         assert_eq!(ready_penalty, 1.0);
     }
 
+    fn cause_mix(site: u8, counts: &[(usize, usize)]) -> empiric::Surveillance {
+        let mut surveillance = empiric::Surveillance::default();
+        let exchange = empiric::Exchange::default();
+        for &(bacterium, n) in counts {
+            for _ in 0..n {
+                surveillance.counts.record(0, false, site, bacterium);
+            }
+        }
+        exchange.submit(&mut surveillance.counts);
+        surveillance.refresh(&exchange);
+        surveillance
+    }
+
     #[test]
-    fn empiric_regional_penalty_uses_only_syndrome_plausible_bacteria() {
+    fn empiric_regional_penalty_weights_symptomatic_causes_before_applying_bands() {
         let program = TreatmentProgram::from_default_store();
-        let plausible_bacteria = BACTERIA_LIST
-            .iter()
-            .position(|&name| name == "escherichia_coli")
-            .unwrap();
-        let unrelated_bacteria = BACTERIA_LIST
-            .iter()
-            .position(|&name| name == "vibrio_cholerae")
-            .unwrap();
-        let drug = DRUG_SHORT_NAMES
-            .iter()
-            .position(|&name| name == "ciprofloxacin")
-            .unwrap();
+        let common = 5; // E. coli
+        let rare = 6;
         let context = TreatmentSelectionContext {
-            regional_surveillance_bacteria_mask: 1u64 << plausible_bacteria,
+            active_syndromes: ActiveSyndromeSet::numeric(1),
+            regional_surveillance_bacteria_mask: (1 << common) | (1 << rare),
             ..selection_context()
         };
-
-        let mut unrelated_prevalence = |bacteria, _drug| {
-            if bacteria == unrelated_bacteria {
-                1.0
-            } else {
-                0.0
-            }
+        let mix = cause_mix(1, &[(common, 99), (rare, 1)]);
+        let causes = mix.causes(0, false);
+        let penalty = |a, b| {
+            program.regional_resistance_penalty(causes, context, 0, false, &mut |organism, _| {
+                if organism == common {
+                    a
+                } else if organism == rare {
+                    b
+                } else {
+                    panic!("unrelated organism")
+                }
+            })
         };
-        let unrelated_high =
-            program.regional_resistance_penalty(context, drug, false, &mut unrelated_prevalence);
-        assert_eq!(unrelated_high, 1.0);
-
-        let mut plausible_prevalence = |bacteria, _drug| {
-            if bacteria == plausible_bacteria {
-                1.0
-            } else {
-                0.0
-            }
+        assert_eq!(penalty(0.0, 1.0), 1.0);
+        assert_eq!(penalty(0.2, 1.0), program.regional_resistance_penalties[2]);
+        assert_eq!(penalty(0.5, 0.0), program.regional_resistance_penalties[1]);
+        assert_eq!(penalty(1.0, 0.0), program.regional_resistance_penalties[0]);
+        let identified = TreatmentSelectionContext {
+            identified_bacteria_mask: 1 << rare,
+            regional_surveillance_bacteria_mask: 1 << rare,
+            ..context
         };
-        let plausible_high =
-            program.regional_resistance_penalty(context, drug, false, &mut plausible_prevalence);
-        assert_eq!(plausible_high, program.regional_resistance_penalties[0]);
+        assert_eq!(
+            program.regional_resistance_penalty(causes, identified, 0, true, &mut |organism, _| {
+                assert_eq!(organism, rare);
+                1.0
+            }),
+            program.regional_resistance_penalties[0]
+        );
+        let unrelated = TreatmentSelectionContext {
+            regional_surveillance_bacteria_mask: 1 << common,
+            ..context
+        };
+        assert_eq!(
+            program.regional_resistance_penalty(causes, unrelated, 0, false, &mut |organism, _| {
+                assert_eq!(organism, common);
+                0.0
+            }),
+            1.0
+        );
     }
 
     #[test]
@@ -6310,7 +6424,14 @@ mod tests {
         let score = |context| {
             let mut prevalence = |_bacteria, _drug| 0.0;
             program
-                .drug_selection_score(&science, context, 35_039, drug, &mut prevalence)
+                .drug_selection_score(
+                    &Default::default(),
+                    &science,
+                    context,
+                    35_039,
+                    drug,
+                    &mut prevalence,
+                )
                 .unwrap()
         };
 
@@ -6397,108 +6518,86 @@ mod tests {
     }
 
     #[test]
-    fn empiric_reserve_requires_failure_and_high_resistance_or_severe_hospital() {
+    fn empiric_reserve_requires_compromised_ordinary_options_or_severe_hospital() {
         let program = TreatmentProgram::from_default_store();
         let science = V3ScientificProgram::from_default_store();
-        let plausible_bacteria = BACTERIA_LIST
+        let ordinary = DRUG_SHORT_NAMES
             .iter()
-            .position(|&name| name == "escherichia_coli")
+            .position(|&d| d == "ceftriaxone")
             .unwrap();
-        let unrelated_bacteria = BACTERIA_LIST
+        let reserve = DRUG_SHORT_NAMES
             .iter()
-            .position(|&name| name == "vibrio_cholerae")
+            .position(|&d| d == "meropenem")
             .unwrap();
-        let drug = DRUG_SHORT_NAMES
-            .iter()
-            .position(|&name| name == "meropenem")
-            .unwrap();
-        let pneumonia = ActiveSyndromeSet::numeric(1u16 << (4 - 1));
+        let common = 5;
+        let rare = 6;
+        let mix = cause_mix(4, &[(common, 99), (rare, 1)]);
         let untreated = TreatmentSelectionContext {
-            active_syndromes: pneumonia,
-            regional_surveillance_bacteria_mask: 1u64 << plausible_bacteria,
+            active_syndromes: ActiveSyndromeSet::numeric(1 << 3),
+            regional_surveillance_bacteria_mask: (1 << common) | (1 << rare),
             ..selection_context()
         };
-        assert_eq!(
-            program.selection_candidate_mask(untreated, drug_bit(drug)) & drug_bit(drug),
-            0
-        );
-
         let failed = TreatmentSelectionContext {
-            recent_failure_bacteria_mask: 1,
+            recent_failure_bacteria_mask: 1 << common,
             any_recent_treatment_failure: true,
             ..untreated
         };
-        assert_ne!(
-            program.selection_candidate_mask(failed, drug_bit(drug)) & drug_bit(drug),
-            0
+        let candidate = |ctx, common_r, rare_r, reserve_r| {
+            let mut scores = Vec::new();
+            program.choose_drug(
+                mix.causes(0, false),
+                &science,
+                ctx,
+                35_039,
+                drug_bit(ordinary) | drug_bit(reserve),
+                0,
+                0,
+                &mut scores,
+                &mut vec![],
+                |b, drug| {
+                    if drug == reserve {
+                        reserve_r
+                    } else if b == common {
+                        common_r
+                    } else {
+                        rare_r
+                    }
+                },
+            );
+            scores
+                .into_iter()
+                .find(|(d, _)| *d as usize == reserve)
+                .map(|(_, v)| v)
+        };
+        assert!(candidate(untreated, 1., 1., 0.).is_none());
+        assert!(
+            candidate(failed, 0., 0., 1.).is_none(),
+            "resistance to the reserve agent cannot open its own gate"
         );
-        let mut unrelated_only_prevalence = |bacteria, _drug| {
-            if bacteria == unrelated_bacteria {
-                1.0
-            } else {
-                0.0
-            }
-        };
-        assert!(program
-            .drug_selection_score(
-                &science,
-                failed,
-                35_039,
-                drug,
-                &mut unrelated_only_prevalence,
-            )
-            .is_none());
-
-        let high_threshold = program.regional_resistance_thresholds[1];
-        let mut plausible_high_prevalence = |bacteria, _drug| {
-            if bacteria == plausible_bacteria {
-                high_threshold
-            } else {
-                0.0
-            }
-        };
-        let failed_high_score = program
-            .drug_selection_score(
-                &science,
-                failed,
-                35_039,
-                drug,
-                &mut plausible_high_prevalence,
-            )
-            .unwrap();
-
-        let severe_untreated = TreatmentSelectionContext {
+        assert!(
+            candidate(failed, 0., 1., 0.).is_none(),
+            "a rare cause cannot drive escalation"
+        );
+        let score = candidate(failed, 0.6, 0., 0.).unwrap();
+        assert_close(
+            candidate(failed, 0.6, 0., 1.).unwrap() / score,
+            program.regional_resistance_penalties[0],
+            1e-12,
+        );
+        let severe = TreatmentSelectionContext {
             hospitalized: true,
             ..untreated
         };
-        assert_ne!(
-            program.selection_candidate_mask(severe_untreated, drug_bit(drug)) & drug_bit(drug),
-            0
-        );
-        assert!(program
-            .drug_selection_score(
-                &science,
-                severe_untreated,
-                35_039,
-                drug,
-                &mut |_bacteria, _drug| 0.0,
-            )
-            .is_some());
-
+        assert_close(candidate(severe, 0., 0., 0.).unwrap() / score, 0.5, 1e-12);
         let severe_failed = TreatmentSelectionContext {
             hospitalized: true,
             ..failed
         };
-        let severe_failed_high_score = program
-            .drug_selection_score(
-                &science,
-                severe_failed,
-                35_039,
-                drug,
-                &mut plausible_high_prevalence,
-            )
-            .unwrap();
-        assert_close(severe_failed_high_score / failed_high_score, 0.5, 1.0e-12);
+        assert_close(
+            candidate(severe_failed, 0.6, 0., 0.).unwrap() / score,
+            0.5,
+            1e-12,
+        );
     }
 
     #[test]
@@ -6532,7 +6631,14 @@ mod tests {
         };
         let mut regional_prevalence = |_bacteria: usize, _drug: usize| 0.0;
         let base_score = program
-            .drug_selection_score(&science, context, timestep, drug, &mut regional_prevalence)
+            .drug_selection_score(
+                &Default::default(),
+                &science,
+                context,
+                timestep,
+                drug,
+                &mut regional_prevalence,
+            )
             .unwrap();
         let availability = program.drug_availability(drug, timestep, availability_region);
         assert!((0.01..1.0).contains(&availability));
@@ -6541,6 +6647,7 @@ mod tests {
         let mut weights = Vec::new();
         let choice = program
             .choose_drug(
+                &Default::default(),
                 &science,
                 context,
                 timestep,
@@ -6588,10 +6695,18 @@ mod tests {
         program.pair_clinical_preference[pair] = 1.0;
         let mut regional_prevalence = |_bacteria: usize, _drug: usize| 0.0;
         let routine_baseline = program
-            .drug_selection_score(&science, routine, timestep, drug, &mut regional_prevalence)
+            .drug_selection_score(
+                &Default::default(),
+                &science,
+                routine,
+                timestep,
+                drug,
+                &mut regional_prevalence,
+            )
             .unwrap();
         let switch_baseline = program
             .drug_selection_score(
+                &Default::default(),
                 &science,
                 failure_switch,
                 timestep,
@@ -6603,10 +6718,18 @@ mod tests {
         program.pair_clinical_preference[pair] = 97.0;
         let mut regional_prevalence = |_bacteria: usize, _drug: usize| 0.0;
         let routine_changed = program
-            .drug_selection_score(&science, routine, timestep, drug, &mut regional_prevalence)
+            .drug_selection_score(
+                &Default::default(),
+                &science,
+                routine,
+                timestep,
+                drug,
+                &mut regional_prevalence,
+            )
             .unwrap();
         let switch_changed = program
             .drug_selection_score(
+                &Default::default(),
                 &science,
                 failure_switch,
                 timestep,
@@ -6698,6 +6821,7 @@ mod tests {
             }
             let mut routine_prevalence = |_bacteria: usize, _drug: usize| 0.0;
             let routine_score = program.drug_selection_score(
+                &Default::default(),
                 &science,
                 context,
                 timestep,
@@ -6706,6 +6830,7 @@ mod tests {
             );
             let mut forced_prevalence = |_bacteria: usize, _drug: usize| 0.0;
             let forced_score = program.drug_selection_score(
+                &Default::default(),
                 &science,
                 forced,
                 timestep,
@@ -6725,67 +6850,90 @@ mod tests {
     }
 
     #[test]
-    fn failure_switch_empiric_reserve_keeps_documented_escalation_route() {
-        // BL-08a-(b): the forced failure trigger adds no reserve backdoor.
-        // The ordinary empiric reserve gate keeps its documented route:
-        // recent failure present AND (high observed regional resistance OR
-        // severe hospitalised Gram-negative context). Under the
-        // TreatmentFailure trigger the gate behaves exactly as on the
-        // routine surface.
+    fn forced_switch_and_restart_use_only_eligible_signalled_ordinary_options() {
         let program = TreatmentProgram::from_default_store();
         let science = V3ScientificProgram::from_default_store();
-        let plausible = BACTERIA_LIST
-            .iter()
-            .position(|&name| name == "escherichia_coli")
-            .unwrap();
-        let drug = DRUG_SHORT_NAMES
-            .iter()
-            .position(|&name| name == "meropenem")
-            .unwrap();
-        let uti = ActiveSyndromeSet::numeric(1u16);
-        let mut base = selection_context();
-        base.active_syndromes = uti;
-        base.regional_surveillance_bacteria_mask = 1u64 << plausible;
-        base.recent_failure_bacteria_mask = 1u64 << plausible;
-        base.any_recent_treatment_failure = true;
-        let forced = TreatmentSelectionContext {
+        let drug = |name: &str| DRUG_SHORT_NAMES.iter().position(|&d| d == name).unwrap();
+        let reserve = drug("meropenem");
+        let local = drug("nitrofurantoin");
+        let weak = drug("amoxicillin");
+        let b = 5;
+        let mix = cause_mix(1, &[(b, 50)]);
+        let failed = TreatmentSelectionContext {
+            active_syndromes: ActiveSyndromeSet::numeric(1),
+            regional_surveillance_bacteria_mask: 1 << b,
+            recent_failure_bacteria_mask: 1 << b,
+            any_recent_treatment_failure: true,
+            ..selection_context()
+        };
+        let universe = drug_bit(reserve) | drug_bit(local) | drug_bit(weak);
+        let eligible = |ctx, local_r, other_r| {
+            let mut scores = Vec::new();
+            program.choose_drug(
+                mix.causes(0, false),
+                &science,
+                ctx,
+                35_039,
+                universe,
+                0,
+                0,
+                &mut scores,
+                &mut vec![],
+                |_, d| if d == local { local_r } else { other_r },
+            );
+            scores.iter().any(|&(d, _)| d as usize == reserve)
+        };
+        for trigger in [
+            TreatmentSelectionTrigger::Routine,
+            TreatmentSelectionTrigger::TreatmentFailure,
+            TreatmentSelectionTrigger::Restart {
+                preferred_drug: Some(reserve as u8),
+            },
+        ] {
+            let ctx = TreatmentSelectionContext {
+                selection_trigger: trigger,
+                ..failed
+            };
+            assert!(!eligible(ctx, 0., 1.));
+            assert!(eligible(ctx, 0.7, 0.));
+            assert!(!eligible(
+                TreatmentSelectionContext {
+                    any_recent_treatment_failure: false,
+                    recent_failure_bacteria_mask: 0,
+                    ..ctx
+                },
+                1.,
+                1.
+            ));
+            assert!(!eligible(
+                TreatmentSelectionContext {
+                    toxicity_avoid_drug_mask: drug_bit(reserve),
+                    ..ctx
+                },
+                1.,
+                1.
+            ));
+        }
+        let switch = TreatmentSelectionContext {
             selection_trigger: TreatmentSelectionTrigger::TreatmentFailure,
-            trigger_exclusion_mask: 0,
-            ..base
+            trigger_exclusion_mask: drug_bit(local),
+            ..failed
         };
-        let universe = program.all_drug_mask;
-        let mask = program.selection_candidate_mask(forced, universe);
-        assert_ne!(mask & drug_bit(drug), 0, "failure documents the escalation");
-        let high_threshold = program.regional_resistance_thresholds[1];
-        let mut plausible_high = |bacteria: usize, _drug: usize| {
-            if bacteria == plausible {
-                high_threshold
-            } else {
-                0.0
-            }
-        };
-        assert!(program
-            .drug_selection_score(&science, forced, 35_039, drug, &mut plausible_high)
-            .is_some());
-        let mut no_resistance = |_bacteria: usize, _drug: usize| 0.0;
         assert!(
-            program
-                .drug_selection_score(&science, forced, 35_039, drug, &mut no_resistance)
-                .is_none(),
-            "without observed resistance the surveillance requirement still blocks empiric reserve"
+            !eligible(switch, 1., 0.),
+            "excluded treatment contributes no evidence"
         );
-        let mut no_failure = base;
-        no_failure.recent_failure_bacteria_mask = 0;
-        no_failure.any_recent_treatment_failure = false;
-        let forced_no_failure = TreatmentSelectionContext {
-            selection_trigger: TreatmentSelectionTrigger::TreatmentFailure,
-            trigger_exclusion_mask: 0,
-            ..no_failure
-        };
-        assert_eq!(
-            program.selection_candidate_mask(forced_no_failure, universe) & drug_bit(drug),
-            0
-        );
+        assert!(!eligible(
+            TreatmentSelectionContext {
+                trigger_exclusion_mask: universe & !drug_bit(reserve),
+                ..switch
+            },
+            1.,
+            1.
+        ));
+        let threshold = program.regional_resistance_thresholds[1];
+        assert!(eligible(failed, threshold, threshold));
+        assert!(!eligible(failed, threshold - 0.001, threshold - 0.001));
     }
 
     #[test]
@@ -6877,6 +7025,7 @@ mod tests {
         let mut plain_prevalence = |_bacteria: usize, _drug: usize| 0.0;
         assert!(program
             .drug_selection_score(
+                &Default::default(),
                 &science,
                 restart_preferred,
                 35_039,
@@ -6887,6 +7036,7 @@ mod tests {
         for draw in [0u64, 1, 0x0123_4567_89AB_CDEF, u64::MAX] {
             let choice = program
                 .choose_drug(
+                    &Default::default(),
                     &science,
                     restart_preferred,
                     35_039,
@@ -6920,6 +7070,7 @@ mod tests {
         for draw in [0u64, 7, 0x0123_4567_89AB_CDEF] {
             let reserve_choice = program
                 .choose_drug(
+                    &Default::default(),
                     &science,
                     restart_reserve,
                     35_039,
@@ -6934,6 +7085,7 @@ mod tests {
             assert_ne!(reserve_choice.drug as usize, reserve_drug);
             let plain_choice = program
                 .choose_drug(
+                    &Default::default(),
                     &science,
                     routine_no_preferred,
                     35_039,
@@ -6988,6 +7140,7 @@ mod tests {
         for draw in [0u64, 1, 0x9E37_79B9_7F4A_7C15, u64::MAX] {
             let african_choice = program
                 .choose_drug(
+                    &Default::default(),
                     &science,
                     failure_switch,
                     timestep,
@@ -7243,6 +7396,7 @@ mod tests {
         let mut weights = Vec::new();
         assert!(program
             .choose_drug(
+                &Default::default(),
                 &science,
                 context,
                 u32::MAX as u64,
@@ -7291,6 +7445,7 @@ mod tests {
                         let mut scores = Vec::new();
                         let mut weights = Vec::new();
                         let choice = program.choose_drug(
+                            &Default::default(),
                             &science,
                             context,
                             u32::MAX as u64,

@@ -248,6 +248,7 @@ fn uti_local_gate_uses_the_integrated_visible_syndrome_projection() {
         shard
             .treatment_program
             .choose_drug(
+                &Default::default(),
                 &program,
                 context,
                 u32::MAX as u64,

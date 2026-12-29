@@ -271,7 +271,7 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
         .unwrap();
     assert_eq!(
         treatment.sha256_hex(),
-        "0b14699d891a8722278e73845871abef39e2ba423ef7a682e13a3efe4392db95"
+        "4d88b856364ea11b502b47203013c9382f56a4b9a492f9919bcbbd086e52419d"
     );
 
     // Reverse just that named bit in a copy of the canonical record.
@@ -313,9 +313,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // 4B(iii) adds the carriage response, CDI clinical rules and drug weights.
     // 4C(i) updates the clinical episode rule and two-day sepsis interval.
     // 4C(ii) includes age boundaries, finer site weights and the cholera exception.
+    // Treatment now includes annual symptomatic cause weighting and the reserve rule.
     assert_eq!(
         first.root_sha256_hex(),
-        "da9c04736a81c67a85635cf5c208a665a6b19cfffe44273435731afd83a08d33"
+        "ec03bc2e2413f2097fedddea7c652ca97de24d438dfe82d07b87902f445df82f"
     );
     assert_eq!(
         first
@@ -409,10 +410,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             ),
             (
                 "treatment",
-                81,
-                29_096,
-                206_968,
-                "1001f228d9ee83c767374863524c9ae70a3f3f4ffa771f2716c45b40f501edd3".to_string()
+                84,
+                29_099,
+                207_210,
+                "27fc48c9f83c23eac622827732f8fbde9232f673861f152239eafdd55813ecd9".to_string()
             ),
         ]
     );

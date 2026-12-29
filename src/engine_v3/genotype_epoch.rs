@@ -5668,6 +5668,7 @@ struct GenotypeShard {
     planned_courses: planned_courses::Courses,
     sti_summary: Box<sti::Summary>,
     bloodstream_summary: Box<bloodstream::Summary>,
+    empiric: crate::engine_v3::treatment::empiric::Surveillance,
     joints: bone::Observations,
     cdi: cdi::Study,
     worker_id: usize,
@@ -6750,6 +6751,7 @@ impl GenotypeShard {
             planned_courses: Default::default(),
             sti_summary: Default::default(),
             bloodstream_summary: Default::default(),
+            empiric: Default::default(),
             joints: Default::default(),
             cdi: Default::default(),
             course_by_syndrome: vec![CourseSummary::default(); V1_OUTPUT_SYNDROME_COUNT + 1],
@@ -8609,6 +8611,13 @@ impl GenotypeShard {
             () => {
                 if let Some(pending) = pending_epoch_exchange.take() {
                     let completion = self.complete_epoch_exchange(pending);
+                    // Both exchange routes have committed the previous day
+                    // before the next selection can read the new case mix.
+                    if self.acquisition_events
+                        && (pending.epoch + 1) % crate::engine_v3::treatment::empiric::PERIOD == 0
+                    {
+                        self.empiric.refresh(&self.profile_exchange.presentations);
+                    }
                     if self.acquisition_events {
                         profile_feedback_evaluations = profile_feedback_evaluations
                             .checked_add(1)
@@ -9157,6 +9166,11 @@ impl GenotypeShard {
                 };
                 if self.acquisition_events {
                     let stage_start = Instant::now();
+                    if (epoch + 1) % crate::engine_v3::treatment::empiric::PERIOD == 0 {
+                        self.profile_exchange
+                            .presentations
+                            .submit(&mut self.empiric.counts);
+                    }
                     // SAFETY: this shard is the unique logical owner of its
                     // worker slot for this exchange phase. The previous
                     // pending exchange has already completed — earlier in
@@ -15539,6 +15553,7 @@ impl GenotypeShard {
             let hospitalized = self.care_population.is_hospitalized(person);
             let profile_exchange = &self.profile_exchange;
             let choice = self.treatment_program.choose_drug(
+                self.empiric.causes(region, hospitalized),
                 &self.program,
                 context,
                 timestep,
@@ -16612,6 +16627,7 @@ impl GenotypeShard {
             self.treatment_program.available_drug_masks(timestep)[availability_region as usize];
         let profile_exchange = &self.profile_exchange;
         let Some(choice) = self.treatment_program.choose_drug(
+            self.empiric.causes(region, hospitalized),
             &self.program,
             context,
             timestep,
@@ -16711,6 +16727,7 @@ impl GenotypeShard {
         let drug = self
             .treatment_program
             .choose_drug(
+                self.empiric.causes(region, hospitalized),
                 &self.program,
                 context,
                 timestep,
@@ -19273,6 +19290,17 @@ impl GenotypeShard {
                             }
                             if let Some(k) = incident {
                                 self.sti_summary.0[k][1] += 1;
+                            }
+                            // Use each incident symptomatic presentation once.
+                            // Identification, AST and symptom recurrences do not
+                            // affect the following year's cause frequencies.
+                            if general && episode.most_recent_symptom_onset_day == u32::MAX {
+                                self.empiric.counts.record(
+                                    self.travel_population.current_region(person) as usize,
+                                    care_population.is_hospitalized(person),
+                                    infection.syndrome[infection_idx],
+                                    bacteria_idx,
+                                );
                             }
                             episode.symptom_onset(clinical_output_day);
                             infection.clinical_flags[infection_idx] |=
