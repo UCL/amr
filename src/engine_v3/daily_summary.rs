@@ -79,8 +79,8 @@ pub enum DailyScalar {
     CurrentlyTakingDrugCountOtherNoActiveModelledInfection,
     CurrentlyTakingDrugCountOtherActiveAsymptomaticModelledBacterialInfection,
     CurrentlyTakingDrugCountOtherUnknownOrLegacy,
-    /// B07: distinct people entering their first active sepsis episode on
-    /// this retained day (one person counts at most once across bacteria).
+    /// B07: count the first onset per person or a return after two clear
+    /// days. Overlapping organisms and brief gaps share one person episode.
     SepsisEpisodeOnsetPeopleCount,
     /// B16: accepted active-infection acquisitions that incorporated a
     /// complete profile from the local persistence reservoir.

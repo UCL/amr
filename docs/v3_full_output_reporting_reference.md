@@ -313,7 +313,15 @@ excluded from marker eligibility because rifampicin resistance is part of
 the definition of MDR-TB (upstream `95c9a51`; DR-08, aligned 19 October
 2026).
 
-Sepsis timing is aligned with the pinned original: B06 `number_with_sepsis`
+### Sepsis episodes from Stage 4C(i)
+
+The Full schema 12 layout is unchanged. For comparisons across revisions, check the source commit. Earlier runs could count a one-day interruption as a new onset and miss effective therapy on the day of definitive clearance. Regenerate the simulation to use the revised definitions.
+
+- B07 counts new episodes per person. The person's last septic flag must have been clear for two consecutive days before another onset counts. The recovery day counts as the first day. A new organism can have its own onset during the same person-level episode.
+- S10 and B21–B22 use organism episodes. If the same infection resumes sepsis after one clear day, the original onset, antibiotic context, time to first effective treatment and mortality clock are retained. Clinical assessment and treatment remain immediate. The minimum time to another recovery draw uses the current uninterrupted spell.
+- B22 records effective therapy for survivors after step 10 activity and before step 11 clearance. A qualifying current drug is counted once, even if it clears the infection that day. Death uses the pre-removal observation. A second clear day closes a pending recovery before new treatment can be credited. Definitive clearance closes follow-up immediately. The diagnostic cascade B20 is unchanged.
+
+B06 `number_with_sepsis`
 and S09 count end-of-step flags, including a same-day fading septic record
 until the next onset stage. The next hospital evaluation sees the carried
 flag; the early clear precedes onset, treatment and mortality. Other active

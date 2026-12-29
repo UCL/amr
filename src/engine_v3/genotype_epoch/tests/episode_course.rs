@@ -936,3 +936,183 @@ fn cdi_declining_risk_never_overwrites_an_active_record() {
     assert_eq!(s.infections[b].len(), 1);
     assert_eq!(s.infections[b].stream[i], stream);
 }
+
+// Stage 4C(i): exercise the actual onset and recovery stages. Only this
+// fixture makes eligible transitions certain, independent of calibration.
+const SEPSIS_DAY: u64 = 33_580;
+
+fn sepsis_gap_fixture() -> (GenotypeShard, Arc<V3ScientificProgram>, usize, usize) {
+    let (mut s, program, b) = course_fixture();
+    reset_route_test_care(&mut s, 2);
+    let mut params = crate::config::PARAMETERS.clone();
+    for name in ["escherichia_coli", "klebsiella_pneumoniae"] {
+        params.insert(format!("{name}_sepsis_baseline_log_odds"), 1000.0);
+    }
+    params.insert("sepsis_minimum_duration_days".into(), 1.0);
+    params.insert("sepsis_recovery_base_log_odds_per_day".into(), 1000.0);
+    let store = crate::config::parameter_store_from_map_for_test(&params);
+    s.clinical_program = Arc::new(ClinicalProgressionProgram::from_store(&store));
+    s.clinical_progression = true;
+    let i = push_route_test_infection_with_syndrome(&mut s, &program, 0, b, 0, 1, 0);
+    s.seed_infection_context_stocks();
+    s.clinical_episode_outputs = Some(ClinicalEpisodeOutputTracker::default());
+    for inf in &mut s.infections {
+        inf.enable_output_activity_tracking();
+    }
+    s.daily_summary.begin_day(true);
+    assert_eq!(s.progress_sepsis_onset(SEPSIS_DAY, 1).1, 1);
+    assert_eq!(
+        s.daily_summary
+            .scalar_for_test(DailyScalar::SepsisEpisodeOnsetPeopleCount),
+        1
+    );
+    assert_eq!(s.progress_sepsis_recovery(SEPSIS_DAY, 2).1, 0);
+    s.daily_summary.begin_day(true);
+    assert_eq!(s.progress_sepsis_onset(SEPSIS_DAY + 1, 3).1, 0);
+    assert_eq!(s.progress_sepsis_recovery(SEPSIS_DAY + 1, 4).1, 1);
+    s.reconcile_recovered_clinical_episodes();
+    assert_eq!(s.sepsis_people, 0);
+    assert_eq!(s.sepsis_records_by_bacteria[b], 0);
+    assert_eq!(s.sepsis_infections_by_person[0], 0);
+    assert!(!s.infections[b].ill(i));
+    (s, program, b, i)
+}
+
+fn sepsis_patches(s: &mut GenotypeShard) -> impl Fn(u64, DailyClinicalEpisodeCount) -> u64 {
+    let report = s.clinical_episode_outputs.take().unwrap().finish_horizon();
+    move |offset, field| {
+        report
+            .patches
+            .iter()
+            .filter(|p| u64::from(p.epoch) == SEPSIS_DAY + offset && p.field == field)
+            .map(|p| p.count)
+            .sum()
+    }
+}
+
+#[test]
+fn sepsis_gap_one_clear_day_keeps_clock_and_original_effective_therapy_bucket() {
+    let (mut s, _, b, i) = sepsis_gap_fixture();
+    let now = SEPSIS_DAY + 2;
+    s.daily_summary.begin_day(true);
+    assert_eq!(s.progress_sepsis_onset(now, 5).1, 0);
+    assert_eq!(
+        (
+            s.sepsis_people,
+            s.sepsis_infections_by_person[0],
+            s.sepsis_records_by_bacteria[b]
+        ),
+        (1, 1, 1)
+    );
+    assert!(s.infections[b].ill(i));
+    assert!(s.infections[b].course[i].treatment_review);
+    assert!(s.acute_mortality.has_sepsis(0));
+    assert_eq!(s.acute_mortality.max_sepsis_duration(0), 2);
+    assert_eq!(
+        s.progress_sepsis_recovery(now, 6).1,
+        0,
+        "a fresh active spell still has its minimum duration"
+    );
+    let day = publish_daily_summary(&mut s, now);
+    let row = day.row(0).unwrap();
+    assert_eq!(row.scalar(DailyScalar::SepsisEpisodeOnsetPeopleCount), 0);
+    assert_eq!(row.by_bacteria(DailyBacteriaCount::NewSepsisCases)[b], 0);
+    route_test_start_drug(&mut s, 0, 0);
+    s.infections[b].output_effective_drug_mask.as_mut().unwrap()[i] = 1;
+    s.observe_clinical_effective_therapy(now);
+    s.observe_clinical_effective_therapy(now);
+    let count = sepsis_patches(&mut s);
+    assert_eq!(
+        count(0, DailyClinicalEpisodeCount::SepsisOnsetNoAntibiotic),
+        1
+    );
+    assert_eq!(
+        count(2, DailyClinicalEpisodeCount::SepsisOnsetNoAntibiotic),
+        0
+    );
+    assert_eq!(
+        count(0, DailyClinicalEpisodeCount::SepsisEffectiveTwoToThreeDays),
+        1
+    );
+    assert_eq!(
+        count(
+            0,
+            DailyClinicalEpisodeCount::SepsisNoEffectiveBeforeTerminal
+        ),
+        0
+    );
+}
+
+#[test]
+fn sepsis_gap_two_clear_days_close_before_unrelated_therapy_and_allow_fresh_onset() {
+    let (mut s, _, b, i) = sepsis_gap_fixture();
+    s.infections[b].course[i].immune_controlled = true;
+    assert_eq!(s.progress_sepsis_onset(SEPSIS_DAY + 2, 5).1, 0);
+    assert!(!s.acute_mortality.has_sepsis(0));
+    assert!(!s.infections[b].course[i].sepsis_open());
+    route_test_start_drug(&mut s, 0, 0);
+    s.infections[b].output_effective_drug_mask.as_mut().unwrap()[i] = 1;
+    s.observe_clinical_effective_therapy(SEPSIS_DAY + 2);
+    s.treatments.stop(0, 0).unwrap();
+    s.infections[b].course[i].immune_controlled = false;
+    s.daily_summary.begin_day(true);
+    assert_eq!(s.progress_sepsis_onset(SEPSIS_DAY + 3, 6).1, 1);
+    assert_eq!(s.acute_mortality.max_sepsis_duration(0), 0);
+    assert_eq!(
+        s.daily_summary
+            .scalar_for_test(DailyScalar::SepsisEpisodeOnsetPeopleCount),
+        1
+    );
+    let count = sepsis_patches(&mut s);
+    assert_eq!(
+        count(
+            0,
+            DailyClinicalEpisodeCount::SepsisNoEffectiveBeforeRecovery
+        ),
+        1
+    );
+    assert_eq!(
+        count(0, DailyClinicalEpisodeCount::SepsisEffectiveTwoToThreeDays),
+        0
+    );
+    assert_eq!(
+        count(3, DailyClinicalEpisodeCount::SepsisOnsetNoAntibiotic),
+        1
+    );
+    assert_eq!(
+        count(
+            3,
+            DailyClinicalEpisodeCount::SepsisNoEffectiveBeforeCensoring
+        ),
+        1
+    );
+}
+
+#[test]
+fn sepsis_gap_different_bacterium_has_own_timing_but_one_person_episode() {
+    let (mut s, program, b, i) = sepsis_gap_fixture();
+    s.infections[b].course[i].immune_controlled = true;
+    let other = route_test_bacteria_idx("klebsiella_pneumoniae");
+    push_route_test_infection_with_syndrome(&mut s, &program, 0, other, 0, 1, 0);
+    s.daily_summary.begin_day(true);
+    assert_eq!(s.progress_sepsis_onset(SEPSIS_DAY + 2, 5).1, 1);
+    assert_eq!(s.sepsis_people, 1);
+    assert_eq!(s.sepsis_records_by_bacteria[other], 1);
+    assert_eq!(
+        s.daily_summary
+            .scalar_for_test(DailyScalar::SepsisEpisodeOnsetPeopleCount),
+        0
+    );
+    let count = sepsis_patches(&mut s);
+    assert_eq!(
+        count(
+            0,
+            DailyClinicalEpisodeCount::SepsisNoEffectiveBeforeRecovery
+        ),
+        1
+    );
+    assert_eq!(
+        count(2, DailyClinicalEpisodeCount::SepsisOnsetNoAntibiotic),
+        1
+    );
+}

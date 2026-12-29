@@ -301,7 +301,7 @@ fn diagnostic_cascade_d18_clearance_erases_pre_clearance_effectiveness() {
 }
 
 #[test]
-fn post_d18_clinical_reconciliation_classifies_clearance_as_recovery() {
+fn sepsis_effective_treatment_is_observed_before_same_day_clearance() {
     let (mut shard, program) = route_test_shard_with_infection_context(1, false, false);
     configure_sepsis_recovery_region_fixture(
         &mut shard,
@@ -350,6 +350,17 @@ fn post_d18_clinical_reconciliation_classifies_clearance_as_recovery() {
         TreatmentStartOutcome::Started
     );
     shard.treatments.rebuild_activity_snapshot();
+    let mut tracker = ClinicalEpisodeOutputTracker::default();
+    tracker.start_sepsis(
+        day,
+        true,
+        0,
+        bacteria,
+        DailyClinicalEpisodeCount::SepsisOnsetNoAntibiotic,
+        false,
+    );
+    shard.clinical_episode_outputs = Some(tracker);
+
     let _ = shard.apply_activity(u64::from(day), 0xB22A_C71F);
     assert!(
         shard.infections[bacteria].output_effective_drug_mask(record) & (1u64 << effective_drug)
@@ -376,21 +387,9 @@ fn post_d18_clinical_reconciliation_classifies_clearance_as_recovery() {
         "restarting the same drug exposes its still-stored D16 activity"
     );
     shard.treatments.rebuild_activity_snapshot();
-    let mut tracker = ClinicalEpisodeOutputTracker::default();
-    tracker.start_sepsis(
-        day,
-        true,
-        0,
-        bacteria,
-        DailyClinicalEpisodeCount::SepsisOnsetNoAntibiotic,
-        false,
-    );
-    shard.clinical_episode_outputs = Some(tracker);
-
     let progression = shard.progress_infections(u64::from(day), 0xA17E_5EED);
     assert_eq!(progression.clearance_candidates, 1);
     assert!(shard.person_infections.find_bacteria(0, bacteria).is_none());
-    shard.observe_clinical_effective_therapy(u64::from(day));
     shard.reconcile_recovered_clinical_episodes();
 
     let output = shard
@@ -408,7 +407,7 @@ fn post_d18_clinical_reconciliation_classifies_clearance_as_recovery() {
     };
     assert_eq!(
         count(DailyClinicalEpisodeCount::SepsisNoEffectiveBeforeRecovery),
-        1
+        0
     );
     assert_eq!(
         count(DailyClinicalEpisodeCount::SepsisNoEffectiveBeforeCensoring),
@@ -416,8 +415,8 @@ fn post_d18_clinical_reconciliation_classifies_clearance_as_recovery() {
     );
     assert_eq!(
         count(DailyClinicalEpisodeCount::SepsisEffectiveLaterSameDay),
-        0,
-        "D18 clearance must erase activity before the surviving-person output boundary"
+        1,
+        "clearance must preserve effective activity already observed on the onset day"
     );
     assert_eq!(output.horizon_censored, 0);
 }

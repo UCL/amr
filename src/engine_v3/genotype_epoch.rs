@@ -4895,6 +4895,8 @@ struct InfectionSlab {
     clearance_base_log_odds: Vec<f64>,
     clearance_duration_days: Vec<u16>,
     clinical_flags: Vec<u8>,
+    // Uninterrupted active spell for minimum time before recovery.
+    // The episode clock used by mortality can span a brief improvement.
     sepsis_duration_days: Vec<u16>,
     diagnostic_slot: Vec<u32>,
     person_link: Vec<u32>,
@@ -5918,6 +5920,9 @@ struct GenotypeShard {
     /// retirement/death or an explicit rebound can make a key stale; the
     /// next onset stage resolves ownership and rechecks its current state.
     pending_lingering_sepsis_clears: Vec<(usize, usize)>,
+    // B07 joins a brief gap even if a different organism is first to
+    // become septic. Keep only recent transitions to zero septic records.
+    recent_sepsis_recoveries: BTreeMap<usize, u64>,
     diagnostics: DiagnosticStore,
     acquisition_population: AcquisitionPopulation,
     care_population: CarePopulation,
@@ -6942,6 +6947,7 @@ impl GenotypeShard {
             clearance_scratch: Vec::new(),
             down_crossed_scratch: Vec::new(),
             pending_lingering_sepsis_clears: Vec::new(),
+            recent_sepsis_recoveries: BTreeMap::new(),
             diagnostics: DiagnosticStore::default(),
             acquisition_population,
             care_population,
@@ -9080,17 +9086,7 @@ impl GenotypeShard {
             checksum ^= progression.checksum.rotate_left((pass * 3 % 63) as u32);
             progression_elapsed = progression_elapsed.saturating_add(stage_start.elapsed());
 
-            // Current-v1 observes surviving B22 episodes only after all rules.
-            // D18 clearance erases the infection activity before this boundary,
-            // while deaths short-circuit before D16 and were observed at their
-            // individual pre-removal mortality boundary instead.
-            let stage_start = Instant::now();
-            self.observe_clinical_effective_therapy(epoch);
-            clinical_elapsed = clinical_elapsed.saturating_add(stage_start.elapsed());
-
-            // Close only after that post-D18 effective-therapy observation, so
-            // a final-day infection clearance is recovery rather than censoring
-            // and cannot retain an activity value that v1 already erased.
+            // Physical clearance ends follow-up even on the onset day.
             let stage_start = Instant::now();
             self.reconcile_recovered_clinical_episodes();
             clinical_elapsed = clinical_elapsed.saturating_add(stage_start.elapsed());
@@ -9941,6 +9937,11 @@ impl GenotypeShard {
         let mut digest = Sha256::new();
         // This sparse work drives tomorrow's state, unlike output-only logs.
         // Include its actual order without an O(people * pending) lookup.
+        for (&person, &day) in &self.recent_sepsis_recoveries {
+            digest.update(b"recent_sepsis_recovery");
+            digest.update((person as u64).to_le_bytes());
+            digest.update(day.to_le_bytes());
+        }
         digest.update(b"pending_lingering_sepsis_clears");
         digest.update((self.pending_lingering_sepsis_clears.len() as u64).to_le_bytes());
         for &(person, bacteria) in &self.pending_lingering_sepsis_clears {
@@ -13550,6 +13551,10 @@ impl GenotypeShard {
                     .to_bits()
                     .rotate_left(43);
         }
+        // Record B22 from actual current therapy as soon as the per-drug
+        // masks are complete. Step 11 may now retire the treated infection
+        // without erasing the first effective treatment day.
+        self.observe_clinical_effective_therapy(timestep);
         (
             pairs,
             mechanism_evaluations,
@@ -16274,6 +16279,7 @@ impl GenotypeShard {
         self.death_day_by_person[person] = timestep.min(u32::MAX as u64) as u32;
         self.mortality_population.remove_person(person);
         self.serious_illness.remove_person(person as u32);
+        self.recent_sepsis_recoveries.remove(&person);
         self.cdi.death(person as u32);
         self.toxicity_mortality.remove_person(person);
         self.age_transition_scheduler.remove_person(person);
@@ -17126,6 +17132,7 @@ impl GenotypeShard {
                     let infection = &self.infections[bacteria];
                     let record = reference.record as usize;
                     infection.clinical_flags[record] & INFECTION_CLINICAL_SEPSIS != 0
+                        || infection.course[record].sepsis_open()
                 })
         });
         self.clinical_episode_outputs = Some(outputs);
@@ -17227,8 +17234,10 @@ impl GenotypeShard {
         // before any onset, treatment or mortality observation. A sparse key
         // is only a hint: removal, death, recovery or rebound can invalidate
         // it without requiring a scan of this list on every retirement.
+        self.recent_sepsis_recoveries
+            .retain(|_, day| timestep.saturating_sub(*day) < course::SEPSIS_CLEAR_DAYS);
         let mut pending = std::mem::take(&mut self.pending_lingering_sepsis_clears);
-        for (person, bacteria) in pending.drain(..) {
+        for &(person, bacteria) in &pending {
             let Some(reference) = self.person_infections.find_bacteria(person, bacteria) else {
                 continue;
             };
@@ -17249,12 +17258,17 @@ impl GenotypeShard {
                 &mut self.sepsis_people,
             );
             self.sepsis_records_by_bacteria[bacteria] -= 1;
+            if self.sepsis_infections_by_person[person] == 0 {
+                self.recent_sepsis_recoveries.insert(person, timestep);
+            }
             if self.hospitalization {
                 self.mark_care_dirty(person);
             }
             self.mark_treatment_context_dirty(person);
         }
-        self.pending_lingering_sepsis_clears = pending;
+        // A flag released on entry to this stage has its first clear day
+        // today, unlike one released by yesterday's recovery draw.
+        pending.sort_unstable();
         let mut evaluations = 0u64;
         let mut onsets = 0u64;
         let mut checksum = 0x6A09_E667_F3BC_C909u64;
@@ -17280,6 +17294,8 @@ impl GenotypeShard {
         let acute_mortality = &mut self.acute_mortality;
         let daily_summary = &mut self.daily_summary;
         acute_mortality.begin_day();
+        let day = u32::try_from(timestep).expect("clinical day exceeds u32");
+        let mut confirmed_recoveries = false;
 
         for bacteria_idx in 0..self.program.bacteria_count() {
             let sti_kind = sti::kind(bacteria_idx);
@@ -17329,15 +17345,9 @@ impl GenotypeShard {
                     // Occupancy alone is insufficient.
                     active_infections: active_above_eps_infections[person],
                 };
-                // Local STIs are ineligible for acute mortality and sepsis.
-                // Clinical assessment above still applies.
-                if sti_kind.is_some()
-                    && !episode.bloodstream_involvement
-                    && infection.clinical_flags[record] & INFECTION_CLINICAL_SEPSIS == 0
-                {
-                    continue;
-                }
+                let local_sti = sti_kind.is_some() && !episode.bloodstream_involvement;
                 if self.clinical_progression
+                    && !local_sti
                     && infection.clinical_flags[record] & INFECTION_CLINICAL_SEPSIS == 0
                     && !(general && episode.quiet_control(infection.clinical_flags[record]))
                     && infection.level[record] > INFECTION_EPS
@@ -17369,7 +17379,7 @@ impl GenotypeShard {
                     if unit_f64(draw) < probability {
                         infection.clinical_flags[record] |= INFECTION_CLINICAL_SEPSIS;
                         infection.sepsis_duration_days[record] = 0;
-                        episode.observed.ever_septic = true;
+                        let new_episode = episode.enter_sepsis(day);
                         if general {
                             episode.treatment_review = true;
                         }
@@ -17386,42 +17396,62 @@ impl GenotypeShard {
                             &mut sepsis_counts[person],
                             sepsis_people,
                             daily_summary,
+                            new_episode && !self.recent_sepsis_recoveries.contains_key(&person),
                         );
                         sepsis_records_by_bacteria[bacteria_idx] += 1;
                         if hospitalization {
                             mark_person_once(person, care_dirty, care_dirty_people);
                         }
                         mark_person_once(person, treatment_dirty, treatment_dirty_people);
-                        onsets += 1;
-                        daily_summary.add_bacteria(
-                            DailyBacteriaCount::NewSepsisCases,
-                            bacteria_idx,
-                            1,
-                        );
-                        if let Some(outputs) = clinical_episode_outputs.as_mut() {
-                            let clinical_output_day: u32 = timestep
-                                .try_into()
-                                .expect("clinical episode output day exceeds u32");
-                            let effective_at_onset = infection.output_effective_drug_mask(record)
-                                & treatments.current_mask(person)
-                                != 0;
-                            outputs.start_sepsis(
-                                clinical_output_day,
-                                daily_summary.enabled(),
-                                person,
+                        if new_episode {
+                            onsets += 1;
+                            daily_summary.add_bacteria(
+                                DailyBacteriaCount::NewSepsisCases,
                                 bacteria_idx,
-                                sepsis_onset_field(
-                                    treatments,
-                                    person,
-                                    if effective_at_onset {
-                                        EFFECTIVE_THERAPY_ACTIVITY_THRESHOLD
-                                    } else {
-                                        0.0
-                                    },
-                                ),
-                                effective_at_onset,
+                                1,
                             );
+                            if let Some(outputs) = clinical_episode_outputs.as_mut() {
+                                let clinical_output_day: u32 = timestep
+                                    .try_into()
+                                    .expect("clinical episode output day exceeds u32");
+                                let effective_at_onset = infection
+                                    .output_effective_drug_mask(record)
+                                    & treatments.current_mask(person)
+                                    != 0;
+                                outputs.start_sepsis(
+                                    clinical_output_day,
+                                    daily_summary.enabled(),
+                                    person,
+                                    bacteria_idx,
+                                    sepsis_onset_field(
+                                        treatments,
+                                        person,
+                                        if effective_at_onset {
+                                            EFFECTIVE_THERAPY_ACTIVITY_THRESHOLD
+                                        } else {
+                                            0.0
+                                        },
+                                    ),
+                                    effective_at_onset,
+                                );
+                            }
                         }
+                    }
+                }
+                let episode = &mut infection.course[record];
+                // A clinical recovery on yesterday's step 8 was provisional.
+                // If today's onset draw did not resume it, no more onsets can
+                // occur today. Close before attributing today's drugs or death.
+                if infection.clinical_flags[record] & INFECTION_CLINICAL_SEPSIS == 0 {
+                    if episode.sepsis_open()
+                        && !(infection.level[record] <= INFECTION_EPS
+                            && pending.binary_search(&(person, bacteria_idx)).is_ok())
+                    {
+                        episode.finish_sepsis();
+                        confirmed_recoveries = true;
+                    }
+                    if local_sti {
+                        continue;
                     }
                 }
                 // Mortality remains active-gated independently of the
@@ -17433,7 +17463,7 @@ impl GenotypeShard {
                         acute_mortality.observe_sepsis(
                             person,
                             infection.level[record],
-                            infection.sepsis_duration_days[record],
+                            episode.sepsis_elapsed(day, infection.sepsis_duration_days[record]),
                             mortality_program.sepsis_bacteria_override(bacteria_idx),
                         );
                     } else {
@@ -17451,6 +17481,11 @@ impl GenotypeShard {
                     }
                 }
             }
+        }
+        pending.clear();
+        self.pending_lingering_sepsis_clears = pending;
+        if confirmed_recoveries {
+            self.reconcile_recovered_clinical_episodes();
         }
         (evaluations, onsets, checksum)
     }
@@ -17489,6 +17524,9 @@ impl GenotypeShard {
                 if !(infection.level[record] > INFECTION_EPS) {
                     infection.clinical_flags[record] &= !INFECTION_CLINICAL_SEPSIS;
                     decrement_person_count(&mut sepsis_counts[person], sepsis_people);
+                    if sepsis_counts[person] == 0 {
+                        self.recent_sepsis_recoveries.insert(person, timestep);
+                    }
                     sepsis_records_by_bacteria[bacteria_idx] -= 1;
                     if hospitalization {
                         mark_person_once(person, care_dirty, care_dirty_people);
@@ -17521,6 +17559,9 @@ impl GenotypeShard {
                     if unit_f64(draw) < probability {
                         infection.clinical_flags[record] &= !INFECTION_CLINICAL_SEPSIS;
                         decrement_person_count(&mut sepsis_counts[person], sepsis_people);
+                        if sepsis_counts[person] == 0 {
+                            self.recent_sepsis_recoveries.insert(person, timestep);
+                        }
                         sepsis_records_by_bacteria[bacteria_idx] -= 1;
                         if hospitalization {
                             mark_person_once(person, care_dirty, care_dirty_people);
@@ -19496,9 +19537,16 @@ impl GenotypeShard {
                 let replacement_level = self.program.bacteria_initial_level()[bacteria_idx];
                 let replacement_active = replacement_level > INFECTION_EPS;
                 let keep_tracker = steady_state_replacement && replacement_active;
+                let ended_septic = self.infections[bacteria_idx].clinical_flags[infection_idx]
+                    & INFECTION_CLINICAL_SEPSIS
+                    != 0;
                 let retired =
                     self.remove_infection_record(bacteria_idx, infection_idx, !keep_tracker);
                 let cleared_person_idx = retired.person;
+                if ended_septic && self.sepsis_infections_by_person[cleared_person_idx] == 0 {
+                    self.recent_sepsis_recoveries
+                        .insert(cleared_person_idx, timestep);
+                }
                 let daily_summary_exchange = &self.daily_summary_exchange;
                 let hgt_donor_index = &mut self.hgt_donor_index;
                 if steady_state_replacement {
@@ -21490,8 +21538,10 @@ fn record_sepsis_onset_person(
     value: &mut u8,
     people: &mut usize,
     daily_summary: &mut WorkerDailySummary,
+    starts_episode: bool,
 ) {
-    if increment_person_count(value, people) {
+    // Always restore the active stock, even if B07 has no new incident case.
+    if increment_person_count(value, people) && starts_episode {
         daily_summary.add_scalar(DailyScalar::SepsisEpisodeOnsetPeopleCount, 1);
     }
 }

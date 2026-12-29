@@ -96,7 +96,7 @@ def _full_schema() -> tuple[tuple[str, ...], frozenset[str]]:
         raise NativeInputError("Unexpected schema-12 CSV header")
     names = tuple(header.decode("utf-8").rstrip("\n").split(","))
     table = _MAPPING.read_bytes()
-    if hashlib.sha256(table).hexdigest() != "d8b9e3791379b8160e7f4bf9e6b218c92df9580e6044babde6b2cc2d3b95e6b0":
+    if hashlib.sha256(table).hexdigest() != "569aa9b0c3965b2f37ec095e9f3abd82e508e859fe5dcd2d8eff666671978412":
         raise NativeInputError("Unexpected schema-12 field definitions")
     seen = set()
     unavailable = set()

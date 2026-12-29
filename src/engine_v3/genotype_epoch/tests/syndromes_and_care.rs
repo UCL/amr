@@ -688,6 +688,7 @@ fn septic_down_cross_keeps_sepsis_until_next_onset_stage() {
     );
     let store = crate::config::parameter_store_from_map_for_test(&map);
     shard.care_program = Arc::new(CareProgram::from_store(&store));
+    shard.infections[bacteria].course[record].enter_sepsis(DAY as u32);
     let mut episodes = ClinicalEpisodeOutputTracker::default();
     episodes.start_sepsis(
         DAY as u32,
@@ -760,52 +761,11 @@ fn septic_down_cross_keeps_sepsis_until_next_onset_stage() {
     );
     assert!(shard.pending_lingering_sepsis_clears.is_empty());
     shard.assert_clinical_aggregates();
-    // Inject a stored output-activity mask to exercise observer/closure
-    // plumbing on the extra open day. Ordinary activity calculation
-    // leaves a record that starts this stage lingering with a zero mask.
-    route_test_start_drug(&mut shard, 0, 0);
-    shard.infections[bacteria].enable_output_activity_tracking();
-    shard.infections[bacteria]
-        .output_effective_drug_mask
-        .as_mut()
-        .unwrap()[record] = 1;
-    shard.observe_clinical_effective_therapy(DAY + 1);
+    // The first clear day must not count a lingering record as an
+    // effective treatment observation. Keep the original episode open.
+    shard.treatments.rebuild_activity_snapshot();
+    shard.apply_activity(DAY + 1, 0x5E95_C106);
     shard.reconcile_recovered_clinical_episodes();
-    shard
-        .clinical_episode_outputs
-        .as_mut()
-        .unwrap()
-        .start_sepsis(
-            (DAY + 2) as u32,
-            true,
-            0,
-            bacteria,
-            DailyClinicalEpisodeCount::SepsisOnsetNoAntibiotic,
-            false,
-        );
-    let output = shard
-        .clinical_episode_outputs
-        .take()
-        .unwrap()
-        .finish_horizon();
-    let count = |field| {
-        output
-            .patches
-            .iter()
-            .filter(|p| p.field == field)
-            .map(|p| p.count)
-            .sum::<u64>()
-    };
-    assert_eq!(
-        count(DailyClinicalEpisodeCount::SepsisEffectiveOneDay),
-        1,
-        "episode must remain open on crossing day"
-    );
-    assert_eq!(
-        count(DailyClinicalEpisodeCount::SepsisOnsetNoAntibiotic),
-        2,
-        "episode must close at the next end-of-day reconciliation"
-    );
     shard.infections[bacteria].baseline_change[record] =
         INFECTION_EPS * 2.0 - shard.infections[bacteria].level[record];
     shard.treatments.rebuild_activity_snapshot();
@@ -825,9 +785,27 @@ fn septic_down_cross_keeps_sepsis_until_next_onset_stage() {
     shard.clinical_progression = true;
     assert_eq!(
         shard.progress_sepsis_onset(DAY + 2, 0x5E95).1,
-        1,
-        "ordinary onset can re-establish sepsis after rebound"
+        0,
+        "a one-day gap during the same infection is a resumption"
     );
+    assert_eq!(shard.sepsis_infections_by_person[0], 1);
+    assert_eq!(shard.acute_mortality.max_sepsis_duration(0), 2);
+    let output = shard
+        .clinical_episode_outputs
+        .take()
+        .unwrap()
+        .finish_horizon();
+    assert_eq!(output.horizon_censored, 1);
+    assert_eq!(
+        output
+            .patches
+            .iter()
+            .filter(|x| x.field == DailyClinicalEpisodeCount::SepsisOnsetNoAntibiotic)
+            .map(|x| x.count)
+            .sum::<u64>(),
+        1
+    );
+    assert!(output.patches.iter().all(|x| x.epoch == DAY as u32));
 }
 
 #[test]
@@ -952,7 +930,7 @@ fn pending_sepsis_clear_handles_retirement_death_and_defensive_stale_keys() {
 }
 
 #[test]
-fn pending_sepsis_drains_before_a_different_bacterium_counts_new_person_onset() {
+fn pending_sepsis_then_different_bacterium_counts_only_an_organism_onset() {
     const DAY: u64 = 33_580;
     let (mut shard, program, a, ar) = sepsis_alignment_fixture();
     let b = route_test_bacteria_idx("klebsiella_pneumoniae");
@@ -973,7 +951,8 @@ fn pending_sepsis_drains_before_a_different_bacterium_counts_new_person_onset() 
     assert_eq!(shard.progress_sepsis_onset(DAY + 1, 0x5E95).1, 1);
     assert_eq!(
         shard.daily_summary.counts()[DailyScalar::SepsisEpisodeOnsetPeopleCount as usize],
-        1
+        0,
+        "the person has not had two sepsis-free days"
     );
     assert_eq!(shard.sepsis_infections_by_person[0], 1);
     assert_eq!(shard.sepsis_records_by_bacteria[a], 0);

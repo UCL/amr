@@ -4293,6 +4293,9 @@ def make_figure_11_sepsis_context_effective_therapy(
         "other/background.",
         "Panel A counts are incremented on the timestep when a new sepsis episode begins. "
         "The denominator is incident sepsis onsets in baseline-policy rows with onset years 2022-2025.",
+        "From Stage 4C(i), a return after one clear day in the same infection continues "
+        "the original episode. A different organism has its own treatment history. "
+        "Figure 1 counts episodes per person across all organisms.",
         "Panel B internally tracks each open sepsis episode until first effective therapy, resolution, "
         "death, or censoring, then assigns the aggregate delay bucket back to that episode's sepsis-onset "
         "timestep. The 2022-2025 filter is therefore also based on onset year.",
@@ -4301,6 +4304,8 @@ def make_figure_11_sepsis_context_effective_therapy(
         "treatment selection or infection dynamics.",
         "Panel B separates antibiotics already effective at the pre-onset snapshot from therapy "
         "that first becomes effective later in the same model day.",
+        "From Stage 4C(i), the model records effective treatment before clearing the infection, "
+        "so treatment that succeeds on the onset day can appear in the same-day group.",
         "Because the model uses daily timesteps, 'later in the same model day' reflects event order "
         "within the daily rule update and should not be interpreted as a precise sub-day clinical timestamp.",
     ]
@@ -6023,7 +6028,9 @@ def make_supplementary_figure_s8_infection_outcome_pathway(
         "Effective treated infection-days are treated infection-days on which the highest per-drug applied activity against the bacterium is at least 0.500.",
         "Treated infection-days are observed during the day and active infection-days at the end of the day, so the treated share of active infection-days is approximate.",
         "Resolutions include episodes that clear after fading to or below the active threshold. Deaths are excluded.",
-        "Sepsis onsets use the existing simulation_summary aggregate semantics.",
+        "Sepsis onsets are counted per organism. From Stage 4C(i), a return within the same "
+        "infection after one clear day continues the earlier episode. Two consecutive clear "
+        "days allow a new episode.",
         "Deaths are counted per pathogen involved; in polymicrobial cases, the same death can appear under more than one bacterium.",
         "Drug / treatment failure events use the existing model-defined failure-event semantics.",
         "Reliability flags mark small denominators and unstable rates.",

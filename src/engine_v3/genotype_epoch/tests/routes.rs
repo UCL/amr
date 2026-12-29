@@ -32,8 +32,8 @@ fn sepsis_onset_person_output_counts_only_the_zero_to_one_transition() {
     let mut active_records = 0u8;
     let mut people = 0usize;
 
-    record_sepsis_onset_person(&mut active_records, &mut people, &mut daily);
-    record_sepsis_onset_person(&mut active_records, &mut people, &mut daily);
+    record_sepsis_onset_person(&mut active_records, &mut people, &mut daily, true);
+    record_sepsis_onset_person(&mut active_records, &mut people, &mut daily, true);
 
     assert_eq!(active_records, 2);
     assert_eq!(people, 1);
@@ -52,7 +52,7 @@ fn sepsis_onset_person_output_ignores_onset_during_an_existing_episode() {
     let mut active_records = 1u8;
     let mut people = 1usize;
 
-    record_sepsis_onset_person(&mut active_records, &mut people, &mut daily);
+    record_sepsis_onset_person(&mut active_records, &mut people, &mut daily, true);
 
     assert_eq!(active_records, 2);
     assert_eq!(people, 1);

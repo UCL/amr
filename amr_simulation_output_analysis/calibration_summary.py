@@ -1820,8 +1820,8 @@ def _build_headline_table(
         scaled_infection_deaths / 1e6 if scaled_infection_deaths else 0.0
     )
 
-    # Episode onset counts a person once when sepsis begins. Per-organism
-    # onsets can coincide on that day and cannot supply an episode count.
+    # B07 already merges returns before two consecutive clear days.
+    # Summing the separate organism onsets would also count overlapping cases.
     sepsis = _observed_sum(year_df, "sepsis_episode_onset_people_count")
     aggregations["sepsis_incident_cases_millions"] = _annualize_sum(sepsis) * scale_factor / 1e6
 

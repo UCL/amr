@@ -346,6 +346,8 @@ maximum.
 
 ## Reading the infection charts
 
+From Stage 4C(i), use the [two-clear-day definition](v3_full_output_reporting_reference.md#sepsis-episodes-from-stage-4ci) for incident sepsis episodes. Figure 1 counts people entering sepsis. Figure 10 and Supplementary Figure S8 follow episodes for each organism. Figure 10 now includes effective treatment that clears the infection later on the same day. Use fresh simulations for comparisons with this definition. The CSV layout is unchanged.
+
 Grouped Figure 1b shows a daily sepsis proxy for each bacterium, calculated
 as in earlier reports. Divide the day's onset events by the end-of-day
 active infection count minus the end-of-day sepsis flag count. An onset

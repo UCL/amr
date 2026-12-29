@@ -7,6 +7,9 @@ use super::{
 };
 
 pub(super) const BLOOD: u8 = 4;
+// Recovery day R is the first day ending clear. A return on R+1
+// continues the episode. After R and R+1 clear, R+2 starts a new one.
+pub(super) const SEPSIS_CLEAR_DAYS: u64 = 2;
 const NEVER: u32 = u32::MAX;
 
 // Keep the exploratory inputs together until the scientific parameter review.
@@ -26,7 +29,8 @@ const FOLLOWUP_DAYS: u32 = 3;
 const WITHOUT_CONTACT: f64 = 0.05;
 
 pub(crate) fn identify(id: &mut crate::engine_v3::compiled_identity::CanonicalComponentBuilder) {
-    id.u32("episode.rules", 3);
+    id.u32("episode.rules", 4);
+    id.u32("episode.sepsis_clear_days", SEPSIS_CLEAR_DAYS as u32);
     id.f64_slice("episode.propensity", &HIGH_PROPENSITY);
     id.u32("episode.early_days", EARLY_DAYS.into());
     id.u32("episode.review_interval", FOLLOWUP_DAYS);
@@ -57,6 +61,9 @@ pub(super) enum Contact {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Episode {
     pub(super) observed: Observation,
+    // Clinical state, independent of the optional B21/B22 output tracker.
+    // Remains set through the first clear day only.
+    sepsis_episode_start: u32,
     pub(super) most_recent_symptom_onset_day: u32,
     pub(super) severe_symptom_threshold: f32,
     pub(super) early_immune_control_propensity: bool,
@@ -86,6 +93,7 @@ impl Episode {
             * SEVERITY_HALF_WIDTH.min(centre.max(0.0));
         Self {
             observed: Observation::default(),
+            sepsis_episode_start: NEVER,
             most_recent_symptom_onset_day: NEVER,
             severe_symptom_threshold: (centre + offset) as f32,
             early_immune_control_propensity: unit_f64(splitmix64(stream ^ 0x4C22_7CD2_E67F_394B))
@@ -107,6 +115,35 @@ impl Episode {
         level > 0.0
             && self.most_recent_symptom_onset_day != NEVER
             && flags & (SYMPTOMS | SEPSIS) == 0
+    }
+
+    pub(super) fn sepsis_open(&self) -> bool {
+        self.sepsis_episode_start != NEVER
+    }
+
+    // Called for an actual clinical transition only. Resuming sepsis still
+    // calls for immediate reassessment and the usual active-spell minimum.
+    pub(super) fn enter_sepsis(&mut self, day: u32) -> bool {
+        let new_episode = !self.sepsis_open();
+        if new_episode {
+            self.sepsis_episode_start = day;
+        }
+        self.observed.ever_septic = true;
+        new_episode
+    }
+
+    pub(super) fn finish_sepsis(&mut self) {
+        self.sepsis_episode_start = NEVER;
+    }
+
+    pub(super) fn sepsis_elapsed(&self, day: u32, active_days: u16) -> u16 {
+        if self.sepsis_open() {
+            day.saturating_sub(self.sepsis_episode_start)
+                .min(u16::MAX as u32) as u16
+        } else {
+            // Pre-existing septic records in seeded runs have no observed onset.
+            active_days
+        }
     }
 
     pub(super) fn symptom_onset(&mut self, day: u32) {

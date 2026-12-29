@@ -311,9 +311,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // and targeted prescribing for the four persistent STIs.
     // Stage 4B(ii) revises clinical progression and the per-mille site table.
     // 4B(iii) adds the carriage response, CDI clinical rules and drug weights.
+    // 4C(i) updates the clinical episode rule and two-day sepsis interval.
     assert_eq!(
         first.root_sha256_hex(),
-        "fa146d060074f228606a9a15b4bffdb5745cb81127ac22762eef3bd13d9f8495"
+        "ab8fdb44259b6cfb5846b49251969a1571a06ad7770335c15d153d30333dd541"
     );
     assert_eq!(
         first
@@ -337,10 +338,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             ),
             (
                 "clinical_progression",
-                60,
-                566,
-                8_388,
-                "c69412eb238c6bddd895f15536e2e4eceab6e686fbfa624f2eba52ab19575182".to_string()
+                61,
+                567,
+                8_455,
+                "dfc7284bb8fb302f6a55a8ec422413251cbf9080c08bca08b5ed78920d3eced5".to_string()
             ),
             (
                 "core_science",
