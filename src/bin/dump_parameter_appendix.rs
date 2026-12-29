@@ -872,8 +872,7 @@ fn print_drug_properties(store: &amr_project::config::ParameterStore) {
     println!("### B.2 Drug Properties");
     println!();
     println!(
-        "Pharmacokinetic and clinical properties for each of the {} modelled \
-              antimicrobial agents. The introduction time step is measured in days \
+        "Properties of the {} catalogue entries. Retapamulin is retained for indexing only (§6.2). The introduction time step is measured in days \
          from 1 January 1930. The class codes come from the simulation's drug catalogue \
          and are defined in [Appendix A.3](#a3-drug-classes-39-internal-classes-mirroring-the-live-drugclass-enum).",
         DRUG_SHORT_NAMES.len()

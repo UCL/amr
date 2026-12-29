@@ -22,19 +22,25 @@ class DrugClassTests(unittest.TestCase):
         with (ROOT / "inputs/amr-config.toml").open("rb") as handle:
             cls.drugs = list(tomllib.load(handle)["introduction_days"])
 
-    def test_v3_counts_every_drug_once_without_changing_reference_membership(self):
+    def test_v3_counts_every_prescribable_drug_once_and_preserves_the_reference(self):
         groups = self.config["classes"]
         self.assertEqual(len(groups), 28)
         self.assertEqual(len(self.drugs), 62)
-        self.assertCountEqual([drug for row in groups for drug in row["drugs"]], self.drugs)
+        self.assertCountEqual([drug for row in groups for drug in row["drugs"]],
+                              set(self.drugs) - {"retapamulin"})
         old = self.targets.references.targets["drug_class_targets"]["classes"]
         self.assertEqual([r["name"] for r in groups], [r["name"] for r in old])
         for original, current in zip(old, groups, strict=True):
             if original["name"] == summary.QUINOLONE_TARGET_KEY:
                 self.assertNotIn("nalidixic_acid", original["drugs"])
                 self.assertEqual(current["drugs"], original["drugs"] + ["nalidixic_acid"])
+            elif "retapamulin" in original["drugs"]:
+                self.assertIn("fusidic_a", current["drugs"])
+                self.assertEqual(current, {**original, "drugs": [
+                    d for d in original["drugs"] if d != "retapamulin"]})
             else:
                 self.assertEqual(original, current)
+        self.assertTrue(any("retapamulin" in entry["drugs"] for entry in old))
         self.assertEqual(summary._consumption_classes(groups), groups)
 
     def test_quinolone_numerator_and_denominator_and_old_target(self):
@@ -63,11 +69,35 @@ class DrugClassTests(unittest.TestCase):
     def test_resistance_labels_and_exposure_fallback_agree(self):
         lookup = summary._build_drug_class_lookup(self.config)
         actual = {drug: label for drug, (_, label) in lookup.items()}
-        self.assertCountEqual(actual, self.drugs)
+        self.assertCountEqual(actual, set(self.drugs) - {"retapamulin"})
+        self.assertEqual(paper._EXPOSURE_KNOWN_DRUG_SLUGS[45:47], ["retapamulin", "fusidic_a"])
         self.assertEqual(actual, paper._exposure_fallback_drug_class_map())
         self.assertEqual(actual["nalidixic_acid"], summary.QUINOLONE_LABEL)
         self.assertEqual(set(actual.values()), set(paper._F2_CLASS_ORDER))
         self.assertEqual(set(actual.values()), set(paper._F2_CLASS_SHORT))
+
+    def test_topical_slot_cannot_contribute_to_exposure_or_resistance_comparisons(self):
+        frame = pd.DataFrame({
+            "retapamulin_currently_on_drug": [100],
+            "fusidic_a_currently_on_drug": [3],
+            "amoxicillin_currently_on_drug": [1],
+        })
+        self.assertEqual(summary._total_configured_drug_days(frame, self.config["classes"]), 4)
+        self.assertEqual(summary._extract_bacteria_and_drugs(frame)[1], {"fusidic_a", "amoxicillin"})
+        # The signed-off source still contains both numeric retapamulin pairs.
+        prevalence, severity = summary._load_resistance_targets(self.targets)
+        for table in (prevalence, severity):
+            active = table.loc[table.include_in_score & table.drug_slug.eq("retapamulin")]
+            self.assertEqual(len(active), 2)
+            emitted, outside = summary._regional_target_pairs(
+                active, {"staphylococcus_aureus": "staphylococcus_aureus"}, self.drugs)
+            self.assertFalse(emitted or outside)
+        only = prevalence.loc[prevalence.drug_slug.eq("retapamulin")]
+        result = summary._calculate_resistance_table(frame, frame, frame, only,
+                                                     average_targets=only, microbiome_targets=only)
+        self.assertTrue(result.empty)
+        displayed = paper._comparison_drugs(pd.DataFrame({"Drug": ["Retapamulin", "fusidic_a"]}))
+        self.assertEqual(displayed["Drug"].tolist(), ["fusidic_a"])
 
     def test_reserve_membership_matches_rust_prescribing_flag(self):
         rust = (ROOT / "src/engine_v3/treatment.rs").read_text(encoding="utf-8")

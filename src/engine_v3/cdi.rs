@@ -42,7 +42,8 @@ pub(crate) fn carriage_effect(d: f64) -> f64 {
 // epidemiological odds ratios. The full mapping is reviewed in the appendix.
 pub(crate) fn disruption_weight(name: &str) -> f64 {
     match name {
-        "fidaxomicin" | "retapamulin" | "fusidic_a" => 1. / 6.,
+        "retapamulin" => 0., // Inactive topical-only position.
+        "fidaxomicin" | "fusidic_a" => 1. / 6.,
         "doxycycline"
         | "minocycline"
         | "tetracycline"
@@ -608,7 +609,11 @@ mod tests {
         assert!(carriage_effect(8.16).exp() < 10.);
         assert!(disruption_weight("doxycycline") < disruption_weight("clindamycin"));
         for (d, &name) in DRUG_SHORT_NAMES.iter().enumerate() {
-            assert!(disruption_weight(name) > 0.);
+            if name == "retapamulin" {
+                assert_eq!(disruption_weight(name), 0.);
+            } else {
+                assert!(disruption_weight(name) > 0.);
+            }
             assert!(group(d)[2] < GROUPS);
         }
         assert_eq!(group(31)[2], group(32)[2]);

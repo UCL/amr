@@ -154,6 +154,14 @@ class Figure2ComparisonTests(unittest.TestCase):
         result = paper._f2_class_comparisons([source], "mean_ci").iloc[0]
         self.assertEqual((result.paired_drugs, result.sim, result.target), ("a", 10, 0))
 
+    def test_topical_retapamulin_excluded_even_if_a_summary_contains_it(self):
+        observed = run(
+            row("retapamulin", 80, 60, "Pleuromutilins", bacterium="Staphylococcus aureus"),
+            row("fusidic_a", 10, 20, "Fusidic acid (J01XC)", bacterium="Staphylococcus aureus"),
+        )
+        result = paper._f2_class_comparisons([observed], "mean_ci")
+        self.assertEqual(result["Class"].tolist(), ["Fusidic acid (J01XC)"])
+
     def test_every_eligible_bacterium_is_listed_in_one_part(self):
         path = paper.REPO_ROOT / DATA_DIR / "resistance_targets_v2.csv"
         eligible = [
@@ -162,7 +170,7 @@ class Figure2ComparisonTests(unittest.TestCase):
         ]
         members, unlisted = paper._f2_part_organisms(eligible)
         self.assertEqual({part: len(names) for part, names in members.items()},
-                         {"2i": 9, "2ii": 17, "2iii": 15})
+                         {"2i": 9, "2ii": 16, "2iii": 15})
         self.assertEqual(unlisted, [])
         self.assertCountEqual([name for names in members.values() for name in names], eligible)
 

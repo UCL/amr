@@ -242,7 +242,10 @@ impl GenotypeShard {
             let systemic = inf.clinical_flags[i] & INFECTION_CLINICAL_SEPSIS != 0
                 || inf.course[i].bloodstream_involvement_known;
             let unsuitable = inf.ill(i)
-                && ((systemic && self.treatment_program.local_only(drug))
+                && ((systemic
+                    && self
+                        .treatment_program
+                        .excluded_in_sepsis_or_bloodstream(drug))
                     || (identified
                         && (self.program.pair_potency()[self.program.pair_index(b, drug)]
                             < self.treatment_program.minimal_potency_threshold()

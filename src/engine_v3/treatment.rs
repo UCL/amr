@@ -908,7 +908,7 @@ const AGE_RESTRICTION_PROPHYLAXIS_FQ_UNDER_18: u8 = 2;
 const SYNDROME_RESTRICTION_NONE: u8 = 0;
 const SYNDROME_RESTRICTION_UTI_LOCAL: u8 = 1;
 const SYNDROME_RESTRICTION_GI_LOCAL: u8 = 2;
-const SYNDROME_RESTRICTION_RETAPAMULIN: u8 = 3;
+const SYNDROME_RESTRICTION_TOPICAL_ONLY: u8 = 3;
 const SYNDROME_RESTRICTION_FUSIDIC_ACID: u8 = 4;
 
 const REGION_ORDER: [Region; RegionParameters::REGION_COUNT] = [
@@ -1053,7 +1053,7 @@ pub(crate) struct TreatmentProgram {
     drug_age_restriction: Vec<u8>,
     #[cfg(test)]
     drug_syndrome_restriction: Vec<u8>,
-    all_drug_mask: u64,
+    prescribable_drug_mask: u64,
     penicillin_allergy_mask: u64,
     reserve_drug_mask: u64,
     prophylaxis_drug_mask: u64,
@@ -1336,7 +1336,7 @@ impl TreatmentProgram {
             &self.drug_microbiome_disruption_log_odds,
         );
         identity.u32_slice("drug.flags[drug]", &self.drug_flags);
-        identity.u64("drug.mask_all", self.all_drug_mask);
+        identity.u64("drug.mask_prescribable", self.prescribable_drug_mask);
         identity.u64("drug.mask_penicillin", self.penicillin_allergy_mask);
         identity.u64("drug.mask_reserve", self.reserve_drug_mask);
         identity.u64("drug.mask_prophylaxis", self.prophylaxis_drug_mask);
@@ -1675,6 +1675,10 @@ impl TreatmentProgram {
                 drug_syndrome_restriction_masks[syndrome_restriction] |= bit;
             }
         }
+        // Preserve all catalogue indices, including inactive topical-only
+        // products. No ordinary, restart or failure candidate can use them.
+        let prescribable_drug_mask = all_drug_mask
+            & !drug_syndrome_restriction_masks[SYNDROME_RESTRICTION_TOPICAL_ONLY as usize];
         Self {
             drug_initial_level,
             drug_decay_factor_per_day,
@@ -1748,7 +1752,7 @@ impl TreatmentProgram {
             drug_age_restriction,
             #[cfg(test)]
             drug_syndrome_restriction,
-            all_drug_mask,
+            prescribable_drug_mask,
             penicillin_allergy_mask,
             reserve_drug_mask,
             prophylaxis_drug_mask,
@@ -1896,13 +1900,18 @@ impl TreatmentProgram {
     }
 
     #[inline(always)]
+    pub(crate) fn prescribable(&self, drug: usize) -> bool {
+        self.prescribable_drug_mask & drug_bit(drug) != 0
+    }
+
+    #[inline(always)]
     pub(crate) fn drug_availability(
         &self,
         drug: usize,
         timestep: u64,
         availability_region: u8,
     ) -> f64 {
-        if u64::from(self.drug_introduction_day[drug]) > timestep {
+        if !self.prescribable(drug) || u64::from(self.drug_introduction_day[drug]) > timestep {
             return 0.0;
         }
         let region =
@@ -2394,7 +2403,7 @@ impl TreatmentProgram {
             && !context.symptomatic_infection_present
             && context.immunodeficient;
         let empiric = !targeted;
-        let mut mask = available_drug_mask & self.all_drug_mask;
+        let mut mask = available_drug_mask & self.prescribable_drug_mask;
 
         // Apply the temporary exclusion before scoring, including the restart
         // shortcut which otherwise prefers any positive score.
@@ -2419,18 +2428,6 @@ impl TreatmentProgram {
             && context.active_syndromes.is_only(7);
         if !gi_local_allowed {
             mask &= !self.drug_syndrome_restriction_masks[SYNDROME_RESTRICTION_GI_LOCAL as usize];
-        }
-        let retapamulin_allowed = !context.has_sepsis
-            && context.active_syndromes.is_only(2)
-            && (empiric
-                || all_identified_have_flag(
-                    context.identified_bacteria_mask,
-                    &self.bacteria_flags,
-                    BACTERIA_RETAPAMULIN_SKIN,
-                ));
-        if !retapamulin_allowed {
-            mask &=
-                !self.drug_syndrome_restriction_masks[SYNDROME_RESTRICTION_RETAPAMULIN as usize];
         }
         let fusidic_acid_allowed = !context.has_sepsis
             && if empiric {
@@ -2752,22 +2749,7 @@ impl TreatmentProgram {
                     && !context.active_syndromes.contains(4)
                     && context.active_syndromes.is_only(7)
             }
-            SYNDROME_RESTRICTION_RETAPAMULIN => {
-                if context.has_sepsis || !context.active_syndromes.is_only(2) {
-                    return false;
-                }
-                if empiric {
-                    true
-                } else if targeted {
-                    all_identified_have_flag(
-                        context.identified_bacteria_mask,
-                        &self.bacteria_flags,
-                        BACTERIA_RETAPAMULIN_SKIN,
-                    )
-                } else {
-                    false
-                }
-            }
+            SYNDROME_RESTRICTION_TOPICAL_ONLY => false,
             SYNDROME_RESTRICTION_FUSIDIC_ACID => {
                 if context.has_sepsis {
                     return false;
@@ -2978,7 +2960,9 @@ impl TreatmentProgram {
     }
 
     #[inline]
-    pub(crate) fn local_only(&self, drug: usize) -> bool {
+    // Includes systemic fusidic acid, whose prescribing indications are
+    // restricted even though the route is systemic.
+    pub(crate) fn excluded_in_sepsis_or_bloodstream(&self, drug: usize) -> bool {
         self.drug_syndrome_restriction_masks[1..]
             .iter()
             .any(|mask| mask & drug_bit(drug) != 0)
@@ -4889,7 +4873,6 @@ const BACTERIA_PENICILLIN_OVERRIDE: u16 = 1 << 0;
 const BACTERIA_BL_BLI: u16 = 1 << 1;
 const BACTERIA_PSEUDOMONAS: u16 = 1 << 2;
 const BACTERIA_ANAEROBE: u16 = 1 << 3;
-const BACTERIA_RETAPAMULIN_SKIN: u16 = 1 << 4;
 const BACTERIA_FUSIDIC_SKIN: u16 = 1 << 5;
 const BACTERIA_FUSIDIC_BONE: u16 = 1 << 6;
 const BACTERIA_NARROW_PENICILLIN_TARGET: u16 = 1 << 7;
@@ -5014,10 +4997,6 @@ fn compile_bacteria_flags(bacteria: &str) -> u16 {
     flags |= u16::from(matches!(
         bacteria,
         "staphylococcus_aureus" | "streptococcus_pyogenes"
-    )) * BACTERIA_RETAPAMULIN_SKIN;
-    flags |= u16::from(matches!(
-        bacteria,
-        "staphylococcus_aureus" | "streptococcus_pyogenes"
     )) * BACTERIA_FUSIDIC_SKIN;
     flags |= u16::from(matches!(
         bacteria,
@@ -5073,7 +5052,7 @@ fn drug_syndrome_restriction_code(drug: &str) -> u8 {
     match drug {
         "nitrofurantoin" | "fosfomycin" => SYNDROME_RESTRICTION_UTI_LOCAL,
         "furazolidone" => SYNDROME_RESTRICTION_GI_LOCAL,
-        "retapamulin" => SYNDROME_RESTRICTION_RETAPAMULIN,
+        "retapamulin" => SYNDROME_RESTRICTION_TOPICAL_ONLY,
         "fusidic_a" => SYNDROME_RESTRICTION_FUSIDIC_ACID,
         _ => SYNDROME_RESTRICTION_NONE,
     }
@@ -5825,7 +5804,7 @@ mod tests {
                 for &timestep in &timesteps {
                     for (drug, &drug_name) in DRUG_SHORT_NAMES.iter().enumerate() {
                         let introduced = u64::from(program.drug_introduction_day[drug]) <= timestep;
-                        let expected = if introduced {
+                        let expected = if introduced && drug_name != "retapamulin" {
                             crate::config::get_drug_availability_time_aware(
                                 drug_name,
                                 REGION_ORDER[region_current].as_str(),
@@ -6111,8 +6090,8 @@ mod tests {
             perceived_penicillin_allergy: true,
             ..context
         };
-        let usual = program.selection_candidate_mask(context, program.all_drug_mask);
-        let restricted = program.selection_candidate_mask(allergy, program.all_drug_mask);
+        let usual = program.selection_candidate_mask(context, program.prescribable_drug_mask);
+        let restricted = program.selection_candidate_mask(allergy, program.prescribable_drug_mask);
         let excluded = [
             "penicillin_g",
             "ampicillin",
@@ -6160,7 +6139,7 @@ mod tests {
         let meropenem = drug("meropenem");
         let region = Region::Europe as u8;
         let day = 35_039u64;
-        let universe = program.all_drug_mask;
+        let universe = program.prescribable_drug_mask;
         let prophylaxis = TreatmentSelectionContext {
             symptomatic_infection_present: false,
             immunodeficient: true,
@@ -6765,7 +6744,7 @@ mod tests {
             trigger_exclusion_mask: exclusions,
             ..selection_context()
         };
-        let universe = program.all_drug_mask;
+        let universe = program.prescribable_drug_mask;
         let routine_mask = program.selection_candidate_mask(selection_context(), universe);
         let switch_mask = program.selection_candidate_mask(failure_switch, universe);
         assert_eq!(
@@ -6809,7 +6788,7 @@ mod tests {
             trigger_exclusion_mask: 0,
             ..context
         };
-        let universe = program.all_drug_mask;
+        let universe = program.prescribable_drug_mask;
         let routine_mask = program.selection_candidate_mask(context, universe);
         let forced_mask = program.selection_candidate_mask(forced, universe);
         assert_eq!(forced_mask, routine_mask);
@@ -6954,12 +6933,12 @@ mod tests {
         selection.has_sepsis = true;
         selection.symptomatic_infection_present = false;
         selection.immunodeficient = true;
-        let pool = program.selection_candidate_mask(selection, program.all_drug_mask);
+        let pool = program.selection_candidate_mask(selection, program.prescribable_drug_mask);
         assert_ne!(pool & !program.prophylaxis_drug_mask, 0);
         let mut ordinary = selection;
         ordinary.has_sepsis = false;
         assert_eq!(
-            program.selection_candidate_mask(ordinary, program.all_drug_mask)
+            program.selection_candidate_mask(ordinary, program.prescribable_drug_mask)
                 & !program.prophylaxis_drug_mask,
             0
         );
@@ -7019,7 +6998,7 @@ mod tests {
         };
         let mut scores = Vec::new();
         let mut weights = Vec::new();
-        let universe = program.all_drug_mask;
+        let universe = program.prescribable_drug_mask;
         let mask = program.selection_candidate_mask(restart_preferred, universe);
         assert_ne!(mask & drug_bit(preferred), 0);
         let mut plain_prevalence = |_bacteria: usize, _drug: usize| 0.0;
@@ -7361,8 +7340,8 @@ mod tests {
                             selection_trigger,
                             ..selection_context()
                         };
-                        let frontier =
-                            program.selection_candidate_mask(context, program.all_drug_mask);
+                        let frontier = program
+                            .selection_candidate_mask(context, program.prescribable_drug_mask);
                         for &drug in &local_drugs {
                             assert_eq!(
                                 frontier & drug_bit(drug) != 0,
@@ -7469,6 +7448,88 @@ mod tests {
     }
 
     #[test]
+    fn topical_slot_never_enters_the_formulary_or_the_selection_pool() {
+        let program = TreatmentProgram::from_default_store();
+        let science = V3ScientificProgram::from_default_store();
+        let topical = 45;
+        assert_eq!(DRUG_SHORT_NAMES[topical], "retapamulin");
+        assert_eq!(DRUG_SHORT_NAMES[46], "fusidic_a");
+        assert_eq!(program.prescribable_drug_mask.count_ones(), 61);
+        for (idx, name) in DRUG_SHORT_NAMES.iter().enumerate() {
+            assert_eq!(program.prescribable(idx), *name != "retapamulin");
+        }
+        for day in [0, 28_404, 28_405, 35_039, u32::MAX as u64] {
+            for mask in program.available_drug_masks(day) {
+                assert_eq!(mask & drug_bit(topical), 0);
+            }
+        }
+        let staph = BACTERIA_LIST
+            .iter()
+            .position(|&name| name == "staphylococcus_aureus")
+            .unwrap();
+        for identified in [0, 1u64 << staph] {
+            for trigger in [
+                TreatmentSelectionTrigger::Routine,
+                TreatmentSelectionTrigger::TreatmentFailure,
+                TreatmentSelectionTrigger::Restart {
+                    preferred_drug: Some(topical as u8),
+                },
+            ] {
+                let skin = TreatmentSelectionContext {
+                    active_syndromes: ActiveSyndromeSet::numeric(1 << 1),
+                    identified_bacteria_mask: identified,
+                    selection_trigger: trigger,
+                    ..selection_context()
+                };
+                // Even a caller supplying an unfiltered list cannot restore it.
+                assert_eq!(program.selection_candidate_mask(skin, drug_bit(topical)), 0);
+                assert!(program
+                    .choose_drug(
+                        &Default::default(),
+                        &science,
+                        skin,
+                        35_039,
+                        drug_bit(topical),
+                        0,
+                        0,
+                        &mut Vec::new(),
+                        &mut Vec::new(),
+                        |_, _| 0.
+                    )
+                    .is_none());
+                assert_ne!(program.selection_candidate_mask(skin, drug_bit(46)), 0);
+                let choose = |context| {
+                    program
+                        .choose_drug(
+                            &Default::default(),
+                            &science,
+                            context,
+                            35_039,
+                            drug_bit(topical) | drug_bit(46),
+                            0,
+                            0,
+                            &mut Vec::new(),
+                            &mut Vec::new(),
+                            |_, _| 0.,
+                        )
+                        .map(|choice| choice.drug)
+                };
+                assert_eq!(choose(skin), Some(46));
+                let bone = TreatmentSelectionContext {
+                    active_syndromes: ActiveSyndromeSet::numeric(1 << 8),
+                    ..skin
+                };
+                assert_eq!(choose(bone), (identified != 0).then_some(46));
+                let septic = TreatmentSelectionContext {
+                    has_sepsis: true,
+                    ..skin
+                };
+                assert_eq!(program.selection_candidate_mask(septic, drug_bit(46)), 0);
+            }
+        }
+    }
+
+    #[test]
     fn adjacent_niche_agent_boundaries_remain_unchanged() {
         let program = TreatmentProgram::from_default_store();
         let drug = |name| {
@@ -7478,9 +7539,8 @@ mod tests {
                 .unwrap()
         };
         let furazolidone = drug("furazolidone");
-        let retapamulin = drug("retapamulin");
         let fusidic = drug("fusidic_a");
-        for (syndrome, allowed) in [(7, furazolidone), (2, retapamulin), (2, fusidic)] {
+        for (syndrome, allowed) in [(7, furazolidone), (2, fusidic)] {
             let context = TreatmentSelectionContext {
                 active_syndromes: ActiveSyndromeSet::numeric(1 << (syndrome - 1)),
                 ..selection_context()
@@ -7533,10 +7593,10 @@ mod tests {
                 identified_bacteria_mask: if a & 32 != 0 { c & bacteria_mask } else { 0 },
                 identified_ast_results_ready: false,
                 regional_surveillance_bacteria_mask: c & bacteria_mask,
-                detected_resistance_drug_mask: b & program.all_drug_mask,
+                detected_resistance_drug_mask: b & program.prescribable_drug_mask,
                 recent_failure_bacteria_mask,
                 any_recent_treatment_failure: recent_failure_bacteria_mask != 0,
-                toxicity_avoid_drug_mask: a & program.all_drug_mask,
+                toxicity_avoid_drug_mask: a & program.prescribable_drug_mask,
                 selection_trigger: TreatmentSelectionTrigger::Routine,
                 trigger_exclusion_mask: 0,
             };

@@ -6491,7 +6491,9 @@ impl GenotypeShard {
                     let mut drug_idx = ((draw.rotate_left((slot * 13 % 63) as u32) as usize)
                         + slot * 17)
                         % program.drug_count();
-                    while treatments.has_current_drug(local_person, drug_idx) {
+                    while !treatment_program.prescribable(drug_idx)
+                        || treatments.has_current_drug(local_person, drug_idx)
+                    {
                         drug_idx = (drug_idx + 1) % program.drug_count();
                     }
                     let level_bits = (draw.rotate_right((slot * 11 % 63) as u32) & 0xFFFF) as f64;

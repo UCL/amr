@@ -27,7 +27,7 @@ import pandas as pd
 
 from . import bloodstream, bone_joint, cdi, sti_treatment
 from .config import PlotConfig
-from .report_inputs import MANIFEST_SHA256, ReportInputError, ReportInputs, load_report_inputs
+from .report_inputs import MANIFEST_SHA256, TOPICAL_ONLY_DRUGS, ReportInputError, ReportInputs, load_report_inputs
 from .data_loader import DataCache, get_csv_columns
 from .plot_provenance import check_snapshot_rows, standalone_run_id
 from .bacterium_region_deaths import (
@@ -258,17 +258,16 @@ CROSS_RESISTANCE_CLASS_OVERRIDES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("Nitrofurans (J01XE)", ("nitrofurantoin", "furazolidone")),
     ("Fosfomycin (J01XX01)", ("fosfomycin",)),
     ("Fusidic acid (J01XC)", ("fusidic_a",)),
-    ("Pleuromutilins", ("retapamulin",)),
     ("Streptogramins (J01FG)", ("quinu_dalfo",)),
     ("Nitroimidazoles", ("metronidazole",)),
     ("Fidaxomicin", ("fidaxomicin",)),
 )
 
 def _consumption_classes(reference_classes: list[dict]) -> list[dict]:
-    """Keep V1 target keys and values intact while counting all V3 drugs."""
+    """Keep V1 target keys and values intact while counting eligible V3 drugs."""
     classes = []
     for entry in reference_classes:
-        drugs = list(entry["drugs"])
+        drugs = [drug for drug in entry["drugs"] if drug not in TOPICAL_ONLY_DRUGS]
         if entry["name"] == QUINOLONE_TARGET_KEY:
             # The frozen consumption roster predates the 62nd drug. This is
             # an exposure measurement only, with no new resistance benchmark.
@@ -593,6 +592,8 @@ def _regional_target_pairs(
         if not getattr(row, "include_in_score", True) or pd.isna(getattr(row, "target", np.nan)):
             continue
         bacterium, drug = str(row.bacteria_slug), str(row.drug_slug)
+        if drug in TOPICAL_ONLY_DRUGS:
+            continue
         raw = aliases.get(bacterium)
         if raw is not None and drug in drug_axis:
             emitted.add((raw, drug))
@@ -1963,7 +1964,7 @@ def _extract_bacteria_and_drugs(df: pd.DataFrame) -> Tuple[set[str], set[str]]:
         for col in df.columns
         if col.endswith("_currently_on_drug")
     }
-    return bacteria, drugs
+    return bacteria, drugs - TOPICAL_ONLY_DRUGS
 
 
 def _resistance_field(frame: pd.DataFrame, column: str, *, count: bool) -> np.ndarray:
@@ -2203,6 +2204,8 @@ def _calculate_resistance_table(
 
     records = []
     for b_slug, d_slug in sorted(combo_keys, key=_sort_key):
+        if d_slug in TOPICAL_ONLY_DRUGS:
+            continue
         bacteria_name, drug_name = combo_display.get((b_slug, d_slug), (b_slug.replace("_", " "), d_slug.replace("_", " ")))
 
         note_parts = []
@@ -5363,7 +5366,7 @@ def generate_calibration_summary(
             "    The 100 million daily users and class shares are provisional historical references.\n"
             "    The frozen rifamycin target excludes the new TB exposure from its rationale and\n"
             "    is omitted from scoring. The coverage scenarios below do not alter the full totals.\n"
-            "    Shares use all 62 antibiotics. Nalidixic acid contributes to the quinolone\n"
+            "    Shares use all 61 eligible antibiotics. Nalidixic acid contributes to the quinolone\n"
             "    group (J01M) and the total drug-days. Each concurrent drug counts separately.\n"
             "    The model's 17-drug reserve group is separate from the WHO AWaRe categories.\n"
             "    ECDC ESAC-Net (European Surveillance of Antimicrobial Consumption, annual reports,\n"
@@ -5397,6 +5400,8 @@ def generate_calibration_summary(
             "     from the README. Fifteen former prevalence targets were withdrawn. Where\n"
             "     no value is assigned, the reference is missing. Three T. pallidum zeros\n"
             "     are explicit structural priors.\n"
+            "     V3 excludes topical-only retapamulin from drug use and resistance comparisons.\n"
+            "     Fusidic acid represents systemic use.\n"
             "     Inf sim (%) measures active-infection person-days with any_r > 0. Avg target\n"
             "     (%) is a conditional model-scale level among positives. Flags distinguish\n"
             "     exclusions from the prevalence and conditional scores. Negligible potency\n"

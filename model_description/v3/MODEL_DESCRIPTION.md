@@ -84,7 +84,7 @@ A standard run covers 1930–2025 inclusive, or 96 years of 365 days (35,040 ste
 
 Job Runner uses the reviewed Git revision. Rebuild a standalone binary after changing the inputs. An explicit nonzero starting epoch in the advanced interface creates a fresh population at the later date. It does not resume a previous trajectory.
 
-As currently structured, the framework tracks 40 active bacterial categories in 42 fixed catalogue positions, 62 antibiotics (grouped into 39 internal drug classes), and 46 resistance mechanisms. The population is distributed across 6 world regions (North America, Europe, Asia, Oceania, South America, Africa), each with distinct epidemiological, travel, hospitalisation, and healthcare profiles.
+As currently structured, the framework tracks 40 active bacterial categories in 42 fixed catalogue positions, 61 prescribable antibiotics in 62 fixed positions (39 internal drug classes), and 46 resistance mechanisms. The population is distributed across 6 world regions (North America, Europe, Asia, Oceania, South America, Africa), each with distinct epidemiological, travel, hospitalisation, and healthcare profiles.
 
 The framework aims to capture how bacterial resistance in one individual can affect risk in others in the same region (and accounts for movement between regions). It does not model infection spread dynamically. The model generates infection incidence from configured organism, region, age, carriage, vaccination, care-setting, sanitation-era and selected organism-era terms. Immunodeficiency changes several downstream clinical risks, but the current acquisition formula has no direct immunodeficiency term (Section 3.1).
 
@@ -1200,9 +1200,9 @@ These syndrome-era scores are separate from drug-bacterium `initiation_multiplie
 
 **Restricted niche agents:** Some drugs are hard-blocked outside their clinically plausible niche, reflecting that such drugs are not used broadly despite their activity in vitro.
 
-- **Retapamulin** is restricted to **skin/soft-tissue prescribing contexts only**. It is excluded from undifferentiated prophylaxis, no-syndrome empiric starts, sepsis, bloodstream infections, and all non-skin systemic syndromes. In targeted (organism-identified) therapy, it is only allowed when the pathogen is *Staphylococcus aureus* or *Streptococcus pyogenes* and the syndrome is skin/soft-tissue. This reflects retapamulin's approval and clinical use as a topical agent for impetigo and other superficial skin infections (Stevens DL et al., 2014).
+- **Retapamulin** is a [topical treatment for impetigo](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=5da8f60f-c809-4161-a802-6fe823d532bb). V3 excludes topical-only treatment. The formulary excludes retapamulin in every region and era, including for skin infections, switches after failure and restarts. Mild skin infections remain in the model. Catalogue index 45 (counting from zero) keeps its settings, resistance definitions and output positions. Its prescribing and exposure counts are zero. Resistance to this drug may still be recorded through shared mechanisms. Drug-use and resistance comparisons exclude this position.
 
-- **Fusidic acid** is excluded from sepsis, bloodstream infection, and undifferentiated/no-syndrome starts, but in targeted therapy it is allowed for anti-staphylococcal **skin/soft-tissue infections** and also for **bone/joint infections** (reflecting its use in osteomyelitis when combined with other agents). This gives fusidic acid a somewhat broader niche than retapamulin while still preventing it from competing as a generic systemic therapy (Koning S et al., 2012).
+- **Fusidic acid** represents [systemic treatment](https://www.medicines.org.uk/emc/product/5515/smpc), including oral use. V3 permits empirical treatment for an isolated skin or soft-tissue presentation. Targeted selection allows selected skin and staphylococcal bone or joint presentations subject to the existing potency and AST checks. In this simplified prescribing model, fusidic acid remains ineligible for sepsis, recognised bloodstream involvement and treatment without an observed focus. Creams and ointments contribute no exposure. Intestinal treatment with oral vancomycin or fidaxomicin remains in scope.
 
 - **Nitrofurantoin.** Under the adopted 27 September 2026 modeling decision, this lower-UTI (urinary tract infection) niche drug is eligible only when the person's unique set of observed, strictly above-threshold symptomatic production syndromes is exactly `{UTI}` and the person has no sepsis. Multiple visible infection records are allowed when their unique syndrome set is still UTI only. A visible symptomatic non-UTI syndrome blocks eligibility; an asymptomatic, at-or-below-threshold, syndrome-zero, or otherwise unobserved infection does not enter the set. The same gate applies in empiric and targeted selection and under routine, failure-replacement, and restart triggers. This person-level interpretation resolves previously uncertain intent with moderate confidence; it does not settle whether a future indication-specific multi-drug design should allow separate local UTI therapy alongside guaranteed treatment of another simultaneous infection. Syndrome 1 also cannot distinguish every lower, upper, or complicated UTI presentation. The lower-UTI rationale reflects nitrofurantoin's renal concentration and low systemic bioavailability (Brunton LL et al., 2018).
 
@@ -1517,11 +1517,13 @@ Two drug properties enter different calculations.
 
 | Band | Daily contribution | Drugs |
 |---|---:|---|
-| Very low | 0.05 | fidaxomicin, retapamulin, fusidic a |
+| Very low | 0.05 | fidaxomicin, systemic fusidic acid |
 | Low | 0.15 | doxycycline, minocycline, tetracycline, nitrofurantoin, fosfomycin, gentamicin, tobramycin, amikacin, vancomycin (systemic), teicoplanin, dalbavancin, daptomycin, aztreonam, aztreonam avibactam |
 | Intermediate | 0.30 | penicillin g, ampicillin, amoxicillin, cephalexin, cefazolin, erythromycin, azithromycin, clarithromycin, trim sulf, sulfanilamide, linezolid, tedizolid, quinu dalfo, chloramphenicol, metronidazole, furazolidone, rifampicin, flucloxacillin, colistin, nalidixic acid, vancomycin (oral) |
 | High | 0.45 | piperacillin, ticarcillin, amoxicillin clavulanate, piperacillin tazobactam, ampicillin sulbactam, ticarcillin clavulanate, meropenem, imipenem c, ertapenem, meropenem vaborbactam, ciprofloxacin, levofloxacin, moxifloxacin, ofloxacin, tigecycline, ceftaroline, cefiderocol, ceftolozane tazobactam, ceftazidime avibactam |
 | Very high | 0.60 | clindamycin, cefuroxime, cefixime, ceftriaxone, ceftazidime, cefepime |
+
+The inactive retapamulin position contributes zero. The [product information for systemic fusidic acid](https://www.medicines.org.uk/emc/product/5515/smpc) describes biliary excretion. This alone does not quantify disruption of the intestinal microbiome. The daily contribution of 0.05 remains a provisional assumption to review at calibration.
 
 The bands express provisional relative effects. [Miller et al.](https://pubmed.ncbi.nlm.nih.gov/37622034/) and [Zhang et al.](https://journals.asm.org/doi/full/10.1128/aac.01129-22) describe differences in observed CDI risk. Associations can also reflect direct activity, exposure duration and patient selection. [Dingle et al.](https://pubmed.ncbi.nlm.nih.gov/28130063/) illustrate why strain resistance and ecological disruption need separate interpretation. The fidaxomicin band is informed by a [microbiome substudy](https://pmc.ncbi.nlm.nih.gov/articles/PMC3388020/). None of these estimates directly determines a model weight.
 
@@ -1654,7 +1656,7 @@ These availability tiers should be interpreted as qualitative access strata rath
 
 #### Drug introduction dates
 
-Each drug has an earliest eligible day in `[introduction_days]` in [the configuration](../../inputs/amr-config.toml). Day zero is the start of 1930. A drug cannot be selected before that day. Regional access, rollout rules and prescribing restrictions can delay actual use. Appendix B.2 lists the configured day for all 62 drugs in the “Intro (days)” column.
+Each prescribable drug has an earliest eligible day in `[introduction_days]` in [the configuration](../../inputs/amr-config.toml). Day zero is the start of 1930. A drug cannot be selected before that day. Regional access, rollout rules and prescribing restrictions can delay actual use. Appendix B.2 lists the configured day for all 62 positions. The date and access weights for retapamulin cannot make it eligible.
 
 **Historical special case — colistin withdrawal and reintroduction.** Colistin was introduced in 1952 but experienced a clinical eclipse between approximately 1970 and 1995 due to severe nephrotoxicity and the availability of better-tolerated agents. The framework reflects this by reducing colistin availability to **5% of normal** during the withdrawal window (1970–1995 in calendar terms), modelling the situation where colistin was rarely prescribed outside select research and compassionate-use contexts. From 1995 onward, colistin availability returns to its regional baseline, reflecting its reintroduction as a last-resort agent for multi-drug-resistant Gram-negative bacteria (Li J et al., 2006).
 
@@ -2569,7 +2571,7 @@ The compartment column is an anatomical classification. Stage 4A disables acquis
 
 ### A.2 Antibiotics (62 drugs)
 
-These labels follow the internal `DrugClass` groups listed in Appendix A.3. The model groups the historical quinolone nalidixic acid with four fluoroquinolones under the existing code `fq`.
+There are 61 prescribable drugs. Retapamulin occupies a reserved position. These labels follow the internal `DrugClass` groups listed in Appendix A.3. The model groups the historical quinolone nalidixic acid with four fluoroquinolones under the existing code `fq`.
 
 | Drug | Class |
 |------|-------|
@@ -2621,7 +2623,7 @@ These labels follow the internal `DrugClass` groups listed in Appendix A.3. The 
 | chloramphenicol | Chloramphenicol |
 | nitrofurantoin | Nitrofurans |
 | fosfomycin | Phosphonic Acids |
-| retapamulin | Pleuromutilins |
+| retapamulin | Pleuromutilins (inactive) |
 | fusidic_a | Steroid Antibacterials |
 | metronidazole | Nitroimidazoles |
 | fidaxomicin | Macrocycles |
@@ -2998,7 +3000,7 @@ See: [§6.1 Treatment initiation](#61-treatment-initiation-deciding-to-start-ant
 
 ### B.2 Drug Properties
 
-Pharmacokinetic and clinical properties for each of the 62 modelled antimicrobial agents. The introduction time step is measured in days from 1 January 1930. The class codes come from the simulation's drug catalogue and are defined in [Appendix A.3](#a3-drug-classes-39-internal-classes-mirroring-the-live-drugclass-enum).
+Properties of the 62 catalogue entries. Retapamulin is retained for indexing only (§6.2). The introduction time step is measured in days from 1 January 1930. The class codes come from the simulation's drug catalogue and are defined in [Appendix A.3](#a3-drug-classes-39-internal-classes-mirroring-the-live-drugclass-enum).
 
 See: [§6.3 Drug pharmacokinetics](#63-drug-pharmacokinetics), [§6.5 Drug potency matrix](#65-drug-potency-matrix), [§6.6 Drug availability](#66-drug-availability-by-region-and-era), [§6.7 Drug toxicity](#67-drug-toxicity), [§6.8 Antibiotic infection prevention](#68-antibiotic-infection-prevention).
 
@@ -10416,7 +10418,7 @@ Values are day numbers. Day zero is the start of 1930. Each model year contains 
 | `piperacillin` | `16065` | Earliest eligible model day for piperacillin. Regional access and rollout can delay use. |
 | `piperacillin_tazobactam` | `19715` | Earliest eligible model day for piperacillin tazobactam. Regional access and rollout can delay use. |
 | `quinu_dalfo` | `25290` | Earliest eligible model day for quinu dalfo. Regional access and rollout can delay use. |
-| `retapamulin` | `28405` | Earliest eligible model day for retapamulin. Regional access and rollout can delay use. |
+| `retapamulin` | `28405` | Inactive topical-only catalogue position. This value cannot enable prescribing (§6.2). |
 | `rifampicin` | `13140` | Earliest eligible model day for rifampicin. Regional access and rollout can delay use. |
 | `sulfanilamide` | `2555` | Earliest eligible model day for sulfanilamide. Regional access and rollout can delay use. |
 | `tedizolid` | `30660` | Earliest eligible model day for tedizolid. Regional access and rollout can delay use. |
@@ -10533,7 +10535,7 @@ Regional acquisition and age effects are separate terms. Home is a fallback look
 | `africa_drug_piperacillin_availability` | `0.1` | Availability weight for piperacillin in eligibility checks and prescribing scores. |
 | `africa_drug_piperacillin_tazobactam_availability` | `0.1` | Availability weight for piperacillin tazobactam in eligibility checks and prescribing scores. |
 | `africa_drug_quinu_dalfo_availability` | `0.1` | Availability weight for quinu dalfo in eligibility checks and prescribing scores. |
-| `africa_drug_retapamulin_availability` | `0.2` | Availability weight for retapamulin in eligibility checks and prescribing scores. |
+| `africa_drug_retapamulin_availability` | `0.2` | Inactive topical-only catalogue position. This value cannot enable prescribing (§6.2). |
 | `africa_drug_rifampicin_availability` | `0.1` | Availability weight for rifampicin in eligibility checks and prescribing scores. |
 | `africa_drug_sulfanilamide_availability` | `0.1` | Availability weight for sulfanilamide in eligibility checks and prescribing scores. |
 | `africa_drug_tedizolid_availability` | `0.0` | Availability weight for tedizolid in eligibility checks and prescribing scores. |
@@ -10644,7 +10646,7 @@ Regional acquisition and age effects are separate terms. Home is a fallback look
 | `asia_drug_piperacillin_availability` | `1.0` | Availability weight for piperacillin in eligibility checks and prescribing scores. |
 | `asia_drug_piperacillin_tazobactam_availability` | `1.0` | Availability weight for piperacillin tazobactam in eligibility checks and prescribing scores. |
 | `asia_drug_quinu_dalfo_availability` | `1.0` | Availability weight for quinu dalfo in eligibility checks and prescribing scores. |
-| `asia_drug_retapamulin_availability` | `1.0` | Availability weight for retapamulin in eligibility checks and prescribing scores. |
+| `asia_drug_retapamulin_availability` | `1.0` | Inactive topical-only catalogue position. This value cannot enable prescribing (§6.2). |
 | `asia_drug_rifampicin_availability` | `1.0` | Availability weight for rifampicin in eligibility checks and prescribing scores. |
 | `asia_drug_sulfanilamide_availability` | `1.0` | Availability weight for sulfanilamide in eligibility checks and prescribing scores. |
 | `asia_drug_tedizolid_availability` | `0.3` | Availability weight for tedizolid in eligibility checks and prescribing scores. |
@@ -10755,7 +10757,7 @@ Regional acquisition and age effects are separate terms. Home is a fallback look
 | `europe_drug_piperacillin_availability` | `1.0` | Availability weight for piperacillin in eligibility checks and prescribing scores. |
 | `europe_drug_piperacillin_tazobactam_availability` | `1.0` | Availability weight for piperacillin tazobactam in eligibility checks and prescribing scores. |
 | `europe_drug_quinu_dalfo_availability` | `1.0` | Availability weight for quinu dalfo in eligibility checks and prescribing scores. |
-| `europe_drug_retapamulin_availability` | `1.0` | Availability weight for retapamulin in eligibility checks and prescribing scores. |
+| `europe_drug_retapamulin_availability` | `1.0` | Inactive topical-only catalogue position. This value cannot enable prescribing (§6.2). |
 | `europe_drug_rifampicin_availability` | `1.0` | Availability weight for rifampicin in eligibility checks and prescribing scores. |
 | `europe_drug_sulfanilamide_availability` | `1.0` | Availability weight for sulfanilamide in eligibility checks and prescribing scores. |
 | `europe_drug_tedizolid_availability` | `1.0` | Availability weight for tedizolid in eligibility checks and prescribing scores. |
@@ -10822,7 +10824,7 @@ Regional acquisition and age effects are separate terms. Home is a fallback look
 | `home_drug_piperacillin_availability` | `1.0` | Availability weight for piperacillin in eligibility checks and prescribing scores. |
 | `home_drug_piperacillin_tazobactam_availability` | `1.0` | Availability weight for piperacillin tazobactam in eligibility checks and prescribing scores. |
 | `home_drug_quinu_dalfo_availability` | `1.0` | Availability weight for quinu dalfo in eligibility checks and prescribing scores. |
-| `home_drug_retapamulin_availability` | `1.0` | Availability weight for retapamulin in eligibility checks and prescribing scores. |
+| `home_drug_retapamulin_availability` | `1.0` | Inactive topical-only catalogue position. This value cannot enable prescribing (§6.2). |
 | `home_drug_rifampicin_availability` | `1.0` | Availability weight for rifampicin in eligibility checks and prescribing scores. |
 | `home_drug_sulfanilamide_availability` | `1.0` | Availability weight for sulfanilamide in eligibility checks and prescribing scores. |
 | `home_drug_tedizolid_availability` | `1.0` | Availability weight for tedizolid in eligibility checks and prescribing scores. |
@@ -10902,7 +10904,7 @@ Regional acquisition and age effects are separate terms. Home is a fallback look
 | `north_america_drug_piperacillin_availability` | `1.0` | Availability weight for piperacillin in eligibility checks and prescribing scores. |
 | `north_america_drug_piperacillin_tazobactam_availability` | `1.0` | Availability weight for piperacillin tazobactam in eligibility checks and prescribing scores. |
 | `north_america_drug_quinu_dalfo_availability` | `1.0` | Availability weight for quinu dalfo in eligibility checks and prescribing scores. |
-| `north_america_drug_retapamulin_availability` | `1.0` | Availability weight for retapamulin in eligibility checks and prescribing scores. |
+| `north_america_drug_retapamulin_availability` | `1.0` | Inactive topical-only catalogue position. This value cannot enable prescribing (§6.2). |
 | `north_america_drug_rifampicin_availability` | `1.0` | Availability weight for rifampicin in eligibility checks and prescribing scores. |
 | `north_america_drug_sulfanilamide_availability` | `1.0` | Availability weight for sulfanilamide in eligibility checks and prescribing scores. |
 | `north_america_drug_tedizolid_availability` | `1.0` | Availability weight for tedizolid in eligibility checks and prescribing scores. |
@@ -11013,7 +11015,7 @@ Regional acquisition and age effects are separate terms. Home is a fallback look
 | `oceania_drug_piperacillin_availability` | `1.0` | Availability weight for piperacillin in eligibility checks and prescribing scores. |
 | `oceania_drug_piperacillin_tazobactam_availability` | `1.0` | Availability weight for piperacillin tazobactam in eligibility checks and prescribing scores. |
 | `oceania_drug_quinu_dalfo_availability` | `1.0` | Availability weight for quinu dalfo in eligibility checks and prescribing scores. |
-| `oceania_drug_retapamulin_availability` | `1.0` | Availability weight for retapamulin in eligibility checks and prescribing scores. |
+| `oceania_drug_retapamulin_availability` | `1.0` | Inactive topical-only catalogue position. This value cannot enable prescribing (§6.2). |
 | `oceania_drug_rifampicin_availability` | `1.0` | Availability weight for rifampicin in eligibility checks and prescribing scores. |
 | `oceania_drug_sulfanilamide_availability` | `1.0` | Availability weight for sulfanilamide in eligibility checks and prescribing scores. |
 | `oceania_drug_tedizolid_availability` | `0.5` | Availability weight for tedizolid in eligibility checks and prescribing scores. |
@@ -11124,7 +11126,7 @@ Regional acquisition and age effects are separate terms. Home is a fallback look
 | `south_america_drug_piperacillin_availability` | `1.0` | Availability weight for piperacillin in eligibility checks and prescribing scores. |
 | `south_america_drug_piperacillin_tazobactam_availability` | `1.0` | Availability weight for piperacillin tazobactam in eligibility checks and prescribing scores. |
 | `south_america_drug_quinu_dalfo_availability` | `1.0` | Availability weight for quinu dalfo in eligibility checks and prescribing scores. |
-| `south_america_drug_retapamulin_availability` | `1.0` | Availability weight for retapamulin in eligibility checks and prescribing scores. |
+| `south_america_drug_retapamulin_availability` | `1.0` | Inactive topical-only catalogue position. This value cannot enable prescribing (§6.2). |
 | `south_america_drug_rifampicin_availability` | `1.0` | Availability weight for rifampicin in eligibility checks and prescribing scores. |
 | `south_america_drug_sulfanilamide_availability` | `1.0` | Availability weight for sulfanilamide in eligibility checks and prescribing scores. |
 | `south_america_drug_tedizolid_availability` | `0.1` | Availability weight for tedizolid in eligibility checks and prescribing scores. |
@@ -11197,7 +11199,7 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_0_empiric_drug_piperacillin_score` | `0.001` | Relative score for piperacillin in background prescribing unless an earlier period applies. |
 | `syndrome_0_empiric_drug_piperacillin_tazobactam_score` | `0.001` | Relative score for piperacillin tazobactam in background prescribing unless an earlier period applies. |
 | `syndrome_0_empiric_drug_quinu_dalfo_score` | `0.001` | Relative score for quinu dalfo in background prescribing unless an earlier period applies. |
-| `syndrome_0_empiric_drug_retapamulin_score` | `0.001` | Relative score for retapamulin in background prescribing unless an earlier period applies. |
+| `syndrome_0_empiric_drug_retapamulin_score` | `0.001` | Inactive topical-only catalogue position. This value cannot enable prescribing (§6.2). |
 | `syndrome_0_empiric_drug_rifampicin_score` | `0.001` | Relative score for rifampicin in background prescribing unless an earlier period applies. |
 | `syndrome_0_empiric_drug_sulfanilamide_score` | `0.001` | Relative score for sulfanilamide in background prescribing unless an earlier period applies. |
 | `syndrome_0_empiric_drug_tedizolid_score` | `0.001` | Relative score for tedizolid in background prescribing unless an earlier period applies. |

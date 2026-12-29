@@ -33,7 +33,7 @@ mod treatment_courses;
 // Current compiler on the fixed EQ-01 inputs, including the reviewed
 // flucloxacillin correction, Stage 3B rules and disabled Stage 3C inputs.
 const REFERENCE_COMPILED_ROOT: &str =
-    "a403cb728f5735106aee70886a9bd27c3566a60ed5b40027347d0e04e686a9d9";
+    "5619948bac5efdd0aabd02c58ca38c386b72da8c1b3dfe21cb9a6e8144c07f78";
 
 pub(super) fn external_fixture() -> (GenotypeShard, Arc<V3ScientificProgram>) {
     let (mut shard, program) = route_test_shard(1);

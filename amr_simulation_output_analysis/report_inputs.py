@@ -15,6 +15,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = Path("data/v3")
+# The frozen references and CSV axes keep this slot. Restrict only V3 comparisons.
+TOPICAL_ONLY_DRUGS = frozenset({"retapamulin"})
 MANIFEST = "v3_summary_references_v2.json"
 MANIFEST_SHA256 = "3979c83d7fc8cf2da033fd2144c70b813b88831fc8727b037d19d001d5447373"
 

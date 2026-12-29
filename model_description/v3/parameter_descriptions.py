@@ -369,6 +369,9 @@ def describe(section: str, key: str, value: int | float | str) -> str:
         return f"Provisional {condition} starts per 100,000 per year at ages 15-59 in {region.replace('_', ' ').title()} at full uptake."
     if section.startswith("inactive."):
         return inactive_description(section, key)
+    if (key == "retapamulin" or key.endswith("_drug_retapamulin_availability")
+            or key == "syndrome_0_empiric_drug_retapamulin_score"):
+        return "Inactive topical-only catalogue position. This value cannot enable prescribing (§6.2)."
     if section == "introduction_days":
         return f"Earliest eligible model day for {label(key)}. Regional access and rollout can delay use."
     group = section.removeprefix("parameters.")

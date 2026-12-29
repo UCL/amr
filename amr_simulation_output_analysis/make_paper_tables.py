@@ -84,8 +84,10 @@ import numpy as np
 import pandas as pd
 
 try:
+    from .report_inputs import TOPICAL_ONLY_DRUGS
     from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 except ImportError:  # Allows direct script execution from this folder.
+    from report_inputs import TOPICAL_ONLY_DRUGS
     from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 
 try:
@@ -629,7 +631,7 @@ _T1_ROWS: list[tuple[str, str, str]] = [
     ("Model", "Design",
      "The AMR simulation follows individuals in six world regions in daily steps."),
     ("Model", "Scope",
-     "The model represents 40 bacterial infection categories, 62 antibiotics and 46 resistance mechanisms. It includes additional exposure from treatment for H. pylori and TB."),
+     "The model represents 40 bacterial infection categories, 61 prescribable antibiotics and 46 resistance mechanisms. It includes additional exposure from treatment for H. pylori and TB."),
     ("Run", "Period",
      "A complete base run covers 1930–2025 in 35,040 daily steps. "
      "The full 2022–2025 summary window contains 1,460 steps."),
@@ -1797,7 +1799,6 @@ _F2_CLASS_ORDER: list[str] = [
     "Fusidic acid (J01XC)",
     "Streptogramins (J01FG)",
     "Lipoglycopeptides",
-    "Pleuromutilins",
     "Fidaxomicin",
 ]
 
@@ -1832,7 +1833,6 @@ _F2_CLASS_SHORT: dict[str, str] = {
     "Fusidic acid (J01XC)":              "Fusidic acid",
     "Streptogramins (J01FG)":            "Streptogramins",
     "Lipoglycopeptides":                 "Lipoglycopeptides",
-    "Pleuromutilins":                    "Pleuromutilins",
     "Fidaxomicin":                       "Fidaxomicin",
 }
 
@@ -1863,7 +1863,7 @@ _F2_COMPARISON_NOTES = [
     "The separate simulation_only column includes all simulated drugs, including those "
     "without benchmarks. The simulation_runs column counts those contributing runs.",
     "The comparison excludes rows flagged for negligible potency or exclusion from "
-    "the prevalence score, as well as rifamycins and MDR Mycobacterium tuberculosis.",
+    "the prevalence score, as well as topical-only retapamulin, rifamycins and the two inactive organisms.",
     _F2_DISPLAY_NOTE,
     *_RESISTANCE_TARGET_SOURCE_NOTES,
 ]
@@ -2022,11 +2022,18 @@ def _f2_ci95(values: list[float]) -> tuple[float | None, float | None, float | N
     return center, max(0.0, center - half_width), min(100.0, center + half_width)
 
 
+def _comparison_drugs(table):
+    """Exclude dormant drug slots from comparisons, including imported summaries."""
+    if isinstance(table, pd.DataFrame) and "Drug" in table:
+        return table.loc[~table["Drug"].astype(str).str.strip().str.lower().isin(TOPICAL_ONLY_DRUGS)]
+    return table
+
+
 def _f2_class_comparisons(runs: list[dict], mode: str) -> pd.DataFrame:
     """Match the two percentages before averaging drugs, then weight each run equally."""
     frames = []
     for idx, run in enumerate(runs):
-        table = run.get("resistance_benchmarks")
+        table = _comparison_drugs(run.get("resistance_benchmarks"))
         if table is None or table.empty or not {"Bacteria", "Class", "Drug"}.issubset(table):
             continue
         # Separate repeats may share a numeric run ID.
@@ -2667,7 +2674,7 @@ def _f2_setting_person_days(
 
 def _f2_setting_run(run: dict, csv_path: Path, setting: str) -> tuple[dict, dict[str, int]]:
     """Give one summary's benchmark rows the setting values of its own simulation CSV."""
-    table = run.get("resistance_benchmarks")
+    table = _comparison_drugs(run.get("resistance_benchmarks"))
     labels = ["Bacteria", "Class", "Drug"]
     if not isinstance(table, pd.DataFrame) or table.empty or not set(labels).issubset(table):
         raise ValueError(
@@ -4861,6 +4868,7 @@ _EXPOSURE_OTHER_UNMAPPED_CLASS = "Other / unmapped"
 _EXPOSURE_OTHER_CLASSES = "Other classes"
 _EXPOSURE_MAX_DISPLAY_CLASSES = 16
 
+# Physical CSV order, including the reserved retapamulin slot at index 45.
 _EXPOSURE_KNOWN_DRUG_SLUGS: list[str] = [
     "sulfanilamide",
     "penicillin_g",
@@ -4966,7 +4974,6 @@ def _exposure_fallback_drug_class_map() -> dict[str, str]:
         "Chloramphenicol (J01BA)": ["chloramphenicol"],
         "Nitrofurans (J01XE)": ["nitrofurantoin", "furazolidone"],
         "Fosfomycin (J01XX01)": ["fosfomycin"],
-        "Pleuromutilins": ["retapamulin"],
         "Fusidic acid (J01XC)": ["fusidic_a"],
         "Nitroimidazoles": ["metronidazole"],
         "Fidaxomicin": ["fidaxomicin"],
@@ -4999,7 +5006,7 @@ def _exposure_normalize_drug_name(value: object) -> str:
 def _exposure_drug_class_map(agg: dict | None) -> tuple[dict[str, str], str]:
     mapping = _exposure_fallback_drug_class_map()
     source = "fallback drug-class map"
-    rb = agg.get("resistance_benchmarks", pd.DataFrame()) if agg is not None else pd.DataFrame()
+    rb = _comparison_drugs(agg.get("resistance_benchmarks", pd.DataFrame())) if agg is not None else pd.DataFrame()
     if rb is not None and not rb.empty and {"Drug", "Class"}.issubset(rb.columns):
         rb_mapping: dict[str, str] = {}
         for _, row in rb[["Drug", "Class"]].dropna().iterrows():
@@ -5142,7 +5149,7 @@ def _exposure_rows_from_simulation_csv(
     unmapped: set[str] = set()
 
     def _record_count(run_key: object, bacterium_slug: str, drug_slug: str, count: float) -> None:
-        if not np.isfinite(count) or count <= 0.0:
+        if drug_slug in TOPICAL_ONLY_DRUGS or not np.isfinite(count) or count <= 0.0:
             return
         drug_class = drug_class_map.get(drug_slug)
         if drug_class is None:
@@ -6259,7 +6266,7 @@ def _st2_rows_from_runs(runs: list[dict]) -> tuple[pd.DataFrame, list[str], list
     missing_columns: list[str] = []
 
     for run_idx, run in enumerate(runs, start=1):
-        rb = run.get("resistance_benchmarks", pd.DataFrame())
+        rb = _comparison_drugs(run.get("resistance_benchmarks", pd.DataFrame()))
         if rb is None or rb.empty:
             problems.append(f"run {run_idx}: missing Resistance Benchmarks table.")
             continue
@@ -7134,7 +7141,7 @@ def _sf2_class_rows_from_runs(
     required = ["Class", "Micro sim (%)", "Inf sim (%)", "Carrier days", "Inf days"]
     for run in runs:
         run_id = run.get("meta", {}).get("run_id", "run")
-        rb = run.get("resistance_benchmarks", pd.DataFrame())
+        rb = _comparison_drugs(run.get("resistance_benchmarks", pd.DataFrame()))
         if rb is None or rb.empty:
             problems.append(f"{run_id}: missing Resistance Benchmarks table.")
             continue
