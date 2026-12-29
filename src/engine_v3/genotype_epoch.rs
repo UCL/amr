@@ -12032,6 +12032,7 @@ impl GenotypeShard {
             let immunodeficient = self.immunodeficient_by_person[person] != 0;
             let syndrome_idx = self.syndrome_program.sample(
                 bacteria_idx,
+                age_days,
                 splitmix64(event.stream ^ 0xCA5A_8263_9512_1157),
             ) as usize;
             let host_growth_multiplier = self.program.bacteria_growth_age_multiplier()

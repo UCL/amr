@@ -312,9 +312,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // Stage 4B(ii) revises clinical progression and the per-mille site table.
     // 4B(iii) adds the carriage response, CDI clinical rules and drug weights.
     // 4C(i) updates the clinical episode rule and two-day sepsis interval.
+    // 4C(ii) includes age boundaries and site weights per 100,000.
     assert_eq!(
         first.root_sha256_hex(),
-        "ab8fdb44259b6cfb5846b49251969a1571a06ad7770335c15d153d30333dd541"
+        "9d2bb4525cf9f9e8ecdd5a26377566caaf9edc3ea9554ad3cd660585701f1091"
     );
     assert_eq!(
         first
@@ -401,10 +402,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             ),
             (
                 "syndrome_acquisition",
-                3,
-                443,
-                987,
-                "4fa105d8a3245a68ab4d09bca06639fdf2b273fc1b71fade44ab418f653892ef".to_string()
+                4,
+                880,
+                3_794,
+                "8d341b49bac9d201f75289426193428939cc53839c9fdbb80eb5ef63937bafed".to_string()
             ),
             (
                 "treatment",

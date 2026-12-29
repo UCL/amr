@@ -641,70 +641,107 @@ At acquisition the model assigns a **primary syndrome**. The primary site affect
 - **Bacterial level** (the site modifies the daily change in level before immune control).
 - **Sepsis** (current bloodstream involvement can replace the primary site in this calculation, as described in §4.3).
 
-The 10 syndromes correspond to the major infectious disease presentations encountered in clinical microbiology:
+The model assigns one primary presentation to each accepted infection. The categories are broad enough to cover both mild and severe illness.
 
-| Syndrome | Index | Examples in clinical practice |
-|----------|-------|------------------------------|
-| UTI | 1 | Simple UTI, pyelonephritis — the most common bacterial infection |
-| Skin/soft tissue | 2 | Cellulitis, wound infections, abscesses |
-| Respiratory | 3 | Community-acquired and hospital-acquired pneumonia |
-| Bloodstream | 4 | Bacteraemia, line-related infections |
-| Intra-abdominal | 5 | Peritonitis, appendicitis, diverticulitis, cholangitis |
-| CNS | 6 | Meningitis, brain abscess — drugs must cross the blood-brain barrier |
-| Gastrointestinal | 7 | Gastroenteritis, food poisoning |
-| Genital/pelvic | 8 | Sexually transmitted infections, pelvic inflammatory disease |
-| Bone/joint | 9 | Osteomyelitis, septic arthritis — slow to resolve, needs prolonged treatment |
-| Other | 10 | Device-related infections, undifferentiated febrile illness |
+| Syndrome | Index | Clinical scope |
+|---|---|---|
+| UTI | 1 | Lower or upper urinary infection, including pyelonephritis. Symptoms are determined during the episode. |
+| Skin/soft tissue | 2 | Cellulitis, impetigo, abscesses and wound infections |
+| Respiratory | 3 | Upper and lower respiratory disease, including pharyngitis, sinusitis, ear infections and pneumonia |
+| Bloodstream | 4 | Primary, line-associated or unknown-source bloodstream infection. Also used for selected systemic presentations of enteric fever and invasive non-typhoidal salmonellosis. |
+| Intra-abdominal | 5 | Abdominal or biliary foci such as peritonitis, intra-abdominal abscess or complicated enteric disease |
+| CNS | 6 | Infection of the central nervous system, principally meningitis. Neurological complications alone do not establish this site. |
+| Gastrointestinal | 7 | Enteritis, diarrhoeal illness and colitis, including severe *C. difficile* colitis |
+| Genital/pelvic | 8 | The clinical proxy for the four sexually transmitted infections and selected pelvic infections |
+| Bone/joint | 9 | Osteomyelitis, septic arthritis and hardware-associated bone or joint infection |
+| Other | 10 | Remaining device-related presentations outside the specified sites |
 
-One syndrome is sampled once when a new infection episode is accepted. The table shows percentages. Each organism row sums to 100%. The sampler uses weights per 1,000 so that a small probability can be represented for common organisms. They are $P(\text{syndrome}\mid\text{organism})$, not weights for inferring an organism from a syndrome. Within each row, the displayed order is the configured order. The sampler maps its uniform 64-bit draw to an integer roll from 0 through 999 and selects the first cumulative weight strictly greater than that roll. Omitted syndrome cells therefore have probability zero. The selected syndrome remains attached to the episode until it clears.
+**Timing and age.** Prevention is assessed first. For each accepted acquisition, V3 samples one primary site using the organism and the person's age that day. The site stays fixed through birthdays, recovery of symptoms and any later bloodstream involvement until the episode ends. Age already affects acquisition. The conditional weights below redistribute accepted infections among sites without a second age multiplier on acquisition. They do not depend on sex. No additional individual state is required.
 
-**How to read the bloodstream row.** These are the primary syndromes assigned by [the current sampler](../../src/engine_v3/syndrome.rs). For example, a urinary *E. coli* episode that later involves the blood still counts once as a urinary acquisition. It retains one level, one resistance profile and urinary drug penetration. The table and the daily counts by syndrome exclude secondary involvement from the primary bloodstream category. The alternative allocations examined in the incidence review have not been adopted.
+The six age groups are under 1, 1–4, 5–17, 18–49, 50–69 and 70 years or older, using 365-day years. Consecutive groups with the same weights share a row. Only *E. coli* and *S. agalactiae* distinguish the first 90 days from the rest of infancy. Eleven organisms have age-specific rows. The other 29 use one row for all ages. The two reserved catalogue positions for *H. pylori* and MDR-TB remain outside active acquisition.
 
-All 40 active organisms have a row below. The two reserved catalogue positions are excluded. A name outside that catalogue would use the implementation's defensive fallback, syndromes 1 through 10 in index order at 10% each; the fallback is not used for any current catalogue organism. Syndrome index 0 is reserved for no active syndrome and is not a possible result of these presentation rows. The [syndrome table verification](../../docs/syndrome_table_verification.md) gives the exact catalogue identifiers, source blobs, comparison scope, and complete-surface verification.
+**Basis and uncertainty.** These are provisional modelling assumptions. Clinical evidence informs the sites included and the direction of age differences. It rarely gives a complete distribution across all infections, including those without recorded symptoms. In particular, [infant meningitis surveillance](https://pubmed.ncbi.nlm.nih.gov/24997051/) and the [CDC description of group B streptococcal disease](https://www.cdc.gov/group-b-strep/hcp/clinical-overview/index.html) support an early infancy distinction. [Pneumococcal presentations](https://www.cdc.gov/pinkbook/hcp/table-of-contents/chapter-17-pneumococcal-disease.html) and [group A streptococcal pharyngitis](https://www.cdc.gov/group-a-strep/hcp/clinical-guidance/strep-throat.html) inform the broad respiratory category. The [GBD 2023 meningitis estimates](https://pubmed.ncbi.nlm.nih.gov/41911930/) provide a check on the scale of invasive disease. The resolution of the sampler does not imply equivalent precision in the evidence.
 
-| Organism | Syndrome probabilities (%) |
-|----------|----------------------------|
-| *S. aureus* | skin 46; bloodstream 25; bone/joint 4; respiratory 10; intra-abdominal 8; UTI 5; CNS 2 |
-| *S. pneumoniae* | respiratory 74; CNS 16; bloodstream 8; other 2 |
-| *S. pyogenes* | skin 50; respiratory 28; bloodstream 15; bone/joint 2; intra-abdominal 3; UTI 2 |
-| *S. agalactiae* | bloodstream 40; CNS 25; UTI 15; skin 7; bone/joint 3; respiratory 5; intra-abdominal 5 |
-| *E. faecalis* | UTI 50; bloodstream 25; intra-abdominal 15; skin 5; respiratory 3; bone/joint 2 |
-| *E. faecium* | UTI 45; bloodstream 30; intra-abdominal 15; skin 5; respiratory 3; bone/joint 2 |
-| *E. coli* | UTI 54.9; bone/joint 0.1; bloodstream 20; intra-abdominal 12; gastrointestinal 8; skin 3; respiratory 2 |
-| *K. pneumoniae* | respiratory 40; UTI 25; bloodstream 20; intra-abdominal 10; skin 2; bone/joint 1; gastrointestinal 2 |
-| *Enterobacter* spp. | UTI 35; respiratory 25; bloodstream 20; intra-abdominal 10; gastrointestinal 5; skin 5 |
-| *E. cloacae* | bloodstream 30; respiratory 25; UTI 25; intra-abdominal 12; gastrointestinal 5; skin 3 |
-| *Citrobacter* spp. | UTI 30; respiratory 25; bloodstream 20; intra-abdominal 15; gastrointestinal 5; skin 5 |
-| *Serratia* spp. | respiratory 35; UTI 25; bloodstream 20; intra-abdominal 10; skin 5; gastrointestinal 5 |
-| *Proteus* spp. | UTI 60; bloodstream 15; respiratory 10; intra-abdominal 8; skin 4; gastrointestinal 3 |
-| *Morganella* spp. | UTI 50; bloodstream 20; respiratory 15; intra-abdominal 8; skin 4; gastrointestinal 3 |
-| *Providencia stuartii* | UTI 70; bloodstream 18; skin 7; intra-abdominal 3; respiratory 2 |
-| *P. aeruginosa* | respiratory 45; bloodstream 25; UTI 15; skin 5; intra-abdominal 5; bone/joint 5 |
-| *A. baumannii* | respiratory 40; bloodstream 25; UTI 15; intra-abdominal 10; skin 5; gastrointestinal 5 |
-| *S. maltophilia* | respiratory 50; bloodstream 32; skin 10; UTI 5; intra-abdominal 3 |
-| *S. epidermidis* | bloodstream 55; bone/joint 20; skin 15; UTI 5; CNS 3; other 2 |
-| *S. Typhi* | bloodstream 45; gastrointestinal 40; intra-abdominal 8; respiratory 4; CNS 2; other 1 |
-| *S. Paratyphi A* | bloodstream 40; gastrointestinal 45; intra-abdominal 8; respiratory 4; CNS 2; other 1 |
-| invasive non-typhoidal *Salmonella* spp. | bloodstream 50; gastrointestinal 30; intra-abdominal 10; bone/joint 5; respiratory 3; CNS 2 |
-| *Shigella* spp. | gastrointestinal 95; bloodstream 3; intra-abdominal 1; other 1 |
-| *V. cholerae* | gastrointestinal 98; intra-abdominal 1; other 1 |
-| *C. jejuni* | gastrointestinal 80; bloodstream 8; intra-abdominal 7; respiratory 3; other 2 |
-| *Y. enterocolitica* | gastrointestinal 80; intra-abdominal 12; bloodstream 4; respiratory 2; other 2 |
-| *C. difficile* | gastrointestinal 92; intra-abdominal 7; other 1 |
-| *N. gonorrhoeae* | genital/pelvic 100 |
-| *C. trachomatis* | genital/pelvic 100 |
-| *M. genitalium* | genital/pelvic 100 |
-| *T. pallidum* | genital/pelvic 100 |
-| *H. influenzae* | respiratory 75; CNS 15; bloodstream 7; other 3 |
-| *M. catarrhalis* | respiratory 90; bloodstream 7; other 3 |
-| *N. meningitidis* | CNS 65; bloodstream 25; respiratory 8; other 2 |
-| *B. pertussis* | respiratory 95; CNS 3; bloodstream 1; other 1 |
-| *B. fragilis* | intra-abdominal 65; bloodstream 20; skin 10; genital/pelvic 3; other 2 |
-| *L. monocytogenes* | CNS 50; bloodstream 30; gastrointestinal 10; intra-abdominal 5; respiratory 3; UTI 2 |
-| *M. pneumoniae* | respiratory 95; other 3; CNS 2 |
-| *L. pneumophila* | respiratory 98; other 2 |
-| *B. cepacia* complex | respiratory 85; bloodstream 10; other 5 |
+**Counting sites.** A urinary *E. coli* infection with later bloodstream involvement still counts as a urinary acquisition. Its one bacterial level, resistance profile and primary-site penetration are retained. The primary bloodstream category therefore omits secondary spread. It includes a systemic proxy for some [enteric fever](https://www.cdc.gov/yellow-book/hcp/travel-associated-infections-diseases/typhoid-and-paratyphoid-fever.html) and [invasive non-typhoidal salmonellosis](https://pmc.ncbi.nlm.nih.gov/articles/PMC11573285/). Separate these presentations when comparing with bloodstream surveillance. Invasive non-typhoidal salmonellosis excludes uncomplicated gastroenteritis. All [*C. difficile* colitis](https://www.cdc.gov/c-diff/hcp/clinical-overview/index.html) enters the gastrointestinal category. Severe colitis can still lead to sepsis. The daily syndrome acquisition output counts one valid syndrome per person per day even if several organisms are acquired.
 
+**Reading the table.** Entries are percentages conditional on organism and age at acquisition. Each row sums to 100%. A dash denotes zero allocation as a primary site within this model. The [sampler](../../src/engine_v3/syndrome.rs) maps the same uniform 64-bit draw to a roll from 0 through 99,999 and takes the first cumulative weight strictly greater than that roll, in site order 1 to 10. Each unit represents 0.001 percentage points. The [verification notes](../../docs/syndrome_table_verification.md) describe the checks and catalogue identifiers. Site 0 denotes no active syndrome.
+
+| Organism | Age (years unless specified) | UTI | Skin | Resp. | Blood | Abd. | CNS | GI | Genital | Bone | Other |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| *S. aureus* | <18 | 0.2 | 89.28 | 5 | 0.5 | 1 | 0.02 | – | – | 4 | – |
+| *S. aureus* | 18–69 | 1 | 85.45 | 7 | 1 | 1.5 | 0.05 | – | – | 4 | – |
+| *S. aureus* | 70+ | 2 | 77.95 | 12 | 2 | 2 | 0.05 | – | – | 4 | – |
+| *S. pneumoniae* | <1 | – | – | 98.95 | 0.75 | – | 0.3 | – | – | – | – |
+| *S. pneumoniae* | 1–4 | – | – | 99.4 | 0.45 | – | 0.15 | – | – | – | – |
+| *S. pneumoniae* | 5–49 | – | – | 99.8 | 0.15 | – | 0.05 | – | – | – | – |
+| *S. pneumoniae* | 50–69 | – | – | 99.6 | 0.3 | – | 0.1 | – | – | – | – |
+| *S. pneumoniae* | 70+ | – | – | 99.25 | 0.6 | – | 0.15 | – | – | – | – |
+| *S. pyogenes* | <1 | – | 76.5 | 20 | 1.5 | – | – | – | – | 2 | – |
+| *S. pyogenes* | 1–4 | – | 42.5 | 55 | 0.5 | – | – | – | – | 2 | – |
+| *S. pyogenes* | 5–17 | – | 12.8 | 85 | 0.2 | – | – | – | – | 2 | – |
+| *S. pyogenes* | 18–49 | – | 32.5 | 65 | 0.5 | – | – | – | – | 2 | – |
+| *S. pyogenes* | 50–69 | – | 61.5 | 35 | 1.5 | – | – | – | – | 2 | – |
+| *S. pyogenes* | 70+ | – | 80 | 15 | 3 | – | – | – | – | 2 | – |
+| *S. agalactiae* | 0–89 days | 3 | 1 | 12 | 65 | – | 16 | – | – | 3 | – |
+| *S. agalactiae* | 90–364 days | 20 | 12 | 15 | 43 | 2 | 5 | – | – | 3 | – |
+| *S. agalactiae* | 1–17 | 30 | 36 | 10 | 15 | 5 | 1 | – | – | 3 | – |
+| *S. agalactiae* | 18–49 | 45 | 26.85 | 5 | 15 | 5 | 0.15 | – | – | 3 | – |
+| *S. agalactiae* | 50+ | 30 | 33.8 | 8 | 20 | 5 | 0.2 | – | – | 3 | – |
+| *E. faecalis* | All ages | 58 | 5 | 3 | 12 | 20 | – | – | – | 2 | – |
+| *E. faecium* | All ages | 47 | 5 | 3 | 16 | 27 | – | – | – | 2 | – |
+| *E. coli* | 0–89 days | 45 | 0.2 | 1 | 10 | 2 | 0.7 | 41 | – | 0.1 | – |
+| *E. coli* | 90–364 days | 24 | 0.2 | 0.2 | 1 | 1 | 0.1 | 73.4 | – | 0.1 | – |
+| *E. coli* | 1–4 | 20 | 0.2 | 0.1 | 0.15 | 1 | 0.01 | 78.44 | – | 0.1 | – |
+| *E. coli* | 5–17 | 34 | 0.2 | 0.1 | 0.1 | 1.5 | 0.002 | 63.998 | – | 0.1 | – |
+| *E. coli* | 18–49 | 52 | 0.25 | 0.1 | 0.2 | 2 | 0.002 | 45.348 | – | 0.1 | – |
+| *E. coli* | 50–69 | 62 | 0.3 | 0.2 | 0.35 | 2.5 | 0.003 | 34.547 | – | 0.1 | – |
+| *E. coli* | 70+ | 70 | 0.4 | 0.4 | 0.65 | 3 | 0.005 | 25.445 | – | 0.1 | – |
+| *K. pneumoniae* | <1 | 18 | 3 | 51 | 18 | 8 | 1 | – | – | 1 | – |
+| *K. pneumoniae* | 1–17 | 27 | 3 | 52.9 | 6 | 10 | 0.1 | – | – | 1 | – |
+| *K. pneumoniae* | 18–69 | 32 | 3 | 44.9 | 7 | 12 | 0.1 | – | – | 1 | – |
+| *K. pneumoniae* | 70+ | 40 | 3 | 37.9 | 8 | 10 | 0.1 | – | – | 1 | – |
+| *Enterobacter* spp. | All ages | 40 | 5 | 30 | 10 | 15 | – | – | – | – | – |
+| *E. cloacae* | All ages | 40 | 5 | 30 | 10 | 15 | – | – | – | – | – |
+| *Citrobacter* spp. | All ages | 50 | 5 | 20 | 10 | 15 | – | – | – | – | – |
+| *Serratia* spp. | All ages | 30 | 10 | 40 | 12 | 8 | – | – | – | – | – |
+| *Proteus* spp. | <18 | 60 | 10 | 15 | 7 | 8 | – | – | – | – | – |
+| *Proteus* spp. | 18–69 | 68 | 8 | 10 | 6 | 8 | – | – | – | – | – |
+| *Proteus* spp. | 70+ | 80 | 5 | 5 | 5 | 5 | – | – | – | – | – |
+| *Morganella* spp. | All ages | 55 | 7 | 15 | 10 | 13 | – | – | – | – | – |
+| *Providencia stuartii* | All ages | 80 | 7 | 3 | 5 | 5 | – | – | – | – | – |
+| *P. aeruginosa* | All ages | 21 | 10 | 48 | 10 | 6 | – | – | – | 5 | – |
+| *A. baumannii* | All ages | 15 | 10 | 60 | 10 | 5 | – | – | – | – | – |
+| *S. maltophilia* | All ages | 8 | 5 | 65 | 17 | 5 | – | – | – | – | – |
+| *S. epidermidis* | All ages | 5 | 15 | – | 50 | – | – | – | – | 20 | 10 |
+| *S. Typhi* | All ages | – | – | – | 45 | 3 | – | 52 | – | – | – |
+| *S. Paratyphi A* | All ages | – | – | – | 40 | 3 | – | 57 | – | – | – |
+| invasive non-typhoidal *Salmonella* spp. | <5 | – | – | 2 | 88 | 3 | 2 | – | – | 5 | – |
+| invasive non-typhoidal *Salmonella* spp. | 5+ | – | – | 2 | 89.5 | 3 | 0.5 | – | – | 5 | – |
+| *Shigella* spp. | All ages | – | – | – | – | – | – | 100 | – | – | – |
+| *V. cholerae* | All ages | – | – | – | – | – | – | 100 | – | – | – |
+| *C. jejuni* | All ages | – | – | – | – | – | – | 100 | – | – | – |
+| *Y. enterocolitica* | All ages | – | – | – | – | 5 | – | 95 | – | – | – |
+| *C. difficile* | All ages | – | – | – | – | – | – | 100 | – | – | – |
+| *N. gonorrhoeae* | All ages | – | – | – | – | – | – | – | 100 | – | – |
+| *C. trachomatis* | All ages | – | – | – | – | – | – | – | 100 | – | – |
+| *M. genitalium* | All ages | – | – | – | – | – | – | – | 100 | – | – |
+| *T. pallidum* | All ages | – | – | – | – | – | – | – | 100 | – | – |
+| *H. influenzae* | <1 | – | – | 98.9 | 0.6 | – | 0.5 | – | – | – | – |
+| *H. influenzae* | 1–4 | – | – | 99.5 | 0.3 | – | 0.2 | – | – | – | – |
+| *H. influenzae* | 5–69 | – | – | 99.87 | 0.1 | – | 0.03 | – | – | – | – |
+| *H. influenzae* | 70+ | – | – | 99.35 | 0.6 | – | 0.05 | – | – | – | – |
+| *M. catarrhalis* | All ages | – | – | 100 | – | – | – | – | – | – | – |
+| *N. meningitidis* | <5 | – | – | 2 | 43 | – | 55 | – | – | – | – |
+| *N. meningitidis* | 5–49 | – | – | 5 | 45 | – | 50 | – | – | – | – |
+| *N. meningitidis* | 50+ | – | – | 15 | 50 | – | 35 | – | – | – | – |
+| *B. pertussis* | All ages | – | – | 100 | – | – | – | – | – | – | – |
+| *B. fragilis* | All ages | – | 12 | – | 5 | 80 | – | – | 3 | – | – |
+| *L. monocytogenes* | <1 | – | – | – | 60 | – | 40 | – | – | – | – |
+| *L. monocytogenes* | 1–69 | – | – | – | 65 | – | 35 | – | – | – | – |
+| *L. monocytogenes* | 70+ | – | – | – | 75 | – | 25 | – | – | – | – |
+| *M. pneumoniae* | All ages | – | – | 100 | – | – | – | – | – | – | – |
+| *L. pneumophila* | All ages | – | – | 100 | – | – | – | – | – | – | – |
+| *B. cepacia* complex | All ages | – | – | 95 | 5 | – | – | – | – | – | – |
 
 #### How syndromes affect disease behaviour
 
@@ -1179,7 +1216,7 @@ The randomised trial comparing nitrofurantoin and fosfomycin in women with uncom
 
 **Immunodeficiency prophylaxis.** A separate constrained prophylaxis path is evaluated when a person has immunodeficiency without symptomatic infection or sepsis. It is not a general empiric-treatment pool and it does not use syndrome 0. The adopted candidate drugs and base scores are `trim_sulf` (0.45), `azithromycin` (1.0), `ciprofloxacin` (1.2), `levofloxacin` (0.9), and `amoxicillin` (0.1). Amoxicillin is a low-weight aggregate oral penicillin/beta-lactam proxy because penicillin V is not separately represented in the model. These values are relative selection-score inputs, not prescribing probabilities or literal clinical-regimen recommendations. Reserve drugs are excluded, broad-spectrum drugs are penalised, lower-spectrum drugs receive a modest bonus, and fluoroquinolone prophylaxis is blocked for people younger than 18 years. Introduction time, regional availability, allergy, resistance, trigger, capacity, course-context, and weighted-selection rules continue to apply.
 
-**Regional resistance surveillance:** If population-level resistance data shows that a drug class is failing frequently in the region, the model penalises empiric use of that drug — mimicking real-world guideline updates when local resistance rates exceed thresholds. For symptomatic empiric treatment, surveillance is restricted to bacteria in the model's clinical-presentation table that can plausibly cause at least one of the person's observed syndromes; it never uses the person's hidden infecting organism. With multiple observed syndromes, the plausible-organism sets are combined. The strongest applicable penalty is retained. Prophylaxis, asymptomatic active infection, and background/no-active-infection starts have no observed syndrome and therefore do not receive this syndrome-based resistance adjustment. Once a bacterium is identified but AST is still pending, surveillance instead uses the identified active organism or organisms. The same information boundary is used when regional resistance is considered as justification for empiric reserve-drug escalation.
+**Regional resistance surveillance:** If population-level resistance data shows that a drug class is failing frequently in the region, the model penalises empiric use of that drug — mimicking real-world guideline updates when local resistance rates exceed thresholds. For symptomatic empiric treatment, surveillance is restricted to bacteria in the model's clinical-presentation table with positive weight at any age for at least one observed syndrome. A rare cause can therefore influence a decision. The rule uses the union of eligible bacteria across ages and it never uses the person's hidden infecting organism. With multiple observed syndromes, the plausible-organism sets are combined. The strongest applicable penalty is retained. Prophylaxis, asymptomatic active infection, and background/no-active-infection starts have no observed syndrome and therefore do not receive this syndrome-based resistance adjustment. Once a bacterium is identified but AST is still pending, surveillance instead uses the identified active organism or organisms. The same information boundary is used when regional resistance is considered as justification for empiric reserve-drug escalation.
 
 | Local resistance rate | Empiric score penalty | Clinical parallel |
 |----------------------|----------------------|------------------|
@@ -2442,7 +2479,7 @@ The [manifest](../../data/v3/v3_summary_references_v2.json) binds the reference 
 
 13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 12, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
 
-14. **Clinical course and calibration.** The new clinical rules use provisional values. The incidence references and primary-syndrome allocations remain those of the baseline. Some sources measure symptomatic illness or diagnosed cases, whereas the simulation counts acquisitions that may never produce symptoms. Interpret both the source and the denominator when comparing rates. The framework paper aims to show the fit achieved with one plausible parameter set. Repeating a run with different seeds assesses stochastic variability. Later policy comparisons will require evaluation across plausible parameter sets.
+14. **Clinical course and calibration.** The new clinical rules use provisional values. The incidence references remain those of the baseline. The age-specific site allocations in §4.1 require calibration checks, especially for the combined urinary and diarrhoeal burden of *E. coli*, invasive disease in young infants and the severity of respiratory presentations. Some sources measure symptomatic illness or diagnosed cases, whereas the simulation counts acquisitions that may never produce symptoms. Interpret both the source and the denominator when comparing rates. The framework paper aims to show the fit achieved with one plausible parameter set. Repeating a run with different seeds assesses stochastic variability. Later policy comparisons will require evaluation across plausible parameter sets.
 
 15. **What a residual episode can affect.** One infection record represents the local focus and any blood involvement together. Blood involvement has no separate bacterial level or specimen history. A residual episode above 0.001 can still affect sepsis risk. By itself it neither blocks discharge nor keeps the lower illness-specific stopping probability. Complete clearance ends associated sepsis. These simplifications need assessment against observed clinical courses.
 
