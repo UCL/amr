@@ -1,0 +1,529 @@
+"""Sources for the V3 paper pages and section 12.1 of the V3 manual.
+
+Bibliographic metadata only. The numerical inputs and eligibility still come
+from the run's verified reference set. No network access at report time.
+"""
+from html import escape
+from pathlib import Path
+import re
+
+
+SOURCES = {
+    "gbd19": (
+        "Ikuta et al. · GBD 2019, 33 bacterial pathogens",
+        "https://pubmed.ncbi.nlm.nih.gov/36423648/",
+    ),
+    "gbd23": (
+        "GBD 2023 · 101 pathogens, 1990–2023",
+        "https://pubmed.ncbi.nlm.nih.gov/43216595/",
+    ),
+    "klein": (
+        "Klein et al. · consumption in 2016–2023",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC11626136/",
+    ),
+    "ddd": (
+        "WHO · definition and limitations of the DDD",
+        "https://www.who.int/tools/atc-ddd-toolkit/about-ddd",
+    ),
+    "glass": (
+        "WHO · GLASS antibiotic consumption measure",
+        "https://www.who.int/data/gho/indicator-metadata-registry/imr-details/5766",
+    ),
+    "who26": (
+        "WHO · GLASS update, 30 November 2026",
+        "https://www.who.int/news/item/30-11-2026-who-updates-the-global-dashboard-on-antimicrobial-resistance-and-use",
+    ),
+    "ferg": (
+        "WHO diarrhoeal burden analysis · Table 3, global column",
+        "https://journals.plos.org/plosmedicine/article?id=10.1371/journal.pmed.1005307#pmed.1005307.t003",
+    ),
+    "ferg2": (
+        "Majowicz et al. · all routes and foodborne estimates",
+        "https://pubmed.ncbi.nlm.nih.gov/42296981/",
+    ),
+    "uti": (
+        "GBD 2021 · urinary tract infections",
+        "https://www.healthdata.org/sites/default/files/disease_and_injury/gbd_2021/topic_pdf/cause/595.pdf#page=1",
+    ),
+    "ints": (
+        "WHO · iNTS estimates for 2019",
+        "https://www.who.int/teams/immunization-vaccines-and-biologicals/diseases/nontyphoidal-salmonella-disease",
+    ),
+    "sepsis": (
+        "GBD 2021 Global Sepsis Collaborators · 1990–2021",
+        "https://pubmed.ncbi.nlm.nih.gov/41135560/",
+    ),
+    "sepsis2": (
+        "Lancet Global Health · 2019 and 2021 estimates",
+        "https://www.sciencedirect.com/science/article/pii/S2214109X25003560",
+    ),
+    "gbdints": (
+        "GBD 2023 · enteric disease mortality",
+        "https://www.sciencedirect.com/science/article/pii/S1473309926001945",
+    ),
+    "world": (
+        "World Bank population via FRED · annual series",
+        "https://fred.stlouisfed.org/data/SPPOPTOTLWLD",
+    ),
+    "utip": (
+        "UTI aetiology review · community and complicated disease",
+        "https://www.nature.com/articles/s41579-024-01092-4",
+    ),
+    "bsi": (
+        "High-income E. coli bacteraemia review",
+        "https://pubmed.ncbi.nlm.nih.gov/32406495/",
+    ),
+    "invasive": (
+        "GBD 2021 · invasive Salmonella analysis",
+        "https://journals.plos.org/plosntds/article?id=10.1371/journal.pntd.0012960",
+    ),
+    "typhoid": (
+        "GBD 2021 · typhoid",
+        "https://www.healthdata.org/sites/default/files/disease_and_injury/gbd_2021/topic_pdf/cause/319.pdf#page=1",
+    ),
+    "para": (
+        "UNDRR · paratyphoid fever, 2021 GBD estimate",
+        "https://www.undrr.org/understanding-disaster-risk/terminology/hips/bi0225",
+    ),
+    "gas": (
+        "Global Strep A sore throat review",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC9124702/",
+    ),
+    "gaswho": (
+        "WHO guideline · Strep A pharyngitis",
+        "https://www.ncbi.nlm.nih.gov/books/NBK609686/",
+    ),
+    "lri": (
+        "GBD 2021 · lower respiratory infections",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC11339187/",
+    ),
+    "whosti": (
+        "WHO · STI estimates, ages 15–49",
+        "https://iris.who.int/bitstream/handle/10665/342813/9789240030992-eng.pdf#page=20",
+    ),
+    "syph": (
+        "WHO · syphilis",
+        "https://www.who.int/news-room/fact-sheets/detail/syphilis",
+    ),
+    "syph2": (
+        "WHO · STI strategic information",
+        "https://www.who.int/teams/global-hiv-hepatitis-and-stis-programmes/stis/strategic-information",
+    ),
+    "chol": (
+        "WHO · cholera",
+        "https://www.who.int/news-room/fact-sheets/detail/cholera",
+    ),
+    "pert": (
+        "GBD 2023 · pertussis",
+        "https://www.nature.com/articles/s41591-026-04660-8",
+    ),
+    "lister": (
+        "Global listeriosis review · 2010",
+        "https://pubmed.ncbi.nlm.nih.gov/25241232/",
+    ),
+    "cdi": (
+        "CDC · US EIP reporting sites, 2023",
+        "https://www.cdc.gov/healthcare-associated-infections/media/pdfs/2023-CDI-Report-508.pdf#page=1",
+    ),
+    "iid": (
+        "UK IID2 · corrected consultation and illness rates",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC3230829/",
+    ),
+    "uk": (
+        "UK evidence review · Campylobacter hospitalisations",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC9198779/",
+    ),
+    "us": (
+        "US CDC · foodborne illnesses, circa 2019",
+        "https://www.cdc.gov/food-safety/php/data-research/foodborne-illness-burden/",
+    ),
+    "au": (
+        "Glass et al. · Australia, circa 2019",
+        "https://journals.sagepub.com/doi/10.1089/fpd.2023.0015",
+    ),
+    "maled": (
+        "MAL-ED · clinical definitions and severity",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC6227251/",
+    ),
+    "malab": (
+        "MAL-ED · antibiotic use under age two",
+        "https://bmjopen.bmj.com/content/12/4/e058740",
+    ),
+    "utitrial": (
+        "Gágyor et al. · randomised trial in uncomplicated UTI",
+        "https://www.bmj.com/content/351/bmj.h6544",
+    ),
+    "gram": (
+        "GRAM · bacterial AMR in 2019, Murray et al. (2022)",
+        "https://doi.org/10.1016/S0140-6736(21)02724-0",
+    ),
+    "klein18": (
+        "Klein et al. (2018) · global use in 2000–2015",
+        "https://doi.org/10.1073/pnas.1717295115",
+    ),
+    "browne": (
+        "Browne et al. (2021) · global use in 2000–2018",
+        "https://doi.org/10.1016/S2542-5196(21)00280-1",
+    ),
+    "vb": (
+        "Van Boeckel et al. (2014) · pharmaceutical sales",
+        "https://doi.org/10.1016/S1473-3099(14)70780-7",
+    ),
+    "esac": (
+        "ECDC ESAC-Net · consumption, 2023",
+        "https://www.ecdc.europa.eu/en/publications-data/antimicrobial-consumption-eueea-esac-net-annual-epidemiological-report-2023",
+    ),
+    "ears": (
+        "ECDC EARS-Net · resistance, 2023",
+        "https://www.ecdc.europa.eu/en/publications-data/antimicrobial-resistance-eueea-ears-net-annual-epidemiological-report-2023",
+    ),
+    "aware": (
+        "WHO · AWaRe classification",
+        "https://www.who.int/publications/i/item/WHO-MHP-HPS-EML-2023.04",
+    ),
+    "dddCC": (
+        "WHO Collaborating Centre · DDD methodology",
+        "https://atcddd.fhi.no/ddd/definition_and_general_considera/",
+    ),
+    "glassuse": (
+        "WHO GLASS · antibiotic use, 2022",
+        "https://www.who.int/publications/i/item/9789240108127",
+    ),
+    "glassAMR": (
+        "WHO GLASS · surveillance report 2025, Box 3.2",
+        "https://www.who.int/publications/i/item/9789240116337/",
+    ),
+    "glasscore": (
+        "WHO · GLASS surveillance",
+        "https://www.who.int/initiatives/glass",
+    ),
+    "ESBL": (
+        "Community ESBL-producing E. coli carriage · meta-analysis (2025)",
+        "https://pubmed.ncbi.nlm.nih.gov/39866328/",
+    ),
+    "hmp": (
+        "Human Microbiome Project (2012)",
+        "https://doi.org/10.1038/nature11234",
+    ),
+    "wert": (
+        "Wertheim et al. (2005) · S. aureus nasal carriage",
+        "https://doi.org/10.1016/S1473-3099(05)70295-4",
+    ),
+    "bogaert": (
+        "Bogaert et al. (2004) · pneumococcal carriage",
+        "https://doi.org/10.1016/S1473-3099(04)00938-7",
+    ),
+    "gorrie": (
+        "Gorrie et al. (2017) · Klebsiella carriage in intensive care",
+        "https://doi.org/10.1093/cid/cix270",
+    ),
+    "verani": (
+        "Verani et al. (2010) · group B streptococci",
+        "https://www.cdc.gov/mmwr/preview/mmwrhtml/rr5910a1.htm",
+    ),
+    "forslund": (
+        "Forslund et al. (2013) · gut resistome",
+        "https://doi.org/10.1101/gr.155465.113",
+    ),
+    "troeger": (
+        "Troeger et al. (2018) · diarrhoeal disease",
+        "https://doi.org/10.1016/S1473-3099(18)30362-1",
+    ),
+    "guh": (
+        "Guh et al. (2020) · C. difficile",
+        "https://doi.org/10.1056/NEJMoa1910215",
+    ),
+    "tbhist": (
+        "WHO · global tuberculosis reports",
+        "https://www.who.int/teams/global-programme-on-tuberculosis-and-lung-health/tb-reports",
+    ),
+    "hp": (
+        "Plummer et al. (2015) · H. pylori and gastric cancer",
+        "https://doi.org/10.1002/ijc.28999",
+    ),
+    "rowley": (
+        "Rowley et al. (2019) · STI estimates",
+        "https://doi.org/10.2471/BLT.18.228486",
+    ),
+    "havelaar": (
+        "Havelaar et al. (2015) · foodborne burden",
+        "https://doi.org/10.1371/journal.pmed.1001923",
+    ),
+    "pertold": (
+        "WHO · pertussis surveillance standards",
+        "https://www.who.int/publications/m/item/vaccine-preventable-diseases-surveillance-standards-pertussis",
+    ),
+    "stiold": (
+        "WHO · STI fact sheet",
+        "https://www.who.int/news-room/fact-sheets/detail/sexually-transmitted-infections-%28stis%29",
+    ),
+    "bppl": (
+        "WHO Bacterial Priority Pathogens List, 2024, Annex 2, Table A2.1",
+        "https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43",
+    ),
+    "jgar": (
+        "E. faecium reference review",
+        "https://doi.org/10.1016/j.jgar.2025.12.018",
+    ),
+    "ct": (
+        "C. trachomatis reference review",
+        "https://doi.org/10.3947/ic.2025.0081",
+    ),
+    "tp1": (
+        "T. pallidum reference review (I)",
+        "https://doi.org/10.1177/09564624251352053",
+    ),
+    "tp2": (
+        "T. pallidum reference review (II)",
+        "https://doi.org/10.3201/eid3202.251060",
+    ),
+    "pps": (
+        "Global-PPS · adult inpatient prescribing (2015)",
+        "https://pubmed.ncbi.nlm.nih.gov/29681513/",
+    ),
+    "discord": (
+        "Kadri et al. · empirical concordance in bloodstream infections",
+        "https://pubmed.ncbi.nlm.nih.gov/32916100/",
+    ),
+    "recurrence": (
+        "CDC · recurrence after C. difficile",
+        "https://www.cdc.gov/c-diff/after/",
+    ),
+    "UKbsi": (
+        "UKHSA · bloodstream and CDI surveillance 2024–25",
+        "https://www.gov.uk/government/statistics/mrsa-mssa-and-e-coli-bacteraemia-and-c-difficile-infection-annual-epidemiological-commentary/annual-epidemiological-commentary-gram-negative-mrsa-mssa-bacteraemia-and-c-difficile-infections-up-to-and-including-financial-year-2024-to-2025",
+    ),
+    "vidac": (
+        "VIDA · childhood diarrhoea prescribing in three countries",
+        "https://pubmed.ncbi.nlm.nih.gov/37074427/",
+    ),
+    "ukrx": (
+        "Pouwels et al. · English primary care durations",
+        "https://www.bmj.com/content/364/bmj.l440",
+    ),
+    "usrx": (
+        "US outpatient treatment durations (2017)",
+        "https://pubmed.ncbi.nlm.nih.gov/32936884/",
+    ),
+    "reg": (
+        "Resistance source register (frozen reference)",
+        "https://github.com/UCL/amr/blob/ecc9894a4a7a0ef35521da4e4d0c6ec68df5b2c8/data/v3/resistance_target_sources_v2.csv",
+    ),
+    "ranges": (
+        "Reference ranges and source classifications",
+        "https://github.com/UCL/amr/blob/ecc9894a4a7a0ef35521da4e4d0c6ec68df5b2c8/data/v3/calibration_target_ranges_v1.csv",
+    ),
+    "feder": (
+        "IQVIA · MIDAS sales data",
+        "https://www.iqvia.com/solutions/commercialization/data-and-information-management/midas",
+    ),
+    "agar": (
+        "Coombs et al. · Australian enterococcal surveillance",
+        "https://pubmed.ncbi.nlm.nih.gov/41248469/",
+    ),
+    "altun": (
+        "Altun et al. · enterococcal surveillance",
+        "https://doi.org/10.36519/kd.2025.5110",
+    ),
+    "atc": (
+        "WHO ATC group J01",
+        "https://atcddd.fhi.no/atc_ddd_index/?code=J01",
+    ),
+    "surv": (
+        "WHO · report and supporting material",
+        "https://www.who.int/publications/i/item/9789240093461",
+    ),
+    "gbd19full": (
+        "GBD 2019 · all-age mortality rate",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC9763654/",
+    ),
+}
+
+# A study cited for a possible future comparison must never be presented
+# as the origin of a plotted value. T2 is Supplementary Table S2.
+GROUPS = (
+    (
+        "1", "Headline mortality",
+        "The historical count measures deaths associated with 33 bacteria. The model assigns a cause to each death.",
+        "gbd19 gbd19full",
+    ),
+    (
+        "1", "Users and drug volume",
+        "Consumption informed the historical daily-user proxy. A defined daily dose is an adult dose unit.",
+        "klein18 browne esac glassuse dddCC",
+    ),
+    (
+        "1", "Incidence and sepsis",
+        "The overall incidence and bacterial sepsis references are model judgements. The sources cover selected diarrhoeal illnesses and sepsis of all causes respectively.",
+        "ferg2 sepsis ranges",
+    ),
+    (
+        "1", "Review evidence",
+        "Newer mortality and antibiotic volume evidence is under review. The model uses a fixed scaling population.",
+        "gbd23 klein ddd glass who26",
+    ),
+    (
+        "1", "Review evidence",
+        "The sensitivity exercise compares all-cause sepsis years and separates enteric illness from urinary disease.",
+        "sepsis2 ferg uti world",
+    ),
+    (
+        "2i 2ii 2iii 2A 2B T2", "Resistance comparisons",
+        "The source register distinguishes literature, expert priors and withdrawn values. The legacy files do not identify a primary study for every cell.",
+        "reg gram glasscore ears",
+    ),
+    (
+        "2i 2ii 2iii 2A 2B T2", "Review of resistant pairs",
+        "These studies informed earlier exclusions or priors for enterococci and sexually transmitted infections. They do not supply a target for every drug in a class.",
+        "jgar agar altun ct tp1 tp2",
+    ),
+    (
+        "2i 2ii 2A 2B 7 T2", "Review evidence",
+        "The proposed bloodstream indicators concern tested isolates. They are distinct from resistance in all infections or person-days.",
+        "glassAMR",
+    ),
+    (
+        "3", "Class shares",
+        "The historical shares combine consumption series with prescribing judgements. Classification manuals define categories.",
+        "vb klein18 browne esac glassuse aware atc feder",
+    ),
+    (
+        "3 9", "Review evidence",
+        "Interpret drug volume, exposure days and people separately.",
+        "klein ddd glass who26",
+    ),
+    (
+        "4", "Organism mortality",
+        "These are source families for the historical estimates. Some organism rows use allocations or assumptions.",
+        "gbd19 gram troeger guh ranges",
+    ),
+    (
+        "4", "Excluded historical references",
+        "TB and H. pylori are excluded from the infection mortality comparison.",
+        "tbhist hp",
+    ),
+    (
+        "4 8 14", "Review evidence",
+        "Age, region, cause and organism scope require alignment before a new comparison.",
+        "gbd19 gbd23",
+    ),
+    (
+        "4 13", "Review evidence",
+        "Invasive non-typhoidal Salmonella requires separate incidence and mortality definitions.",
+        "ints invasive gbdints",
+    ),
+    (
+        "5", "Carriage",
+        "Sites, ages and study populations differ. The file also contains assumptions and design constraints.",
+        "hmp wert bogaert gorrie verani forslund ranges",
+    ),
+    (
+        "5 S2", "Review evidence",
+        "Community carriage of ESBL-producing E. coli is a separate comparison from carriage of the organism or resistance among carriers.",
+        "ESBL",
+    ),
+    (
+        "6", "Review evidence",
+        "Historical comparisons require compatible tested populations and sampling years.",
+        "glassAMR ears",
+    ),
+    (
+        "9", "Review evidence",
+        "Inpatient exposure, outpatient duration and prescribing in childhood diarrhoea use different populations.",
+        "pps ukrx usrx malab vidac",
+    ),
+    (
+        "10 S5", "Review evidence",
+        "Laboratory discordance in bloodstream infections and the model’s activity threshold measure different quantities.",
+        "discord sepsis",
+    ),
+    (
+        "13", "Incidence references in the calibration summary",
+        "Clinical comparisons are reported separately from historical acquisition assumptions. The historical reference sources mix symptomatic illness, invasive disease and new infections. Unresolved assumptions remain in the register.",
+        "ranges ferg2 gram gbd19 havelaar rowley stiold chol pertold",
+    ),
+    (
+        "13", "Review evidence",
+        "New gastrointestinal and urinary comparisons use clinical episodes and source-year denominators. The four diarrhoeal E. coli estimates are considered together.",
+        "ferg world uti utip",
+    ),
+    (
+        "13", "Review evidence",
+        "Check site and age restrictions for respiratory illness and enteric fever.",
+        "gas gaswho lri pert typhoid para",
+    ),
+    (
+        "13", "Review evidence",
+        "Use ages 15–49 for the STI references. The listeriosis and CDI estimates differ in place and time.",
+        "whosti syph syph2 lister cdi",
+    ),
+    (
+        "13 S8 S9", "Review evidence",
+        "Community illness, consultation, antibiotic receipt and hospitalisation have separate denominators. Comparisons are specific to the study populations.",
+        "iid uk us au maled malab vidac",
+    ),
+    (
+        "13 S8 S9", "Review evidence",
+        "Urinary origin among bloodstream cases, deferred treatment of selected UTIs and CDI recurrence are separate clinical checks.",
+        "bsi UKbsi utitrial recurrence",
+    ),
+    (
+        "15", "Reference bands",
+        "The WHO bands summarise patient cohorts with differing follow-up. Use them for clinical context.",
+        "bppl surv",
+    ),
+)
+
+
+def _page(stem: str) -> str:
+    match = re.fullmatch(r"(?:Supplementary_)?Figure_([A-Za-z0-9]+)__.+", Path(stem).name)
+    return match.group(1) if match else ""
+
+
+def source_links(keys: str) -> str:
+    links = []
+    for key in keys.split():
+        name, url = SOURCES[key]
+        links.append(f'<a href="{escape(url, quote=True)}">{escape(name)}</a>')
+    return " · ".join(links)
+
+
+def source_notes(stem: str, *, table: bool = False) -> list[str]:
+    """Group direct references and prospective evidence separately."""
+    page = "T2" if table else _page(stem)
+    notes = []
+    review = []
+    for pages, topic, description, keys in GROUPS:
+        if page not in pages.split():
+            continue
+        text = escape(description) + " " + source_links(keys)
+        if topic == "Review evidence":
+            review.append(f"<p>{text}</p>")
+        else:
+            notes.append(f"<strong>{escape(topic)}.</strong> {text}")
+    if review:
+        label = ("Evidence for clinical comparisons and interpretation (not scoring inputs)"
+                 if page == "13" else "Evidence under review for future comparisons (not plotted targets)")
+        notes.append("<details><summary>" + label + "</summary>" + "".join(review) + "</details>")
+    return notes
+
+
+def manual_section() -> str:
+    """The exact reference block tested against the committed manual."""
+    lines = [
+        "#### Sources by paper figure",
+        "",
+        "This list accompanies the HTML figure footnotes. The studies listed as review "
+        "evidence inform proposed comparisons only. They do not change the published "
+        "values in the frozen V3 input files. The register identifies judgement-based "
+        "entries and gaps in the older evidence. T2 denotes Supplementary Table S2.",
+        "",
+    ]
+    for pages, topic, description, keys in GROUPS:
+        refs = []
+        for key in keys.split():
+            title, url = SOURCES[key]
+            refs.append(f"[{title}]({url})")
+        labels = ", ".join(pages.split())
+        lines.append(f"- **{labels} · {topic}.** {description} " + " · ".join(refs))
+    return "\n".join(lines)

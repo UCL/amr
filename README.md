@@ -90,11 +90,15 @@ The build checks the revision and tracked file bytes, including line endings.
 ```
 
 The preview does not start the simulation or measure free memory. Check the
-memory and disk available for the full run. The main CSV has 64,871 columns and one row
-per day. Schema 13 retains the 92 counts for 30-day case fatality (Figure 15)
-and 50 external treatment and recovery fields. Ten daily event counts retain every infection by primary syndrome. Seven window vectors summarise the four
+memory and disk available for the full run. The main CSV has 64,872 columns and one row
+per day. Schema 14 retains the 92 counts for 30-day case fatality (Figure 15)
+and 50 external treatment and recovery fields. Ten daily event counts retain every infection by primary syndrome. Eight window vectors summarise the four
 persistent STIs, [bone and joint infections](docs/v3_full_output_reporting_reference.md#bone-and-joint-window),
-[CDI](docs/v3_full_output_reporting_reference.md#cdi-window) and [bloodstream involvement](docs/v3_full_output_reporting_reference.md#bloodstream-window) over 2022–2025.
+[CDI](docs/v3_full_output_reporting_reference.md#cdi-window), [bloodstream involvement](docs/v3_full_output_reporting_reference.md#bloodstream-window)
+and [clinical pathways](docs/v3_full_output_reporting_reference.md#clinical-pathways) over 2022–2025.
+The calibration summary includes outcomes by organism and primary site.
+Figure 13 compares acquisition and symptomatic incidence, with selected
+external references. Supplementary Figure S9 shows the clinical percentages.
 The [calibration checklist](docs/V3_CALIBRATION_CHECKLIST.md) includes the deferred simulated comparisons. See the [field definitions](docs/v3_full_output_reporting_reference.md#sti-window). A run with the defaults also writes the regional resistance
 CSV, the TOML, effective configuration and a run manifest. Wait for a
 successful exit. Keep the files together. The directory path and Git

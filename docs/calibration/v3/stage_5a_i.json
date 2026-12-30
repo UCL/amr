@@ -1,0 +1,789 @@
+{
+  "schema_version": "amr.v3.calibration.proposal.1",
+  "stage": "5A(i)",
+  "as_of": "2026-12-30",
+  "title": "Figure 1 · What should guide calibration?",
+  "status": "Provisional for discussion. No change to runtime inputs or scoring.",
+  "repository_revision": "ecc9894a4a7a0ef35521da4e4d0c6ec68df5b2c8",
+  "reference_set": {
+    "id": "amr.v3.summary.v2",
+    "source_commit": "c437b6721039a0a21d61745ce94d68e81a767003",
+    "location": "data/v3",
+    "sha256": {
+      "calibration_targets.json": "6b5a7f1076e3a5efe43f49528eaf1ae43bc19aef8fbdd823009d6e514008a836",
+      "calibration_target_ranges_v1.csv": "ef68075f906bae5f1b701dd6120e949e8acc3e645226c3a23cd26a9c590f899a",
+      "infection_incidence_by_bacteria.csv": "de2bf0a3ea5cc31185011f1859534c0bab012c70bc6ec996af927947beca1844"
+    }
+  },
+  "experiment": {
+    "population": "All living people in the six V3 regions combined, including all ages",
+    "policy": 0,
+    "simulation_window": "2022–2025 inclusive",
+    "first_step": 33580,
+    "last_step": 35039,
+    "days": 1460,
+    "years": 4,
+    "standard_population": 8200000000,
+    "standard_population_note": "Fixed reporting scale. Neither the 2019 population nor the precise mean world population for the simulation window.",
+    "denominator_column": "total_population",
+    "calculation": "Let P be the mean of the 1,460 daily living population counts. Person-years = sum(total_population) / 365 = 4P. Divide annual event counts by P to obtain annual event rates. Multiply the rate or daily prevalence by 8,200 to express counts in millions.",
+    "eligibility": "One complete policy 0 run with unique daily rows and verified inputs. Keep non-finite or unavailable measures missing. Compute each repeat separately.",
+    "paper_figure": 1
+  },
+  "classes": {
+    "A": "Primary fit. Matched definitions and credible external estimates.",
+    "B": "Secondary fit. A defensible comparison with appreciable uncertainty or a remaining definition gap.",
+    "C": "Plausibility check only. Record the comparison without contributing to parameter ranking.",
+    "D": "Description only. Report what the model produces without an external numerical expectation."
+  },
+  "current_scoring": {
+    "cap": 4,
+    "report_top_contributors": 8,
+    "weights": {
+      "headline": 0.2,
+      "drug_usage": 0.25,
+      "resistance": 0.45,
+      "burden": 0.05,
+      "resistance_locus": 0.05
+    },
+    "thresholds": {
+      "strong": 1,
+      "usable": 1.5
+    },
+    "gates": {
+      "people_on_antibiotics_millions": {
+        "relative_tolerance": 0.25
+      },
+      "infection_deaths_millions": {
+        "relative_tolerance": 0.25
+      },
+      "resistance_weighted_abs_delta_pp": {
+        "max": 15
+      },
+      "infection_resistance_distance_percentile": {
+        "percentile": 99,
+        "max": 4
+      }
+    },
+    "headline": {
+      "relative_tolerance": 0.15,
+      "minimum_absolute_scale": 0.1,
+      "metric_overrides": {
+        "infection_deaths_millions": {
+          "relative_tolerance": 0.2,
+          "minimum_absolute_scale": 0.25
+        },
+        "people_on_antibiotics_millions": {
+          "relative_tolerance": 0.15,
+          "minimum_absolute_scale": 2
+        },
+        "annual_infection_incidence_percent": {
+          "absolute_tolerance": 3
+        },
+        "sepsis_incident_cases_millions": {
+          "relative_tolerance": 0.2,
+          "minimum_absolute_scale": 1
+        }
+      }
+    },
+    "drug_usage": {
+      "absolute_tolerance_pp": 3
+    },
+    "resistance": {
+      "component_weights": {
+        "infection": 4,
+        "average": 1
+      },
+      "tolerances_pp": {
+        "infection": 10,
+        "average": 10
+      }
+    },
+    "burden": {
+      "relative_tolerance": 0.5,
+      "minimum_absolute_scales": {
+        "infection": 0.05,
+        "carriage": 0.05,
+        "deaths": 0.01
+      }
+    }
+  },
+  "score_notes": {
+    "distance": "Absolute difference divided by the configured scale, capped at 4 per headline. All four eligible headline distances are averaged. With complete blocks, each has a nominal 5% overall weight. Missing components can change the effective weights.",
+    "labels": "An overall score below 1 is labelled strong, 1 through 1.5 usable and above 1.5 weak. A separate decision checks the gates. Display ranges do not enter the calculation.",
+    "resistance_gates": "Mean weighted absolute resistance error at most 15 percentage points. The 99th percentile of uncapped infection-resistance distances must be at most 4, equivalent to 40 percentage points at the default scale of 10.",
+    "proposal": "Report the existing score for reproducibility only during 5A. Avoid selecting runs by its ranking or gates. No revised numerical weights or pass thresholds until 5A(ix)."
+  },
+  "policy": [
+    [
+      "Eligibility first",
+      "Specify population, event, denominator, observation time, unit, external year and exclusions. Record missing targets as unavailable. Do not silently redistribute a missing required target’s weight in the proposed system."
+    ],
+    [
+      "Use evidence once",
+      "Choose a total to set scale and distributions to assess its composition. Do not fit the full total and all its component counts as independent observations. Combine correlated resistance comparisons into prespecified groups so the number of rows does not determine influence."
+    ],
+    [
+      "Separate uncertainty from decisions",
+      "A published interval describes uncertainty in the source estimate. A transformation adds comparability assumptions. A scoring scale defines a penalty and a gate is a separate decision. Document a scientific reason for each future gate. Show a discrepancy inside a plausible range without automatically rejecting a parameter set."
+    ],
+    [
+      "Protect independent checks",
+      "Record earlier use in parameter selection and the current score for each row. Evidence already used to build, inspect or tune the model cannot be described as independent validation. Mark any new held-out evidence before fitting. Keep checks such as delayed treatment and hospital admission visible even when unscored."
+    ],
+    [
+      "Review repeats together",
+      "For each candidate use a common prespecified set of independent seeds across candidates. Report repeat means, between-run spread and Monte Carlo error separately from reference uncertainty. Use fresh seeds to confirm the chosen setting. Record revision, configuration, seed list, observation years and reference version."
+    ],
+    [
+      "Keep the first paper focused",
+      "Seek one clinically credible parameter set, document remaining mismatches and show variability across repeats. Subsequent policy analyses need several plausible parameter sets to represent parameter uncertainty. No extra infection states or changes to event order are proposed here."
+    ]
+  ],
+  "targets": [
+    {
+      "key": "infection_deaths_millions",
+      "figure": 1,
+      "current_label": "Infection deaths (millions)",
+      "current": {
+        "central": 7.7,
+        "lower": 5.7,
+        "upper": 10.2,
+        "unit": "millions",
+        "documented_range_kind": "published_uncertainty_range",
+        "source_id": "gbd_33_bacterial_pathogens_2019",
+        "range_display_only": true,
+        "scored": true,
+        "block": "headline",
+        "nominal_weight_if_complete": 0.05,
+        "distance_scale": 1.54,
+        "gate": [
+          5.775,
+          9.625
+        ]
+      },
+      "provisional": true,
+      "independent_validation": false,
+      "short": "Infection deaths",
+      "anchor": "mortality",
+      "model_label": "Deaths from in-scope bacterial infections per 100,000 person-years",
+      "unit": "million deaths per year on the V3 population scale",
+      "columns": [
+        "deaths_sepsis_model_scope",
+        "deaths_infection_non_sepsis_model_scope"
+      ],
+      "numerator": "Count each death once when the assigned cause is sepsis or another infection and there is a qualifying in-scope infection. Exclude background deaths and drug toxicity. H. pylori and TB treatment exposure alone cannot qualify.",
+      "denominator": "Living person-years in the full window",
+      "formula": "100,000 × sum of both death columns / (4P). Multiply this rate by 0.082 for millions per year at 8.2 billion.",
+      "related_figures": [
+        "4",
+        "8",
+        "14",
+        "15"
+      ],
+      "evidence_quality": "Strong international source, imperfect match to model attribution, organism coverage and period.",
+      "previous_parameterisation": "GBD 2019 informed the existing headline and organism mortality comparisons. Direct tuning to the headline is unconfirmed. The new rate reuses this evidence.",
+      "evidence": [
+        {
+          "source": "gbd19",
+          "population": "Worldwide, all ages, 33 bacterial pathogens",
+          "year": 2019,
+          "metric": "Annual deaths associated with these pathogens",
+          "unit": "million",
+          "value": 7.7,
+          "interval": [
+            5.7,
+            10.2
+          ],
+          "interval_kind": "95% uncertainty interval"
+        },
+        {
+          "source": "gbd19",
+          "population": "Worldwide, all ages, 33 bacterial pathogens",
+          "year": 2019,
+          "metric": "Crude all-age mortality rate",
+          "unit": "per 100,000 population",
+          "value": 99.6,
+          "interval": [
+            74.2,
+            132
+          ],
+          "interval_kind": "95% uncertainty interval"
+        },
+        {
+          "source": "gbd23",
+          "population": "Worldwide, all ages, 101 pathogens",
+          "year": 2023,
+          "metric": "Candidate updated evidence for matched organisms and age groups. Covers additional causes and chronic sequelae."
+        }
+      ],
+      "interpretation": "GBD describes mortality associated with a pathogen. V3 chooses a cause of death. Death in someone who also has an infection can be assigned to background mortality. Figure 4 can count multiple organisms in one death. Do not sum the Figure 4 bars to recover this headline.",
+      "proposal": {
+        "class": "B",
+        "decision": "Use the all-age rate provisionally",
+        "display": "99.6 per 100,000",
+        "detail": "8.17 million annually at 8.2 billion",
+        "central": 99.6,
+        "range": [
+          74.2,
+          132
+        ],
+        "unit": "deaths per 100,000 person-years",
+        "range_kind": "GBD 2019 source uncertainty, pending model alignment",
+        "equivalent_millions": 8.1672,
+        "equivalent_range_millions": [
+          6.0844,
+          10.824
+        ],
+        "fit": "One secondary scale comparison after the scope check. No hard gate. If absolute organism mortality is used to set scale instead, use this total as a check.",
+        "why": "The existing 7.7 million is a 2019 count. Applying the published crude rate to V3’s reporting population preserves the original rate. It assumes constant crude mortality and does not adjust for changing age structure or trends. Keep 7.7 million visible as the source-year count.",
+        "next_stage": "5A(iii)",
+        "next": "Map the model organisms and causes to the latest GBD estimates, excluding chronic outcomes outside scope. Reconcile age and region groupings. Use the total once and compare the composition separately.",
+        "hard_gate": false,
+        "formal_weight": null
+      },
+      "code": [
+        [
+          "src/engine_v3/genotype_epoch.rs",
+          248
+        ],
+        [
+          "src/engine_v3/genotype_epoch.rs",
+          16223
+        ],
+        [
+          "amr_simulation_output_analysis/calibration_summary.py",
+          1803
+        ]
+      ],
+      "secondary_review": "Compare the simulation with 2019 evidence in the same year as well as the default period. Align scope before using GBD 2023. Apply each population conversion once.",
+      "figure_window": "2022–2025",
+      "prior_use": {
+        "reference_or_design": true,
+        "direct_parameter_tuning": "unknown",
+        "held_out": false
+      }
+    },
+    {
+      "key": "people_on_antibiotics_millions",
+      "figure": 1,
+      "current_label": "People on antibiotics on an average day (millions)",
+      "current": {
+        "central": 100,
+        "lower": 70,
+        "upper": 150,
+        "unit": "millions",
+        "documented_range_kind": "expert_plausible_range",
+        "source_id": "who_glass_amu_and_global_spatial_model",
+        "range_display_only": true,
+        "scored": true,
+        "block": "headline",
+        "nominal_weight_if_complete": 0.05,
+        "distance_scale": 15,
+        "gate": [
+          75,
+          125
+        ]
+      },
+      "provisional": true,
+      "independent_validation": false,
+      "short": "Daily antibiotic users",
+      "anchor": "antibiotics",
+      "model_label": "People with at least one current modelled antibiotic on an average day",
+      "unit": "million people on an average day",
+      "columns": [
+        "currently_taking_drug_count"
+      ],
+      "numerator": "Sum daily counts of people with at least one current course. Concurrent courses count once for each person-day. Include external indications, including TB and H. pylori. Residual drug alone after a course stops does not count.",
+      "denominator": "Living person-days over the same dates",
+      "formula": "1,000 × sum of daily users / sum of total_population. Multiply that prevalence per 1,000 by 8.2 for millions of users.",
+      "related_figures": [
+        "3",
+        "9"
+      ],
+      "evidence_quality": "Useful global evidence for drug volume. Low certainty for the number of distinct people receiving treatment.",
+      "previous_parameterisation": "The current 100 million was chosen as a pragmatic conversion and is already scored. The 2026 WHO statement is additional context. Overlap in underlying sources is possible.",
+      "evidence": [
+        {
+          "source": "klein",
+          "population": "Global estimate including extrapolation beyond 67 countries with sales data",
+          "year": 2023,
+          "metric": "Antibiotic consumption",
+          "unit": "DDD per 1,000 inhabitants per day",
+          "value": 17,
+          "annual_billion_ddd": 49.3
+        },
+        {
+          "source": "ddd",
+          "metric": "Defined daily dose methodology and limitations of adult maintenance doses"
+        },
+        {
+          "source": "glass",
+          "metric": "WHO GLASS antibiotic use indicator and drug coverage"
+        },
+        {
+          "source": "who26",
+          "population": "Global communication based on GLASS use data from 117 countries",
+          "year": 2026,
+          "metric": "Approximate daily exposure communicated as about two people in 100",
+          "value": 2,
+          "unit": "percent, approximate",
+          "year_kind": "update publication year, dashboard covers data to 2024"
+        }
+      ],
+      "interpretation": "A defined daily dose (DDD) is a standard unit of drug volume. Paediatric dosing, concurrent drugs, supply versus use and omitted or additional products all affect the conversion to people. The WHO shorthand of about 2 in 100 would correspond to about 164 million at 8.2 billion. Its basis in consumption surveillance limits its use as an independent count of unique users.",
+      "proposal": {
+        "class": "C",
+        "decision": "Retain as an exposure scenario",
+        "display": "100 million per day",
+        "detail": "12.2 users per 1,000 · conversion uncertain",
+        "central": 100,
+        "range": [
+          70,
+          150
+        ],
+        "unit": "million users per average day",
+        "range_kind": "Historical judgement range, no empirical bounds on the number of users",
+        "fit": "No penalty or gate for unique users yet. Reconsider as B once the conversion is independently supported. Prioritise evidence for use volume in 5A(iv).",
+        "why": "At 8.2 billion, 17.0 DDD per 1,000 implies 139.4 million DDD per day. A target of 100 million people implies 1.394 DDD per treated person-day under identical coverage. That conversion has not been established. The source’s 49.3 billion DDD uses its own population scale.",
+        "next_stage": "5A(iv)",
+        "next": "Match the drug list and indication scope. Compare unique user-days, drug-days, multiple therapy, initiation and course duration. Use observed dose and overlap data before fitting a conversion. Check coverage with and without external treatments.",
+        "hard_gate": false,
+        "formal_weight": null
+      },
+      "code": [
+        [
+          "src/engine_v3/genotype_epoch.rs",
+          9922
+        ],
+        [
+          "amr_simulation_output_analysis/calibration_summary.py",
+          1826
+        ],
+        [
+          "docs/v3_full_output_reporting_reference.md",
+          210
+        ]
+      ],
+      "secondary_review": "Check consistency between the product list in the consumption source and eligible V3 drugs. Document assumptions on the sales-to-use fraction.",
+      "figure_window": "2022–2025",
+      "prior_use": {
+        "reference_or_design": true,
+        "direct_parameter_tuning": "unknown",
+        "held_out": false
+      }
+    },
+    {
+      "key": "annual_infection_incidence_percent",
+      "figure": 1,
+      "current_label": "Incidence of bacterial infection per year (%)",
+      "current": {
+        "central": 20,
+        "lower": 15,
+        "upper": 30,
+        "unit": "percent",
+        "documented_range_kind": "derived_plausible_range",
+        "source_id": "model_scope_pathogen_incidence_synthesis_who_ferg_2021",
+        "range_display_only": true,
+        "scored": true,
+        "block": "headline",
+        "nominal_weight_if_complete": 0.05,
+        "distance_scale": 3,
+        "gate": null
+      },
+      "provisional": true,
+      "independent_validation": false,
+      "short": "New infections",
+      "anchor": "incidence",
+      "model_label": "Days with at least one new infection per 100 person-years",
+      "unit": "person-days with new acquisition per 100 person-years",
+      "columns": [
+        "infection_acquisition_people_count"
+      ],
+      "numerator": "Count a person once on a day with one or more new infections, including acquisitions without symptoms. Repeat on another day counts again. A continuing infection without acquisition contributes zero.",
+      "denominator": "Living person-years over the four-year observation window",
+      "formula": "100 × sum of infection_acquisition_people_count / (4P). One person with two new organisms on Monday and another infection on Friday contributes two to the numerator and three to the organism count.",
+      "related_figures": [
+        "13",
+        "S6"
+      ],
+      "evidence_quality": "No single compatible estimate for total acquisition days. Published syndromic illness figures and expert assumptions are mixed.",
+      "previous_parameterisation": "Derived from the same organism incidence references used in model development. Incidence inputs and references were edited together in afc55ce. These comparisons cannot independently validate incidence.",
+      "evidence": [
+        {
+          "source": "ferg",
+          "population": "Worldwide, diarrhoeal illness, all routes",
+          "year": 2021,
+          "metric": "Shigella",
+          "value": 426.4,
+          "interval": [
+            234,
+            711
+          ],
+          "unit": "million illnesses",
+          "interval_kind": "95% uncertainty interval"
+        },
+        {
+          "source": "ferg",
+          "population": "Worldwide, diarrhoeal illness, all routes",
+          "year": 2021,
+          "metric": "Thermotolerant Campylobacter group",
+          "value": 291.4,
+          "interval": [
+            169,
+            458.6
+          ],
+          "unit": "million illnesses",
+          "interval_kind": "95% uncertainty interval"
+        },
+        {
+          "source": "ferg",
+          "population": "Worldwide, diarrhoeal illness, all routes",
+          "year": 2021,
+          "metric": "Enterotoxigenic E. coli only",
+          "value": 259.7,
+          "interval": [
+            151.7,
+            423.4
+          ],
+          "unit": "million illnesses",
+          "interval_kind": "95% uncertainty interval"
+        },
+        {
+          "source": "ferg2",
+          "metric": "All-route and foodborne estimates have separate denominators"
+        },
+        {
+          "source": "uti",
+          "population": "Worldwide, all aetiologies",
+          "year": 2021,
+          "metric": "Urinary tract infections",
+          "value": 449,
+          "interval": [
+            401,
+            500
+          ],
+          "interval_kind": "95% uncertainty interval",
+          "unit": "million cases"
+        },
+        {
+          "source": "ints",
+          "year": 2019,
+          "metric": "Invasive non-typhoidal Salmonella",
+          "value": 594000,
+          "unit": "cases globally"
+        },
+        {
+          "source": "gbdints",
+          "year": 2023,
+          "metric": "Invasive non-typhoidal Salmonella deaths",
+          "value": 76700,
+          "unit": "deaths globally"
+        }
+      ],
+      "reference_audit": [
+        {
+          "excluded": [],
+          "count": 42,
+          "placeholder_count": 24,
+          "total_per_100": 22.3414,
+          "placeholder_total_per_100": 3.6464
+        },
+        {
+          "excluded": [
+            "helicobacter pylori",
+            "mdr mycobacterium tuberculosis"
+          ],
+          "count": 40,
+          "placeholder_count": 23,
+          "total_per_100": 19.8364,
+          "placeholder_total_per_100": 1.1464
+        },
+        {
+          "excluded": [
+            "helicobacter pylori",
+            "mdr mycobacterium tuberculosis",
+            "mycoplasma genitalium"
+          ],
+          "count": 39,
+          "placeholder_count": 23,
+          "total_per_100": 19.4364,
+          "placeholder_total_per_100": 1.1464
+        }
+      ],
+      "interpretation": "A person can count on several days. This rate cannot measure the percentage of distinct people infected in a year. The catalogue totals also count concurrent organisms separately.",
+      "proposal": {
+        "class": "D",
+        "decision": "Retire the 20% fitting target",
+        "display": "Report the rate",
+        "detail": "Rebuild from compatible evidence in 5A(ii)",
+        "central": null,
+        "range": null,
+        "unit": "acquisition days per 100 person-years",
+        "range_kind": "Unset",
+        "fit": "No score or gate. Use the old 20 and 15–30 only for continuity checks. Fit compatible organism or syndrome rates before deriving any new headline expectation.",
+        "why": "The old 20 implies 1.64 billion acquisition days a year at 8.2 billion. The three diarrhoeal illness estimates alone total about 978 million. GBD also reports 449 million estimated UTIs from all causes. These are different units with possible overlap, so their sum is unsuitable as a replacement target.",
+        "next_stage": "5A(ii)",
+        "next": "Use symptomatic gastrointestinal episodes for Shigella and Campylobacter. Separate ETEC from all-syndrome E. coli, including urinary disease. Remove the two-sided penalty on the partial E. coli reference. Reconcile invasive Salmonella incidence and deaths together. Measure severe progression before admission and hospitalisation among symptomatic cases.",
+        "hard_gate": false,
+        "formal_weight": null
+      },
+      "code": [
+        [
+          "src/engine_v3/daily_summary.rs",
+          3254
+        ],
+        [
+          "src/engine_v3/full_output.rs",
+          2014
+        ],
+        [
+          "amr_simulation_output_analysis/calibration_summary.py",
+          1836
+        ],
+        [
+          "amr_simulation_output_analysis/calibration_summary.py",
+          2849
+        ],
+        [
+          "amr_simulation_output_analysis/calibration_summary.py",
+          4151
+        ]
+      ],
+      "secondary_review": "Check whether symptomatic counts are available by organism over the full period. Use the journeys for exploratory checks where they are missing.",
+      "figure_window": "2022–2025",
+      "prior_use": {
+        "reference_or_design": true,
+        "direct_parameter_tuning": "Related organism parameters revised together with incidence targets. Direct tuning to the overall figure is unconfirmed.",
+        "held_out": false
+      }
+    },
+    {
+      "key": "sepsis_incident_cases_millions",
+      "figure": 1,
+      "current_label": "Incident cases of sepsis (millions)",
+      "current": {
+        "central": 70,
+        "lower": 50,
+        "upper": 100,
+        "unit": "millions",
+        "documented_range_kind": "derived_plausible_range",
+        "source_id": "gbd_2021_global_sepsis_2025_bacterial_subset",
+        "range_display_only": true,
+        "scored": true,
+        "block": "headline",
+        "nominal_weight_if_complete": 0.05,
+        "distance_scale": 14,
+        "gate": null
+      },
+      "provisional": true,
+      "independent_validation": false,
+      "short": "Sepsis episodes",
+      "anchor": "sepsis",
+      "model_label": "New person-level episodes of modelled bacterial sepsis per year",
+      "unit": "million episodes per year",
+      "columns": [
+        "sepsis_episode_onset_people_count"
+      ],
+      "numerator": "Count a person entering sepsis. Overlapping organisms share a person-level episode. Recurrence after one clear day continues the episode. A new onset can count after two consecutive clear days.",
+      "denominator": "Living person-years in the full window",
+      "formula": "8,200 × sum of person-level sepsis onsets / (4P). Count episodes rather than days spent septic or organism-specific onsets.",
+      "related_figures": [
+        "10",
+        "S8"
+      ],
+      "evidence_quality": "International estimates cover sepsis from all causes. The fraction captured by V3 has no direct estimate here.",
+      "previous_parameterisation": "The final V1 reference and V3 score already use the 70 million assumption. Prior use for direct parameter tuning is unconfirmed.",
+      "evidence": [
+        {
+          "source": "sepsis2",
+          "population": "Worldwide, all causes",
+          "year": 2019,
+          "metric": "Sepsis incidence before the COVID-19 pandemic",
+          "unit": "million episodes",
+          "value": 128,
+          "interval": [
+            102,
+            157
+          ],
+          "interval_kind": "95% uncertainty interval"
+        },
+        {
+          "source": "sepsis",
+          "population": "Worldwide, all causes",
+          "year": 2021,
+          "metric": "Sepsis incidence during the pandemic",
+          "unit": "million episodes",
+          "value": 166,
+          "interval": [
+            135,
+            201
+          ],
+          "interval_kind": "95% uncertainty interval"
+        }
+      ],
+      "interpretation": "Both GBD estimates cover explicit and implicit sepsis, including non-bacterial causes and complications of other diseases. A non-infectious underlying cause can still lead to bacterial sepsis. The bacterial share of deaths cannot be applied to incident episodes. Total infection deaths divided by sepsis onsets is not a sepsis fatality measure.",
+      "proposal": {
+        "class": "C",
+        "decision": "Keep a provisional scale check",
+        "display": "70 million per year",
+        "detail": "50–100 million as a sensitivity range",
+        "central": 70,
+        "range": [
+          50,
+          100
+        ],
+        "unit": "million person-level episodes per year",
+        "range_kind": "Judgement range for the modelled subset. The published interval concerns all causes.",
+        "fit": "No numerical penalty or gate. Revisit after matching episode definitions and clinical populations.",
+        "why": "For orientation, 70 million represents 54.7% of 128 million and 42.2% of 166 million. The ratios illustrate the effect of using different reference years. Neither measures the bacterial fraction. The lower end of the GBD 2021 interval is 135 million, above the entire working bacterial range.",
+        "next_stage": "5A(vii)",
+        "next": "Seek estimates by age, setting and bacterial aetiology. Separate recognition from biological onset. Compare sepsis incidence, outcomes after sepsis and treatment timing using their own denominators. Avoid tuning the intercept solely to 70 million.",
+        "hard_gate": false,
+        "formal_weight": null
+      },
+      "code": [
+        [
+          "src/engine_v3/genotype_epoch.rs",
+          21768
+        ],
+        [
+          "src/engine_v3/genotype_epoch/course.rs",
+          11
+        ],
+        [
+          "amr_simulation_output_analysis/calibration_summary.py",
+          1823
+        ]
+      ],
+      "secondary_review": "Guard against double counting with the mortality block when the same source informed both estimates.",
+      "figure_window": "2022–2025",
+      "prior_use": {
+        "reference_or_design": true,
+        "direct_parameter_tuning": "unknown",
+        "held_out": false
+      }
+    }
+  ],
+  "sources": {
+    "gbd19": {
+      "title": "Ikuta et al. · GBD 2019, 33 bacterial pathogens",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9763654/"
+    },
+    "gbd23": {
+      "title": "GBD 2023 · 101 pathogens, 1990–2023",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/43216595/"
+    },
+    "klein": {
+      "title": "Klein et al. · consumption in 2016–2023",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11626136/"
+    },
+    "ddd": {
+      "title": "WHO · definition and limitations of the DDD",
+      "url": "https://www.who.int/tools/atc-ddd-toolkit/about-ddd"
+    },
+    "glass": {
+      "title": "WHO · GLASS antibiotic consumption measure",
+      "url": "https://www.who.int/data/gho/indicator-metadata-registry/imr-details/5766"
+    },
+    "who26": {
+      "title": "WHO · GLASS update, 30 November 2026",
+      "url": "https://www.who.int/news/item/30-11-2026-who-updates-the-global-dashboard-on-antimicrobial-resistance-and-use"
+    },
+    "ferg": {
+      "title": "WHO diarrhoeal burden analysis · 2021 estimates",
+      "url": "https://journals.plos.org/plosmedicine/article?id=10.1371/journal.pmed.1005307"
+    },
+    "ferg2": {
+      "title": "Majowicz et al. · WHO estimates across transmission routes",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/42296981/"
+    },
+    "uti": {
+      "title": "IHME · GBD 2021 urinary tract infections",
+      "url": "https://www.healthdata.org/sites/default/files/disease_and_injury/gbd_2021/topic_pdf/cause/595.pdf#page=1"
+    },
+    "ints": {
+      "title": "WHO · invasive non-typhoidal Salmonella",
+      "url": "https://www.who.int/teams/immunization-vaccines-and-biologicals/diseases/nontyphoidal-salmonella-disease"
+    },
+    "sepsis": {
+      "title": "GBD 2021 Global Sepsis Collaborators · 1990–2021",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/41135560/"
+    },
+    "sepsis2": {
+      "title": "Lancet Global Health · 2019 and 2021 estimates",
+      "url": "https://www.sciencedirect.com/science/article/pii/S2214109X25003560"
+    },
+    "gbdints": {
+      "title": "GBD 2023 · enteric disease burden",
+      "url": "https://www.sciencedirect.com/science/article/pii/S1473309926001945"
+    }
+  },
+  "scoring_review": {
+    "proposed_weights": null,
+    "formal_gates": [],
+    "applies_to": "Stage 5A(i) discussion only",
+    "weight_decision": "5A(ix)",
+    "working_example": {
+      "description": "Hypothetical input in Figure 1 order. All four values lie inside the current display intervals. Both existing headline gates fail.",
+      "values": [
+        9.8,
+        130,
+        20,
+        70
+      ],
+      "headline_score": 0.840909090909091
+    },
+    "sensitivity": {
+      "daily_doses_per_treated_person_day": [
+        0.85,
+        1,
+        1.2,
+        1.394,
+        1.6,
+        2
+      ],
+      "sepsis_scope_share_percent": [
+        30,
+        40,
+        50,
+        60
+      ],
+      "status": "Illustrative conversions only. No distribution or preferred coverage fraction assumed."
+    }
+  },
+  "scoring_code": [
+    [
+      "amr_simulation_output_analysis/config.py",
+      125
+    ],
+    [
+      "amr_simulation_output_analysis/calibration_summary.py",
+      1732
+    ],
+    [
+      "amr_simulation_output_analysis/calibration_summary.py",
+      3849
+    ],
+    [
+      "amr_simulation_output_analysis/calibration_summary.py",
+      4195
+    ],
+    [
+      "data/v3/calibration_targets.json",
+      10
+    ],
+    [
+      "data/v3/calibration_target_ranges_v1.csv",
+      1
+    ]
+  ],
+  "next_decisions": [
+    "5A(ii) • Reconcile symptomatic incidence, untreated recovery, severe progression and admission. Give priority to gastrointestinal and urinary cases.",
+    "5A(iii) • Reconcile mortality sources, syndromes and age groups. Align one total with the organism-specific comparisons.",
+    "5A(iv) • Review consumption, course counts, duration and drug-day overlap. Revisit the daily-user conversion.",
+    "5A(v–vi) • Define the denominator for bloodstream resistance and resistant carriage. Check observational coverage.",
+    "5A(vii–viii) • Review sepsis and diagnostic timing, then other clinical checks. Keep Figure 15 bands contextual.",
+    "5A(ix) • Select a small, prespecified fit set. Agree weights, gates, hold-outs and a rule for unavailable data before searching for a parameter set."
+  ]
+}

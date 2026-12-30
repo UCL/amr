@@ -1,7 +1,7 @@
-//! V3 Full schema 13 adds syndrome event counts and bloodstream follow-up.
+//! V3 Full schema 14 adds episode follow-up by organism and primary site.
 //!
 //! The native artifact is a borrowed, allocation-free view over the seven
-//! retained typed logs. The compatibility adapter streams the pinned 64,871
+//! retained typed logs. The compatibility adapter streams the pinned 64,872
 //! column schema using bounded reusable buffers. It never materializes a
 //! second output history. Schema compatibility does not preserve documented
 //! v1 reporting defects: S03 and S35-S38 project their populated v3 daily
@@ -37,10 +37,10 @@ pub const V1_FULL_COMPAT_MECHANISM_COUNT: usize = 46;
 pub const V1_FULL_COMPAT_HEADER_SHA256: &str =
     "5768a53e2abb798cd284884ec98d7a2df1fd28218ab92364ad85ebd2e392cbd7";
 
-/// Full schema 13 appends ten daily counts and one calibration vector to schema 12.
+/// Full schema 14 appends one calibration vector to schema 13.
 /// These constants describe the target format only. They do not certify the
 /// observation definitions or select a production writer.
-pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 13;
+pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 14;
 const CFR_START: usize = 64_704;
 const ILLNESS_FIELDS: [DailyScalar; 8] = [
     DailyScalar::InHospitalBeforeMortality,
@@ -59,9 +59,9 @@ pub const CURRENT_V1_FULL_COLUMN_COUNT: usize = CFR_START
     + super::sti::COLUMNS.len()
     + 2
     + super::daily_summary::V1_OUTPUT_SYNDROME_COUNT
-    + 1;
+    + 2;
 pub const CURRENT_V1_FULL_HEADER_SHA256: &str =
-    "9deccfe9cbe411b637f564353512c3c532edb3adc1efbc376dde5dd7623fd786";
+    "9fdc967ed3f9eda792f1db219cc9743c277e4b372a8fa07fc75854366615662a";
 pub const CURRENT_V1_DIAGNOSTIC_COLLECTION_COLUMN: usize = 34;
 pub const CURRENT_V1_REGIONAL_COLLECTION_COLUMN: usize = 33_203;
 
@@ -846,6 +846,11 @@ fn finish_row(
     } else {
         encoder.push_zero_vector(2);
     }
+    if let Some(episodes) = row.daily.pathways {
+        encoder.push_u64_vector(&episodes.0);
+    } else {
+        encoder.push_zero_vector(2);
+    }
     encoder.finish()
 }
 
@@ -900,7 +905,7 @@ pub fn canonical_v1_full_header_line() -> &'static str {
     })
 }
 
-/// Current Full header, including the schema-13 additions.
+/// Current Full header, including the schema-14 additions.
 pub fn canonical_current_v1_full_header_line() -> &'static str {
     static VALIDATED: OnceLock<()> = OnceLock::new();
     VALIDATED.get_or_init(|| {
@@ -2246,7 +2251,7 @@ mod tests {
 
     const EPOCH: u64 = 365;
     const NATIVE_COVERAGE_GOLDEN_SHA256: &str =
-        "4921b2993e31acbc0518f88f292c30f951c28136a297fec6bc57688844af9426";
+        "2426f9c63c99505e0c4cc47494f9729b2e0a2e047ebdc2bd54c17932482a0928";
 
     #[test]
     fn current_header_preserves_legacy_order_and_exact_collection_positions() {
@@ -2350,9 +2355,10 @@ mod tests {
             );
         }
         assert_eq!(
-            header.last().unwrap(),
+            &header[header.len() - 2],
             &super::super::genotype_epoch::bloodstream::COLUMN
         );
+        assert_eq!(header.last().unwrap(), &"episode_pathway_window");
     }
 
     struct FixtureLogs {
@@ -2870,7 +2876,7 @@ mod tests {
                 .expect("write bounded Full-output acceptance artifact");
         }
         assert_eq!(write_attestation.sha256, NATIVE_COVERAGE_GOLDEN_SHA256);
-        assert_eq!(compatible.len(), 5_753_464);
+        assert_eq!(compatible.len(), 5_753_499);
     }
 
     #[test]
@@ -3015,7 +3021,7 @@ mod tests {
         let ranges = mapping_ranges();
         let start = |id: &str| ranges.get(id).expect("mapped record").0;
         assert_eq!(values.get(start("B01")), Some("365"));
-        assert_eq!(values.get(start("B02")), Some("13"));
+        assert_eq!(values.get(start("B02")), Some("14"));
         assert_eq!(values.get(start("B03")), Some("0"));
         assert_eq!(values.get(start("B04")), Some("42"));
         assert_eq!(values.get(start("B05")), Some("1.000"));
@@ -3360,6 +3366,7 @@ mod tests {
                     .iter()
                     .map(u64::to_string),
             )
+            .chain(std::iter::once("0;0".to_owned()))
             .chain(std::iter::once("0;0".to_owned()))
             .collect::<Vec<_>>();
         let ending = format!(",{},{}\n", cells[3..].join(","), outcomes.join(","));

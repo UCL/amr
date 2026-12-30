@@ -1,0 +1,111 @@
+"""Clinical episode counters, denominators, reference alignment and paper output."""
+from io import StringIO
+from pathlib import Path
+import json
+import tempfile
+import unittest
+
+import numpy as np
+import pandas as pd
+
+from . import bloodstream, episode_pathways as ep, pathway_figures as charts
+from . import make_paper_tables as paper
+from . import test_bloodstream as fixtures
+from .column_selector import get_required_columns
+from .parse_calibration import parse_file, aggregate
+
+
+class EpisodePathwayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fixtures.BloodstreamTests.setUpClass()
+        cls.organisms = fixtures.BloodstreamTests.organisms
+        cls.header = fixtures.BloodstreamTests.header
+
+    def frame(self):
+        frame = fixtures.BloodstreamTests().frame()
+        values = np.zeros((42, 10, len(ep.FIELDS)), dtype=np.int64)
+        # Five E. coli acquisitions. Three symptomatic UTIs (one acquired
+        # in hospital), one silent UTI and one sepsis-only systemic episode.
+        values[5, 0] = [4,3,2,3,2,1,1,1,0,0,1,0,1,3,2,1,1,1,0,0,1,0,1,1,0,1,2]
+        values[5, 3, :10] = [1,0,0,1,1,0,0,1,1,0]
+        frame[ep.COLUMN] = "0;0"
+        frame.loc[len(frame)-1, ep.COLUMN] = ";".join(map(str, values.ravel()))
+        return frame
+
+    def test_window_validation_and_independent_denominators(self):
+        self.assertEqual(self.header[-1], ep.COLUMN)
+        self.assertIn(ep.COLUMN, get_required_columns(self.header))
+        frame = self.frame()
+        self.assertIsNone(ep.from_window(frame.iloc[:-1], self.organisms, 8200000000))
+        c = ep.from_window(frame, self.organisms, 8200000000)
+        self.assertEqual(c.years, 100000)
+        all_cases = c.cells.sum(axis=(0,1))
+        self.assertEqual(ep.count(all_cases, "acquired"),5)
+        self.assertEqual(ep.count(all_cases, "clinical"),4)
+        self.assertEqual(ep.count(all_cases, "deaths"),2)
+        self.assertEqual(ep.count(all_cases, "symptomatic_deaths"),1)
+        self.assertEqual(ep.count(all_cases, "symptomatic_community"),2)
+        self.assertEqual(charts._ratios(all_cases, "symptomatic_admitted", "symptomatic_community"),50)
+        self.assertTrue(np.isnan(charts._ratios(c.cells[5,3],"severe","symptomatic")))
+        for where,value in [(0,1), (2,4), (16,3), (24,1), (26,3), (12,4)]:
+            trial = c.cells.copy()
+            trial[5,0,where]=value
+            with self.subTest(where=where), self.assertRaises(ValueError):
+                ep.Cohort(c.organisms, trial, c.person_days, c.world)
+        bad = frame.copy()
+        bad.loc[len(frame)-1,ep.COLUMN]="0;0"
+        with self.assertRaises(ValueError):
+            ep.from_window(bad,self.organisms,c.world)
+        bad.loc[len(frame)-1,ep.COLUMN]=";".join(["0"]*ep.WIDTH)
+        with self.assertRaisesRegex(ValueError,"disagree"):
+            ep.from_window(bad,self.organisms,c.world)
+
+    def test_snapshot_roundtrip_and_worker(self):
+        buf = StringIO()
+        ep.write_summary(buf, self.frame(), self.organisms, 8200000000)
+        self.assertIn("50.00%",buf.getvalue())
+        self.assertIn("escherichia coli / Urinary",buf.getvalue())
+        ref=paper.validate_paper_reports()["reference"]
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            txt=out/"calibration_summary_123456.txt"
+            txt.write_text("Calibration Snapshot\nTarget year: 2025\n"+buf.getvalue(), encoding="utf-8")
+            runs=[parse_file(txt)]
+            all_runs=aggregate(runs)
+            parsed=runs[0]["episode_pathways"]
+            self.assertTrue(np.array_equal(parsed.cells, ep.from_window(self.frame(),self.organisms,8200000000).cells))
+            self.assertEqual(charts.cohorts(all_runs,None)[0].world,8200000000)
+            with self.assertRaisesRegex(ValueError,"incomplete"):
+                charts.cohorts({"n_runs":2},runs+[{}])
+            for key in ("13","S9"):
+                name=paper._REPORT_KEYS[key]
+                reason,_=paper.render_paper_report(name,all_runs,runs,out/"unused.csv",txt,out,
+                                                    (ref["id"],ref["manifest_sha256"]))
+                self.assertIsNone(reason)
+                page=(out/paper._REPORTS[name]["stem"]).with_suffix(".html").read_text(encoding="utf-8")
+                self.assertIn("Escherichia coli",page)
+                self.assertIn("https://",page)
+                self.assertIn("Annual counts" if key=="S9" else "Clinical comparisons",page)
+            txt.write_text(buf.getvalue().rsplit("\n",2)[0],encoding="utf-8")
+            with self.assertRaisesRegex(ValueError,"Incomplete"):
+                parse_file(txt)
+
+    def test_comparisons_are_rate_matched_and_repeat_specific(self):
+        register = json.loads((paper.REPO_ROOT/"docs/calibration/v3/stage_5a_ii.json").read_text(encoding="utf-8"))
+        lookup = {r["key"]:r for r in register["comparisons"]}
+        self.assertEqual(register["denominator"]["population_2021"],charts.POPULATION_2021)
+        c=ep.from_window(self.frame(),self.organisms,8200000000)
+        c2=ep.Cohort(c.organisms,c.cells,c.person_days*2,c.world)
+        for key,label,values,target,bounds in charts.comparisons([c,c2]):
+            self.assertAlmostEqual(lookup[key]["proposed_rate_per_100"],target)
+            if bounds is None:
+                self.assertIsNone(lookup[key]["bounds"])
+            else:
+                for v,w in zip(bounds,lookup[key]["rate_bounds"]):
+                    self.assertAlmostEqual(v,w)
+            if key=="uti":
+                np.testing.assert_allclose(values,[.003,.0015])
+            else:
+                np.testing.assert_array_equal(values,[0,0])
+        self.assertEqual(charts._span([np.nan, np.nan]),"—")

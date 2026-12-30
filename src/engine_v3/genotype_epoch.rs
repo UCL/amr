@@ -459,6 +459,7 @@ pub struct GenotypeEpochWorkerReport {
     pub(crate) bone_summary: Box<bone::Summary>,
     pub(crate) cdi_summary: Box<cdi::Summary>,
     pub(crate) bloodstream_summary: Box<bloodstream::Summary>,
+    pub(crate) pathway_summary: pathways::Summary,
     #[cfg(test)]
     pub(crate) schema6_output_oracle: Option<Schema6OutputOracle>,
     #[cfg(test)]
@@ -4486,6 +4487,7 @@ impl GenotypeEpochRuntime {
                 &worker.bone_summary,
                 &worker.cdi_summary,
                 &worker.bloodstream_summary,
+                &worker.pathway_summary,
             );
             daily_summaries
                 .apply_clinical_episode_patches(&mut worker.clinical_episode_output.patches);
@@ -4861,6 +4863,7 @@ pub(super) mod course;
 mod external;
 pub mod journeys;
 mod late_ast;
+pub(crate) mod pathways;
 mod planned_courses;
 mod regimen;
 use crate::engine_v3::{bone_joint as bone, cdi, sti};
@@ -5692,6 +5695,7 @@ struct GenotypeShard {
     planned_courses: planned_courses::Courses,
     sti_summary: Box<sti::Summary>,
     bloodstream_summary: Box<bloodstream::Summary>,
+    pathway_summary: pathways::Summary,
     empiric: crate::engine_v3::treatment::empiric::Surveillance,
     joints: bone::Observations,
     cdi: cdi::Study,
@@ -6779,6 +6783,7 @@ impl GenotypeShard {
             planned_courses: Default::default(),
             sti_summary: Default::default(),
             bloodstream_summary: Default::default(),
+            pathway_summary: Default::default(),
             empiric: Default::default(),
             joints: Default::default(),
             cdi: Default::default(),
@@ -9098,6 +9103,9 @@ impl GenotypeShard {
             );
             if epoch + 1 == sti::END {
                 self.joints.end_window();
+                if self.daily_summary.enabled() {
+                    self.close_pathway_window();
+                }
             }
             if let Some(mut observer) = self.journeys.take() {
                 observer.follow_up(epoch as u32, self);
@@ -9359,6 +9367,7 @@ impl GenotypeShard {
             bone_summary: std::mem::take(&mut self.joints.totals),
             cdi_summary: std::mem::take(&mut self.cdi.totals),
             bloodstream_summary: std::mem::take(&mut self.bloodstream_summary),
+            pathway_summary: std::mem::take(&mut self.pathway_summary),
             #[cfg(test)]
             schema6_output_oracle: self.schema6_output_oracle.clone(),
             #[cfg(test)]
@@ -12156,6 +12165,15 @@ impl GenotypeShard {
                 carrier,
             );
             if sti::in_window(timestep) {
+                if self.daily_summary.enabled() {
+                    self.infections[bacteria_idx].course[infection_record]
+                        .observed
+                        .entry = if context.in_hospital {
+                        pathways::Entry::Hospital
+                    } else {
+                        pathways::Entry::Community
+                    };
+                }
                 self.bloodstream_summary.acquire(
                     bacteria_idx,
                     syndrome_idx as u8,
@@ -15011,6 +15029,7 @@ impl GenotypeShard {
         }
         let admitted = self.admit_person_to_hospital(person, timestep);
         if admitted {
+            self.pathway_admission(person, timestep, true);
             if let Some(observer) = &mut self.journeys {
                 observer.admitted(
                     person,
@@ -15065,6 +15084,7 @@ impl GenotypeShard {
             if !self.admit_person_to_hospital(person, timestep) {
                 continue;
             }
+            self.pathway_admission(person, timestep, false);
             if let Some(observer) = &mut self.journeys {
                 observer.admitted(person, journeys::Admission::Ordinary);
             }
@@ -16364,6 +16384,14 @@ impl GenotypeShard {
                 let i = reference.record as usize;
                 let site = inf.syndrome[i] as usize;
                 let septic = inf.clinical_flags[i] & INFECTION_CLINICAL_SEPSIS != 0;
+                if inf.course[i].observed.entry != pathways::Entry::Outside {
+                    self.pathway_summary.finish(
+                        bacteria,
+                        inf.syndrome[i],
+                        &inf.course[i],
+                        pathways::End::Death(cause),
+                    );
+                }
                 let stats = &mut self.course_by_syndrome[site];
                 stats.sepsis_ended_death += u64::from(septic);
                 if contextual_death_syndrome_cause(cause, inf.level[i], septic, site).is_some() {
@@ -19589,6 +19617,14 @@ impl GenotypeShard {
                                     u64::from(h.first_antibiotic_day.is_none()),
                                 );
                             }
+                        }
+                        if episode.observed.entry != pathways::Entry::Outside {
+                            self.pathway_summary.finish(
+                                bacteria_idx,
+                                infection.syndrome[infection_idx],
+                                episode,
+                                pathways::End::Clearance,
+                            );
                         }
                         self.course_by_syndrome[infection.syndrome[infection_idx] as usize]
                             .recovered(episode, flags);

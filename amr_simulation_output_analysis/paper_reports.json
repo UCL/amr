@@ -303,6 +303,17 @@
       "group": "projected"
     },
     {
+      "id": "make_supplementary_figure_s9_clinical_pathways",
+      "key": "S9",
+      "label": "Supplementary Figure S9",
+      "title": "Supplementary Figure S9. Clinical course by bacterium, 2022–2025",
+      "section": "Supplementary Figures",
+      "stem": "Figures/Supplementary_Figure_S9__clinical_pathways_by_bacterium",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
       "id": "make_figure_6_resistance_trend",
       "key": "6A_old",
       "label": "Diagnostic 6A",

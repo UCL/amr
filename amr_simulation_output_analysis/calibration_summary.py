@@ -25,7 +25,7 @@ if __name__ == "__main__" and not __package__:
 import numpy as np
 import pandas as pd
 
-from . import bloodstream, bone_joint, cdi, sti_treatment
+from . import bloodstream, bone_joint, cdi, episode_pathways, sti_treatment
 from .config import PlotConfig
 from .report_inputs import MANIFEST_SHA256, TOPICAL_ONLY_DRUGS, ReportInputError, ReportInputs, load_report_inputs
 from .data_loader import DataCache, get_csv_columns
@@ -5425,7 +5425,9 @@ def generate_calibration_summary(
         sti_treatment.write_summary(handle, df)
         bone_joint.write_summary(handle, df, _ordered_bacteria_slugs_from_columns(df))
         cdi.write_summary(handle,df)
-        bloodstream.write_summary(handle, df, _ordered_bacteria_slugs_from_columns(df))
+        organisms = _ordered_bacteria_slugs_from_columns(df)
+        bloodstream.write_summary(handle, df, organisms)
+        episode_pathways.write_summary(handle, df, organisms, targets.world_population)
 
     return output_path
 

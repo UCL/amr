@@ -1,5 +1,18 @@
 # V3 calibration and clinical plausibility checklist
 
+The [Stage 5A(i) review of Figure 1](calibration/v3/Stage_5A_i.html) and its
+[provisional target register](calibration/v3/stage_5a_i.json) document the
+proposed comparisons and the current scoring rules. Open the HTML locally
+for the interactive examples. Neither file supplies inputs to the simulation
+or changes how the calibration summary is scored.
+
+The [Stage 5A(ii) review](calibration/v3/Stage_5A_ii.html) and [incidence
+register](calibration/v3/stage_5a_ii.json) separate symptomatic illness from
+acquisition. Section 12.1 of the V3 manual lists the sources alongside the
+corresponding paper figure numbers. For future targets update the reference
+groups in `amr_simulation_output_analysis/target_references.py` and refresh
+the manual block using its `manual_section()` function.
+
 Use after structural development. Record the commit, resolved settings, calendar window, run IDs and random seeds for every comparison. This is a work list. The comparisons below have been deferred.
 
 ## Before fitting

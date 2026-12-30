@@ -84,9 +84,13 @@ import numpy as np
 import pandas as pd
 
 try:
+    from . import pathway_figures
+    from .target_references import source_notes, source_links
     from .report_inputs import TOPICAL_ONLY_DRUGS
     from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 except ImportError:  # Allows direct script execution from this folder.
+    import pathway_figures
+    from target_references import source_notes, source_links
     from report_inputs import TOPICAL_ONLY_DRUGS
     from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 
@@ -547,6 +551,13 @@ def _save_figure(
     if note:
         notes.append(note)
     notes.extend(footnotes)
+    if fig is not None:
+        # The Figure 2 panel renderer receives its notes from the caller
+        # holding the reference identity. It has no aggregate of its own.
+        if not stem.startswith("Figure_2"):
+            reference = (agg or {}).get("meta", {}).get("summary_reference_set")
+            if not stem.startswith("Figure_1__") or reference == "amr.v3.summary.v2":
+                notes.extend(source_notes(stem))
     body += _html_footnotes(notes)
     body += "</body></html>"
     html_path = fig_dir / f"{stem}.html"
@@ -576,7 +587,8 @@ _HEADLINE_TARGET_SOURCE_NOTES = [
     "convergence in antibiotic consumption between 2000 and 2015. <em>PNAS</em> "
     "115:E3463-E3470. The model uses a person-prevalence proxy for daily users, rather "
     "than DDD-equivalent consumption.",
-    "Annual infection incidence uses a derived 20% target (plausible range 15–30%) "
+    "Acquisition incidence counts a person once on each day with one or more new infections. "
+    "The reference is 20 acquisition days per 100 person-years (plausible range 15–30), "
     "informed by WHO FERG estimates for selected organisms (Majowicz et al., 2026).",
     "The bacterial sepsis benchmark of 70 million cases per year (plausible range "
     "50–100 million) is a model assumption informed by the GBD 2021 Global Sepsis "
@@ -606,8 +618,8 @@ _MORTALITY_TARGET_SOURCE_NOTES = [
 ]
 
 _CARRIAGE_TARGET_SOURCE_NOTES = [
-    "Carriage target/observed-estimate values are drawn from published cross-sectional "
-    "carriage surveys; individual source details are given in the model description.",
+    "The carriage references mix survey estimates, assumptions and design constraints. "
+    "The model description and range register give their scope and limitations.",
     "Carriage values are percentages of the world population carrying the organism "
     "asymptomatically in the modelled microbiome/carriage compartment.",
 ]
@@ -2378,6 +2390,8 @@ def make_figure_2_paper_parts(
     for key in [part] if part else list(_F2_PAPER_PARTS):
         stem, group, _ = _F2_PAPER_PARTS[key]
         part_notes = list(notes)
+        if agg.get("meta", {}).get("summary_reference_set") == "amr.v3.summary.v2":
+            part_notes.extend(source_notes(stem))
         if key == "2iii" and unlisted:
             part_notes.append(
                 f"This part also shows bacteria outside the listed groups: {escape(', '.join(unlisted))}."
@@ -2404,7 +2418,7 @@ def make_figure_2_calibration_resistance_fit(
 # Figures 2A and 2B — Resistance among active-infection person-days by care setting
 # ---------------------------------------------------------------------------
 
-# Schema 13 records two matching daily counts for each care setting: the active
+# Schema 14 records two matching daily counts for each care setting: the active
 # infection records of a bacterium, and those with a positive stored resistance
 # value for a drug. Both are counted at the end of the day and use the person's
 # hospital tag from the start of that day, so their sums over days are person-days.
@@ -2642,8 +2656,8 @@ def _f2_setting_person_days(
             window = baseline.loc[selected]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("13").all():
-                raise ValueError("schema 13 is required on each selected day")
+            if not window["simulation_summary_schema_version"].eq("14").all():
+                raise ValueError("schema 14 is required on each selected day")
             days.extend(step[selected].tolist())
             run_ids.update(window["run_id"])
             infected = {
@@ -2820,7 +2834,7 @@ def _make_figure_2_setting_resistance_fit(
         unavailable(
             "no-eligible-runs",
             f"No run supplied measured {setting} active-infection person-days for 2022–2025. "
-            "Each run needs the schema 13 simulation CSV recorded by its own calibration summary, "
+            "Each run needs the schema 14 simulation CSV recorded by its own calibration summary, "
             f"with valid daily {setting} counts on every baseline day. Nothing is substituted "
             "for a run that lacks them.",
             problems,
@@ -2890,6 +2904,8 @@ def _make_figure_2_setting_resistance_fit(
         f"  {label}: {len(setting_runs)} of {len(runs)} run(s) contribute; "
         f"summary mode = {mode}."
     )
+    if agg.get("meta", {}).get("summary_reference_set") == "amr.v3.summary.v2":
+        notes.extend(source_notes(stem))
     _render_resistance_panel(
         class_summary.reset_index(drop=True),
         out_dir,
@@ -3446,7 +3462,7 @@ def _figure_7_rows_from_simulation_csv(
 
     header = _simulation_csv_columns(csv_path)
     if not header or not set(_F7_REQUIRED_COLUMNS).issubset(header):
-        report("missing required schema-13 regional observations or run metadata")
+        report("missing required schema-14 regional observations or run metadata")
         return []
     if any(f"{name}.1" in header for name in _F7_REQUIRED_COLUMNS):
         report("duplicate regional input columns")
@@ -3476,8 +3492,8 @@ def _figure_7_rows_from_simulation_csv(
             or not 1 <= int(ids.iloc[0]) <= 1_000_000):
         report("expected one valid baseline run ID")
         return []
-    if not window["simulation_summary_schema_version"].eq("13").all():
-        report("schema 13 is required throughout the baseline window")
+    if not window["simulation_summary_schema_version"].eq("14").all():
+        report("schema 14 is required throughout the baseline window")
         return []
     if not window["regional_resistance_collected"].eq("1").all():
         report("regional observations were not collected throughout the baseline window")
@@ -6513,6 +6529,7 @@ def _st2_notes_html(multiple_runs: bool, missing_columns: list[str], target_inco
             f"{target_inconsistency_count} row{'s' if target_inconsistency_count != 1 else ''} had target values that varied across runs; "
             "the first non-missing target is displayed and the row is flagged."
         )
+    notes.extend(source_notes("", table=True))
     return _html_footnotes(notes)
 
 
@@ -8562,7 +8579,7 @@ _SF5_TITLE = "Supplementary Figure S5. Diagnostic testing and targeted-treatment
 _SF5_STEM = _report_stem("make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade")
 _SF5_COLLECTION_ENABLED_COLUMN = "diagnostic_cascade_collection_enabled"
 _SF5_SCHEMA_COLUMN = "simulation_summary_schema_version"
-_SF5_REQUIRED_MESSAGE = "S5 requires a schema-13 simulation summary with diagnostic-cascade collection enabled."
+_SF5_REQUIRED_MESSAGE = "S5 requires a schema-14 simulation summary with diagnostic-cascade collection enabled."
 _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "eligible",
@@ -8761,8 +8778,8 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             problems.append(f"{csv_path.name}: simulation CSV has no rows.")
             continue
 
-        if not df[_SF5_SCHEMA_COLUMN].eq("13").all():
-            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 13.")
+        if not df[_SF5_SCHEMA_COLUMN].eq("14").all():
+            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 14.")
             continue
         run_id = csv_path.stem
         if "run_id" in df.columns:
@@ -9744,6 +9761,53 @@ def _sf7_incidence(table: pd.DataFrame | None) -> dict[str, tuple[float, float, 
     return incidence
 
 
+def _episode_run_note(cohorts):
+    aggregation = ("One simulation." if len(cohorts) == 1 else
+                   f"{len(cohorts)} simulations. Each rate or percentage is calculated within run. "
+                   "Points and table values show medians. Table intervals and simulation whiskers "
+                   "where drawn show 5th–95th percentiles across runs with a denominator.")
+    return (aggregation + " Acquisitions in 2022–25 are followed to clearance, death or the end of 2025. "
+            "Later acquisitions have less follow-up. Open episodes count events observed so far. "
+            "A dash denotes no denominator or no supplied reference interval.")
+
+
+_S9_ID = "make_supplementary_figure_s9_clinical_pathways"
+_S9_MESSAGE = "S9 requires complete 2022–2025 episode pathway counts in the calibration snapshot."
+
+
+def make_supplementary_figure_s9_clinical_pathways(agg: dict, out_dir: Path, *, runs=None):
+    stem = _report_stem(_S9_ID)
+    title = _REPORTS[_S9_ID]["title"]
+    cohorts = pathway_figures.cohorts(agg, runs)
+    if not cohorts:
+        _save_figure(None, out_dir, stem, title, _S9_MESSAGE, [], status="unavailable")
+        return
+    fig, organisms, sites, pairs = pathway_figures.supplementary(cohorts)
+    _save_figure(
+        fig, out_dir, stem, title,
+        "Outcomes by primary site and organism. Percentages use the eligible episodes in each column.",
+        [
+            "Symptoms use all acquisitions. Admission uses symptomatic episodes acquired outside "
+            "hospital. The remaining columns use all symptomatic episodes. Episodes in hospital "
+            "at acquisition cannot count as new admissions.",
+            "Care is a clinical consultation including inpatient assessment. Treatment is an antibiotic "
+            "linked to this episode, including a course already used for another reason. "
+            "Events overlap and may occur in different orders.",
+            "Deaths during the infection include all causes. Admission or death can relate to another "
+            "illness and can appear for more than one organism. The calibration summary also counts "
+            "sepsis without symptoms and separates death causes.",
+            _episode_run_note(cohorts),
+        ], agg=agg, extra_html="<h2>Clinical percentages by syndrome</h2>" + _html_table(sites)
+        + "<h2>Clinical percentages by organism</h2>" + _html_table(organisms)
+        + "<details><summary>Organism and site combinations with acquisitions</summary>"
+        + _html_table(pairs) + "</details>"
+        + f"<details><summary>Annual counts in millions at {cohorts[0].world:,} people, including causes of death</summary>"
+        + "<p>All acquisitions, including sepsis without ordinary symptoms. The first row is a total across "
+          "episodes. Site and organism rows are two breakdowns of the same total.</p>"
+        + _html_table(pathway_figures.absolute_outcomes(cohorts)) + "</details>",
+    )
+
+
 def make_figure_13_active_infection_incidence(
     agg: dict,
     out_dir: Path,
@@ -9755,6 +9819,29 @@ def make_figure_13_active_infection_incidence(
     Pass the parsed runs when they are available. The combined table in agg is
     already rounded, which can turn a small positive incidence into zero.
     """
+    cohorts = pathway_figures.cohorts(agg, runs)
+    if cohorts:
+        fig, table, clinical = pathway_figures.figure13(cohorts)
+        notes = [
+            "Panel A counts accepted acquisitions by original organism and episodes with at least one "
+            "symptomatic observation. A recurrence within the same episode is counted once. "
+            "The scale is linear through 0.01 and logarithmic above it. Zero is a measured count.",
+            "Panel B uses symptomatic gastrointestinal episodes at site 7 and symptomatic urinary "
+            "episodes at site 1 across all organisms. Typhoid and invasive Salmonella include "
+            "symptoms or sepsis at any primary site. These provisional comparisons do not affect scoring.",
+            "Global 2021 references per 100 use 7,919,937,187 people. The external intervals describe "
+            "source uncertainty. The 2022–25 simulations are compared on a person-year basis. "
+            + source_links("world ferg uti typhoid invasive"),
+            "The Campylobacter estimate covers more species than C. jejuni. The E. coli GI point "
+            "combines four diarrhoeal groups for sensitivity only. No joint interval is assumed. "
+            "The urinary reference covers all causes. No diarrhoeal estimate is applied to all-site E. coli.",
+            _episode_run_note(cohorts),
+        ]
+        _save_figure(fig, out_dir, _SF7_STEM, _SF7_TITLE,
+                     "Incidence per 100 person-years, by acquisition cohort and clinical presentation.",
+                     notes, agg=agg, extra_html="<h2>Clinical comparisons</h2>" + _html_table(clinical)
+                     + "<h2>All active organisms</h2>" + _html_table(table))
+        return {"generated": "real data", "bacteria_included": len(table), "n_runs": len(cohorts)}
     notes: list[str] = []
     tables: list[dict[str, tuple[float, float, float] | None]] = []
     for run in [agg] if runs is None else runs:
@@ -10684,7 +10771,6 @@ def make_figure_14_infection_deaths_by_region_age(
 # bands, including the open upper band. The marker is a model proxy only.
 _CFR_STEM = _report_stem("make_figure_15_case_fatality")
 _CFR_TITLE = "Figure 15. 30-day case fatality by bacterial resistance phenotype, 2022–2025"
-_CFR_SOURCE = "https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43"
 _CFR_BANDS = ((0, 5, "<5%"), (5, 10, "5–10%"), (11, 20, "11–20%"), (21, 30, "21–30%"), (30, 100, ">30%"))
 # Bacterium slug, marker drug, display name, WHO resistance class, band index.
 _CFR_GROUPS = (
@@ -10752,8 +10838,8 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
             window = baseline.loc[days.ge(first) & days.lt(stop)]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("13").all():
-                raise ValueError("schema 13 required")
+            if not window["simulation_summary_schema_version"].eq("14").all():
+                raise ValueError("schema 14 required")
             run_ids.update(window["run_id"])
             counts = [_f2_setting_exact_counts(window[name]) for name in _CFR_COLUMNS]
             for day, vector, values in zip(window["time_step"], window[acquisitions], zip(*counts)):
@@ -10896,14 +10982,13 @@ def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict
 
     if not included:
         _save_figure(None, out_dir, _CFR_STEM, _CFR_TITLE,
-                     "Figure 15 requires a complete 2022–2025 baseline window with schema 13 follow-up counts.",
+                     "Figure 15 requires a complete 2022–2025 baseline window with schema 14 follow-up counts.",
                      excluded, status="no-eligible-runs")
         return
 
     note = ("Each percentage uses the sum of deaths divided by the sum of new episodes "
             f"across {len(included)} included run(s). Each episode has 30 complete days of follow-up.")
     notes = [
-        f'<a href="{_CFR_SOURCE}">WHO Bacterial Priority Pathogens List, 2024, Annex 2, Table A2.1</a>. '
         "The shaded bands are broad reference ranges for resistant infections. WHO includes 30-day "
         "and in-hospital mortality. Differences in patient mix and follow-up limit direct comparison.",
         "Resistance is classified at acquisition using the model marker in the table. "
@@ -11360,6 +11445,7 @@ def _paper_calls(
             make_supplementary_figure_s8_infection_outcome_pathway, csv_paths, out, agg=agg,
             columns=_ST1_REQUIRED_VECTOR_COLUMNS,
         ),
+        _S9_ID: _PaperCall(make_supplementary_figure_s9_clinical_pathways, agg, out, runs=runs),
         "make_figure_6_resistance_trend": _PaperCall(make_figure_6_resistance_trend, csv_paths, out),
         "make_figure_6c_serious_r_trend_by_bacterium": _PaperCall(
             make_figure_6c_serious_r_trend_by_bacterium, csv_paths, out,
@@ -11462,7 +11548,12 @@ def _single_page_eligibility(
         if _sf2_summarise_panel_a(panel).empty or _sf2_summarise_classes(classes).empty:
             return "The available report rows cannot populate all three panels without a placeholder.", []
         return None, ["microbiome by bacterium", "microbiome by drug class", "microbiome compared with active infection"]
+    elif name == _S9_ID:
+        if not pathway_figures.cohorts(agg, parsed):
+            return _S9_MESSAGE, []
     elif name == "make_figure_13_active_infection_incidence":
+        if pathway_figures.cohorts(agg, parsed):
+            return None, []
         frame = agg.get("bacteria_infections")
         if frame is None or frame.empty:
             return "The infection comparison section is absent.", []

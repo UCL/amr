@@ -298,6 +298,7 @@ impl Episode {
 // An exposure means any current antibiotic during the episode, irrespective of indication.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Observation {
+    pub(super) entry: super::pathways::Entry,
     pub(super) prescribed: bool,
     pub(super) inpatient: bool,
     pub(super) sepsis_counted: bool,

@@ -99,8 +99,9 @@ class ReportSourceIdentityTests(unittest.TestCase):
             "value,count," + ",".join(f"x{i}" for i in range(4100)) + "\n"
             + ("10,20" + ",0" * 4100 + "\n") * 2
         )
-        first.write_text(payload, encoding="ascii")
-        second.write_text(payload, encoding="ascii")
+        # The native writer uses LF. Preserve its byte count on Windows too.
+        first.write_text(payload, encoding="ascii", newline="\n")
+        second.write_text(payload, encoding="ascii", newline="\n")
         fields = ["value", "count"]
         with (
             patch.object(sharing.shutil, "disk_usage", return_value=SimpleNamespace(free=64)),
@@ -114,7 +115,7 @@ class ReportSourceIdentityTests(unittest.TestCase):
         from . import shared_csv_columns as sharing
         first = self.work / "source.csv"
         payload = "a,b," + ",".join(f"x{i}" for i in range(4100)) + "\n1,2" + ",0" * 4100 + "\n"
-        first.write_text(payload, encoding="ascii")
+        first.write_text(payload, encoding="ascii", newline="\n")
         fields = ["a", "b"]
         identity = sharing.source_fingerprint(first)
         with (
@@ -122,6 +123,6 @@ class ReportSourceIdentityTests(unittest.TestCase):
             sharing.SharedCsvColumns(lambda _: fields, self.out) as cache,
         ):
             self.assertIsNotNone(cache.read(first, fields, lambda p: p.read_bytes(), mode="literal"))
-            first.write_text(payload.replace("\n1,2", "\n3,4"), encoding="ascii")
+            first.write_text(payload.replace("\n1,2", "\n3,4"), encoding="ascii", newline="\n")
             with self.assertRaisesRegex(ValueError, "Source changed"):
                 cache.verify_sources()

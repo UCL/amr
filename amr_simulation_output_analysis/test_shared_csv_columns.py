@@ -87,7 +87,7 @@ def daily_values(step, year):
         return ";".join(str(base + count(index, 5)) for index in range(len(BACTERIA)))
 
     row = {
-        "run_id": 123456, paper._SF5_SCHEMA_COLUMN: 13, paper._SF5_COLLECTION_ENABLED_COLUMN: 1,
+        "run_id": 123456, paper._SF5_SCHEMA_COLUMN: 14, paper._SF5_COLLECTION_ENABLED_COLUMN: 1,
         "regional_resistance_collected": 1,
         paper._SF1_NUMERATOR_COLUMN: vector(3.5), paper._SF1_DENOMINATOR_COLUMN: vector(9),
         paper._F6_PEOPLE_COLUMN: 100 + count(0, 5),
@@ -337,7 +337,8 @@ class ActiveFigureTests(SharingCase):
         """The renderer and its catalog also work without the optional CSV helper."""
         folder = self.root / "isolated"
         folder.mkdir()
-        for name in ("make_paper_tables", "calibration_target_ranges", "run_identity", "parse_calibration"):
+        for name in ("make_paper_tables", "calibration_target_ranges", "run_identity", "parse_calibration",
+                     "episode_pathways", "pathway_figures", "report_inputs", "target_references"):
             shutil.copy(Path(paper.__file__).with_name(f"{name}.py"), folder)
         shutil.copy(paper._CATALOG_PATH, folder)
         code = (

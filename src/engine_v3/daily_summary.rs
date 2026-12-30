@@ -1,7 +1,7 @@
 use std::cell::UnsafeCell;
 
 use crate::engine_v3::genotype::ResistanceCompartment;
-use crate::engine_v3::genotype_epoch::bloodstream;
+use crate::engine_v3::genotype_epoch::{bloodstream, pathways};
 
 const CACHE_LINE_WORDS: usize = 64 / std::mem::size_of::<u64>();
 pub const V1_OUTPUT_SYNDROME_COUNT: usize = 10;
@@ -717,6 +717,7 @@ pub struct DailySummaryLog {
     bone: Option<Box<super::bone_joint::Summary>>,
     cdi: Option<Box<super::cdi::Summary>>,
     bloodstream: Option<Box<bloodstream::Summary>>,
+    pathways: Option<pathways::Summary>,
     layout: DailySummaryLayout,
     epochs: Vec<u64>,
     count_rows: Vec<u64>,
@@ -729,6 +730,7 @@ impl DailySummaryLog {
             bone: None,
             cdi: None,
             bloodstream: None,
+            pathways: None,
             layout,
             epochs: Vec::new(),
             count_rows: Vec::new(),
@@ -742,6 +744,7 @@ impl DailySummaryLog {
         bone: &super::bone_joint::Summary,
         cdi: &super::cdi::Summary,
         blood: &bloodstream::Summary,
+        episodes: &pathways::Summary,
     ) {
         // One set of totals regardless of horizon. Require the full daily window.
         let Some(last) = self
@@ -766,6 +769,9 @@ impl DailySummaryLog {
         self.bloodstream
             .get_or_insert_with(Default::default)
             .merge(blood);
+        self.pathways
+            .get_or_insert_with(Default::default)
+            .merge(episodes);
     }
 
     pub fn layout(&self) -> DailySummaryLayout {
@@ -786,6 +792,7 @@ impl DailySummaryLog {
     pub fn resident_bytes(&self) -> usize {
         self.epochs.capacity() * std::mem::size_of::<u64>()
             + self.count_rows.capacity() * std::mem::size_of::<u64>()
+            + usize::from(self.pathways.is_some()) * pathways::WIDTH * std::mem::size_of::<u64>()
             + usize::from(self.bloodstream.is_some()) * std::mem::size_of::<bloodstream::Summary>()
             + usize::from(self.cdi.is_some()) * std::mem::size_of::<super::cdi::Summary>()
             + usize::from(self.bone.is_some()) * std::mem::size_of::<super::bone_joint::Summary>()
@@ -794,6 +801,11 @@ impl DailySummaryLog {
 
     pub fn fingerprint(&self) -> u64 {
         let mut fingerprint = 0xD6E8_FEB8_6659_FD93u64;
+        if let Some(episodes) = &self.pathways {
+            for &n in episodes.0.iter() {
+                fingerprint = fingerprint.rotate_left(7) ^ n;
+            }
+        }
         if let Some(blood) = &self.bloodstream {
             for &n in &blood.0 {
                 fingerprint = fingerprint.rotate_left(7) ^ n;
@@ -832,6 +844,10 @@ impl DailySummaryLog {
         let epoch = *self.epochs.get(index)?;
         let start = index * self.layout.count_len;
         Some(DailySummaryRow {
+            pathways: self
+                .pathways
+                .as_ref()
+                .filter(|_| epoch == super::sti::END - 1),
             bloodstream: self
                 .bloodstream
                 .as_deref()
@@ -906,6 +922,7 @@ pub struct DailySummaryRow<'a> {
     pub(crate) bone: Option<&'a super::bone_joint::Summary>,
     pub(crate) cdi: Option<&'a super::cdi::Summary>,
     pub(crate) bloodstream: Option<&'a bloodstream::Summary>,
+    pub(crate) pathways: Option<&'a pathways::Summary>,
     epoch: u64,
     layout: DailySummaryLayout,
     counts: &'a [u64],
@@ -5223,19 +5240,24 @@ mod tests {
         let mut cd = crate::engine_v3::cdi::Summary::default();
         let mut blood = bloodstream::Summary::default();
         blood.0[1] = 6;
+        let mut episodes = pathways::Summary::default();
+        episodes.0[0] = 7;
         cd.0[1] = 5;
         worker.0[0][0] = 3;
         for day in sti::FIRST..sti::END - 1 {
             log.push(day, &counts);
         }
-        log.merge_window(&worker, &bone, &cd, &blood);
+        log.merge_window(&worker, &bone, &cd, &blood, &episodes);
         assert!(log.sti.is_none());
         assert!(log.bloodstream.is_none());
+        assert!(log.pathways.is_none());
         log.push(sti::END - 1, &counts);
-        log.merge_window(&worker, &bone, &cd, &blood);
-        log.merge_window(&worker, &bone, &cd, &blood);
+        log.merge_window(&worker, &bone, &cd, &blood, &episodes);
+        log.merge_window(&worker, &bone, &cd, &blood, &episodes);
         assert!(log.row(0).unwrap().sti.is_none());
         assert!(log.row(0).unwrap().bloodstream.is_none());
+        assert!(log.row(0).unwrap().pathways.is_none());
+        assert_eq!(log.row(log.len() - 1).unwrap().pathways.unwrap().0[0], 14);
         assert_eq!(
             log.row(log.len() - 1).unwrap().bloodstream.unwrap().0[1],
             12
@@ -5461,6 +5483,7 @@ mod tests {
             bone: None,
             cdi: None,
             bloodstream: None,
+            pathways: None,
             epoch: 7,
             layout,
             counts: frame.counts(),
@@ -5530,6 +5553,7 @@ mod tests {
             bone: None,
             cdi: None,
             bloodstream: None,
+            pathways: None,
             epoch: 8,
             layout,
             counts: frame.counts(),

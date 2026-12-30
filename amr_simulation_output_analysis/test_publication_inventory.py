@@ -59,6 +59,7 @@ FIGURES = {
     "Supplementary_Figure_S5__diagnostic_testing_targeted_treatment_cascade": False,
     S6: True,
     S8: True,
+    "Supplementary_Figure_S9__clinical_pathways_by_bacterium": False,
     "Figure_6A_old__resistance_trends": True,
     SERIOUS_R_TRENDS: False,
 }
@@ -129,7 +130,7 @@ def daily_stocks(bacterium, hospital, community):
 
 def write_csv(path, counts):
     """Record the same counts on every baseline day of 2022–2025."""
-    daily_frame().assign(simulation_summary_schema_version=13, **counts).to_csv(path, index=False)
+    daily_frame().assign(simulation_summary_schema_version=14, **counts).to_csv(path, index=False)
 
 
 def table(heading, columns, rows):
