@@ -9075,6 +9075,10 @@ impl GenotypeShard {
                 activity_checksum,
                 pass_mdr_tb_multidrug_bonus_applications,
             ) = self.apply_activity(epoch, seed);
+            if let Some(mut observer) = self.journeys.take() {
+                observer.after_activity(epoch, self);
+                self.journeys = Some(observer);
+            }
             activity_pairs = activity_pairs.wrapping_add(pass_activity_pairs);
             activity_deferred_records =
                 activity_deferred_records.wrapping_add(pass_activity_deferred_records);
@@ -9145,6 +9149,10 @@ impl GenotypeShard {
                 pass_hgt_donor_predicate_rejections,
                 hgt_checksum,
             ) = self.progress_hgt_uniform(epoch, seed);
+            if let Some(mut observer) = self.journeys.take() {
+                observer.after_transfer(self);
+                self.journeys = Some(observer);
+            }
             mechanism_events = mechanism_events.wrapping_add(pass_hgt_mechanism_evaluations);
             hgt_mechanism_evaluations =
                 hgt_mechanism_evaluations.wrapping_add(pass_hgt_mechanism_evaluations);
@@ -19097,6 +19105,7 @@ impl GenotypeShard {
                 );
                 // First immune control can leave the same positive record in place.
                 // Only final clearance releases diagnostics, carriage and episode ownership.
+                let before_immune = next;
                 let immune_clearance = if sti_kind.is_some() {
                     // The acute phase may settle before microbiological clearance.
                     // The independent spontaneous clearance clock also runs on quiet days.
@@ -19694,15 +19703,17 @@ impl GenotypeShard {
                             treatments,
                             care_population.is_hospitalized(person),
                             self.immunodeficient_by_person[person] != 0,
-                            Some((
-                                previous_level,
+                            Some(journeys::Progression {
+                                opening: previous_level,
                                 hazard,
-                                adjusted_antibiotic_effect(
+                                before_immune,
+                                immune_event,
+                                reduction: adjusted_antibiotic_effect(
                                     previous_level,
                                     infection.antibiotic_effect[infection_idx],
                                     infection.response_multiplier[infection_idx],
                                 ),
-                            )),
+                            }),
                             exit,
                         );
                     }

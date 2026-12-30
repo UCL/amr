@@ -106,6 +106,8 @@ type Key = (u64, usize, usize, u32);
 
 #[derive(Debug, Clone)]
 struct Trace {
+    properties: BTreeMap<usize, (f64, f64)>,
+    biology: Option<Biology>,
     stream: u64,
     local: usize,
     syndrome: u8,
@@ -121,6 +123,218 @@ struct Trace {
     review: Option<Review>,
 }
 
+// Only sampled episodes take part in these observations. Copy the state
+// between activity and progression: later changes to the majority or the
+// microbiome must not retrospectively change the calculated drug activity.
+#[derive(Debug, Clone, Copy, Default)]
+struct ResponseClock {
+    reference: Option<f64>,
+    due: Option<i64>,
+}
+
+impl ResponseClock {
+    fn at(shard: &GenotypeShard, b: usize, i: usize, day: i64) -> Self {
+        let inf = &shard.infections[b];
+        let age = inf.days_on_treatment[i];
+        if age < 0 || inf.course[i].treatment_drugs == 0 {
+            return Self::default();
+        }
+        let treatment = &shard.treatment_program;
+        let pending =
+            treatment.treatment_failure_enabled() && inf.treatment_failure_assessed[i] == 0;
+        Self {
+            reference: Some(inf.level_at_treatment_start[i]),
+            due: pending.then(|| {
+                day - i64::from(age)
+                    + i64::from(treatment.treatment_failure_assessment_day(b, inf.syndrome[i]))
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Biology {
+    any: u64,
+    majority: u64,
+    carriage: Option<u64>,
+    end: Option<(u64, u64)>,
+    exposure: String,
+    baseline: f64,
+    growth: f64,
+    response: f64,
+    total: f64,
+    controlled: bool,
+    clock: ResponseClock,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Progression {
+    pub(super) opening: f64,
+    pub(super) hazard: f64,
+    pub(super) reduction: f64,
+    pub(super) before_immune: f64,
+    pub(super) immune_event: bool,
+}
+
+impl Sampler {
+    pub(super) fn after_activity(&mut self, step: u64, shard: &GenotypeShard) {
+        use std::fmt::Write as _;
+        for (&(p, b), key) in &self.active {
+            let Some(r) = shard.person_infections.find_bacteria(p, b) else {
+                continue;
+            };
+            let i = r.record as usize;
+            let inf = &shard.infections[b];
+            let trace = self.retained.get_mut(key).unwrap();
+            if trace.stream != inf.stream[i] {
+                continue;
+            }
+            let eligible =
+                resistance_activity_eligible(step, inf.resistance_activity_eligible_day[i]);
+            let profile = shard.infection_genotypes.profile(b, inf.profile[i]);
+            let site = inf.syndrome[i] as usize;
+            let mut entries = String::new();
+            let program = &shard.program;
+            let mut exposures = shard.treatments.activity_exposures_for_person(p).to_vec();
+            exposures.sort_unstable_by_key(|x| x.drug);
+            for x in exposures {
+                let d = x.drug as usize;
+                if x.level <= 0.0 && !shard.treatments.has_current_drug(p, d) {
+                    continue;
+                }
+                let penetration =
+                    program.syndrome_drug_penetration()[site * program.drug_count() + d];
+                let any_r = profile[d];
+                let [actual, potential, retained, potency] =
+                    activity_terms(program, b, d, site, x.level, any_r);
+                trace.properties.entry(d).or_insert((potency, penetration));
+                let status = if !shard.treatments.reaches_infection(p, b, d) {
+                    "excluded"
+                } else if !eligible {
+                    "deferred"
+                } else {
+                    "applied"
+                };
+                let (potential, actual) = if status == "applied" {
+                    (potential, actual)
+                } else {
+                    (0.0, 0.0)
+                };
+                if !entries.is_empty() {
+                    entries.push('|');
+                }
+                write!(
+                    &mut entries,
+                    "{}:{}:{any_r}:{retained}:{potential}:{actual}:{status}",
+                    DRUG_SHORT_NAMES[d], x.level
+                )
+                .unwrap();
+            }
+            let controlled = inf.course[i].immune_controlled;
+            trace.biology = Some(Biology {
+                any: inf.any_mask[i],
+                majority: inf.majority_mask[i],
+                carriage: shard
+                    .microbiomes
+                    .contains(p, b)
+                    .then(|| shard.microbiomes.mask(p, b)),
+                end: None,
+                exposure: entries,
+                baseline: inf.baseline_change[i],
+                growth: if controlled {
+                    0.0
+                } else {
+                    inf.baseline_change[i]
+                },
+                response: inf.response_multiplier[i],
+                total: inf.antibiotic_effect[i],
+                controlled,
+                clock: ResponseClock::at(shard, b, i, trace.days.len() as i64),
+            });
+        }
+    }
+
+    pub(super) fn after_transfer(&mut self, shard: &GenotypeShard) {
+        // Cleared and deceased episodes have already left the active map.
+        self.active.retain(|&(p, b), key| {
+            let trace = self.retained.get_mut(key).unwrap();
+            if let Some(r) = shard.person_infections.find_bacteria(p, b) {
+                let inf = &shard.infections[b];
+                let i = r.record as usize;
+                if inf.stream[i] == trace.stream {
+                    if let Some(row) = trace.days.last_mut().and_then(|d| d.biology.as_mut()) {
+                        row.end = Some((inf.any_mask[i], inf.majority_mask[i]));
+                    }
+                }
+            }
+            trace.days.len() < self.selection.days as usize
+        });
+    }
+}
+
+fn write_model_state(
+    writer: &mut impl Write,
+    row: &Day,
+    trace: &Trace,
+    day: u32,
+    labels: &[&str],
+) -> io::Result<()> {
+    write!(writer, ",")?;
+    if day == 0 {
+        for (idx, (&d, &(potency, penetration))) in trace.properties.iter().enumerate() {
+            if idx != 0 {
+                write!(writer, "|")?;
+            }
+            write!(writer, "{}:{potency}:{penetration}", DRUG_SHORT_NAMES[d])?;
+        }
+    }
+    if let (Some(b), Some(x)) = (&row.biology, &row.details) {
+        let q = x
+            .progression
+            .expect("sampled activity requires progression");
+        let change = match (b.controlled, x.controlled) {
+            _ if row.state.starts_with("cleared") => "cleared",
+            (false, true) => "gained",
+            (true, false) => "lost",
+            _ => "unchanged",
+        };
+        write!(
+            writer,
+            ",{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            b.exposure,
+            names(b.any, labels),
+            names(b.majority, labels),
+            u8::from(b.carriage.is_some()),
+            names(b.carriage.unwrap_or(0), labels),
+            names(b.end.map_or(0, |x| x.0), labels),
+            names(b.end.map_or(0, |x| x.1), labels),
+            b.baseline,
+            b.growth,
+            b.response,
+            b.total,
+            q.before_immune,
+            u8::from(q.immune_event),
+            change
+        )?;
+    } else {
+        // No infection update on a death or follow-up day.
+        write!(writer, "{}", ",".repeat(14))?;
+    }
+    for clock in [
+        row.biology.as_ref().map(|b| b.clock),
+        row.review.as_ref().map(|r| r.clock),
+    ] {
+        let clock = clock.unwrap_or_default();
+        write!(
+            writer,
+            ",{},{}",
+            clock.reference.map(|v| v.to_string()).unwrap_or_default(),
+            clock.due.map(|d| d.to_string()).unwrap_or_default()
+        )?;
+    }
+    writeln!(writer)
+}
+
 // A person-level transition can be seen in several simultaneous journeys.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Admission {
@@ -131,6 +345,7 @@ pub(super) enum Admission {
 
 #[derive(Debug, Clone)]
 struct Day {
+    biology: Option<Biology>,
     late_report: Option<u64>,
     recovered_ast_stops: u64,
     admission: Option<Admission>,
@@ -148,6 +363,7 @@ struct Day {
 // progression. There is no pre-prescribing observation on acquisition day.
 #[derive(Debug, Clone)]
 struct Review {
+    clock: ResponseClock,
     symptomatic: bool,
     severe: bool,
     sepsis: bool,
@@ -228,7 +444,7 @@ struct ClinicalDay {
     ast: &'static str,
     reported: u64,
     // No progression draw on the day of death.
-    progression: Option<(f64, f64, f64)>, // previous burden, immune probability, drug reduction
+    progression: Option<Progression>,
 }
 
 #[derive(Debug, Clone)]
@@ -318,6 +534,8 @@ impl Sampler {
         let ep = slab.course[i];
         let general = slab.course_centre.is_some();
         self.offer(day, global, local, b, slab.syndrome[i], || Trace {
+            properties: BTreeMap::new(),
+            biology: None,
             stream: slab.stream[i],
             local,
             syndrome: slab.syndrome[i],
@@ -353,7 +571,9 @@ impl Sampler {
                 &shard.infection_genotypes,
                 &shard.testing_program,
             );
-            self.retained.get_mut(key).unwrap().review = Some(Review {
+            let trace = self.retained.get_mut(key).unwrap();
+            trace.review = Some(Review {
+                clock: ResponseClock::at(shard, b, i, trace.days.len() as i64 - 1),
                 symptomatic: flags & INFECTION_CLINICAL_SYMPTOMATIC != 0,
                 severe: flags & INFECTION_CLINICAL_SEVERE_SYMPTOMATIC != 0,
                 sepsis: flags & INFECTION_CLINICAL_SEPSIS != 0,
@@ -483,7 +703,7 @@ impl Sampler {
         treatments: &TreatmentExposureStore,
         inpatient: bool,
         deficient: bool,
-        progression: Option<(f64, f64, f64)>,
+        progression: Option<Progression>,
         exit: Option<&'static str>,
     ) {
         let p = inf.person[i] as usize;
@@ -542,9 +762,10 @@ impl Sampler {
                 .get(&(p, b, trace.stream))
                 .copied()
                 .unwrap_or_default(),
+            biology: trace.biology.take(),
             details: Some(details),
         });
-        if exit.is_some() || trace.days.len() >= self.selection.days as usize {
+        if exit.is_some() {
             self.active.remove(&(p, b));
             if cleared {
                 self.follow.push((key, key.3 + trace.days.len() as u32 - 1));
@@ -584,6 +805,7 @@ impl Sampler {
                     .get(&(p, key.2, trace.stream))
                     .copied()
                     .unwrap_or_default(),
+                biology: None,
                 details: None,
             });
             !dead && day - cleared < FOLLOW_UP
@@ -700,7 +922,7 @@ fn drug_list(
     (drugs, sources.join("|"))
 }
 
-const HEADER: &str = "schema,run_id,seed,workers,simulation_start,maximum_days,filter_bacterium,filter_syndrome,window_start,window_end,eligible,sample_size,journey_id,person_id,bacterium,syndrome,acquisition_day,age_days,sex,region,hospital_acquired,onset_threshold,severe_threshold,early_propensity,day,step,state,observation_end,hospital,immunodeficient,current_drugs,opening_level,level,immune_probability,drug_reduction,symptomatic,severe,sepsis,blood,blood_known,controlled,residual,contact,ever_contact,identified,ast,reported_positive_drugs,course_origins,linked_drugs,symptomatic_at_review,severe_at_review,sepsis_at_review,hospital_at_review,identified_at_review,ast_at_review,reported_positive_at_review,linked_at_review,treatment_events,treatment_failure,admission_reason,admission_drug,failure_access,recovered_ast_stops";
+const HEADER: &str = "schema,run_id,seed,workers,simulation_start,maximum_days,filter_bacterium,filter_syndrome,window_start,window_end,eligible,sample_size,journey_id,person_id,bacterium,syndrome,acquisition_day,age_days,sex,region,hospital_acquired,onset_threshold,severe_threshold,early_propensity,day,step,state,observation_end,hospital,immunodeficient,current_drugs,opening_level,level,immune_probability,drug_reduction,symptomatic,severe,sepsis,blood,blood_known,controlled,residual,contact,ever_contact,identified,ast,reported_positive_drugs,course_origins,linked_drugs,symptomatic_at_review,severe_at_review,sepsis_at_review,hospital_at_review,identified_at_review,ast_at_review,reported_positive_at_review,linked_at_review,treatment_events,treatment_failure,admission_reason,admission_drug,failure_access,recovered_ast_stops,drug_properties,drug_activity,mechanism_any,mechanism_majority,microbiome_present,mechanism_microbiome,mechanism_any_end,mechanism_majority_end,baseline_change,growth_applied,response_multiplier,total_activity,level_before_immune,immune_event,control_change,level_at_treatment_start,failure_due_day,review_start_level,review_due_day";
 const REGION: [&str; 7] = [
     "North America",
     "South America",
@@ -729,6 +951,10 @@ pub(crate) fn export(
     }
     selected.sort_unstable_by_key(|(key, _)| **key);
     selected.truncate(s.count);
+    let labels = crate::simulation::population::ResistanceMechanism::all()
+        .iter()
+        .map(|m| m.as_str())
+        .collect::<Vec<_>>();
     writeln!(writer, "{HEADER}")?;
     for (order, (&(.., person, b, start), trace)) in selected.iter().enumerate() {
         let sex = if trace.male { "male" } else { "female" };
@@ -744,7 +970,7 @@ pub(crate) fn export(
             }
         };
         let prefix = format!(
-            "v3.4,{run_id},{seed},{workers},{epoch},{days},{filter},{site},{from},{until},{eligible},{size},{id},{person},{bacterium},{syndrome},{start},{age},{sex},{region},{acquired},{onset:.6},{severe:.6},{early}",
+            "v3.5,{run_id},{seed},{workers},{epoch},{days},{filter},{site},{from},{until},{eligible},{size},{id},{person},{bacterium},{syndrome},{start},{age},{sex},{region},{acquired},{onset:.6},{severe:.6},{early}",
             seed=s.seed,
             workers=report.workers.len(),
             epoch=s.simulation_start,
@@ -793,7 +1019,13 @@ pub(crate) fn export(
                 row.drugs.replace('"', "\"\"")
             )?;
             if let Some(x) = &row.details {
-                if let Some((opening, hazard, effect)) = x.progression {
+                if let Some(Progression {
+                    opening,
+                    hazard,
+                    reduction: effect,
+                    ..
+                }) = x.progression
+                {
                     write!(writer, ",{opening},{},{hazard},{effect}", x.level)?;
                 } else {
                     write!(writer, ",,{0},,", x.level)?;
@@ -871,11 +1103,12 @@ pub(crate) fn export(
                 Some(course::FailureAccess::WithoutContact) => "without_contact",
                 Some(course::FailureAccess::Deferred) => "deferred",
             };
-            writeln!(
+            write!(
                 writer,
                 ",{admission},{drug},{access},{}",
                 names(row.recovered_ast_stops, &DRUG_SHORT_NAMES)
             )?;
+            write_model_state(writer, row, trace, day, &labels)?;
         }
     }
     Ok(())
@@ -900,6 +1133,8 @@ mod tests {
     }
     fn offer(s: &mut Sampler, g: usize, b: usize, day: u32, site: u8) {
         s.offer(day, g, g, b, site, || Trace {
+            properties: BTreeMap::new(),
+            biology: None,
             stream: 0,
             local: g,
             syndrome: site,
@@ -984,6 +1219,7 @@ mod tests {
         let key = sampler.active[&(0, b)];
         assert!(sampler.retained[&key].review.is_none());
         sampler.retained.get_mut(&key).unwrap().review = Some(Review {
+            clock: ResponseClock::default(),
             symptomatic: true,
             severe: false,
             sepsis: false,
@@ -1055,7 +1291,48 @@ mod tests {
             assert_eq!(*n, r[ix("day")].parse::<u32>().unwrap());
             let day = r[ix("step")].parse::<u32>().unwrap();
             assert_eq!(day, r[ix("acquisition_day")].parse::<u32>().unwrap() + *n);
-            assert_eq!(&r[ix("schema")], "v3.4");
+            assert_eq!(&r[ix("schema")], "v3.5");
+            if *n > 0 {
+                assert!(r[ix("drug_properties")].is_empty());
+            }
+            if r[ix("opening_level")].is_empty() {
+                for key in [
+                    "drug_activity",
+                    "immune_event",
+                    "level_before_immune",
+                    "total_activity",
+                    "mechanism_any",
+                    "mechanism_majority",
+                ] {
+                    assert!(r[ix(key)].is_empty());
+                }
+            } else {
+                let value = |key: &str| r[ix(key)].parse::<f64>().unwrap();
+                let sum = r[ix("drug_activity")]
+                    .split('|')
+                    .filter(|x| !x.is_empty())
+                    .map(|x| x.split(':').nth(5).unwrap().parse::<f64>().unwrap())
+                    .sum::<f64>();
+                assert!((value("total_activity") - sum).abs() < 1e-10);
+                assert_eq!(
+                    value("drug_reduction"),
+                    adjusted_antibiotic_effect(
+                        value("opening_level"),
+                        value("total_activity"),
+                        value("response_multiplier")
+                    )
+                );
+                if *n == 0 {
+                    assert_eq!(sum, 0.0);
+                }
+                assert!(matches!(&r[ix("immune_event")], "0" | "1"));
+                for name in r[ix("mechanism_majority")]
+                    .split('|')
+                    .filter(|x| !x.is_empty())
+                {
+                    assert!(r[ix("mechanism_any")].split('|').any(|v| v == name));
+                }
+            }
             let before_acquisition_or_followup = *n == 0 || r[ix("level")].is_empty();
             assert_eq!(
                 r[ix("ast_at_review")].is_empty(),

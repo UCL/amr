@@ -5,6 +5,8 @@ Run with Python 3.10 or later. No pandas, server or network access is needed.
 from __future__ import annotations
 
 import argparse
+import base64
+import gzip
 import csv
 import json
 import math
@@ -22,22 +24,51 @@ REVIEW = ("symptomatic_at_review severe_at_review sepsis_at_review hospital_at_r
 DAY_V32 = DAY_V31 + ["course_origins", "linked_drugs"] + REVIEW
 DECISIONS = ["admission_reason", "admission_drug", "failure_access"]
 DAY_V33 = DAY_V32 + DECISIONS
-DAY = DAY_V33 + ["recovered_ast_stops"]
-DAY_FIELDS = {"v3.1": DAY_V31, "v3.2": DAY_V32, "v3.3": DAY_V33, "v3.4": DAY}
+DAY_V34 = DAY_V33 + ["recovered_ast_stops"]
+MECHANISMS = {"mechanism_any", "mechanism_majority", "mechanism_microbiome",
+              "mechanism_any_end", "mechanism_majority_end"}
+BIOLOGY = ("drug_properties drug_activity mechanism_any mechanism_majority microbiome_present "
+           "mechanism_microbiome mechanism_any_end mechanism_majority_end baseline_change growth_applied "
+           "response_multiplier total_activity level_before_immune immune_event control_change "
+           "level_at_treatment_start failure_due_day review_start_level review_due_day").split()
+DAY = DAY_V34 + BIOLOGY
+DAY_FIELDS = {"v3.1": DAY_V31, "v3.2": DAY_V32, "v3.3": DAY_V33, "v3.4": DAY_V34, "v3.5": DAY}
 DECIMAL = {"onset_threshold", "severe_threshold", "opening_level", "level",
-           "immune_probability", "drug_reduction"}
+           "immune_probability", "drug_reduction", "baseline_change", "growth_applied",
+           "response_multiplier", "total_activity", "level_before_immune",
+           "level_at_treatment_start", "review_start_level"}
 FLAGS = {"hospital_acquired", "early_propensity", "hospital", "immunodeficient",
          "symptomatic", "severe", "sepsis", "blood", "blood_known", "controlled",
-         "residual", "ever_contact", "identified", *REVIEW[:5]}
+         "residual", "ever_contact", "identified", "microbiome_present", "immune_event", *REVIEW[:5]}
 TEXT = {"filter_bacterium", "reported_positive_drugs", "schema", "seed", "bacterium", "sex", "region", "state", "observation_end", "contact", "ast",
-        "ast_at_review", "reported_positive_at_review", "treatment_failure", *DECISIONS, "recovered_ast_stops"}
+        "ast_at_review", "reported_positive_at_review", "treatment_failure", *DECISIONS, "recovered_ast_stops", "control_change"}
 STATES = {"active", "fading", "cleared_drug", "cleared_immune", "cleared_zero", "follow_up",
           "death_background", "death_toxicity", "death_infection", "death_sepsis"}
 
 
 def _value(key: str, raw: str):
-    if key in {"linked_drugs", "linked_at_review"}:
+    if key in MECHANISMS or key in {"linked_drugs", "linked_at_review"}:
         return raw.split("|") if raw else []
+    if key in {"drug_properties", "drug_activity"}:
+        values = {}
+        for item in raw.split("|") if raw else []:
+            name, *parts = item.split(":")
+            if not name or name in values:
+                raise ValueError(f"duplicate or empty drug in {key}")
+            status = None
+            if key == "drug_activity":
+                if len(parts) != 6 or parts[-1] not in {"applied", "deferred", "excluded"}:
+                    raise ValueError("invalid activity entry")
+                status = parts.pop()
+            elif len(parts) != 2:
+                raise ValueError("invalid fixed drug properties")
+            nums = [float(v) for v in parts]
+            if not all(math.isfinite(v) and v >= 0 for v in nums):
+                raise ValueError(f"invalid value in {key}")
+            if status in {"deferred", "excluded"} and any(nums[-2:]):
+                raise ValueError("inactive exposure has non-zero activity")
+            values[name] = nums if status is None else [*nums, status]
+        return values
     if key == "course_origins":
         result = {}
         for item in raw.split("|") if raw else []:
@@ -74,7 +105,7 @@ def _value(key: str, raw: str):
         return raw == "1"
     if key in DECIMAL:
         num = float(raw)
-        if not math.isfinite(num) or num < 0 or (key == "immune_probability" and num > 1):
+        if not math.isfinite(num) or (num < 0 and key not in {"baseline_change", "growth_applied"}) or (key == "immune_probability" and num > 1):
             raise ValueError(f"invalid {key}")
         return num
     return int(raw)
@@ -113,6 +144,37 @@ def _check_decisions(row, follow):
         raise ValueError("failure recorded without assessment")
     if access == "scheduled_review" and row["contact"] != "review":
         raise ValueError("missing scheduled review")
+
+
+def _check_biology(row, case, follow):
+    if row["day"] == 0:
+        case["drug_properties"] = row["drug_properties"]
+    elif row["drug_properties"]:
+        raise ValueError("fixed properties belong on acquisition day")
+    if follow or row["state"].startswith("death"):
+        if any(row[k] not in (None, [], {}) for k in BIOLOGY[1:-2]):
+            raise ValueError("unexpected activity without a level update")
+        return
+    if row["control_change"] not in {"gained", "lost", "unchanged", "cleared"}:
+        raise ValueError("missing or invalid immune transition")
+    if any(row[k] is None for k in ("microbiome_present", "baseline_change", "growth_applied",
+                                    "response_multiplier", "total_activity", "level_before_immune",
+                                    "immune_event", "opening_level", "drug_reduction")):
+        raise ValueError("incomplete level update")
+    if not row["microbiome_present"] and row["mechanism_microbiome"]:
+        raise ValueError("microbiome mechanisms without carriage")
+    for suffix in ("", "_end"):
+        if not set(row["mechanism_majority" + suffix]) <= set(row["mechanism_any" + suffix]):
+            raise ValueError("majority mechanism absent from the full set")
+    for drug, (level, _, retained, potential, actual, status) in row["drug_activity"].items():
+        if drug not in case["drug_properties"]:
+            raise ValueError("missing fixed drug properties")
+        potency, penetration = case["drug_properties"][drug]
+        if status == "applied" and not (
+            math.isclose(actual, retained * level * penetration, abs_tol=1e-12)
+            and math.isclose(potential, potency * level * penetration, abs_tol=1e-12)
+        ):
+            raise ValueError("drug activity does not match exposure")
 
 
 def load_journeys(source: Path) -> dict:
@@ -159,9 +221,11 @@ def load_journeys(source: Path) -> dict:
                     raise ValueError("clearance must have a zero closing level")
                 if schema != "v3.1":
                     _check_review(row, follow)
-                if schema in {"v3.3", "v3.4"}:
+                if schema in {"v3.3", "v3.4", "v3.5"}:
                     _check_decisions(row, follow)
-                days.append({k: row[k] for k in DAY_FIELDS[schema]})
+                if schema == "v3.5":
+                    _check_biology(row, case, follow)
+                days.append({k: row[k] for k in DAY_FIELDS[schema] if k != "drug_properties"})
             except (ValueError, TypeError) as exc:
                 raise ValueError(f"line {line}: {exc}") from exc
     if not cases:
@@ -172,9 +236,17 @@ def load_journeys(source: Path) -> dict:
 
 
 def render(source: Path) -> str:
-    payload = json.dumps(load_journeys(source), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    data = load_journeys(source)
+    payload = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     template = Path(__file__).with_name("infection_journey_viewer.html").read_text(encoding="utf-8")
+    # Preserve the plain JSON contract for older logs. Extended activity
+    # tables repeat many names and keys even in a small local pilot.
+    if data["meta"]["schema"] == "v3.5":
+        packed = gzip.compress(payload.encode("ascii"), compresslevel=6, mtime=0)
+        payload = base64.b64encode(packed).decode("ascii")
+        template = template.replace('id="data" type="application/json"',
+                                    'id="data" type="application/octet-stream" data-encoding="gzip+base64"')
     return template.replace("__JOURNEY_DATA__", payload)
 
 

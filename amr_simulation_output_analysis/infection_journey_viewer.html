@@ -41,17 +41,49 @@ details p{max-width:1050px;margin:12px 0}footer{margin:15px 0 25px;font-size:12p
 @media print{@page{size:landscape;margin:8mm}body{background:#fff;font-size:12px;print-color-adjust:exact;-webkit-print-color-adjust:exact}main,header>div{width:100%}header>div{padding:7px 0}h1{font-size:22px}.panel{margin:6px 0}header,.dayhead{color:var(--ink);background:white}header p,header strong,header .eyebrow{color:var(--ink)}.tools,.hint,details,button,.dayhead .subtle,footer{display:none!important}#scroll{overflow:visible}svg{width:100%!important;height:auto!important;max-height:110mm}.case,.stat,.dayhead{padding:5px 12px}dl{margin:6px 12px;gap:5px}dd{font-size:12px}.callout{font-size:11px;padding:5px 12px}#cursor{display:none}}
 #review{background:#f0f8f7;line-height:1.55}#actions{line-height:1.6;background:#fff7e7}#drugs,#actions,#panel,#review{overflow-wrap:anywhere;white-space:pre-line}
 .key{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 12px}
+
+#model{overflow:visible}#model>details{padding:0;border-top:1px solid var(--edge)}
+.bioHead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:#143649;padding:12px 18px;border-radius:10px 10px 0 0;color:white;position:sticky;top:0;z-index:4}
+.bioHead .eyebrow{color:#94e4d6}.bioHead .subtle{color:#d8ebef;flex:1}
+#model>details>summary{padding:14px 18px;font-size:16px}#model summary span{margin-left:10px;font-size:13px;color:var(--soft);font-weight:400}
+.bioBody{padding:0 18px 10px}.wideBox{overflow-x:auto;max-width:100%}
+.bioBody table{border-spacing:0;width:100%;font-size:14px;text-align:right}
+.bioBody td,.bioBody th{padding:8px 11px;border-bottom:1px solid #e5ecef;white-space:nowrap}
+.bioBody th{color:var(--ink);font-weight:600;text-align:left}
+.bioBody thead th{line-height:1.35;font-size:12px;background:#edf3f5;color:#394f60;text-align:right}
+.bioBody th:first-child{position:sticky;left:0;background:white;text-align:left;z-index:1}
+#activityTable tbody td:nth-last-child(2){background:#e8f6f3;color:#00594f;font-weight:bold}
+#activityTable small{display:block;font-size:12px;font-weight:400}.bioBody .statbar{margin:10px 0;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));background:#f6f9fb}
+.bioBody .stat{padding:10px 13px}.bioBody .stat small{display:block;font-size:10px}
+#trend{padding:9px 0}#activityChart svg{width:100%;cursor:crosshair}
+.legend,#drugKey{display:flex;flex-wrap:wrap;gap:7px 16px;font-size:13px;margin:10px 0;color:var(--soft)}
+.dot{display:inline-block;vertical-align:middle;width:12px;height:12px;margin-right:5px;border-radius:2px}
+.absent{background:#e2e8ec}.minority{background:#f3b545}.majority{background:#b84152}.carriage{background:#327bb3;height:4px}
+#history table{width:auto;text-align:left}#history td,#history th{padding:3px 2px;border:0;font-size:12px}
+#history th{padding-right:12px}#history th small{font-size:11px;display:block;font-weight:400}
+#history button{border:0;border-radius:3px;width:27px;height:26px;padding:0;display:block}
+#history .carried{box-shadow:inset 0 -4px #327bb3}#history .picked{outline:2px solid #143649;outline-offset:0;font-weight:700}
+.bioBody p{margin:7px 0}.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;color:var(--soft)}
+.flow span{padding:8px 11px;background:#edf3f6;border-radius:5px;font-size:13px}.flow b{display:block;font-size:17px;color:var(--navy)}
+.flow span:last-child{background:#dcf4ee}.flow span:last-child b{color:#006e69}
+@media(max-width:760px){.bioHead .subtle{flex-basis:100%;order:3}.bioHead div:first-child{flex:1}.bioBody{padding:0 10px 10px}.bioHead{padding:9px}.bioBody .statbar{grid-template-columns:repeat(2,1fr)}}
+@media print{.bioHead{position:static;color:var(--navy);background:white}#model details[open]{display:block}#history button{display:block}#model .wideBox{overflow:visible}.bioBody td,.bioBody th{font-size:10px;padding:4px}#model{break-before:page}#model>details{break-inside:avoid}}
 </style></head>
 <body><header><div><div><div class="eyebrow">AMR &nbsp; / &nbsp; V3 &nbsp; · &nbsp; Clinical review</div><h1>Infection journeys</h1></div><p id="run"></p></div></header>
 <main>
+<p class="panel callout" id="loading" role="status">Opening the saved journeys…</p>
 <div class="panel tools">
 <div class="filters">
 <label class="wide">Bacterium<select id="bug"><option value="">All bacteria</option></select></label>
 <label>Primary syndrome<select id="site"><option value="">All sites</option></select></label>
-<label>Clinical feature<select id="feature">
+<label>Journey feature<select id="feature">
 <option value="">Any history</option><option value="symptoms">Symptomatic</option><option value="mild">Non-severe, cleared without antibiotics</option>
 <option value="untreated">Consulted, cleared without antibiotics</option><option value="residual">Residual infection</option><option value="recurrence">Symptoms returned</option>
 <option value="blood">Bloodstream involvement</option><option value="sepsis">Sepsis</option><option value="hospital">Hospital care</option>
+<option value="mechanisms">Resistance mechanism present</option>
+<option value="changed">Change in resistance mechanisms</option>
+<option value="tail">Residual drug exposure</option>
+<option value="multiple">Multiple drug exposures</option>
 <option value="ordinaryAdmission">Ordinary admission</option>
 <option value="drugAdmission">Drug-triggered admission</option>
 <option value="dueReview">Scheduled failure review</option>
@@ -76,15 +108,35 @@ details p{max-width:1050px;margin:12px 0}footer{margin:15px 0 25px;font-size:12p
 <p class="hint" id="key"><strong>Drug rows</strong><i class="key" style="background:#007875"></i>Linked to this episode<i class="key" style="background:#728797"></i>Other current exposure<i class="key" style="background:#7353a3"></i>H. pylori or TB without an episode link &nbsp; · &nbsp; + course start</p>
 <p class="hint">Select a day on the chart for its details. Use ← and → to step through days. Shading after clearance shows person-level follow-up.</p>
 </section>
-<section class="panel"><div class="dayhead"><h3 id="detailTitle"></h3><span id="date" class="subtle"></span><button id="earlier" class="push">← Day</button><button id="later">Day →</button></div><div id="review" class="callout" hidden></div><div id="actions" class="callout" hidden></div><dl id="details"></dl><div class="callout" id="drugs"></div><div class="callout" id="panel" hidden></div></section>
+<section class="panel"><div class="dayhead"><h3 id="detailTitle"></h3><span id="date" class="subtle"></span><button id="earlier" class="push">← Day</button><button id="later">Day →</button></div><div id="review" class="callout" hidden></div><div id="actions" class="callout" hidden></div><div class="callout" id="drugs"></div><div class="callout" id="panel" hidden></div><div class="callout"><strong>Model observations after care</strong></div><dl id="details"></dl></section>
+<section id="model" class="panel" hidden>
+<div class="bioHead"><div><div class="eyebrow">Underlying model state</div><strong id="modelDay"></strong></div>
+<div class="subtle">For interpretation only. The AST column shows what was known before care.</div>
+<button id="modelPrev">← Day</button><button id="modelNext">Day →</button></div>
+<details open><summary>Antibiotic activity <span id="activityCount"></span></summary>
+<div class="bioBody"><div id="activityTable"></div>
+<details id="trend"><summary>Activity over time</summary>
+<div id="activityChart"></div><div id="drugKey"></div></details>
+<p class="subtle">Intrinsic potency and penetration stay fixed for each drug in this episode. Retained potency includes the effect of resistance. The two activity columns use the same drug level and site. Residual exposure can persist after stopping. Deferred or route-excluded exposure contributes zero in both activity columns. AST is the reported result available before prescribing.</p></div></details>
+<details open><summary>Resistance history <span id="resistanceCount"></span></summary>
+<div class="bioBody">
+<div id="mechanisms"></div>
+<div class="legend"><span><i class="dot absent"></i>Absent</span><span><i class="dot minority"></i>Minority</span><span><i class="dot majority"></i>Majority</span><span><i class="dot carriage"></i>Also present in microbiome</span></div>
+<div id="history" class="wideBox"></div>
+<p class="subtle">The full set (mechanism_any) includes minority and majority mechanisms. Each cell shows the state used to calculate activity. A split cell shows a change later that day, with the closing state on the right. The blue mark indicates the same mechanism in carriage of this organism at the activity step. Select a cell to inspect its day.</p>
+</div></details>
+<details open><summary>Bacterial level and treatment response</summary>
+<div id="calculation" class="bioBody"></div></details>
+</section>
 </div>
 <details class="panel"><summary>How to read these journeys and their limits</summary>
 <p>Each journey follows one newly acquired simulated infection. Day 0 is its acquisition day. Every eligible episode has the same chance of selection within the requested window and optional filters. Short and unresolved infections are included. Filtering this sample changes which cases you see.</p>
 <p>From v3.3, admission shows the pathway that actually placed the person in hospital. It may relate to another illness. The assessment line distinguishes a scheduled review, current contact and access without a consultation. Deferral leaves the response check due if the illness and treatment continue. In v3.4 a late AST result appears on the day it arrives, including during follow-up. An antibiotic stopped on review after recovery is labelled separately.</p>
 <p>The chart shows the level after the daily update, except on death days when the last available state precedes removal. Symptoms can resolve while bacteria remain. The onset threshold permits a symptom draw. Passing it does not guarantee symptoms. Severe symptoms require current symptoms and a level above the case threshold.</p>
 <p>Care and prescribing happen before the day's tests and level update. A new result can guide prescribing from the next day. AST means antimicrobial susceptibility testing. ID marks the first recorded identification. A plus sign marks a recorded course start. Recorded clinical evidence of blood involvement can outlast the biological event. An infection acquired today was absent during treatment selection. The review snapshot describes information available before the day's decisions, even when no prescription was made. An amber sepsis marker means sepsis was present before care but had resolved by observation.</p>
-<p>The current episode link records whether an antibiotic is being used for this infection. The original indication can differ if a drug was already being taken. Removing a link can leave treatment running for another reason. After clearance, only person-level observations continue. Follow-up cannot establish whether a later course treats a new episode. The older v3.1 logs lack indication and decision-time observations.</p>
+<p>The current episode link records whether an antibiotic is being used for this infection. The original indication can differ if a drug was already being taken. Removing a link can leave treatment running for another reason. After clearance, follow-up shows person-level observations and any outstanding laboratory report. Follow-up cannot establish whether a later course treats a new episode. The older v3.1 logs lack indication and decision-time observations.</p>
 <p>Antibiotics describe all current courses in the person, including those for other infections. Drug reduction is the contribution to this episode's level update. Residual drug may still act after a course stops. The model assigns the clearance route. Drug-assisted clearance alone cannot establish what would have happened without treatment.</p>
+<p>From v3.5 onwards, the three model-state sections explain exposure, resistance and the level update. The treatment assessment day is the earliest scheduled day, counted from acquisition. Illness, continued treatment and access determine whether the check takes place. A replacement can give the episode a different reference level and assessment day. A positive AST flag is a reported result from an earlier sample and may differ from current resistance. The immune draw and the transition to control are distinct events.</p>
 <p>On a clearance day the graph shows zero closing level. Sepsis, contact and test observations are taken before the record is removed. Fading episodes can regain activity. Follow-up covers up to seven days after complete clearance, with no further measurements of the original infection. A death is the person's recorded outcome and may have a different cause. Follow-up never merges a fresh infection into the old one.</p>
 <p>Reported positive drugs refer to the frozen AST panel with the model’s reporting errors. This is a simulation flag, not a clinical breakpoint interpretation. A result first available on the clearance day may appear here even when the aggregate cascade has already closed the episode.</p><p id="provenance"></p>
 </details>
@@ -94,9 +146,21 @@ details p{max-width:1050px;margin:12px 0}footer{margin:15px 0 25px;font-size:12p
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const {meta,cases}=JSON.parse($("data").textContent);
+async function readJourneys(){
+ const source=$("data");
+ if(!source.dataset.encoding)return JSON.parse(source.textContent);
+ if(!window.DecompressionStream)throw Error("Open this file in a recent version of Edge, Chrome, Firefox or Safari.");
+ const raw=atob(source.textContent.trim()),bytes=new Uint8Array(raw.length);
+ for(let i=0;i<bytes.length;i++)bytes[i]=raw.charCodeAt(i);
+ const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+ return new Response(stream).json();
+}
+readJourneys().then(({meta,cases})=>{
+const biology=meta.schema==="v3.5";
+$("model").hidden=!biology;
+if(!biology)for(const opt of $("feature").options)if(["mechanisms","changed","tail","multiple"].includes(opt.value))opt.hidden=true;
 const enhanced=meta.schema!=="v3.1";
-const decisions=["v3.3","v3.4"].includes(meta.schema);
+const decisions=["v3.3","v3.4","v3.5"].includes(meta.schema);
 if(!decisions)for(const opt of $("feature").options)if(["ordinaryAdmission","drugAdmission","dueReview","deferred"].includes(opt.value))opt.hidden=true;
 $("key").hidden=!enhanced;
 if(!enhanced)for(const opt of $("feature").options)if(["linked","unlinked","reviewast","withdrawal","failure","restart","link"].includes(opt.value))opt.hidden=true;
@@ -108,6 +172,157 @@ const yes=v=>v==null?"—":v?"Yes":"No";
 const cal=step=>(1930+Math.floor(step/365))+" · day "+(step%365+1);
 const stateText={active:"Active infection",fading:"Fading",cleared_drug:"Drug-assisted clearance",cleared_immune:"Immune clearance",cleared_zero:"Other clearance",death_background:"Background death",death_sepsis:"Death from sepsis",death_infection:"Death from infection",death_toxicity:"Death from toxicity",follow_up:"Post-clearance follow-up"};
 const colors={teal:"#007875",blue:"#47659c",purple:"#74569f",red:"#b8404b",ochre:"#b76725",slate:"#728797"};
+// The optional biological observations are never used for prescribing.
+const bioColours=["#006e69","#74469a","#c04c39","#365ca2","#986000","#903469"];
+const bioNum=x=>x==null?"—":Number(x.toPrecision(5)).toString();
+const stateName=["Absent","Minority","Majority"];
+function resistanceState(d,name,end=false){
+ const suffix=end?"_end":"";
+ return d["mechanism_majority"+suffix].includes(name)?2:d["mechanism_any"+suffix].includes(name)?1:0;
+}
+function resistanceChanges(d,prev){
+ if(d.total_activity==null)return false;
+ const masks=["mechanism_any","mechanism_majority"];
+ return masks.some(k=>(prev && d[k].join()!==prev[k+"_end"].join()) ||
+    (!d.state.startsWith("cleared")&&d[k].join()!==d[k+"_end"].join()));
+}
+function bioList(items){return items.length?items.map(nice).map(esc).join(", "):"None"}
+function activityTable(c,d){
+ const entries=Object.entries(d.drug_activity);
+ $("activityCount").textContent=entries.length?entries.length+" exposure"+(entries.length===1?"":"s"):"";
+ if(d.total_activity==null||!entries.length){
+  $("activityTable").innerHTML='<p class="subtle">'+(d.level==null?"Post-clearance follow-up. No activity calculated for this infection.":d.total_activity==null?"Death preceded the daily activity calculation.":"No drug exposure recorded for this update.")+'</p>';
+  return;
+ }
+ const rows=entries.map(([name,[level,resistance,retained,possible,actual,status]])=>{
+   const [potency,penetration]=c.drug_properties[name];
+   const source=d.linked_drugs.includes(name)?"Linked":d.current_drugs.some(e=>e[0]===name)?"Other current":"Residual";
+   const reason=status==="deferred"?" · Deferred":status==="excluded"?" · Route excluded":"";
+   const ast=d.ast_at_review!=="ready"?"—":(d.reported_positive_at_review||"").split("|").includes(name)?"Resistant":"No flag";
+   return '<tr><th scope="row">'+esc(nice(name))+'<small>'+source+reason+'</small></th>'+
+    [potency,penetration,level,resistance,retained,possible,actual].map(v=>'<td>'+bioNum(v)+'</td>').join("")+'<td>'+ast+'</td></tr>';
+ }).join("");
+ $("activityTable").innerHTML='<div class="wideBox"><table><thead><tr><th>Antibiotic</th><th>Intrinsic<br>potency</th><th>Site<br>penetration</th><th>Drug<br>level</th><th>Resistance<br>any_r</th><th>Retained<br>potency</th><th>Activity without<br>resistance</th><th>Actual<br>activity</th><th>AST before<br>care</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+}
+function drawActivity(c){
+ const a=c.episode.filter(d=>d.total_activity!=null);
+ const drugs=Object.keys(c.drug_properties);
+ $("trend").hidden=!drugs.length;
+ $("activityChart").replaceChildren();$("drugKey").replaceChildren();
+ if(!drugs.length||!a.length)return;
+ const W=Math.max(475,$("model").clientWidth-40),H=205,L=55,R=W-18,T=18,B=H-33;
+ const peak=Math.max(0,...a.flatMap(d=>Object.values(d.drug_activity).map(x=>x[4])))||1;
+ const step=(R-L)/a.length,X=i=>L+step*(i+.5),Y=v=>B-(v/peak)*(B-T);
+ let svg='<rect id="bioCursor" x="0" y="9" height="'+(B-4)+'" width="'+step+'" fill="#fff2d6"/>';
+ for(let i=0;i<=4;i++){
+  const v=peak*i/4, y=Y(v);
+  svg+='<line x1="'+L+'" x2="'+R+'" y1="'+y+'" y2="'+y+'" stroke="#d8e4e8"/><text text-anchor="end" x="'+(L-6)+'" y="'+(y+4)+'">'+format(v)+'</text>';
+ }
+ for(let i=0;i<a.length;i+=Math.max(1,Math.ceil(32/step)))svg+='<text x="'+X(i)+'" y="'+(B+20)+'" text-anchor="middle">'+i+'</text>';
+ $("drugKey").innerHTML=drugs.map((name,j)=>{
+  const colour=bioColours[j%bioColours.length];
+  let dots="",path="",on=false;
+  for(const d of a){
+   const r=d.drug_activity[name];
+   if(!r){on=false;continue}
+   const x=X(d.day),y=Y(r[4]);
+   path+=(on?"L":"M")+x+" "+y;on=true;
+   dots+='<circle cx="'+x+'" cy="'+y+'" r="3.4" fill="'+colour+'"><title>'+esc(nice(name))+' · day '+d.day+' · '+bioNum(r[4])+'</title></circle>';
+  }
+  svg+='<path d="'+path+'" fill="none" stroke="'+colour+'" stroke-width="2.4"/>'+dots;
+  return '<span><i class="dot" style="background:'+colour+'"></i>'+esc(nice(name))+'</span>';
+ }).join("");
+ const graph=$("activityChart");
+ graph.innerHTML='<svg aria-label="Individual drug activity by infection day" viewBox="0 0 '+W+' '+H+'">'+svg+'</svg><small>Day from acquisition · points show actual activity while drug was present. Select a day to inspect it.</small>';
+ graph.onclick=event=>{
+  const chart=graph.querySelector("svg").getBoundingClientRect();
+  if(event.clientY<=chart.bottom)detail(Math.max(0,Math.min(a.length-1,Math.floor(((event.clientX-chart.left)*W/chart.width-L)/step))));
+ };
+ graph.dataset.left=L;graph.dataset.step=step;graph.dataset.days=a.length;
+}
+function drawHistory(c){
+ const a=c.episode.filter(d=>d.total_activity!=null);
+ const mechanisms=[...new Set(a.flatMap(d=>[...d.mechanism_any,...d.mechanism_any_end,...d.mechanism_microbiome]))].sort();
+ const history=$("history");
+ $("resistanceCount").textContent=mechanisms.length?mechanisms.length+" seen during observation":"";
+ if(!mechanisms.length){history.innerHTML="<p>No mechanisms recorded during observation.</p>";return}
+ const fills=["#e2e8ec","#f3b545","#b84152"];
+ const cell=(d,label,style,cls,body="")=>'<button type="button" data-day="'+d.day+'" title="'+esc(label)+'" aria-label="'+esc(label)+'" class="'+cls+'" style="'+style+'">'+body+'</button>';
+ let html='<table><thead><tr><th>Mechanism</th>'+a.map(d=>'<th>'+cell(d,'Day '+d.day,'','',d.day)+'</th>').join("")+'</tr></thead><tbody>';
+ for(const name of mechanisms){
+   const seen=a.find(d=>d.mechanism_any.includes(name)||d.mechanism_any_end.includes(name));
+   const first=!seen?"Carriage only":!seen.day&&seen.mechanism_any.includes(name)?"At acquisition":"First seen day "+seen.day;
+   html+='<tr><th scope="row">'+esc(nice(name))+'<small>'+first+'</small></th>';
+   for(const d of a){
+     const before=resistanceState(d,name), after=d.state.startsWith("cleared")?before:resistanceState(d,name,true);
+     const carriage=d.mechanism_microbiome.includes(name);
+     const bg=before===after?fills[before]:'linear-gradient(90deg,'+fills[before]+' 50%,'+fills[after]+' 50%)';
+     const label=nice(name)+' · day '+d.day+' · '+stateName[before]+(before===after?"":" → "+stateName[after])+(carriage?" · in microbiome":"");
+     html+='<td>'+cell(d,label,'background:'+bg,carriage?'carried':'')+'</td>';
+   }
+   html+='</tr>';
+ }
+ history.innerHTML=html+'</tbody></table>';
+ history.onclick=e=>{const btn=e.target.closest("button[data-day]");if(btn)detail(+btn.dataset.day)};
+}
+function biologyDay(c,d){
+ const observed=d.total_activity!=null;
+ $("modelDay").textContent="Day "+d.day+" · "+stateText[d.state];
+ $("modelPrev").disabled=!d.day;$("modelNext").disabled=d.day+1===c.days.length;
+ activityTable(c,d);
+ const graph=$("activityChart"),cursor=$("bioCursor");
+ if(cursor){cursor.style.display=observed?"":"none";cursor.setAttribute("x",+graph.dataset.left+d.day*graph.dataset.step)}
+ const history=$("history");
+ for(const b of history.querySelectorAll(".picked"))b.classList.remove("picked");
+ for(const b of history.querySelectorAll('[data-day="'+d.day+'"]'))b.classList.add("picked");
+ const active=history.querySelector(".picked");
+ if(active){
+    const col=active.getBoundingClientRect(),outer=history.getBoundingClientRect();
+    if(col.right>outer.right-5||col.left<outer.left+history.querySelector("th").offsetWidth)
+      history.scrollLeft+=col.left-outer.left-outer.width*.58;
+ }
+ if(!observed){
+   $("mechanisms").innerHTML=$("calculation").innerHTML='<p class="subtle">'+(d.level==null?"The original episode has cleared.":"Death preceded progression.")+' No new measurements for this infection.</p>';
+   return;
+ }
+ const onlyMinority=d.mechanism_any.filter(n=>!d.mechanism_majority.includes(n));
+ let notes=[];
+ const prev=c.days[d.day-1];
+ for(const name of new Set([...d.mechanism_any,...d.mechanism_any_end,...(prev?.mechanism_any_end||[])])){
+   const start=resistanceState(d,name),end=resistanceState(d,name,true);
+   if(prev){
+     const earlier=resistanceState(prev,name,true);
+     if(earlier!==start)notes.push(nice(name)+" · "+stateName[earlier]+" → "+stateName[start]+" before activity");
+   }
+   if(!d.state.startsWith("cleared")&&start!==end)notes.push(nice(name)+" · "+stateName[start]+" → "+stateName[end]+" after activity");
+ }
+ $("mechanisms").innerHTML='<p><b>Majority</b> &nbsp;'+bioList(d.mechanism_majority)+' &nbsp; · &nbsp; <b>Minority only</b> &nbsp;'+bioList(onlyMinority)+'</p>'+
+  '<p><b>Same organism in microbiome</b> &nbsp;'+(d.microbiome_present?("Present · "+bioList(d.mechanism_microbiome)):"Absent")+'</p>'+
+  (notes.length?'<p class="subtle">'+notes.map(esc).join("<br>")+'</p>':"");
+ const metric=(key,v)=>'<div class="stat"><small>'+key+'</small><b>'+esc(v)+'</b></div>';
+ const step=(key,v)=>'<span>'+key+'<b>'+bioNum(v)+'</b></span>';
+ const clock=(v,day)=>v==null?"No tracked course":bioNum(v)+(day==null?" · no pending check":" · check due day "+day);
+ const raw=d.opening_level+d.growth_applied-d.drug_reduction;
+ const subtotal=Object.values(d.drug_activity).reduce((v,r)=>v+r[4],0);
+ const adjusted=d.response_multiplier*d.total_activity;
+ const low=d.opening_level>0&&d.opening_level<1;
+ const extra=d.total_activity-subtotal;
+ $("calculation").innerHTML='<div class="flow">'+step("Opening",d.opening_level)+' + '+step("Growth",d.growth_applied)+' − '+step("Drug reduction",d.drug_reduction)+' → '+step("Bounded level",d.level_before_immune)+' → '+step("Closing",d.level)+'</div>'+
+  '<div class="statbar">'+metric("Baseline change",bioNum(d.baseline_change))+metric("Total activity",bioNum(d.total_activity))+metric("Response multiplier",bioNum(d.response_multiplier))+metric("Immune draw succeeded",yes(d.immune_event))+metric("Control transition",nice(d.control_change))+'</div>'+
+  '<p class="subtle">Activity × response = '+bioNum(adjusted)+'. '+(Math.abs(extra)>1e-10?'The total includes a combination adjustment of '+bioNum(extra)+'. ':'')+
+  (low?(adjusted>1?'Below level one, the reduction is the opening level plus adjusted activity above one. ':'Below level one, adjusted activity is multiplied by the opening level. '):'')+
+  (d.baseline_change!==d.growth_applied?'Established immune control suppressed growth. ':'')+
+  (Math.abs(raw-d.level_before_immune)>1e-10?'The update was bounded from '+bioNum(raw)+' to '+bioNum(d.level_before_immune)+'. ':'')+
+  (d.level_before_immune!==d.level?'The closing level includes the subsequent control or clearance decision. ':'')+'Values are rounded for display.</p>'+
+  '<p><b>Treatment reference level</b> &nbsp;'+(d.review_start_level!=null?'Before care '+clock(d.review_start_level,d.review_due_day)+' &nbsp; | &nbsp; ':'')+'At update '+clock(d.level_at_treatment_start,d.failure_due_day)+'</p>';
+}
+
+const bioFocus={
+ mechanisms:d=>d.mechanism_any.length || d.mechanism_any_end.length,
+ changed:(d,i,a)=>resistanceChanges(d,a[i-1]),
+ tail:d=>Object.keys(d.drug_activity).some(name=>!d.current_drugs.some(e=>e[0]===name)),
+ multiple:d=>Object.keys(d.drug_activity).length>1
+};
 function fill(id,list){for(const v of list)$(id).add(new Option(v,v))}
 for(const c of cases){
   c.label=nice(c.bacterium);c.site=sites[c.syndrome];c.id=String(c.journey_id).padStart(3,"0");
@@ -123,9 +338,10 @@ for(const c of cases){
     ordinaryAdmission:a.some(d=>d.admission_reason==="ordinary"),drugAdmission:a.some(d=>d.admission_drug),dueReview:a.some(d=>d.failure_access==="scheduled_review"),deferred:a.some(d=>d.failure_access==="deferred"),
     failure:a.some(d=>d.treatment_failure&&d.treatment_failure!=="none"),restart:action("restart"),
     link:a.some(d=>d.treatment_events?.some(e=>e[1]==="link")),symptoms:any("symptomatic"),therapy,sepsis:any("sepsis")||any("sepsis_at_review"),residual:any("residual"),blood:any("blood"),hospital:any("hospital"),
-    ast:a.some(d=>d.ast==="ready"), untreated:consult&&!therapy&&c.out.startsWith("cleared"),
+    ast:c.days.some(d=>d.ast==="ready"), untreated:consult&&!therapy&&c.out.startsWith("cleared"),
     mild:any("symptomatic")&&!any("severe")&&!any("sepsis")&&!any("sepsis_at_review")&&!therapy&&c.out.startsWith("cleared"),
     recurrence:a.filter((d,i)=>d.symptomatic&&!a[i-1]?.symptomatic).length>1};
+  if(biology)for(const [key,match] of Object.entries(bioFocus))c.f[key]=a.some(match);
 }
 $("run").innerHTML="<strong>Run "+esc(meta.run_id)+" · "+cases.length+" journeys</strong><br>"+cal(meta.window_start)+" to "+cal(meta.window_end)+" · "+meta.eligible.toLocaleString()+" eligible episodes"+(meta.simulation_start>0?"<br>Fresh population at "+cal(meta.simulation_start):"");
 $("provenance").textContent="Run "+meta.run_id+" · seed "+meta.seed+" · "+meta.workers+" worker(s) · sampling days "+meta.window_start+"–"+meta.window_end+" · schema "+meta.schema+" · maximum "+meta.maximum_days+" episode days · filter "+(meta.filter_bacterium==="all"?"all organisms":nice(meta.filter_bacterium))+" / "+(sites[meta.filter_syndrome]||"all sites")+". Dates use the model’s 365-day years.";
@@ -153,12 +369,13 @@ function choose(c){
  $("result").innerHTML='<span class="badge '+(died?"died":ongoing?"wait":"")+'">'+desc+'</span>';
  const n=c.days.length-c.episode.length;
  $("follow").textContent=(n?n+" days of follow-up · ":"")+({run_end:"Run ended",day_limit:"Observation limit",death:!died?"Death during follow-up":"Last observed day",follow_up_complete:"Follow-up complete"}[c.last.observation_end]||"");
- const a=c.episode,first=k=>{const t=a.find(k);return t?"Day "+t.day:"None seen"};
+ const a=c.episode,first=k=>{const t=c.days.find(k);return t?"Day "+t.day:"None seen"};
  const stat=(k,v)=>'<div class="stat"><small>'+k+'</small><b>'+v+'</b></div>';
  $("stats").innerHTML=stat("Symptoms",a.filter(d=>d.symptomatic).length+" days")+stat("First contact",c.early_propensity===null?"Unavailable":first(d=>d.contact==="first"))+stat(enhanced?"Linked / any drug days":"Any antibiotic days",(enhanced?a.filter(d=>d.linked_drugs.length).length+" / ":"")+a.filter(d=>d.current_drugs.length).length)+stat("Organism identified",first(d=>d.identified))+stat("AST ready",first(d=>d.ast==="ready"));
  $("scroll").scrollLeft=0;
- const focus={ordinaryAdmission:d=>d.admission_reason==="ordinary",drugAdmission:d=>d.admission_drug,dueReview:d=>d.failure_access==="scheduled_review",deferred:d=>d.failure_access==="deferred",withdrawal:d=>d.treatment_events?.some(e=>e[2]==="reported_resistance"),failure:d=>d.treatment_failure&&d.treatment_failure!=="none",restart:d=>d.treatment_events?.some(e=>e[2]==="restart"),linked:d=>d.linked_drugs?.length,unlinked:d=>d.current_drugs.some(r=>!d.linked_drugs?.includes(r[0])),link:d=>d.treatment_events?.some(e=>e[1]==="link"),reviewast:d=>d.ast_at_review==="ready"}[$("feature").value];
- selected=((focus&&a.find(focus))||a.find(d=>d.ast==="ready")||a.find(d=>d.sepsis)||a.find(d=>d.residual)||a.find(d=>d.contact==="first")||a[0]).day;
+ const focus={...bioFocus,ordinaryAdmission:d=>d.admission_reason==="ordinary",drugAdmission:d=>d.admission_drug,dueReview:d=>d.failure_access==="scheduled_review",deferred:d=>d.failure_access==="deferred",withdrawal:d=>d.treatment_events?.some(e=>e[2]==="reported_resistance"),failure:d=>d.treatment_failure&&d.treatment_failure!=="none",restart:d=>d.treatment_events?.some(e=>e[2]==="restart"),linked:d=>d.linked_drugs?.length,unlinked:d=>d.current_drugs.some(r=>!d.linked_drugs?.includes(r[0])),link:d=>d.treatment_events?.some(e=>e[1]==="link"),reviewast:d=>d.ast_at_review==="ready"}[$("feature").value];
+ if(biology){drawActivity(c);drawHistory(c)}
+ selected=((focus&&a.find(focus))||c.days.find(d=>d.ast==="ready")||a.find(d=>d.sepsis)||a.find(d=>d.residual)||a.find(d=>d.contact==="first")||a[0]).day;
  draw(c);detail(selected);
 }
 function draw(c){
@@ -247,6 +464,7 @@ function detail(day){
  if(left+Number(grid.cell)+26>area.scrollLeft+area.clientWidth)area.scrollLeft=left+Number(grid.cell)+26-area.clientWidth;
  if(left<area.scrollLeft)area.scrollLeft=Math.max(0,left-grid.left);
  $("earlier").disabled=selected===0;$("later").disabled=selected===c.days.length-1;
+ if(biology)biologyDay(c,d);
  $("detailTitle").textContent="Day "+selected+" · "+stateText[d.state];
  $("date").textContent=cal(d.step)+" · step "+d.step;
  function entry(k,v){return "<div><dt>"+esc(k)+"</dt><dd>"+esc(v)+"</dd></div>"}
@@ -302,6 +520,7 @@ for(const id of ["bug","site","feature","outcome"])$(id).onchange=()=>update(cur
 $("choice").onchange=()=>choose(filtered.find(c=>c.id===$("choice").value));
 $("reset").onclick=()=>{for(const id of ["bug","site","feature","outcome"])$(id).value="";update(current?.id)};
 $("prev").onclick=()=>shift(-1);$("next").onclick=()=>shift(1);
+$("modelPrev").onclick=()=>detail(selected-1);$("modelNext").onclick=()=>detail(selected+1);
 $("earlier").onclick=()=>detail(selected-1);$("later").onclick=()=>detail(selected+1);
 $("random").onclick=()=>shift(1+Math.floor(Math.random()*(filtered.length-1)));
 $("print").onclick=()=>window.print();
@@ -309,7 +528,7 @@ document.addEventListener("keydown",e=>{
  if(!filtered.length||e.altKey||e.ctrlKey||e.metaKey||e.target.tagName==="SELECT")return;
  if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();detail(selected+(e.key==="ArrowLeft"?-1:1))}
 });
-window.addEventListener("resize",()=>{if(filtered.length){draw(current);detail(selected)}});
+window.addEventListener("resize",()=>{if(filtered.length){draw(current);if(biology)drawActivity(current);detail(selected)}});
 function loadCase(){
  const match=location.hash.match(/^#journey-([0-9]+)(?:-day-([0-9]+))?$/);
  if(match)for(const id of ["bug","site","feature","outcome"])$(id).value="";
@@ -318,4 +537,9 @@ function loadCase(){
 }
 window.addEventListener("hashchange",loadCase);
 loadCase();
+$("loading").hidden=true;
+}).catch(error=>{
+ $("loading").hidden=false;
+ $("loading").textContent="Unable to open the journeys. "+error.message;
+});
 </script></body></html>

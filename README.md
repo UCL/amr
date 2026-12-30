@@ -283,7 +283,7 @@ step through days and print an individual case. Add `#journey-5` to a file URL
 to open case 5, or `#journey-5-day-3` to select day 3 of that episode.
 The renderer uses Python 3.10 or later with the standard library.
 
-Journey format v3.4 shows which antibiotics are linked to the sampled infection,
+Journey format v3.5 shows which antibiotics are linked to the sampled infection,
 separately from all current drugs in the person. The daily panel shows the
 information available before treatment decisions, then the later observations.
 A same-day test result can first inform a subsequent day's decision.
@@ -292,8 +292,17 @@ process, a hospital-required drug or the outpatient parenteral therapy rule.
 For a due response assessment, it records access or deferral. A late AST panel
 is shown on its report day during follow-up. `recovered_ast_stops` identifies
 courses stopped at the subsequent review after clinical recovery. The viewer
-still reads v3.1, v3.2 and v3.3 logs, which lack some of these details. The additional
-observations are available in both state-only and full runs.
+still reads formats v3.1 through v3.4. The new observations are available in
+both state-only and full runs.
+
+The **Underlying model state** section uses the same selected day as the
+clinical plot. Open **Activity over time** for individual drug traces. The
+resistance timeline separates minority and majority status and marks carriage.
+The level calculation shows the response multiplier, immune events and the
+treatment assessment clock. The feature filter can locate residual drug,
+multiple exposures and changes in mechanisms. Older logs show only the
+information recorded by that run. For v3.5 the viewer embeds gzip-compressed
+JSON as base64 in the HTML file. It works offline in a current browser.
 Use `-o new.html` to choose a different path. Replacing an existing page
 requires `--force`.
 
