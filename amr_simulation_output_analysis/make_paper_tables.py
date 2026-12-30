@@ -84,14 +84,14 @@ import numpy as np
 import pandas as pd
 
 try:
-    from . import antibiotic_use, pathway_figures
+    from . import antibiotic_use, figure2_references, pathway_figures
     from .target_references import source_notes, source_links
-    from .report_inputs import TOPICAL_ONLY_DRUGS
+    from .report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
     from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 except ImportError:  # Allows direct script execution from this folder.
-    import antibiotic_use, pathway_figures
+    import antibiotic_use, figure2_references, pathway_figures
     from target_references import source_notes, source_links
-    from report_inputs import TOPICAL_ONLY_DRUGS
+    from report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
     from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 
 try:
@@ -2041,8 +2041,11 @@ def _comparison_drugs(table):
     return table
 
 
-def _f2_class_comparisons(runs: list[dict], mode: str) -> pd.DataFrame:
-    """Match the two percentages before averaging drugs, then weight each run equally."""
+def _f2_class_comparisons(runs: list[dict], mode: str, *, setting=False) -> pd.DataFrame:
+    """Use all eligible V3 infection-days for the main parts. Keep setting panels separate."""
+    reviewed = not setting and bool(runs) and all(
+        run.get("meta", {}).get("summary_reference_set") == "amr.v3.summary.v2" for run in runs
+    )
     frames = []
     for idx, run in enumerate(runs):
         table = _comparison_drugs(run.get("resistance_benchmarks"))
@@ -2055,11 +2058,13 @@ def _f2_class_comparisons(runs: list[dict], mode: str) -> pd.DataFrame:
     rb = pd.concat(frames, ignore_index=True, sort=False)
     rb = rb.dropna(subset=["Bacteria", "Class", "Drug"])
     if "Flags" in rb:
-        rb = rb.loc[~rb["Flags"].astype(str).str.contains("negligible|infection target excluded", case=False)].copy()
+        flags = rb["Flags"].astype(str)
+        exclude = "negligible" if reviewed else "negligible|infection target excluded"
+        rb = rb.loc[~flags.str.contains(exclude, case=False, na=False)].copy()
     for key in ("Bacteria", "Class", "Drug"):
         rb[key] = rb[key].map(_st2_text)
         rb = rb.loc[rb[key].map(_f2_is_valid_organism_label)].copy()
-    rb = _f2_apply_display_filters(rb)
+    rb = _f2_apply_display_filters(rb, include_rifamycins=reviewed)
     if rb.empty:
         return pd.DataFrame()
     if rb.duplicated(["_f2_run", "Bacteria", "Drug"]).any():
@@ -2073,6 +2078,10 @@ def _f2_class_comparisons(runs: list[dict], mode: str) -> pd.DataFrame:
         rb[field] = values.where(values.between(0, 100))
     if "Inf days" in rb:
         rb["sim"] = rb["sim"].where(rb["Inf days"].map(_st2_numeric).gt(0))
+
+    if reviewed:
+        register = pd.read_csv(load_report_inputs().csv("resistance_targets_v2.csv"))
+        rb = figure2_references.prepare(rb, register)
 
     # Compute each set of run means in one pass over all panels. Grouping on
     # the cell and run together preserves drug order within every mean, and
@@ -2098,12 +2107,17 @@ def _f2_class_comparisons(runs: list[dict], mode: str) -> pd.DataFrame:
         if simulations is None and not targets:
             continue
         center = lo = hi = target = None
-        if by_run is not None:
-            target = float(summarize(by_run["target"]))
+        if reviewed:
+            values = simulations
+        else:
+            values = by_run["sim"] if by_run is not None else None
+            if by_run is not None:
+                target = float(summarize(by_run["target"]))
+        if values is not None:
             if mode == _F2_SUMMARY_MEAN_CI:
-                center, lo, hi = _f2_ci95(by_run["sim"].tolist())
+                center, lo, hi = _f2_ci95(values.tolist())
             else:
-                center, lo, hi = np.percentile(by_run["sim"], [50, 5, 95])
+                center, lo, hi = np.percentile(values, [50, 5, 95])
         rows.append({
             "Bacteria": bacterium,
             "Class": cls,
@@ -2116,6 +2130,8 @@ def _f2_class_comparisons(runs: list[dict], mode: str) -> pd.DataFrame:
             "simulation_only": float(summarize(simulations)) if simulations is not None else None,
             "simulation_runs": len(simulations) if simulations is not None else 0,
         })
+    if reviewed:
+        figure2_references.annotate(rows, rb)
     return pd.DataFrame(rows)
 
 
@@ -2128,7 +2144,7 @@ def _f2_slugify_bacteria_value(name: object) -> str:
     return _F2_BACTERIA_SLUG_NORMALIZATION_OVERRIDES.get(slug, slug)
 
 
-def _f2_apply_display_filters(rb: pd.DataFrame) -> pd.DataFrame:
+def _f2_apply_display_filters(rb: pd.DataFrame, *, include_rifamycins=False) -> pd.DataFrame:
     """Apply the existing class and organism exclusions without a matrix filter."""
     if rb.empty:
         return rb
@@ -2140,7 +2156,7 @@ def _f2_apply_display_filters(rb: pd.DataFrame) -> pd.DataFrame:
         bacterium_slug = _f2_slugify_bacteria_value(bacterium)
         cls_name = str(cls)
 
-        if bacterium_slug in _F2_EXCLUDED_BACTERIA_SLUGS or cls_name in _F2_EXCLUDED_CLASSES:
+        if bacterium_slug in _F2_EXCLUDED_BACTERIA_SLUGS or (not include_rifamycins and cls_name in _F2_EXCLUDED_CLASSES):
             dropped_excluded += 1
             continue
         kept_indices.extend(rows.index.tolist())
@@ -2192,6 +2208,37 @@ def _f2_part_organisms(labels: list[str]) -> tuple[dict[str, list[str]], list[st
     return members, unlisted
 
 
+_F2_REVIEW_NOTES = [
+    "<strong>What the bars mean.</strong> Burgundy shows the percentage of active infection-days "
+    "with positive stored any_r. Grey bars are our best guesses for that same quantity. "
+    "We have no direct observations of it. No laboratory surveillance estimate has been "
+    "plotted as a direct measurement of resistance on infection-days.",
+    "<strong>How uncertain are the placeholders?</strong> Each grey bar averages the available "
+    "historical drug estimates in its class. We chose broad illustrative ranges of "
+    f"±{figure2_references.HALF_WIDTH['complete']} percentage points when estimates cover all eligible "
+    f"members and ±{figure2_references.HALF_WIDTH['partial']} points for partial coverage (lighter grey), "
+    "limited to 0–100%. These are judgements, not statistical intervals or fitting criteria. "
+    "Even full coverage leaves substantial uncertainty about the source values.",
+    "<strong>Who is counted?</strong> V3 includes symptomatic, asymptomatic and residual infections, "
+    "including people who never seek care or receive antibiotics. Each active day counts, so longer "
+    "infections contribute more. Surveillance often counts a first or deduplicated clinical isolate. "
+    "Access to care and testing, referral, severity, treatment failure and previous antibiotic use "
+    "can all influence who is sampled.",
+    "<strong>What counts as resistance?</strong> The simulation includes small positive resistance "
+    "effects and mechanisms present in a minority of bacteria. Laboratory results depend on the "
+    "organism recovered, specimen timing, test method, drug panel, clinical breakpoints and "
+    "handling of intermediate results. This figure does not use simulated AST reports.",
+    "<strong>Which populations and drugs?</strong> The model pools infection sites, ages, regions "
+    "and care settings. Studies differ in year, country coverage, weighting, hospital and community "
+    "mix, infection origin, specimen (e.g. blood, urine or stool), species grouping and inclusion of "
+    "colonisation. Resistance to a marker drug or to any drug in a class can differ from a class mean.",
+    "<strong>Class averages.</strong> Each measured drug with baseline potency ≥ 0.15 receives equal "
+    "weight in the simulation. The grey average can cover fewer drugs. The CSV lists eligible, "
+    "measured and reference drugs. No usable estimate means no grey bar. We omit withdrawn, "
+    "unrepresentable and historical syphilis references. N/A indicates a missing simulation, never zero.",
+]
+
+
 def _f2_draw_bacterium(ax, organism: str, rows: pd.DataFrame, slots: int) -> None:
     """Draw one bacterium by drug class, labelling short, zero and missing bars.
 
@@ -2204,13 +2251,15 @@ def _f2_draw_bacterium(ax, organism: str, rows: pd.DataFrame, slots: int) -> Non
         ax.axis("off")
         return
 
+    reviewed = "reference_basis" in rows
     classes = set(rows["Class"])
     ordered = [cls for cls in _F2_CLASS_ORDER if cls in classes]
     ordered += sorted(classes.difference(ordered))
     width = 0.38
     # On panels without error bars, one bar() call can create all the same
     # rectangles in order. Keep individual calls for asymmetric intervals.
-    batch = not rows["n_runs"].gt(1).any()
+    batch = not rows["simulation_runs" if reviewed else "n_runs"].gt(1).any()
+    target_ranges = []
     bars: list[tuple[float, float, str]] = []
 
     def mark(x: float, text: str, top: float = 0) -> None:
@@ -2231,16 +2280,20 @@ def _f2_draw_bacterium(ax, organism: str, rows: pd.DataFrame, slots: int) -> Non
 
     for i, row in enumerate(rows.set_index("Class").loc[ordered].itertuples()):
         left, right = i - width / 2, i + width / 2
-        if row.n_runs:
+        sim_runs = row.simulation_runs if reviewed else row.n_runs
+        if sim_runs:
             errors, top = None, 0
-            if row.n_runs > 1:
+            if sim_runs > 1:
                 errors = [[max(0, row.sim - row.lo)], [max(0, row.hi - row.sim)]]
                 top = row.hi
             draw(
                 left, row.sim, _F2_COLOUR_SIM, row.from_counts, top, yerr=errors, capsize=2.5,
                 error_kw={"elinewidth": 0.8, "capthick": 0.8, "ecolor": _F2_COLOUR_SIM_ERROR},
             )
-            draw(right, row.target, _F2_COLOUR_TARGET)
+            if not reviewed:
+                draw(right, row.target, _F2_COLOUR_TARGET)
+        elif reviewed:
+            mark(left, "N/A")
         elif pd.notna(row.simulation_only):
             draw(left, row.simulation_only, _F2_COLOUR_SIM_ONLY, row.from_counts)
             mark(right, "N/A")
@@ -2248,6 +2301,15 @@ def _f2_draw_bacterium(ax, organism: str, rows: pd.DataFrame, slots: int) -> Non
             # With no bar to stand beside, the label belongs to the whole class.
             mark(i, "N/A")
 
+        if reviewed and pd.notna(row.target):
+            draw(right, row.target, figure2_references.GREYS[row.reference_basis], top=row.target_hi)
+            target_ranges.append((right, row.target, row.target_lo, row.target_hi))
+
+    if target_ranges:
+        positions, centres, lower, upper = np.asarray(target_ranges).T
+        ax.errorbar(positions, centres, yerr=[centres - lower, upper - centres],
+                    fmt="none", ecolor="#616161", elinewidth=.8, capsize=1.6,
+                    capthick=.8, zorder=3)
     if bars:
         positions, heights, colours = zip(*bars)
         ax.bar(positions, heights, width, color=colours, alpha=0.85)
@@ -2287,7 +2349,8 @@ def _render_resistance_panel(
     shown = class_summary
     if not shown.empty:
         shown = shown.loc[shown["Bacteria"].isin(organisms)]
-    if shown.empty or not shown["simulation_runs"].any():
+    reviewed = "reference_basis" in shown
+    if shown.empty or (not reviewed and not shown["simulation_runs"].any()):
         if shown.empty:
             status = "unavailable"
             message = (
@@ -2327,6 +2390,13 @@ def _render_resistance_panel(
         ],
         "loc": "lower center", "ncol": 3, "fontsize": 10, "frameon": False,
     }
+    if reviewed:
+        greys = figure2_references.GREYS
+        key["handles"] = [
+            mpatches.Patch(color=_F2_COLOUR_SIM, label="Simulation · infection-days"),
+            mpatches.Patch(color=greys["complete"], alpha=.85, label="Best guess · all class members"),
+            mpatches.Patch(color=greys["partial"], alpha=.85, label="Best guess · some class members"),
+        ]
     fig.legend(**key, bbox_to_anchor=(0.5, 0))
     if from_counts:
         # This key stands above the panels, so they keep their size.
@@ -2336,6 +2406,12 @@ def _render_resistance_panel(
         f"{description} Vertical labels give values below 1%. {exact_zero}0.00% marks a value that "
         "rounds to zero and may be slightly positive. N/A marks an unavailable comparison."
     )
+    if reviewed:
+        caption = (
+            description + " Grey bars are judgement-based placeholders. Grey whiskers show "
+            "illustrative ranges, not measured uncertainty. N/A means no simulation estimate. "
+            "Values below 1% are rounded."
+        )
     fig.text(0.5, 0, textwrap.fill(caption, 170), ha="center", va="top", fontsize=8.5, color="#555")
     # Reserve the same strip for the legend whatever the number of rows.
     fig.tight_layout(rect=(0, 0.45 / height, 1, 1))
@@ -2345,9 +2421,11 @@ def _render_resistance_panel(
     page_notes = list(notes)
     if missing:
         page_notes.append(f"No resistance data were available for {escape(', '.join(missing))}.")
+    extra = f"<p><a href='{csv_path.name}'>Class comparisons and run counts (CSV)</a></p>"
     _save_figure(
-        fig, out_dir, stem, title, escape(description), [*page_notes, *_F2_COMPARISON_NOTES],
-        extra_html=f"<p><a href='{csv_path.name}'>Class comparisons and run counts (CSV)</a></p>",
+        fig, out_dir, stem, title, escape(description),
+        [*page_notes, *(_F2_REVIEW_NOTES if reviewed else _F2_COMPARISON_NOTES)],
+        extra_html=extra,
         status="partial" if missing or not shown["n_runs"].any() else None,
     )
 
@@ -2387,6 +2465,12 @@ def make_figure_2_paper_parts(
         "The bacteria are grouped for display. The groups do not define model strata. "
         "Figures 2i, 2ii and 2iii together include every eligible bacterium.",
     ]
+    if "reference_basis" in class_summary:
+        description = (
+            f"Simulation bars show the {statistic} across runs. Burgundy whiskers show the "
+            f"{interval.rstrip(',')} when at least two runs contribute."
+        )
+        notes[1] = f"Each run contributes equally. The number of runs with data may vary. Runs supplied: {len(runs)}."
     for key in [part] if part else list(_F2_PAPER_PARTS):
         stem, group, _ = _F2_PAPER_PARTS[key]
         part_notes = list(notes)
@@ -2398,7 +2482,7 @@ def make_figure_2_paper_parts(
             )
         _render_resistance_panel(
             class_summary, out_dir, stem=stem,
-            title=f"Figure {key}. Calibration: resistance fit by bacterium and drug class; {group}",
+            title=f"Figure {key}. Resistance across active infection-days in {group}",
             description=description, organisms=members[key], notes=part_notes,
         )
 
@@ -2848,7 +2932,7 @@ def _make_figure_2_setting_resistance_fit(
         f"{tally['zero']}; values undefined for lack of {setting} active-infection person-days: "
         f"{tally['undefined']}; pairs absent from the CSV: {tally['absent']}."
     )
-    class_summary = _f2_class_comparisons(setting_runs, mode)
+    class_summary = _f2_class_comparisons(setting_runs, mode, setting=True)
     if not class_summary.empty:
         # A class with a benchmark and no setting value in any run is not shown.
         class_summary = class_summary.loc[class_summary["simulation_runs"].gt(0)]
@@ -11646,6 +11730,13 @@ def _single_resistance_page(
             raise ValueError("Figure 2 comparison CSV differs from the same-run calculation")
     paired = sum(None not in _pair_values(item) and _paper_number(item.get("n_runs", 1)) == 1 for item in rows)
     if not paired:
+        # A reviewed part may contain only valid simulation bars.
+        if same_run is not None and any("reference_basis" in item and _paper_number(item["sim"]) is not None
+                                        for item in rows):
+            return None, [f"Simulation only ({len(rows)})"]
+        if same_run is not None and any("reference_basis" in item and _paper_number(item["target"]) is not None
+                                        for item in rows):
+            return None, [f"Placeholders only ({len(rows)})"]
         return _NO_F2_PAIR, []
     return None, [f"Matched classes ({paired})", f"Classes without a numeric pair ({len(rows) - paired})"]
 

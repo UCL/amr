@@ -213,8 +213,12 @@ SOURCES = {
         "WHO GLASS · antibiotic use, 2022",
         "https://www.who.int/publications/i/item/9789240108127",
     ),
+    "eucastCategories": (
+        "EUCAST · clinical susceptibility categories",
+        "https://www.eucast.org/bacteria/clinical-breakpoints-and-interpretation/definition-of-s-i-and-r/",
+    ),
     "glassAMR": (
-        "WHO GLASS · surveillance report 2025, Box 3.2",
+        "WHO GLASS · surveillance report 2025, chapter 3",
         "https://www.who.int/publications/i/item/9789240116337/",
     ),
     "glasscore": (
@@ -402,7 +406,12 @@ GROUPS = (
         "jgar agar altun ct tp1 tp2",
     ),
     (
-        "2i 2ii 2A 2B 7 T2", "Review evidence",
+        "2i 2ii 2iii", "Interpretation of the placeholders",
+        "WHO GLASS describes resistance in tested specimens. GRAM combines multiple sources and EARS-Net focuses on invasive isolates. These sources give context but none measures V3 infection-days or supplies the grey ranges.",
+        "glassAMR eucastCategories",
+    ),
+    (
+        "2A 2B 7 T2", "Review evidence",
         "The proposed bloodstream indicators concern tested isolates. They are distinct from resistance in all infections or person-days.",
         "glassAMR",
     ),

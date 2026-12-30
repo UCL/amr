@@ -25,7 +25,7 @@ if __name__ == "__main__" and not __package__:
 import numpy as np
 import pandas as pd
 
-from . import antibiotic_use, bloodstream, bone_joint, cdi, episode_pathways, sti_treatment
+from . import antibiotic_use, bloodstream, bone_joint, cdi, episode_pathways, figure2_references, sti_treatment
 from .config import PlotConfig
 from .report_inputs import MANIFEST_SHA256, TOPICAL_ONLY_DRUGS, ReportInputError, ReportInputs, load_report_inputs
 from .data_loader import DataCache, get_csv_columns
@@ -1118,6 +1118,11 @@ def _gather_calibration_context(
         for col in RESISTANCE_INCLUDED.values():
             if col in resistance_df:
                 resistance_df.loc[syphilis, col] = False
+        if "Note" in resistance_df:
+            hidden = syphilis & ~resistance_df["Note"].str.contains("infection target excluded", na=False)
+            resistance_df.loc[hidden, "Note"] = (
+                "infection target excluded; " + resistance_df.loc[hidden, "Note"].fillna("")
+            ).str.rstrip("; ")
     # Figure 12 only needs the global benchmark. Loading regional and
     # mortality files here would repeat the full summary's input validation
     # and table generation, even on a plots-only request.
@@ -2192,6 +2197,17 @@ def _calculate_resistance_table(
         microbiome_lookup[key] = row.get("target")
 
     combo_keys: Set[Tuple[str, str]] = set(combo_display.keys()) | set(prevalence_lookup.keys()) | set(average_lookup.keys()) | set(microbiome_lookup.keys())
+
+    # Nalidixic acid has daily resistance counts but no row in
+    # the frozen target matrix. Add its eligible observations without a target.
+    if "nalidixic_acid" in drug_set:
+        names = {b: label[0] for (b, _), label in combo_display.items()}
+        for raw in figure2_references.NALIDIXIC.intersection(bacteria_set):
+            b = _canonicalize_bacteria_slug(raw)
+            if b in names:
+                pair = (b, "nalidixic_acid")
+                combo_keys.add(pair)
+                combo_display[pair] = (names[b], pair[1])
 
     # The roster comes from infection stocks. A missing stock would
     # otherwise disguise a pair with observations as an unsupported axis.

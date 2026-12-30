@@ -254,10 +254,21 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   lists 61 drugs, including retapamulin. The internal reserve share uses the same drug-day
   units and the 17 drugs flagged by the model. That group overlaps several
   classes and does not add another bar to Figure 3.
+- **Figures 2i, 2ii and 2iii** retain one pair of bars per class. Burgundy shows
+  the mean across eligible drugs of the percentage of active infection-days
+  with positive stored `any_r`. Baseline potency must be at least 0.15.
+  Grey shows the best guess from available historical references. The broad
+  judgement ranges are ±20 percentage points for complete coverage and ±30
+  for partial coverage (lighter grey), clipped to 0–100%. They have no role
+  in scoring. The footnotes explain why tested isolates differ from all
+  infection-days. The CSV records contributors to each bar and the bounds.
+  N/A means simulation data are missing. No grey bar means no usable reference.
+  Use a fresh calibration snapshot for nalidixic acid. The simulation CSV
+  layout has not changed.
 - **Figures 2A and 2B** group each day of active infection by whether the person
   was in hospital at the start of that day. This is not where they acquired the
-  infection. Both figures use the same reference values as Figures 2i to 2iii.
-  Those values are not specific to hospital or community.
+  infection. These figures retain the historical all-setting benchmarks.
+  The historical benchmarks are common to both settings.
 - **Figure 6 and diagnostic page 6A** need counts of new infections with
   resistance. The index marks them unavailable when those counts cannot be found.
 - **Diagnostic page 6C** needs counts of new infections with serious resistance
