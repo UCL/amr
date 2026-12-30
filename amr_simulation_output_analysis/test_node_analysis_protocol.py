@@ -545,7 +545,7 @@ class NodeAnalysisProtocolTests(NodeAnalysisCLIFixture):
         raw, text, days = reader._inputs(path)
         identity = reader._scientific_identity(raw, text, days)
         matrix, introductions = reader.load_activity_tables(path, identity)
-        self.assertEqual((len(raw), len(text), len(introductions)), (12_130, 51, 62))
+        self.assertEqual((len(raw), len(text), len(introductions)), (12_135, 51, 62))
         self.assertEqual(len(matrix), 42)
         self.assertEqual(sum(len(row) for row in matrix.values()), 2_604)
         self.assertEqual(introductions, days)

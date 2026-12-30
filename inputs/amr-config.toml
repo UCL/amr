@@ -242,13 +242,21 @@ workers = "auto"
 "antibiotic_initiation_log_odds_hospitalized" = 0.7
 "antibiotic_initiation_log_odds_immunodeficiency" = 0.2
 "antibiotic_initiation_log_odds_no_indication" = -1.1
-"antibiotic_initiation_log_odds_sepsis" = 6.5
+# Sepsis replaces the ordinary symptom and site contributions.
+"antibiotic_initiation_log_odds_sepsis" = 9.0
 "antibiotic_initiation_log_odds_symptomatic_infection" = 6.2
 "antibiotic_initiation_log_odds_test_identified" = 0.92
+# Provisional multiplier on odds for ordinary non-severe community illness.
+"antibiotic_initiation_multiplier_nonsevere_community" = 0.10
 
 # Choosing treatment
 # Selection scores, penalties and thresholds. Drug and syndrome tables follow in 07 and 09.
 [parameters.treatment_selection]
+# Score multiplier before applying the selection temperature.
+"drug_selection_multiplier_parenteral_nonsevere_community" = 0.20
+# Severe urinary presentations, applied only to empirical lower-UTI agents.
+"drug_selection_multiplier_local_uti_severe_community" = 0.03
+"drug_selection_multiplier_local_uti_severe_inpatient" = 0.01
 "drug_selection_temperature" = 0.55
 "effective_potency_threshold_for_targeted_therapy" = 0.1
 "empiric_therapy_broad_spectrum_bonus" = 1.15
@@ -276,6 +284,8 @@ workers = "auto"
 "enable_treatment_failure_assessment" = 1.0
 "random_drug_cessation_probability" = 0.0045
 "random_drug_cessation_probability_if_no_active_infection" = 0.15
+# One opportunity to stop a continuing course after recovery if AST reports resistance.
+"recovered_ast_stop_probability" = 0.50
 "restart_bacteria_level_threshold" = 1.5
 "restart_window_days" = 5.0
 "restart_window_probability" = 0.3
@@ -1467,7 +1477,8 @@ workers = "auto"
 # Syndrome 4 · Bloodstream
 [parameters.syndrome_04_bloodstream]
 "syndrome_4_bacteria_growth_multiplier" = 1.4
-"syndrome_4_empiric_drug_amikacin_score" = 73.8
+# These scores describe single-agent choices, including sepsis with no visible focus.
+"syndrome_4_empiric_drug_amikacin_score" = 4.0
 "syndrome_4_empiric_drug_amoxicillin_clavulanate_score" = 3.85
 "syndrome_4_empiric_drug_amoxicillin_score" = 3.96
 "syndrome_4_empiric_drug_ampicillin_score" = 3.96
@@ -1480,14 +1491,14 @@ workers = "auto"
 "syndrome_4_empiric_drug_ceftazidime_avibactam_score" = 22.0
 "syndrome_4_empiric_drug_ceftazidime_score" = 9.02
 "syndrome_4_empiric_drug_ceftolozane_tazobactam_score" = 28.0
-"syndrome_4_empiric_drug_ceftriaxone_score" = 5.74
+"syndrome_4_empiric_drug_ceftriaxone_score" = 35.0
 "syndrome_4_empiric_drug_cephalexin_score" = 2.0
 "syndrome_4_empiric_drug_ciprofloxacin_score" = 1.62
 "syndrome_4_empiric_drug_colistin_score" = 0.3
 "syndrome_4_empiric_drug_dalbavancin_score" = 110.0
 "syndrome_4_empiric_drug_daptomycin_score" = 140.0
 "syndrome_4_empiric_drug_flucloxacillin_score" = 7.92
-"syndrome_4_empiric_drug_gentamicin_score" = 73.8
+"syndrome_4_empiric_drug_gentamicin_score" = 4.0
 "syndrome_4_empiric_drug_imipenem_c_score" = 1200.0
 "syndrome_4_empiric_drug_levofloxacin_score" = 1.62
 "syndrome_4_empiric_drug_linezolid_score" = 150.0
@@ -1498,7 +1509,7 @@ workers = "auto"
 "syndrome_4_empiric_drug_quinu_dalfo_score" = 8.5
 "syndrome_4_empiric_drug_rifampicin_score" = 0.5
 "syndrome_4_empiric_drug_tedizolid_score" = 120.0
-"syndrome_4_empiric_drug_tobramycin_score" = 65.6
+"syndrome_4_empiric_drug_tobramycin_score" = 2.0
 "syndrome_4_empiric_drug_vancomycin_score" = 150.0
 "syndrome_4_initiation_multiplier" = 16.0
 
@@ -1551,23 +1562,24 @@ workers = "auto"
 # Syndrome 7 · Gastrointestinal
 [parameters.syndrome_07_gastrointestinal]
 "syndrome_7_bacteria_growth_multiplier" = 1.1
-"syndrome_7_empiric_drug_amoxicillin_clavulanate_score" = 2.42
-"syndrome_7_empiric_drug_amoxicillin_score" = 2.024
-"syndrome_7_empiric_drug_ampicillin_score" = 2.024
-"syndrome_7_empiric_drug_ampicillin_sulbactam_score" = 1.98
-"syndrome_7_empiric_drug_azithromycin_score" = 0.7
-"syndrome_7_empiric_drug_cefixime_score" = 2.87
-"syndrome_7_empiric_drug_cefuroxime_score" = 3.0
-"syndrome_7_empiric_drug_cephalexin_score" = 3.0
-"syndrome_7_empiric_drug_ciprofloxacin_score" = 0.72
+# Provisional empirical GI mix when a decision to prescribe has already been made.
+"syndrome_7_empiric_drug_amoxicillin_clavulanate_score" = 1.0
+"syndrome_7_empiric_drug_amoxicillin_score" = 0.95
+"syndrome_7_empiric_drug_ampicillin_score" = 0.85
+"syndrome_7_empiric_drug_ampicillin_sulbactam_score" = 0.8
+"syndrome_7_empiric_drug_azithromycin_score" = 4.5
+"syndrome_7_empiric_drug_cefixime_score" = 1.6
+"syndrome_7_empiric_drug_cefuroxime_score" = 0.75
+"syndrome_7_empiric_drug_cephalexin_score" = 0.55
+"syndrome_7_empiric_drug_ciprofloxacin_score" = 4.0
 "syndrome_7_empiric_drug_doxycycline_score" = 1.2
 "syndrome_7_empiric_drug_furazolidone_score" = 0.2576
 "syndrome_7_empiric_drug_levofloxacin_score" = 0.747
 "syndrome_7_empiric_drug_metronidazole_score" = 2.0
 "syndrome_7_empiric_drug_minocycline_score" = 1.0
-"syndrome_7_empiric_drug_penicillin_g_score" = 2.024
+"syndrome_7_empiric_drug_penicillin_g_score" = 0.15
 "syndrome_7_empiric_drug_rifampicin_score" = 0.5
-"syndrome_7_empiric_drug_trim_sulf_score" = 0.23
+"syndrome_7_empiric_drug_trim_sulf_score" = 1.4
 "syndrome_7_initiation_multiplier" = 8.0
 
 # Syndrome 8 · Genital and pelvic

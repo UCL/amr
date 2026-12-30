@@ -211,6 +211,10 @@ fn print_global_scalars(store: &amr_project::config::ParameterStore) {
                 g.antibiotic_initiation_log_odds_sepsis,
             ),
             (
+                "antibiotic_initiation_multiplier_nonsevere_community",
+                store.required_numeric("antibiotic_initiation_multiplier_nonsevere_community"),
+            ),
+            (
                 "antibiotic_initiation_log_odds_hospitalized",
                 g.antibiotic_initiation_log_odds_hospitalized,
             ),
@@ -262,7 +266,23 @@ fn print_global_scalars(store: &amr_project::config::ParameterStore) {
                 "minimal_potency_threshold_for_drug_selection",
                 g.minimal_potency_threshold_for_drug_selection,
             ),
+            (
+                "drug_selection_multiplier_local_uti_severe_community",
+                store.required_numeric("drug_selection_multiplier_local_uti_severe_community"),
+            ),
+            (
+                "drug_selection_multiplier_local_uti_severe_inpatient",
+                store.required_numeric("drug_selection_multiplier_local_uti_severe_inpatient"),
+            ),
+            (
+                "recovered_ast_stop_probability",
+                store.required_numeric("recovered_ast_stop_probability"),
+            ),
             ("drug_selection_temperature", g.drug_selection_temperature),
+            (
+                "drug_selection_multiplier_parenteral_nonsevere_community",
+                store.required_numeric("drug_selection_multiplier_parenteral_nonsevere_community"),
+            ),
             ("reserve_drug_score_penalty", g.reserve_drug_score_penalty),
         ],
     );

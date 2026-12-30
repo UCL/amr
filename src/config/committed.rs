@@ -21,7 +21,7 @@ const MAX_NAME_BYTES: usize = 256;
 
 // Pin names and placement independently of editable values. This also catches
 // a missing or renamed key when the file itself defines the parameter lists.
-const SCHEMA_SHA256: &str = "eaccd84cddcc8b57c41ae3107c2a93f3a70369586bbe30553d2d4847e828bf9c";
+const SCHEMA_SHA256: &str = "5289c056e8c9413c43cefac5c65a988e0dbd28d2a5fbbb6d887b0801bdfc648c";
 const INACTIVE_SHA256: &str = "7501a6345a25e58ff6642b957ed2feb2fae2fa27d8b90e1fd134769a430f86ff";
 
 /// A standalone run discovers its process budget only when requested.
@@ -186,6 +186,22 @@ fn number(value: &str) -> Option<f64> {
 // fractional time scales alone.
 fn validate_scientific_scalar(key: &str, value: f64) -> Result<(), String> {
     let max_days = match key {
+        "antibiotic_initiation_multiplier_nonsevere_community"
+        | "drug_selection_multiplier_parenteral_nonsevere_community"
+        | "drug_selection_multiplier_local_uti_severe_community"
+        | "drug_selection_multiplier_local_uti_severe_inpatient" => {
+            return if (0.0..=1.0).contains(&value) {
+                Ok(())
+            } else {
+                Err("must be a multiplier between 0 and 1".into())
+            };
+        }
+        "recovered_ast_stop_probability" => {
+            return (0.0..=1.0)
+                .contains(&value)
+                .then_some(())
+                .ok_or_else(|| "must be a probability between 0 and 1".to_owned());
+        }
         "external_treatment_enabled"
         | "enable_restart_window"
         | "enable_treatment_failure_assessment"
@@ -782,7 +798,23 @@ mod tests {
         let parsed = parse(&windows).expect("an edited scientific value must load");
         assert_eq!(parsed.numeric[key], -14.31);
         assert_eq!(parsed.run, *committed_run_settings());
-        assert_eq!(parsed.numeric.len(), 12_130);
+        assert_eq!(parsed.numeric.len(), 12_135);
+        for name in [
+            "antibiotic_initiation_multiplier_nonsevere_community",
+            "drug_selection_multiplier_parenteral_nonsevere_community",
+            "drug_selection_multiplier_local_uti_severe_community",
+            "drug_selection_multiplier_local_uti_severe_inpatient",
+        ] {
+            rejected(&change(name, &format!("\"{name}\" = -0.1")), "multiplier");
+            rejected(&change(name, &format!("\"{name}\" = 1.1")), "multiplier");
+        }
+        rejected(
+            &change(
+                "recovered_ast_stop_probability",
+                "\"recovered_ast_stop_probability\" = 1.2",
+            ),
+            "probability",
+        );
         assert_eq!(parsed.text.len(), 51);
         assert_eq!(parsed.days.len(), 62);
 

@@ -106,6 +106,7 @@ type Key = (u64, usize, usize, u32);
 
 #[derive(Debug, Clone)]
 struct Trace {
+    stream: u64,
     local: usize,
     syndrome: u8,
     age_days: u32,
@@ -117,15 +118,98 @@ struct Trace {
     onset_threshold: f64,
     propensity: bool,
     days: Vec<Day>,
+    review: Option<Review>,
+}
+
+// A person-level transition can be seen in several simultaneous journeys.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Admission {
+    Ordinary,
+    HospitalDrug(usize),
+    Opat(usize),
 }
 
 #[derive(Debug, Clone)]
 struct Day {
+    late_report: Option<u64>,
+    recovered_ast_stops: u64,
+    admission: Option<Admission>,
     state: &'static str,
     hospital: bool,
     immune_deficient: bool,
     drugs: String,
+    origins: String,
+    review: Option<Review>,
+    linked: u64,
     details: Option<ClinicalDay>,
+}
+
+// The sampled episode is observed before step 5 and again at the end of
+// progression. There is no pre-prescribing observation on acquisition day.
+#[derive(Debug, Clone)]
+struct Review {
+    symptomatic: bool,
+    severe: bool,
+    sepsis: bool,
+    hospital: bool,
+    identified: bool,
+    ast: &'static str,
+    reported: u64,
+    linked: u64,
+    events: Vec<String>,
+    failure: &'static str,
+    access: Option<course::FailureAccess>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Origin {
+    context: TreatmentUseContext,
+    indications: u64,
+}
+
+fn names(mut bits: u64, labels: &[&str]) -> String {
+    let mut text = String::new();
+    while bits != 0 {
+        let b = bits.trailing_zeros() as usize;
+        bits &= bits - 1;
+        if !text.is_empty() {
+            text.push('|');
+        }
+        text.push_str(labels[b]);
+    }
+    text
+}
+
+fn panel(
+    b: usize,
+    slot: u32,
+    diagnostics: &DiagnosticStore,
+    profiles: &ResistanceGenotypeTable,
+    testing: &TestingProgram,
+) -> (bool, &'static str, u64) {
+    let identified = slot != NO_DIAGNOSTIC_SLOT;
+    let ast = if !identified {
+        "none"
+    } else if diagnostics.result_profile(slot).is_valid() {
+        "ready"
+    } else if diagnostics.initiated_day(slot) != NO_DIAGNOSTIC_DAY {
+        "pending"
+    } else {
+        "none"
+    };
+    // Reuse the stored test panel including the reporting errors already
+    // realised by V3. Do not draw errors again or substitute today's profile.
+    let mut reported = 0;
+    if ast == "ready" {
+        let errors = diagnostics.result_error_mask(slot);
+        let panel = profiles.profile(b, diagnostics.result_profile(slot));
+        for (drug, &value) in panel.iter().enumerate() {
+            if testing.result_value(value, errors & (1u64 << drug) != 0) > 0.0 {
+                reported |= 1u64 << drug;
+            }
+        }
+    }
+    (identified, ast, reported)
 }
 
 #[derive(Debug, Clone)]
@@ -154,6 +238,12 @@ pub(crate) struct Sampler {
     active: HashMap<(usize, usize), Key>,
     follow: Vec<(Key, u32)>,
     eligible: u64,
+    origins: HashMap<(usize, usize), Origin>,
+    admissions: HashMap<usize, Admission>,
+    // Epoch-local events, matched to the original sampled episode even if
+    // another infection of the same species has appeared.
+    late_reports: HashMap<(usize, usize, u64), u64>,
+    recovered_ast_stops: HashMap<(usize, usize, u64), u64>,
 }
 
 impl Sampler {
@@ -164,6 +254,10 @@ impl Sampler {
             active: HashMap::new(),
             follow: Vec::new(),
             eligible: 0,
+            origins: HashMap::new(),
+            admissions: HashMap::new(),
+            late_reports: HashMap::new(),
+            recovered_ast_stops: HashMap::new(),
         }
     }
 
@@ -224,6 +318,7 @@ impl Sampler {
         let ep = slab.course[i];
         let general = slab.course_centre.is_some();
         self.offer(day, global, local, b, slab.syndrome[i], || Trace {
+            stream: slab.stream[i],
             local,
             syndrome: slab.syndrome[i],
             age_days,
@@ -239,7 +334,137 @@ impl Sampler {
             onset_threshold,
             propensity: ep.early_immune_control_propensity,
             days: Vec::new(),
+            review: None,
         });
+    }
+
+    pub(super) fn before_prescribing(&mut self, shard: &GenotypeShard) {
+        for (&(p, b), key) in &self.active {
+            let Some(r) = shard.person_infections.find_bacteria(p, b) else {
+                continue;
+            };
+            let i = r.record as usize;
+            let inf = &shard.infections[b];
+            let flags = inf.clinical_flags[i];
+            let (identified, ast, reported) = panel(
+                b,
+                inf.diagnostic_slot[i],
+                &shard.diagnostics,
+                &shard.infection_genotypes,
+                &shard.testing_program,
+            );
+            self.retained.get_mut(key).unwrap().review = Some(Review {
+                symptomatic: flags & INFECTION_CLINICAL_SYMPTOMATIC != 0,
+                severe: flags & INFECTION_CLINICAL_SEVERE_SYMPTOMATIC != 0,
+                sepsis: flags & INFECTION_CLINICAL_SEPSIS != 0,
+                hospital: shard.care_population.is_hospitalized(p),
+                identified,
+                ast,
+                reported,
+                linked: inf.course[i].treatment_drugs & shard.treatments.ordinary_mask(p),
+                events: Vec::new(),
+                failure: "none",
+                access: None,
+            });
+        }
+    }
+
+    fn review(&mut self, p: usize, b: usize) -> Option<&mut Review> {
+        let key = self.active.get(&(p, b))?;
+        self.retained.get_mut(key)?.review.as_mut()
+    }
+
+    // Keep current ordinary starts independently of the model's output-mode
+    // context store. An ordinary course can share a drug with external therapy.
+    pub(super) fn selected(
+        &mut self,
+        p: usize,
+        d: usize,
+        indications: u64,
+        context: TreatmentUseContext,
+        trigger: TreatmentSelectionTrigger,
+        new: bool,
+    ) {
+        if new {
+            self.origins.insert(
+                (p, d),
+                Origin {
+                    context,
+                    indications,
+                },
+            );
+        }
+        let action = match trigger {
+            TreatmentSelectionTrigger::Routine => "routine",
+            TreatmentSelectionTrigger::TreatmentFailure => "failure_switch",
+            TreatmentSelectionTrigger::Restart { .. } => "restart",
+        };
+        let mut remaining = indications;
+        while remaining != 0 {
+            let b = remaining.trailing_zeros() as usize;
+            remaining &= remaining - 1;
+            if let Some(review) = self.review(p, b) {
+                let kind = if new {
+                    "start"
+                } else if review.linked & (1u64 << d) != 0 {
+                    "continue"
+                } else {
+                    "link"
+                };
+                review.events.push(format!(
+                    "{}:{kind}:{action}:{context:?}",
+                    DRUG_SHORT_NAMES[d]
+                ));
+            }
+        }
+    }
+
+    pub(super) fn end_course(&mut self, p: usize, d: usize) {
+        self.origins.remove(&(p, d));
+    }
+
+    pub(super) fn release(&mut self, p: usize, b: usize, mut bits: u64, reason: &str) {
+        if let Some(review) = self.review(p, b) {
+            while bits != 0 {
+                let d = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                review
+                    .events
+                    .push(format!("{}:unlink:{reason}:-", DRUG_SHORT_NAMES[d]));
+            }
+        }
+    }
+
+    pub(super) fn admitted(&mut self, person: usize, reason: Admission) {
+        self.admissions.insert(person, reason);
+    }
+
+    pub(super) fn failure_access(&mut self, p: usize, b: usize, access: course::FailureAccess) {
+        if let Some(review) = self.review(p, b) {
+            review.access = Some(access);
+        }
+    }
+
+    pub(super) fn failure(
+        &mut self,
+        p: usize,
+        mut indications: u64,
+        switched: bool,
+        abandoned: bool,
+    ) {
+        while indications != 0 {
+            let b = indications.trailing_zeros() as usize;
+            indications &= indications - 1;
+            if let Some(review) = self.review(p, b) {
+                review.failure = if switched {
+                    "switched"
+                } else if abandoned {
+                    "withdrawn"
+                } else {
+                    "no_change"
+                };
+            }
+        }
     }
 
     pub(super) fn watching(&self, p: usize, b: usize) -> bool {
@@ -271,29 +496,8 @@ impl Sampler {
         let flags = inf.clinical_flags[i];
         let ep = inf.course[i];
         let active = level > INFECTION_EPS;
-        let slot = inf.diagnostic_slot[i];
-        let identified = slot != NO_DIAGNOSTIC_SLOT;
-        let ast = if !identified {
-            "none"
-        } else if diagnostics.result_profile(slot).is_valid() {
-            "ready"
-        } else if diagnostics.initiated_day(slot) != NO_DIAGNOSTIC_DAY {
-            "pending"
-        } else {
-            "none"
-        };
-        // Reuse the stored test panel including the reporting errors already
-        // realised by V3. Do not draw errors again or substitute today's profile.
-        let mut reported = 0;
-        if ast == "ready" {
-            let errors = diagnostics.result_error_mask(slot);
-            let panel = profiles.profile(b, diagnostics.result_profile(slot));
-            for (drug, &value) in panel.iter().enumerate() {
-                if testing.result_value(value, errors & (1u64 << drug) != 0) > 0.0 {
-                    reported |= 1u64 << drug;
-                }
-            }
-        }
+        let (identified, ast, reported) =
+            panel(b, inf.diagnostic_slot[i], diagnostics, profiles, testing);
         let details = ClinicalDay {
             reported,
             level,
@@ -322,11 +526,22 @@ impl Sampler {
             ast,
             progression,
         };
+        let (drugs, origins) = drug_list(treatments, p, &self.origins);
         trace.days.push(Day {
+            admission: self.admissions.get(&p).copied(),
             state: exit.unwrap_or(if active { "active" } else { "fading" }),
             hospital: inpatient,
             immune_deficient: deficient,
-            drugs: drug_list(treatments, p),
+            drugs,
+            origins,
+            review: trace.review.take(),
+            linked: ep.treatment_drugs & treatments.ordinary_mask(p),
+            late_report: self.late_reports.get(&(p, b, trace.stream)).copied(),
+            recovered_ast_stops: self
+                .recovered_ast_stops
+                .get(&(p, b, trace.stream))
+                .copied()
+                .unwrap_or_default(),
             details: Some(details),
         });
         if exit.is_some() || trace.days.len() >= self.selection.days as usize {
@@ -345,7 +560,13 @@ impl Sampler {
             let trace = self.retained.get_mut(&key).unwrap();
             let p = trace.local;
             let dead = shard.alive_by_person[p] == 0;
+            let (drugs, origins) = if dead {
+                Default::default()
+            } else {
+                drug_list(&shard.treatments, p, &self.origins)
+            };
             trace.days.push(Day {
+                admission: self.admissions.get(&p).copied(),
                 state: if dead {
                     death(shard.death_cause_by_person[p])
                 } else {
@@ -353,15 +574,46 @@ impl Sampler {
                 },
                 hospital: !dead && shard.care_population.is_hospitalized(p),
                 immune_deficient: shard.immunodeficient_by_person[p] != 0,
-                drugs: if dead {
-                    String::new()
-                } else {
-                    drug_list(&shard.treatments, p)
-                },
+                drugs,
+                origins,
+                review: None,
+                linked: 0,
+                late_report: self.late_reports.get(&(p, key.2, trace.stream)).copied(),
+                recovered_ast_stops: self
+                    .recovered_ast_stops
+                    .get(&(p, key.2, trace.stream))
+                    .copied()
+                    .unwrap_or_default(),
                 details: None,
             });
             !dead && day - cleared < FOLLOW_UP
         });
+        self.admissions.clear();
+        self.late_reports.clear();
+        self.recovered_ast_stops.clear();
+    }
+
+    pub(super) fn late_report(&mut self, p: usize, b: usize, stream: u64, positive: u64) {
+        self.late_reports.insert((p, b, stream), positive);
+    }
+
+    pub(super) fn recovered_stop(&mut self, p: usize, b: usize, stream: u64, drug: usize) {
+        *self.recovered_ast_stops.entry((p, b, stream)).or_default() |= 1 << drug;
+    }
+}
+
+impl GenotypeShard {
+    pub(super) fn observe_link_end(&mut self, person: usize, drug: usize, reason: &str) {
+        if let Some(observer) = &mut self.journeys {
+            for r in self.person_infections.records_for_person(person) {
+                let b = r.bacteria as usize;
+                let bits =
+                    self.infections[b].course[r.record as usize].treatment_drugs & (1u64 << drug);
+                if bits != 0 {
+                    observer.release(person, b, bits, reason);
+                }
+            }
+        }
     }
 }
 
@@ -393,26 +645,42 @@ fn external_therapy_shows_both_indications_on_one_line() {
         crate::engine_v3::treatment::TreatmentUseContext::Targeted,
     );
     assert_eq!(
-        drug_list(&store, 0),
+        drug_list(&store, 0, &HashMap::new()).0,
         "amoxicillin:1.00000:Targeted + H. pylori:100"
     );
     store.stop(0, drug);
-    assert_eq!(drug_list(&store, 0), "amoxicillin:1.00000:H. pylori:100");
+    assert_eq!(
+        drug_list(&store, 0, &HashMap::new()).0,
+        "amoxicillin:1.00000:H. pylori:100"
+    );
 }
 
-fn drug_list(store: &TreatmentExposureStore, p: usize) -> String {
+fn drug_list(
+    store: &TreatmentExposureStore,
+    p: usize,
+    origins: &HashMap<(usize, usize), Origin>,
+) -> (String, String) {
+    let mut sources = Vec::new();
     let mut current = store
         .records_for_person(p)
         .filter(|r| r.is_current())
         .collect::<Vec<_>>();
     current.sort_unstable_by_key(|r| r.drug);
-    current
+    let drugs = current
         .iter()
         .map(|r| {
             let mut labels = Vec::new();
             let bit = 1u64 << r.drug;
             if store.ordinary_mask(p) & bit != 0 {
-                labels.push(format!("{:?}", r.context));
+                let origin = origins.get(&(p, r.drug as usize));
+                labels.push(format!("{:?}", origin.map_or(r.context, |o| o.context)));
+                if let Some(o) = origin.filter(|o| o.indications != 0) {
+                    sources.push(format!(
+                        "{}:{}",
+                        DRUG_SHORT_NAMES[r.drug as usize],
+                        names(o.indications, &BACTERIA_LIST).replace('|', "+")
+                    ));
+                }
             }
             for (kind, mask) in store.external_masks(p).into_iter().enumerate() {
                 if mask & bit != 0 {
@@ -428,10 +696,11 @@ fn drug_list(store: &TreatmentExposureStore, p: usize) -> String {
             )
         })
         .collect::<Vec<_>>()
-        .join("|")
+        .join("|");
+    (drugs, sources.join("|"))
 }
 
-const HEADER: &str = "schema,run_id,seed,workers,simulation_start,maximum_days,filter_bacterium,filter_syndrome,window_start,window_end,eligible,sample_size,journey_id,person_id,bacterium,syndrome,acquisition_day,age_days,sex,region,hospital_acquired,onset_threshold,severe_threshold,early_propensity,day,step,state,observation_end,hospital,immunodeficient,current_drugs,opening_level,level,immune_probability,drug_reduction,symptomatic,severe,sepsis,blood,blood_known,controlled,residual,contact,ever_contact,identified,ast,reported_positive_drugs";
+const HEADER: &str = "schema,run_id,seed,workers,simulation_start,maximum_days,filter_bacterium,filter_syndrome,window_start,window_end,eligible,sample_size,journey_id,person_id,bacterium,syndrome,acquisition_day,age_days,sex,region,hospital_acquired,onset_threshold,severe_threshold,early_propensity,day,step,state,observation_end,hospital,immunodeficient,current_drugs,opening_level,level,immune_probability,drug_reduction,symptomatic,severe,sepsis,blood,blood_known,controlled,residual,contact,ever_contact,identified,ast,reported_positive_drugs,course_origins,linked_drugs,symptomatic_at_review,severe_at_review,sepsis_at_review,hospital_at_review,identified_at_review,ast_at_review,reported_positive_at_review,linked_at_review,treatment_events,treatment_failure,admission_reason,admission_drug,failure_access,recovered_ast_stops";
 const REGION: [&str; 7] = [
     "North America",
     "South America",
@@ -475,7 +744,7 @@ pub(crate) fn export(
             }
         };
         let prefix = format!(
-            "v3.1,{run_id},{seed},{workers},{epoch},{days},{filter},{site},{from},{until},{eligible},{size},{id},{person},{bacterium},{syndrome},{start},{age},{sex},{region},{acquired},{onset:.6},{severe:.6},{early}",
+            "v3.4,{run_id},{seed},{workers},{epoch},{days},{filter},{site},{from},{until},{eligible},{size},{id},{person},{bacterium},{syndrome},{start},{age},{sex},{region},{acquired},{onset:.6},{severe:.6},{early}",
             seed=s.seed,
             workers=report.workers.len(),
             epoch=s.simulation_start,
@@ -542,23 +811,71 @@ pub(crate) fn export(
                     if trace.general { x.contact } else { "" },
                     optional(x.sought),
                     u8::from(x.identified),
-                    x.ast
-                )?;
-                write!(writer, ",")?;
-                let mut remaining = x.reported;
-                while remaining != 0 {
-                    let drug = remaining.trailing_zeros() as usize;
-                    remaining &= remaining - 1;
-                    write!(writer, "{}", DRUG_SHORT_NAMES[drug])?;
-                    if remaining != 0 {
-                        write!(writer, "|")?;
+                    if row.late_report.is_some() {
+                        "ready"
+                    } else {
+                        x.ast
                     }
-                }
+                )?;
+                write!(
+                    writer,
+                    ",{}",
+                    names(row.late_report.unwrap_or(x.reported), &DRUG_SHORT_NAMES)
+                )?;
             } else {
-                // Only person-level observations continue after episode clearance.
-                write!(writer, ",,,,,,,,,,,,,,,,")?;
+                // A completed panel can outlive the sampled infection.
+                write!(writer, ",,,,,,,,,,,,,,")?;
+                if let Some(panel) = row.late_report {
+                    write!(writer, ",ready,{}", names(panel, &DRUG_SHORT_NAMES))?;
+                } else {
+                    write!(writer, ",,")?;
+                }
             }
-            writeln!(writer)?;
+            write!(
+                writer,
+                ",{},{}",
+                row.origins,
+                names(row.linked, &DRUG_SHORT_NAMES)
+            )?;
+            if let Some(r) = &row.review {
+                write!(
+                    writer,
+                    ",{},{},{},{},{},{},{},{},{},{}",
+                    u8::from(r.symptomatic),
+                    u8::from(r.severe),
+                    u8::from(r.sepsis),
+                    u8::from(r.hospital),
+                    u8::from(r.identified),
+                    r.ast,
+                    names(r.reported, &DRUG_SHORT_NAMES),
+                    names(r.linked, &DRUG_SHORT_NAMES),
+                    r.events.join("|"),
+                    r.failure
+                )?;
+            } else {
+                // Acquisition is after treatment decisions. No episode review
+                // is applicable on day zero or after physical clearance.
+                write!(writer, ",,,,,,,,,,")?;
+            }
+            let (admission, drug) = match row.admission {
+                None => ("none", ""),
+                Some(Admission::Ordinary) => ("ordinary", ""),
+                Some(Admission::HospitalDrug(d)) => ("hospital_drug", DRUG_SHORT_NAMES[d]),
+                Some(Admission::Opat(d)) => ("opat", DRUG_SHORT_NAMES[d]),
+            };
+            let access = match row.review.as_ref().and_then(|r| r.access) {
+                None => "",
+                Some(course::FailureAccess::Inpatient) => "inpatient",
+                Some(course::FailureAccess::Contact) => "contact",
+                Some(course::FailureAccess::Scheduled) => "scheduled_review",
+                Some(course::FailureAccess::WithoutContact) => "without_contact",
+                Some(course::FailureAccess::Deferred) => "deferred",
+            };
+            writeln!(
+                writer,
+                ",{admission},{drug},{access},{}",
+                names(row.recovered_ast_stops, &DRUG_SHORT_NAMES)
+            )?;
         }
     }
     Ok(())
@@ -583,6 +900,7 @@ mod tests {
     }
     fn offer(s: &mut Sampler, g: usize, b: usize, day: u32, site: u8) {
         s.offer(day, g, g, b, site, || Trace {
+            stream: 0,
             local: g,
             syndrome: site,
             age_days: 3650,
@@ -594,6 +912,7 @@ mod tests {
             onset_threshold: 0.5,
             propensity: false,
             days: Vec::new(),
+            review: None,
         });
     }
 
@@ -647,6 +966,66 @@ mod tests {
     }
 
     #[test]
+    fn shared_course_and_failure_do_not_relabel_the_original_indication() {
+        let mut sampler = Sampler::new(spec(4));
+        let b = 5;
+        let d = 3;
+        let mut store = TreatmentExposureStore::new(1);
+        store.start(0, d, 33580, 2.0);
+        sampler.selected(
+            0,
+            d,
+            1 << 6,
+            TreatmentUseContext::Empiric,
+            TreatmentSelectionTrigger::Routine,
+            true,
+        );
+        offer(&mut sampler, 0, b, 33581, 1);
+        let key = sampler.active[&(0, b)];
+        assert!(sampler.retained[&key].review.is_none());
+        sampler.retained.get_mut(&key).unwrap().review = Some(Review {
+            symptomatic: true,
+            severe: false,
+            sepsis: false,
+            hospital: false,
+            identified: true,
+            ast: "pending",
+            reported: 0,
+            linked: 0,
+            events: vec![],
+            failure: "none",
+            access: None,
+        });
+        sampler.selected(
+            0,
+            d,
+            1 << b,
+            TreatmentUseContext::Targeted,
+            TreatmentSelectionTrigger::Restart {
+                preferred_drug: None,
+            },
+            false,
+        );
+        sampler.release(0, b, 1 << d, "regimen_change");
+        sampler.failure(0, 1 << b, false, true);
+        let view = sampler.review(0, b).unwrap();
+        assert_eq!(view.failure, "withdrawn");
+        assert_eq!(
+            view.events,
+            [
+                "amoxicillin:link:restart:Targeted",
+                "amoxicillin:unlink:regimen_change:-"
+            ]
+        );
+        let (drugs, sources) = drug_list(&store, 0, &sampler.origins);
+        assert_eq!(sources, "amoxicillin:klebsiella_pneumoniae");
+        assert_eq!(drugs, "amoxicillin:2.00000:Empiric:33580");
+        assert!(!store.context_tracking_enabled());
+        sampler.end_course(0, d);
+        assert!(sampler.origins.is_empty());
+    }
+
+    #[test]
     fn journey_observation_preserves_the_model_and_has_contiguous_rows() {
         let cfg = model();
         let runtime =
@@ -676,6 +1055,16 @@ mod tests {
             assert_eq!(*n, r[ix("day")].parse::<u32>().unwrap());
             let day = r[ix("step")].parse::<u32>().unwrap();
             assert_eq!(day, r[ix("acquisition_day")].parse::<u32>().unwrap() + *n);
+            assert_eq!(&r[ix("schema")], "v3.4");
+            let before_acquisition_or_followup = *n == 0 || r[ix("level")].is_empty();
+            assert_eq!(
+                r[ix("ast_at_review")].is_empty(),
+                before_acquisition_or_followup
+            );
+            if before_acquisition_or_followup {
+                assert!(r[ix("treatment_events")].is_empty());
+                assert!(r[ix("linked_drugs")].is_empty());
+            }
             if &r[ix("state")] == "follow_up" {
                 assert!(r[ix("level")].is_empty());
                 follow = true;

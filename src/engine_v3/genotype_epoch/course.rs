@@ -15,7 +15,8 @@ const NEVER: u32 = u32::MAX;
 // Keep the exploratory inputs together until the scientific parameter review.
 // Distinct draw domains keep episode attributes fixed across treatment decisions.
 const HIGH_PROPENSITY: [f64; 3] = [0.8, 0.45, 0.10]; // enteric, other, invasive
-const EARLY_DAYS: u16 = 7;
+                                                     // Same seven daily boosts as the previous linear ramp, peaking on day 3.
+const EARLY_WEIGHTS: [u8; 7] = [1, 3, 5, 7, 6, 4, 2];
 const EARLY_CONTROL: f64 = 0.25;
 const RESIDUAL_CLEARANCE: f64 = 0.25;
 const RESOLUTION_FRACTION: f64 = 0.5;
@@ -29,10 +30,10 @@ const FOLLOWUP_DAYS: u32 = 3;
 const WITHOUT_CONTACT: f64 = 0.05;
 
 pub(crate) fn identify(id: &mut crate::engine_v3::compiled_identity::CanonicalComponentBuilder) {
-    id.u32("episode.rules", 5); // No generic secondary spread from cholera.
+    id.u32("episode.rules", 7); // Earlier peak and taper of immune control.
     id.u32("episode.sepsis_clear_days", SEPSIS_CLEAR_DAYS as u32);
     id.f64_slice("episode.propensity", &HIGH_PROPENSITY);
-    id.u32("episode.early_days", EARLY_DAYS.into());
+    id.f64_slice("episode.early_weights", &EARLY_WEIGHTS.map(f64::from));
     id.u32("episode.review_interval", FOLLOWUP_DAYS);
     for (name, value) in [
         ("early_control", EARLY_CONTROL),
@@ -56,6 +57,15 @@ pub(super) enum Contact {
     None,
     Consultation,
     Reassessment,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FailureAccess {
+    Inpatient,
+    Contact,
+    Scheduled,
+    WithoutContact,
+    Deferred,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -201,6 +211,23 @@ impl Episode {
             && (self.consulted() || (!self.has_sought_medical_attention && draw < WITHOUT_CONTACT))
     }
 
+    /// A due assessment can be a scheduled review after prior care. Before
+    /// first contact, reuse the same day's ordinary non-consultation opportunity.
+    pub(super) fn failure_access(&mut self, inpatient: bool, draw: f64) -> FailureAccess {
+        if inpatient {
+            FailureAccess::Inpatient
+        } else if self.consulted() {
+            FailureAccess::Contact
+        } else if self.has_sought_medical_attention {
+            self.contact = Contact::Reassessment;
+            FailureAccess::Scheduled
+        } else if draw < WITHOUT_CONTACT {
+            FailureAccess::WithoutContact
+        } else {
+            FailureAccess::Deferred
+        }
+    }
+
     // A positive site test alone does not reveal secondary bacteraemia.
     pub(super) fn assess_blood_evidence(&mut self, primary: u8, flags: u8, draw: f64) {
         if self.bloodstream_involvement
@@ -246,9 +273,9 @@ impl Episode {
         if self.immune_controlled {
             return RESIDUAL_CLEARANCE;
         }
-        if self.early_immune_control_propensity && elapsed < EARLY_DAYS {
-            // Gradual increase from acquisition, including before symptom onset.
-            let extra = EARLY_CONTROL * f64::from(elapsed + 1) / f64::from(EARLY_DAYS);
+        if self.early_immune_control_propensity && usize::from(elapsed) < EARLY_WEIGHTS.len() {
+            let weight = EARLY_WEIGHTS[usize::from(elapsed)];
+            let extra = EARLY_CONTROL * f64::from(weight) / 7.0;
             usual + (1.0 - usual) * extra
         } else {
             usual
@@ -409,6 +436,24 @@ mod tests {
             mean += f64::from(e.severe_symptom_threshold);
         }
         assert!((mean / 1000.0 - 3.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn early_control_peaks_earlier_without_changing_weekly_survival() {
+        let mut e = Episode::new(1, 7, 3.0);
+        e.early_immune_control_propensity = true;
+        let old = (0..7)
+            .map(|i| 1.0 - EARLY_CONTROL * f64::from(i + 1) / 7.0)
+            .product::<f64>();
+        let new = (0..7)
+            .map(|i| 1.0 - e.immune_probability(0.0, i))
+            .product::<f64>();
+        assert!((old - new).abs() < 1e-12);
+        assert_eq!(e.immune_probability(0.0, 3), EARLY_CONTROL);
+        assert!(e.immune_probability(0.0, 6) < 0.08);
+        assert_eq!(e.immune_probability(0.03, 7), 0.03);
+        e.early_immune_control_propensity = false;
+        assert_eq!(e.immune_probability(0.03, 3), 0.03);
     }
 
     #[test]

@@ -4,9 +4,9 @@ use super::*;
 fn compiled_stack_parameter_accessor_consumption_audit() {
     // Stage 3C and Stage 4A add 4 and 22 required numeric reads, respectively.
     const EXPECTED_ACCESSOR_SHA256: [u8; 32] = [
-        0x55, 0xaa, 0xd3, 0xc8, 0x8f, 0x1b, 0x41, 0xfb, 0x2c, 0x6c, 0x03, 0x8d, 0xd9, 0xe8, 0x1f,
-        0xfc, 0xa8, 0xd3, 0xb6, 0xb7, 0x51, 0x04, 0xaf, 0x01, 0x4a, 0xd7, 0x7c, 0xc9, 0xbb, 0x44,
-        0x2e, 0x98,
+        0x20, 0xdc, 0x27, 0xc9, 0x59, 0x93, 0xdb, 0xd8, 0xb2, 0xbd, 0xad, 0x39, 0x6f, 0x24, 0xea,
+        0xba, 0x96, 0x7f, 0x09, 0x66, 0xb4, 0x36, 0xc3, 0x9d, 0x8e, 0x82, 0x52, 0x5f, 0x3b, 0xc1,
+        0x04, 0x89,
     ];
     const EXPECTED_UNCONSUMED_NUMERIC_SHA256: [u8; 32] = [
         0x99, 0xfd, 0x1b, 0xfb, 0xbb, 0xa4, 0x13, 0xe7, 0x25, 0xa9, 0xd3, 0x68, 0x43, 0x1e, 0x7c,
@@ -94,7 +94,7 @@ fn compiled_stack_parameter_accessor_consumption_audit() {
     // why they were never in the declared-inert set below. The focused
     // capture after this block proves the engine program itself now reads
     // them.
-    assert_eq!(capture.records().len(), 126_158);
+    assert_eq!(capture.records().len(), 126_163);
     assert_eq!(capture.canonical_sha256(), EXPECTED_ACCESSOR_SHA256);
     assert!(!capture.contains_accessor("undeclared_numeric_value"));
     {
@@ -119,14 +119,14 @@ fn compiled_stack_parameter_accessor_consumption_audit() {
     let numeric_source_keys = store.numeric_source_keys();
     let string_source_keys = store.string_source_keys();
     let drug_introduction_source_keys = store.drug_introduction_source_keys();
-    assert_eq!(numeric_source_keys.len(), 12_130);
+    assert_eq!(numeric_source_keys.len(), 12_135);
     assert_eq!(string_source_keys.len(), 51);
     assert_eq!(drug_introduction_source_keys.len(), 62);
 
     let accessor_numeric_source_keys = capture.source_keys("numeric");
     let accessor_drug_introduction_source_keys = capture.source_keys("drug_introduction_day");
-    // EQ-01 P3 had 596 reads. The later stages add 26 inputs.
-    assert_eq!(accessor_numeric_source_keys.len(), 622);
+    // EQ-01 P3 had 596 reads. The later stages add 31 inputs.
+    assert_eq!(accessor_numeric_source_keys.len(), 627);
     assert!(capture.source_keys("string").is_empty());
     assert_eq!(
         accessor_drug_introduction_source_keys,
@@ -139,7 +139,7 @@ fn compiled_stack_parameter_accessor_consumption_audit() {
         .union(&accessor_numeric_source_keys)
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(all_consumed_numeric_source_keys.len(), 11_967);
+    assert_eq!(all_consumed_numeric_source_keys.len(), 11_972);
     let unconsumed_numeric_source_keys = numeric_source_keys
         .difference(&all_consumed_numeric_source_keys)
         .cloned()
@@ -271,7 +271,7 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
         .unwrap();
     assert_eq!(
         treatment.sha256_hex(),
-        "1fce13ce9ea676d01b4d3b8fba602af0fb5729ed5bd33419dd7735fc20c05e25"
+        "696384c6151c93d5a4d4d824cd1ca41d48c2cee89c90942a87cf74a76a0ed3b8"
     );
 
     // Reverse just that named bit in a copy of the canonical record.
@@ -315,9 +315,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
     // 4C(ii) includes age boundaries, finer site weights and the cholera exception.
     // Treatment includes annual cause weighting, reserve eligibility and
     // the exclusion of topical-only drugs from the prescribing mask.
+    // Stage 4D changes the clinical rule version and treatment decisions.
     assert_eq!(
         first.root_sha256_hex(),
-        "4d27c74b4f2f83485d5b877163830d082000224881553a62ad6c86f527c902a4"
+        "30f3a5b1a3912ceaf3c8e3d58518e46d490b3c854d14947e5acc426bec8f7676"
     );
     assert_eq!(
         first
@@ -342,9 +343,9 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             (
                 "clinical_progression",
                 61,
-                567,
-                8_455,
-                "dc4a2a5b35daa940149ef1e1e9a39b9c3ed7c2e2db710ca60d0f6799cfd5d66e".to_string()
+                573,
+                8_518,
+                "6beb630991d052b084be64e3aec80bfc06713aeea32579b1c4f42ada15cfbb31".to_string()
             ),
             (
                 "core_science",
@@ -362,10 +363,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             ),
             (
                 "diagnostic_testing",
-                21,
-                109,
-                1_979,
-                "84853f9e84e025d25ddb5f4c310dacadf2bc7edbc784a2b2a64a80ebcfe61a47".to_string()
+                22,
+                110,
+                2_055,
+                "a5d54307ce31e0982d889ecf18414ffc6f2ead8d372edb5a2de5778fd3d1ef73".to_string()
             ),
             (
                 "identity_contract",
@@ -411,10 +412,10 @@ fn reference_compiled_program_preserves_the_reviewed_treatment_delta() {
             ),
             (
                 "treatment",
-                84,
-                29_099,
-                207_219,
-                "34d99e7f7b7e10ccb0a3afdd10e9425f113ed4fa922f93024b3aab57758c9695".to_string()
+                90,
+                29_106,
+                207_750,
+                "5f3a043ee7b27ce9d252673e93f3921b0a01360dc21c5692ca301e20cb40165f".to_string()
             ),
         ]
     );

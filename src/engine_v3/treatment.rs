@@ -894,7 +894,10 @@ const FLAG_IDENTIFIED: u32 = 1 << 1;
 const FLAG_SEPSIS: u32 = 1 << 2;
 const FLAG_HOSPITALIZED: u32 = 1 << 3;
 const FLAG_IMMUNODEFICIENT: u32 = 1 << 4;
-const CONTEXT_FLAG_SPACE: usize = 1 << 5;
+const FLAG_NONSEVERE_COMMUNITY: u32 = 1 << 5;
+const CONTEXT_FLAG_SPACE: usize = 1 << 6;
+// Reserved for unlisted or deliberately negligible syndrome choices.
+const EMPIRIC_FALLBACK_SCORE: f64 = 0.01;
 const CONTEXT_KEY_SPACE: usize = RegionParameters::REGION_COUNT
     * TREATMENT_AVAILABILITY_REGION_COUNT
     * (SYNDROME_COUNT + 1)
@@ -944,6 +947,7 @@ pub(crate) struct TreatmentInitiationContext {
     pub region_living: u8,
     pub availability_region: u8,
     pub symptomatic_infection_present: bool,
+    pub nonsevere_community: bool,
     pub has_identified_symptomatic_infection: bool,
     pub has_sepsis: bool,
     pub hospitalized: bool,
@@ -969,7 +973,8 @@ impl TreatmentInitiationContext {
             | u32::from(self.has_identified_symptomatic_infection) * FLAG_IDENTIFIED
             | u32::from(self.has_sepsis) * FLAG_SEPSIS
             | u32::from(self.hospitalized) * FLAG_HOSPITALIZED
-            | u32::from(self.immunodeficient) * FLAG_IMMUNODEFICIENT;
+            | u32::from(self.immunodeficient) * FLAG_IMMUNODEFICIENT
+            | u32::from(self.nonsevere_community) * FLAG_NONSEVERE_COMMUNITY;
         let key = ((((flags * (MAX_CURRENT_DRUGS + 1) + current) * (SYNDROME_COUNT as u32 + 1)
             + syndrome)
             * RegionParameters::REGION_COUNT as u32
@@ -996,6 +1001,7 @@ impl TreatmentInitiationContext {
             dominant_syndrome_class: dominant_syndrome_class as u8,
             current_drug_count: current_drug_count as u8,
             symptomatic_infection_present: flags & FLAG_SYMPTOMATIC != 0,
+            nonsevere_community: flags & FLAG_NONSEVERE_COMMUNITY != 0,
             has_identified_symptomatic_infection: flags & FLAG_IDENTIFIED != 0,
             has_sepsis: flags & FLAG_SEPSIS != 0,
             hospitalized: flags & FLAG_HOSPITALIZED != 0,
@@ -1026,6 +1032,10 @@ pub(crate) struct TreatmentProgram {
     antibiotic_initiation_log_odds_no_indication: f64,
     antibiotic_initiation_log_odds_by_region: [f64; RegionParameters::REGION_COUNT],
     syndrome_initiation_multiplier: [f64; SYNDROME_COUNT],
+    nonsevere_community_odds: f64,
+    nonsevere_parenteral_score: f64,
+    severe_uti_local_score: [f64; 2],
+    pub(crate) recovered_ast_stop_probability: f64,
     drug_initiation_rate_multiplier: f64,
     drug_selection_temperature: f64,
     minimal_potency_threshold: f64,
@@ -1096,6 +1106,8 @@ pub(crate) struct TreatmentProgram {
 pub(crate) struct TreatmentSelectionContext {
     pub age_days: u32,
     pub symptomatic_infection_present: bool,
+    pub nonsevere_community: bool,
+    pub severe_uti: bool,
     pub has_sepsis: bool,
     pub hospitalized: bool,
     pub immunodeficient: bool,
@@ -1254,6 +1266,24 @@ impl TreatmentProgram {
             "initiation.rate_multiplier",
             self.drug_initiation_rate_multiplier,
         );
+        identity.u32("selection.sepsis_route_failure_rules", 1);
+        identity.f64(
+            "initiation.nonsevere_community_odds",
+            self.nonsevere_community_odds,
+        );
+        identity.f64(
+            "selection.nonsevere_parenteral_score",
+            self.nonsevere_parenteral_score,
+        );
+        identity.f64_slice(
+            "selection.severe_uti_local_score",
+            &self.severe_uti_local_score,
+        );
+        identity.f64(
+            "cessation.recovered_ast_stop_probability",
+            self.recovered_ast_stop_probability,
+        );
+        identity.f64("selection.empiric_fallback_score", EMPIRIC_FALLBACK_SCORE);
         identity.f64("selection.temperature", self.drug_selection_temperature);
         identity.f64(
             "selection.minimum_potency_threshold",
@@ -1721,6 +1751,16 @@ impl TreatmentProgram {
             syndrome_initiation_multiplier: std::array::from_fn(|syndrome| {
                 store.syndrome.initiation_multiplier(syndrome)
             }),
+            nonsevere_community_odds: store
+                .required_numeric("antibiotic_initiation_multiplier_nonsevere_community"),
+            nonsevere_parenteral_score: store
+                .required_numeric("drug_selection_multiplier_parenteral_nonsevere_community"),
+            severe_uti_local_score: [
+                store.required_numeric("drug_selection_multiplier_local_uti_severe_community"),
+                store.required_numeric("drug_selection_multiplier_local_uti_severe_inpatient"),
+            ],
+            recovered_ast_stop_probability: store
+                .required_numeric("recovered_ast_stop_probability"),
             drug_initiation_rate_multiplier: 1.0,
             drug_selection_temperature: store.globals.drug_selection_temperature,
             minimal_potency_threshold: store.globals.minimal_potency_threshold_for_drug_selection,
@@ -2007,11 +2047,18 @@ impl TreatmentProgram {
             return 0.0;
         }
         let mut log_odds = self.antibiotic_initiation_base_log_odds;
-        if context.symptomatic_infection_present {
-            log_odds += self.antibiotic_initiation_log_odds_symptomatic;
-        }
+        // Access is checked separately. Knowing the source can guide drug
+        // choice but must not make the same sepsis more urgent.
         if context.has_sepsis {
             log_odds += self.antibiotic_initiation_log_odds_sepsis;
+        } else if context.symptomatic_infection_present {
+            log_odds += self.antibiotic_initiation_log_odds_symptomatic;
+            if context.nonsevere_community {
+                if self.nonsevere_community_odds == 0.0 {
+                    return 0.0;
+                }
+                log_odds += self.nonsevere_community_odds.ln();
+            }
         }
         if context.hospitalized {
             log_odds += self.antibiotic_initiation_log_odds_hospitalized;
@@ -2029,7 +2076,7 @@ impl TreatmentProgram {
         {
             log_odds += self.antibiotic_initiation_log_odds_no_indication;
         }
-        if context.dominant_syndrome_class != 0 {
+        if !context.has_sepsis && context.dominant_syndrome_class != 0 {
             let syndrome = context.dominant_syndrome_class as usize - 1;
             let multiplier = self.syndrome_initiation_multiplier[syndrome];
             if multiplier > 0.0 && multiplier != 1.0 {
@@ -2491,7 +2538,8 @@ impl TreatmentProgram {
         while ordinary != 0 {
             let drug = ordinary.trailing_zeros() as usize;
             ordinary &= ordinary - 1;
-            let (signal, base) = self.empiric_template(context, drug, timestep);
+            // Reserve eligibility still uses the strong (>1) ordinary options.
+            let (signal, base) = self.empiric_template(context, drug, timestep, 1.0);
             if !signal {
                 continue;
             }
@@ -2519,14 +2567,20 @@ impl TreatmentProgram {
         context: TreatmentSelectionContext,
         drug: usize,
         timestep: u64,
+        threshold: f64,
     ) -> (bool, f64) {
         if context.active_syndromes.is_empty() {
             // Sepsis without a visible source uses the systemic template.
             let site = if context.has_sepsis { 4 } else { 0 };
             let score = self.syndrome_empiric_score_at_timestep(site, drug, timestep);
-            (empiric_score_is_signal(score), score)
+            (score > threshold, score)
         } else {
-            self.active_syndrome_empiric_multiplier(context.active_syndromes, drug, timestep)
+            self.active_syndrome_empiric_multiplier(
+                context.active_syndromes,
+                drug,
+                timestep,
+                threshold,
+            )
         }
     }
 
@@ -2563,8 +2617,17 @@ impl TreatmentProgram {
                 empiric_signal = true;
                 score *= prophylaxis_score;
             } else {
-                let (syndrome_signal, syndrome_multiplier) =
-                    self.empiric_template(context, drug, timestep);
+                let (syndrome_signal, syndrome_multiplier) = self.empiric_template(
+                    context,
+                    drug,
+                    timestep,
+                    if context.has_sepsis || !context.active_syndromes.is_empty() {
+                        EMPIRIC_FALLBACK_SCORE
+                    } else {
+                        // Background prescribing uses the separate syndrome-zero template.
+                        1.0
+                    },
+                );
                 empiric_signal = syndrome_signal;
                 score *= syndrome_multiplier;
             }
@@ -2676,6 +2739,21 @@ impl TreatmentProgram {
             score *= self.reserve_drug_score_penalty;
         }
         score *= self.shared_stewardship_adjustment(context, drug, targeted, empiric);
+        // Severity is visible at the decision. It does not establish an upper UTI.
+        // Keep the existing exclusions and leave identified treatment unchanged.
+        if empiric
+            && context.severe_uti
+            && uti_local_allowed(context)
+            && matches!(DRUG_SHORT_NAMES[drug], "nitrofurantoin" | "fosfomycin")
+        {
+            score *= self.severe_uti_local_score[context.hospitalized as usize];
+        }
+        if context.nonsevere_community
+            && self.requires_parenteral_placement(drug, context.nonsevere_community)
+            && !super::cdi::oral_choice(context.identified_bacteria_mask, drug)
+        {
+            score *= self.nonsevere_parenteral_score;
+        }
         (score > 0.0 && score.is_finite()).then_some(score)
     }
 
@@ -2715,12 +2793,13 @@ impl TreatmentProgram {
         active_syndromes: ActiveSyndromeSet,
         drug: usize,
         timestep: u64,
+        threshold: f64,
     ) -> (bool, f64) {
         let mut signal = false;
         let mut multiplier = 1.0;
         for syndrome in active_syndromes.ordered() {
             let score = self.syndrome_empiric_score_at_timestep(syndrome, drug, timestep);
-            signal |= empiric_score_is_signal(score);
+            signal |= score > threshold;
             multiplier *= score;
         }
         (signal, multiplier)
@@ -2946,6 +3025,17 @@ impl TreatmentProgram {
             level *= self.drug_double_dose_multiplier[drug];
         }
         level
+    }
+
+    #[inline]
+    pub(crate) fn requires_parenteral_placement(
+        &self,
+        drug: usize,
+        nonsevere_community: bool,
+    ) -> bool {
+        // One identity, with the oral formulation for uncomplicated community use.
+        self.drug_flags[drug] & (DRUG_REQUIRES_HOSPITAL | DRUG_OPAT) != 0
+            && !(nonsevere_community && DRUG_SHORT_NAMES[drug] == "cefuroxime")
     }
 
     #[inline]
@@ -4687,11 +4777,6 @@ fn drug_bit(drug: usize) -> u64 {
     1u64 << drug
 }
 
-#[inline(always)]
-fn empiric_score_is_signal(score: f64) -> bool {
-    score > 1.0
-}
-
 fn any_identified_have_flag(mask: u64, flags: &[u16], flag: u16) -> bool {
     let mut mask = mask;
     while mask != 0 {
@@ -5586,6 +5671,7 @@ mod tests {
             region_living: 2,
             availability_region: 2,
             symptomatic_infection_present: true,
+            nonsevere_community: false,
             has_identified_symptomatic_infection: false,
             has_sepsis: false,
             hospitalized: false,
@@ -5606,20 +5692,8 @@ mod tests {
     #[test]
     fn initiation_probability_is_independent_of_nonempty_raw_formulary_count() {
         let program = TreatmentProgram::from_default_store();
-        // Expected log-odds are derived directly from the declared inputs,
-        // independently of `initiation_probability`. EQ-01 P2 adopts the
-        // original team's current 775ab76 settings (upstream src/config.rs:
-        // base -5.5, symptomatic +6.2, sepsis +6.5, hospitalized +0.7,
-        // already-on-drug +0.18, immunodeficiency +0.2 at :3548-3554; Africa
-        // -0.9 and Oceania 0.0 at :11448-11451; Africa was -1.4 in the frozen
-        // ed0243b4 snapshot):
-        //   ordinary symptomatic Africa: -5.5 + 6.2 - 0.9 = -0.2;
-        //   septic hospitalized Africa:  -5.5 + 6.2 + 6.5 + 0.7 - 0.9 = 7.0;
-        //   immunodeficient, one current drug, Oceania:
-        //       -5.5 + 0.18 + 0.2 + 0.0 = -5.12.
-        // The few-drug start boost stays absent (R8-05; the original team has
-        // agreed it should be removed from their code), so every nonempty
-        // formulary count must give the same probability.
+        // A nonempty formulary does not change the log odds. Septic
+        // inpatient in Africa: -5.5 + 9.0 + 0.7 - 0.9 = 3.3.
         let cases = [
             (context(), -0.2f64, "ordinary symptomatic Africa"),
             (
@@ -5628,7 +5702,7 @@ mod tests {
                     hospitalized: true,
                     ..context()
                 },
-                7.0f64,
+                3.3f64,
                 "septic hospitalized Africa",
             ),
             (
@@ -5719,6 +5793,8 @@ mod tests {
     fn selection_context() -> TreatmentSelectionContext {
         TreatmentSelectionContext {
             age_days: 30 * 365,
+            nonsevere_community: false,
+            severe_uti: false,
             symptomatic_infection_present: true,
             has_sepsis: false,
             hospitalized: false,
@@ -5762,6 +5838,7 @@ mod tests {
                                 region_living,
                                 availability_region,
                                 symptomatic_infection_present: flags & FLAG_SYMPTOMATIC != 0,
+                                nonsevere_community: flags & FLAG_NONSEVERE_COMMUNITY != 0,
                                 has_identified_symptomatic_infection: flags & FLAG_IDENTIFIED != 0,
                                 has_sepsis: flags & FLAG_SEPSIS != 0,
                                 hospitalized: flags & FLAG_HOSPITALIZED != 0,
@@ -6592,6 +6669,8 @@ mod tests {
         program.syndrome_empiric_score[drug] = 2.0;
         let context = TreatmentSelectionContext {
             age_days: 30 * 365,
+            nonsevere_community: false,
+            severe_uti: false,
             symptomatic_infection_present: false,
             has_sepsis: false,
             hospitalized: false,
@@ -7204,8 +7283,12 @@ mod tests {
         program.syndrome_empiric_score[4 * stride + drug] = first;
         program.syndrome_empiric_score[9 * stride + drug] = second;
         program.syndrome_empiric_score[2 * stride + drug] = third;
-        let (signal, actual) =
-            program.active_syndrome_empiric_multiplier(active_syndromes, drug, u32::MAX as u64);
+        let (signal, actual) = program.active_syndrome_empiric_multiplier(
+            active_syndromes,
+            drug,
+            u32::MAX as u64,
+            1.0,
+        );
         assert!(signal, "scores above one are empiric signals");
         let official_order = (first * second) * third;
         let numeric_id_order = (third * first) * second;
@@ -7228,13 +7311,160 @@ mod tests {
     }
 
     #[test]
-    fn empiric_signal_requires_score_strictly_above_one() {
-        assert!(!empiric_score_is_signal(0.5));
-        assert!(!empiric_score_is_signal(1.0));
-        assert!(!empiric_score_is_signal(f64::NAN));
-        assert!(empiric_score_is_signal(f64::from_bits(
-            1.0f64.to_bits() + 1
-        )));
+    fn sepsis_urgency_is_independent_of_symptom_and_site_information() {
+        let program = TreatmentProgram::from_default_store();
+        let sepsis = TreatmentInitiationContext {
+            has_sepsis: true,
+            symptomatic_infection_present: false,
+            ..context()
+        };
+        let p = program.initiation_probability(sepsis, 2);
+        assert_close(p, logistic(2.6), 1e-14);
+        for site in 1..=10 {
+            let symptomatic = TreatmentInitiationContext {
+                symptomatic_infection_present: true,
+                dominant_syndrome_class: site + 1,
+                ..sepsis
+            };
+            assert_eq!(program.initiation_probability(symptomatic, 2), p);
+        }
+        let urgent = TreatmentInitiationContext {
+            dominant_syndrome_class: 8,
+            ..context()
+        };
+        let mild = TreatmentInitiationContext {
+            nonsevere_community: true,
+            ..urgent
+        };
+        let odds = |c| {
+            let p = program.initiation_probability(c, 3);
+            p / (1.0 - p)
+        };
+        assert_close(odds(mild) / odds(urgent), 0.1, 1e-14);
+        assert_ne!(mild.key(), urgent.key());
+    }
+
+    #[test]
+    fn severe_uti_changes_only_the_empirical_local_drug_weights() {
+        let program = TreatmentProgram::from_default_store();
+        let science = V3ScientificProgram::from_default_store();
+        let index = |name| DRUG_SHORT_NAMES.iter().position(|&n| n == name).unwrap();
+        let score = |ctx, d| {
+            program.drug_selection_score(
+                &Default::default(),
+                &science,
+                ctx,
+                35039,
+                d,
+                &mut |_, _| 0.0,
+            )
+        };
+        for hospitalized in [false, true] {
+            let base = TreatmentSelectionContext {
+                active_syndromes: ActiveSyndromeSet::numeric(1),
+                symptomatic_infection_present: true,
+                hospitalized,
+                has_sepsis: false,
+                identified_bacteria_mask: 0,
+                ..selection_context()
+            };
+            let severe = TreatmentSelectionContext {
+                severe_uti: true,
+                ..base
+            };
+            for name in ["nitrofurantoin", "fosfomycin"] {
+                let d = index(name);
+                assert_eq!(
+                    score(severe, d),
+                    Some(
+                        score(base, d).unwrap()
+                            * program.severe_uti_local_score[hospitalized as usize]
+                    )
+                );
+                let targeted = TreatmentSelectionContext {
+                    identified_bacteria_mask: 1,
+                    ..base
+                };
+                assert_eq!(
+                    score(targeted, d),
+                    score(
+                        TreatmentSelectionContext {
+                            severe_uti: true,
+                            ..targeted
+                        },
+                        d
+                    )
+                );
+                assert!(!uti_local_allowed(TreatmentSelectionContext {
+                    has_sepsis: true,
+                    ..severe
+                }));
+            }
+            assert_eq!(
+                score(base, index("ceftriaxone")),
+                score(severe, index("ceftriaxone"))
+            );
+        }
+    }
+
+    #[test]
+    fn community_score_reduction_and_oral_cefuroxime_share_the_placement_rule() {
+        let program = TreatmentProgram::from_default_store();
+        let science = V3ScientificProgram::from_default_store();
+        let ctx = TreatmentSelectionContext {
+            active_syndromes: ActiveSyndromeSet::numeric(1 << 6),
+            ..selection_context()
+        };
+        let mild = TreatmentSelectionContext {
+            nonsevere_community: true,
+            ..ctx
+        };
+        let drug = |s: &str| DRUG_SHORT_NAMES.iter().position(|&name| name == s).unwrap();
+        let score = |c, d| {
+            program
+                .drug_selection_score(
+                    &Default::default(),
+                    &science,
+                    c,
+                    35039,
+                    drug(d),
+                    &mut |_, _| 0.0,
+                )
+                .unwrap()
+        };
+        assert!(!program.requires_parenteral_placement(drug("cefuroxime"), true));
+        assert!(program.requires_parenteral_placement(drug("cefuroxime"), false));
+        assert_eq!(score(mild, "cefuroxime"), score(ctx, "cefuroxime"));
+        for name in ["cefepime", "ampicillin_sulbactam"] {
+            assert!(program.requires_parenteral_placement(drug(name), true));
+            assert_close(score(mild, name) / score(ctx, name), 0.2, 1e-14);
+        }
+        for name in ["azithromycin", "ciprofloxacin"] {
+            assert!(score(mild, name) > 0.5);
+        }
+        assert!(score(mild, "sulfanilamide") < 0.001);
+    }
+
+    #[test]
+    fn clinical_signal_and_reserve_shortlist_have_independent_cutoffs() {
+        let mut program = TreatmentProgram::from_default_store();
+        let context = TreatmentSelectionContext {
+            active_syndromes: ActiveSyndromeSet::numeric(1 << 6),
+            ..selection_context()
+        };
+        let drug = 0;
+        let pair = 7 * program.drug_count() + drug;
+        for score in [0.0, 0.01, 0.7, 1.0, 1.001, 3.0] {
+            program.syndrome_empiric_score[pair] = score;
+            assert_eq!(
+                program.empiric_template(context, drug, 35039, EMPIRIC_FALLBACK_SCORE),
+                (score > 0.01, score)
+            );
+            assert_eq!(
+                program.empiric_template(context, drug, 35039, 1.0),
+                (score > 1.0, score)
+            );
+        }
     }
 
     #[test]
@@ -7334,6 +7564,8 @@ mod tests {
                         let context = TreatmentSelectionContext {
                             active_syndromes,
                             symptomatic_infection_present: syndrome_mask != 0,
+                            nonsevere_community: false,
+                            severe_uti: false,
                             has_sepsis,
                             identified_bacteria_mask: if identified { 1u64 << e_coli } else { 0 },
                             regional_surveillance_bacteria_mask: 1u64 << e_coli,
@@ -7585,6 +7817,8 @@ mod tests {
             let context = TreatmentSelectionContext {
                 age_days: (a as u32) % 40_000,
                 symptomatic_infection_present: !active_syndromes.is_empty(),
+                nonsevere_community: false,
+                severe_uti: false,
                 has_sepsis: a & 2 != 0,
                 hospitalized: a & 4 != 0,
                 immunodeficient: a & 8 != 0,

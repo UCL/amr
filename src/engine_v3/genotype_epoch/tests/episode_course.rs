@@ -204,7 +204,9 @@ fn no_community_testing_without_contact_and_pending_results_survive_recovery() {
     }
     let slot = shard.infections[b].diagnostic_slot[i];
     if shard.diagnostics.initiated_day(slot) == NO_DIAGNOSTIC_DAY {
-        shard.diagnostics.initiate(slot, day as u32 + 1);
+        let sample = shard.infections[b].profile[i];
+        shard.infection_genotypes.retain_profile(b, sample);
+        shard.diagnostics.order_ast(slot, day as u32 + 1, sample);
     }
     shard.infections[b].course[i].contact = course::Contact::None;
     shard.infections[b].antibiotic_effect[i] = 0.8;
@@ -1115,4 +1117,247 @@ fn sepsis_gap_different_bacterium_has_own_timing_but_one_person_episode() {
         count(2, DailyClinicalEpisodeCount::SepsisOnsetNoAntibiotic),
         1
     );
+}
+
+#[test]
+fn low_level_update_is_monotone_and_respects_changes_in_treatment() {
+    // The two input pairs reproduce the constant-coefficient examples
+    // J1085 and J1251 from the first clinical review.
+    for (growth, activity) in [
+        (1.296, 3.375),
+        (0.605, 2.25),
+        (0.66, 1.615),
+        (0.2, 0.4),
+        (0.5, 1.0),
+    ] {
+        let mut previous = 0.0;
+        for n in 1..=2_000 {
+            let level = n as f64 / 1000.0;
+            let actual = infection_level_step(level, growth, activity, 1.0, 10.0);
+            assert!(actual + 1e-14 >= previous);
+            let observed = adjusted_antibiotic_effect(level, activity, 1.0);
+            assert!((actual - (level + growth - observed).max(0.0)).abs() < 1e-14);
+            previous = actual;
+        }
+    }
+    assert_eq!(infection_level_step(0.054, 1.296, 3.375, 1.0, 10.0), 0.0);
+    assert_eq!(infection_level_step(0.054, 0.0, 3.375, 1.0, 10.0), 0.0);
+    assert!(infection_level_step(0.054, 1.296, 0.0, 1.0, 10.0) > 1.0);
+    assert_eq!(infection_level_step(2.0, 1.0, 1.5, 1.0, 10.0), 1.5);
+}
+
+#[test]
+fn nonsevere_flag_tracks_clinical_state_and_does_not_use_an_unidentified_cause() {
+    let (mut s, program, b) = course_fixture();
+    reset_route_test_care(&mut s, 2);
+    let i = push_route_test_infection_with_syndrome(&mut s, &program, 0, b, 0, 7, 1);
+    symptomatic(&mut s, b, i, 1);
+    assert!(s.treatment_initiation_context(0).nonsevere_community);
+    assert!(s.treatment_selection_context(0, 10).nonsevere_community);
+    s.severe_symptomatic_infections_by_person[0] = 1;
+    assert!(!s.treatment_initiation_context(0).nonsevere_community);
+    assert!(!s.treatment_selection_context(0, 10).nonsevere_community);
+    s.severe_symptomatic_infections_by_person[0] = 0;
+    for site in [4, 5, 6, 9] {
+        s.infections[b].syndrome[i] = site;
+        assert!(!s.treatment_initiation_context(0).nonsevere_community);
+    }
+    s.infections[b].syndrome[i] = 7;
+    s.infections[b].course[i].bloodstream_involvement = true;
+    assert!(s.treatment_initiation_context(0).nonsevere_community);
+    s.infections[b].course[i].bloodstream_involvement_known = true;
+    assert!(!s.treatment_initiation_context(0).nonsevere_community);
+}
+
+#[test]
+fn failure_waits_for_access_and_rechecks_the_original_course_once() {
+    let (mut s, program, b) = course_fixture();
+    reset_route_test_care(&mut s, 2);
+    let i = push_route_test_infection_with_syndrome(&mut s, &program, 0, b, 0, 1, 0);
+    symptomatic(&mut s, b, i, 25000);
+    let drug = DRUG_SHORT_NAMES
+        .iter()
+        .position(|&n| n == "amoxicillin")
+        .unwrap();
+    s.treatments.start(0, drug, 25000, 1.0);
+    s.infections[b].link_course(i, drug, 1.0);
+    s.infections[b].days_on_treatment[i] =
+        s.treatment_program.treatment_failure_assessment_day(b, 1) - 1;
+    let stream = s.infections[b].stream[i];
+    let seed = (0..1000)
+        .find(|&x| regimen::access_draw(x, 25004, stream) > 0.05)
+        .unwrap();
+    let before = s.infections[b].level_at_treatment_start[i];
+    let result = s.progress_treatment_tracking(25004, seed);
+    assert_eq!((result.1, result.2), (0, 0));
+    assert_eq!(s.infections[b].treatment_failure_assessed[i], 0);
+    assert_eq!(s.infections[b].level_at_treatment_start[i], before);
+    assert!(s.treatments.has_current_drug(0, drug));
+    s.infections[b].course[i].has_sought_medical_attention = true;
+    s.infections[b].level[i] = before * 0.4;
+    let reviewed = s.progress_treatment_tracking(25005, seed);
+    assert_eq!((reviewed.1, reviewed.2), (1, 0));
+    assert_eq!(
+        s.infections[b].course[i].contact,
+        course::Contact::Reassessment
+    );
+    assert_eq!(s.progress_treatment_tracking(25006, seed).1, 0);
+}
+
+#[test]
+fn cefuroxime_placement_depends_on_severity_before_drug_selection() {
+    for severe in [false, true] {
+        let (mut s, program, b) = course_fixture();
+        reset_route_test_care(&mut s, 2);
+        let i = push_route_test_infection_with_syndrome(&mut s, &program, 0, b, 0, 7, 0);
+        symptomatic(&mut s, b, i, 25000);
+        if severe {
+            s.infections[b].clinical_flags[i] |= INFECTION_CLINICAL_SEVERE_SYMPTOMATIC;
+            s.severe_symptomatic_infections_by_person[0] = 1;
+        }
+        let d = DRUG_SHORT_NAMES
+            .iter()
+            .position(|&x| x == "cefuroxime")
+            .unwrap();
+        let choice = s.treatment_selection_context(0, 35039);
+        assert!(s.start_drug_for_tracked_infection(0, 1 << b, d, 35039, 5, 0, choice));
+        assert_eq!(s.care_population.is_hospitalized(0), severe);
+    }
+}
+
+#[test]
+fn assessment_access_is_specific_to_the_episode_and_the_day() {
+    let mut episode = course::Episode::new(1, 7, 3.0);
+    assert_eq!(
+        episode.failure_access(false, 0.05),
+        course::FailureAccess::Deferred
+    );
+    assert_eq!(
+        episode.failure_access(false, 0.049),
+        course::FailureAccess::WithoutContact
+    );
+    assert!(!episode.has_sought_medical_attention);
+    assert!(!episode.consulted());
+    assert_eq!(
+        episode.failure_access(true, 1.),
+        course::FailureAccess::Inpatient
+    );
+    episode.has_sought_medical_attention = true;
+    assert_eq!(
+        episode.failure_access(false, 1.),
+        course::FailureAccess::Scheduled
+    );
+    assert_eq!(episode.contact, course::Contact::Reassessment);
+    assert_eq!(
+        episode.failure_access(false, 1.),
+        course::FailureAccess::Contact
+    );
+}
+
+#[test]
+fn severe_urinary_weight_uses_the_episode_at_review() {
+    let (mut shard, program, b) = course_fixture();
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    symptomatic(&mut shard, b, i, 2);
+    assert!(!shard.selection_for_indications(0, 4, 1 << b).severe_uti);
+    shard.infections[b].clinical_flags[i] |= INFECTION_CLINICAL_SEVERE_SYMPTOMATIC;
+    assert!(shard.selection_for_indications(0, 4, 1 << b).severe_uti);
+    assert!(!shard.selection_for_indications(0, 4, 0).severe_uti);
+}
+
+#[test]
+fn ast_after_clearance_reviews_the_replacement_and_never_restarts() {
+    let (mut shard, program, b) = course_fixture();
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    symptomatic(&mut shard, b, i, 2);
+    under_care_identify(&mut shard, b, i);
+    shard.seed_infection_context_stocks();
+    let slot = shard.infections[b].diagnostic_slot[i];
+    let original = course_drug("amoxicillin");
+    let replacement = course_drug("cefuroxime");
+    let day = 33590u64;
+    shard.treatments.start(0, original, day as u32, 1.0);
+    shard.link_prescription(0, 1 << b, original, 5);
+    let profile = shard.infections[b].profile[i];
+    shard.infection_genotypes.retain_profile(b, profile);
+    shard.diagnostics.order_ast(slot, day as u32, profile);
+    shard.replace_indications(0, 1 << b);
+    shard.treatments.start(0, replacement, day as u32 + 1, 1.0);
+    shard.link_prescription(0, 1 << b, replacement, 6);
+    shard.treatments.rebuild_activity_snapshot();
+    shard.infections[b].antibiotic_effect[i] = 100.0;
+    shard.progress_infections(day + 1, 1);
+    assert!(shard.infections[b].len() == 0);
+    assert_eq!(shard.diagnostics.active_records(), 0);
+    assert_eq!(shard.complete_outstanding_ast(day + 1, 1), 0);
+    // A deterministic reporting error flags the otherwise susceptible drug.
+    let seed = (0..10000)
+        .find(|&s| {
+            shard
+                .testing_program
+                .result_error_mask(s, day + 2, shard.global_start, b)
+                & (1 << replacement)
+                != 0
+        })
+        .unwrap();
+    let mut tx = TreatmentProgram::from_default_store();
+    tx.recovered_ast_stop_probability = 1.0;
+    shard.treatment_program = Arc::new(tx);
+    assert_eq!(shard.complete_outstanding_ast(day + 2, seed), 1);
+    assert_eq!(shard.complete_outstanding_ast(day + 2, seed), 0);
+    assert!(shard.treatments.has_current_drug(0, replacement));
+    assert_eq!(shard.review_recovered_ast(day + 3, 1), 1);
+    assert_eq!(shard.review_recovered_ast(day + 4, 1), 0);
+    assert_eq!(shard.treatments.current_mask(0), 0);
+    assert_eq!(shard.infections[b].len(), 0);
+    assert_eq!(shard.diagnostics.active_records(), 0);
+}
+
+#[test]
+fn late_ast_cannot_stop_a_restart_or_a_new_episode_or_a_shared_course() {
+    let (mut shard, program, b) = course_fixture();
+    let drug = course_drug("amoxicillin");
+    let mut tx = TreatmentProgram::from_default_store();
+    tx.recovered_ast_stop_probability = 1.0;
+    shard.treatment_program = Arc::new(tx);
+    let report = |s: &mut GenotypeShard, stream, day| {
+        let course = late_ast::CourseAtReport::new(0, b, stream, day, 1 << drug);
+        s.ast_followup
+            .reported(course, &[0.0; 64], 1 << drug, &s.testing_program);
+    };
+    shard.treatments.start(0, drug, 4, 1.0);
+    report(&mut shard, 7, 3);
+    assert_eq!(shard.review_recovered_ast(5, 1), 0);
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    shard.infections[b].course[i].treatment_drugs = 1 << drug;
+    report(&mut shard, 7, 5);
+    assert_eq!(shard.review_recovered_ast(6, 1), 0);
+    let stream = shard.infections[b].stream[i];
+    symptomatic(&mut shard, b, i, 6);
+    report(&mut shard, stream, 6);
+    assert_eq!(shard.review_recovered_ast(7, 1), 0);
+    assert_eq!(shard.treatments.current_mask(0), 1 << drug);
+}
+
+#[test]
+fn ast_uses_the_ordered_specimen_even_if_the_active_profile_changes() {
+    let (mut shard, program, b) = course_fixture();
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    under_care_identify(&mut shard, b, i);
+    shard.seed_infection_context_stocks();
+    let slot = shard.infections[b].diagnostic_slot[i];
+    // Supply a distinct historical sample, releasing its active reference.
+    let sample = shard
+        .infection_genotypes
+        .activate_mask(&program, b, 0x0040_0002);
+    assert_ne!(sample, shard.infections[b].profile[i]);
+    shard.infection_genotypes.retain_profile(b, sample);
+    shard.diagnostics.order_ast(slot, 33580, sample);
+    shard.infection_genotypes.deactivate(b, sample);
+    shard.testing = true;
+    assert_eq!(shard.progress_infections(33581, 88).resistance_results, 0);
+    assert!(!shard.diagnostics.result_profile(slot).is_valid());
+    assert_eq!(shard.progress_infections(33582, 89).resistance_results, 1);
+    assert_eq!(shard.diagnostics.result_profile(slot), sample);
+    assert_eq!(shard.progress_infections(33583, 90).resistance_results, 0);
 }

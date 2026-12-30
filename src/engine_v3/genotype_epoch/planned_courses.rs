@@ -153,6 +153,19 @@ impl GenotypeShard {
         context: TreatmentSelectionContext,
         new_ordinary: bool,
     ) -> bool {
+        if self.journeys.is_some() {
+            let origin = self.course_context(p, context);
+            if let Some(observer) = self.journeys.as_mut() {
+                observer.selected(
+                    p,
+                    drug,
+                    indications,
+                    origin,
+                    context.selection_trigger,
+                    new_ordinary,
+                );
+            }
+        }
         if indications == 0 {
             return false;
         }
@@ -343,11 +356,14 @@ impl GenotypeShard {
                 let i = r.record as usize;
                 let inf = &mut self.infections[b];
                 if inf.stream[i] == stream {
-                    inf.detach(
+                    let removed = inf.detach(
                         i,
                         1u64 << d,
                         self.program.drug_activity_to_bacteria_level_multiplier(),
                     );
+                    if let Some(observer) = &mut self.journeys {
+                        observer.release(p, b, removed, "planned_end_or_interruption");
+                    }
                     if !joint {
                         inf.course[i].review_after = day.max(start + 7) as u32;
                     }

@@ -33,19 +33,6 @@ pub(crate) fn control_hazard(base: f64, level: f64, days: u16, level_term: f64) 
     1.0 / (1.0 + (-odds).exp())
 }
 
-// For activity > 1 the ordinary low-level update growth + level * (1 - activity)
-// has a negative slope. A smaller prior burden can then produce a *higher*
-// level, repeatedly crossing the symptom threshold on unchanged treatment.
-// Bound this branch by the result at level 1. The excess above one acts on
-// today's growth. No change to drug penetration or untreated progression.
-pub(crate) fn limit_rebound(next: f64, growth: f64, activity: f64) -> f64 {
-    if activity > 1.0 {
-        next.min((1.0 + growth - activity).max(0.0))
-    } else {
-        next
-    }
-}
-
 fn uniform(draw: u64) -> f64 {
     (splitmix64(draw) >> 11) as f64 / (1u64 << 53) as f64
 }

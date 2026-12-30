@@ -53,6 +53,14 @@ pub(super) fn needs_inpatient_care(
         .any(|r| infections[r.bacteria as usize].needs_bed(r.record as usize))
 }
 
+// One opportunity per episode and day, shared by routine and failure
+// decisions. A retry on a later day gets that day's independent draw.
+pub(super) fn access_draw(seed: u64, day: u64, stream: u64) -> f64 {
+    unit_f64(splitmix64(
+        seed ^ day.rotate_left(11) ^ stream ^ 0x2A7D_34FD_636B_8819,
+    ))
+}
+
 impl GenotypeShard {
     // None means keep the current regimen. Some(0) is a background start.
     // A bit in a nonzero mask identifies an episode that prompted today's action.
@@ -98,9 +106,7 @@ impl GenotypeShard {
                 || inf.course_centre.is_none()
                 || episode.prescribing_opportunity(
                     inf.clinical_flags[i],
-                    unit_f64(splitmix64(
-                        seed ^ day.rotate_left(11) ^ inf.stream[i] ^ 0x2A7D_34FD_636B_8819,
-                    )),
+                    access_draw(seed, day, inf.stream[i]),
                 )
             {
                 indications |= 1u64 << b;
@@ -169,6 +175,9 @@ impl GenotypeShard {
             let inf = &mut self.infections[b];
             if indications & (1u64 << b) != 0 {
                 let mut bits = inf.detach(i, u64::MAX, base);
+                if let Some(observer) = &mut self.journeys {
+                    observer.release(person, b, bits, "regimen_change");
+                }
                 removed |= bits;
                 if bits != 0 {
                     while bits != 0 {
@@ -199,7 +208,11 @@ impl GenotypeShard {
     pub(super) fn unlink_withdrawn_drug(&mut self, person: usize, drug: usize) {
         let base = self.program.drug_activity_to_bacteria_level_multiplier();
         for r in self.person_infections.records_for_person(person) {
-            self.infections[r.bacteria as usize].detach(r.record as usize, 1u64 << drug, base);
+            let bits =
+                self.infections[r.bacteria as usize].detach(r.record as usize, 1u64 << drug, base);
+            if let Some(observer) = &mut self.journeys {
+                observer.release(person, r.bacteria as usize, bits, "withdrawn");
+            }
         }
     }
 
@@ -257,6 +270,22 @@ impl GenotypeShard {
                                 drug,
                             ))));
             if unsuitable {
+                if let Some(observer) = &mut self.journeys {
+                    let reason = if systemic
+                        && self
+                            .treatment_program
+                            .excluded_in_sepsis_or_bloodstream(drug)
+                    {
+                        "systemic_review"
+                    } else if self.program.pair_potency()[self.program.pair_index(b, drug)]
+                        < self.treatment_program.minimal_potency_threshold()
+                    {
+                        "low_potency"
+                    } else {
+                        "reported_resistance"
+                    };
+                    observer.release(person, b, bit, reason);
+                }
                 inf.detach(i, bit, base);
                 if drug == cdi::VAN {
                     if b == cdi::CDI {

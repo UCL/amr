@@ -2224,6 +2224,11 @@ mod parameter_use_audit {
         assert_eq!(
             loaded_not_read_by_original,
             [
+                "antibiotic_initiation_multiplier_nonsevere_community",
+                "drug_selection_multiplier_parenteral_nonsevere_community",
+                "drug_selection_multiplier_local_uti_severe_community",
+                "drug_selection_multiplier_local_uti_severe_inpatient",
+                "recovered_ast_stop_probability",
                 "external_ds_tb_days",
                 "external_ds_tb_rate_africa",
                 "external_ds_tb_rate_asia",
@@ -2251,7 +2256,7 @@ mod parameter_use_audit {
                 "serious_illness_excess_death_probability_per_day",
                 "serious_illness_infection_admission_probability",
             ],
-            "Only the Stage 3C and 4A controls extend the original read set"
+            "Only the Stage 3C, 4A and 4D controls extend the original read set"
         );
 
         // The sweep.

@@ -64,6 +64,7 @@ impl TestingProgram {
         &self,
     ) -> crate::engine_v3::compiled_identity::CompiledProgramArtifact {
         let mut identity = crate::engine_v3::compiled_identity::CanonicalComponentBuilder::new();
+        identity.u32("ast.specimen_and_late_review_rules", 1);
         identity.usize("dimension.bacteria", self.bacteria_count);
         identity.usize("dimension.drug", self.drug_count);
         identity.i32("delay.bacterial_result_days", self.test_delay_days);

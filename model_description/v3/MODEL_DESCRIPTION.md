@@ -272,7 +272,7 @@ Clinically, severely immunocompromised patients often also receive broader empir
 - Positive log-odds mean the event is likely (log-odds of +2 ≈ 88%; +4 ≈ 98%).
 - The model adds together multiple log-odds terms (e.g., a baseline term, an age term, a severity term) and then converts the total into a probability using the standard logistic function.
 
-For example, the selected initiation terms for a symptomatic, hospitalised, septic person with immunodeficiency sum to −5.5 + 6.2 + 6.5 + 0.7 + 0.2 = 8.1. This is a subtotal. The syndrome, region, current treatment, identification status and eligibility checks in §6.1 also matter.
+For example, the initiation terms for a hospitalised person with sepsis and immunodeficiency sum to −5.5 + 9.0 + 0.7 + 0.2 = 4.4 before adjustment for region, identification and current treatment. The ordinary symptom and syndrome terms do not apply in sepsis (§6.1).
 
 ### 2.4 Hospitalisation
 
@@ -769,7 +769,7 @@ Two different uses of the syndrome are particularly important for interpreting t
 The model follows a single **bacterial level** for each infection. The scale is dimensionless. The level affects symptom onset, severe symptoms, immune control and sepsis. A positive level of 0.001 or less is below the active threshold. The same episode still occupies the person–bacterium pair, preventing a new acquisition of that bacterium.
 
 - **Starting level**: When a person first acquires an infection, the bacterial load is low (`initial_infection_level` = 0.01).
-- **Daily level update.** The model multiplies baseline growth by the primary syndrome, age and immunodeficiency factors. Growth is zero under established immune control. The antibiotic reduction is total activity times the response multiplier times `min(old_level, 1)`. The tentative level is `clamp(old_level + growth − antibiotic_reduction, 0, maximum_level)`. The immune event drawn earlier in the day can then reduce this level or clear the episode (§4.4).
+- **Daily level update.** Growth is the baseline change adjusted for site, age and immunodeficiency. It is zero under established immune control. Let L be the previous level, G the adjusted growth and A the total antibiotic activity multiplied by the episode response. The usual tentative level is `clamp(L + G − A × min(L, 1), 0, maximum_level)`. When 0 < L < 1 and A > 1, the tentative level is instead `clamp(1 + G − A, 0, maximum_level)`. This extends the bone and joint safeguard to every primary site. Under unchanged growth and activity, a smaller positive starting level can no longer cause a larger next level. Changes in treatment or immune control can still permit recurrence. The immune event drawn earlier in the day can reduce the tentative level or clear the episode (§4.4).
 #### Symptoms, recovery and recurrence
 
 **Scope.** The common framework applies to 40 active categories. [Section 4.5](#persistent-stis) describes exceptions to growth, clearance, presentation and invasive disease for four of them. [External treatments](#external-treatment) do not create infection episodes.
@@ -878,14 +878,14 @@ This part of the model contains two related but distinct processes:
 - **Drug-assisted carriage clearance**: when an infection episode retires through drug action and the person also carries the same bacterium, `microbiome_clearance_probability_on_drug_treatment` = 0.80 is the probability of also clearing that carriage in one separate draw. A resolution counts as drug-assisted only when all of the following hold:
   - there was no immune-clearance event;
   - the previous infection level was above 0 and the new level is 0 or below;
-  - the adjusted antibiotic effect exceeds 1e-6. That effect is the summed drug activity, multiplied by the episode's response multiplier and by min(previous level, 1).
+  - the adjusted antibiotic effect exceeds 1e-6. The effect before clamping is `A × min(L, 1)` except in the bounded low-level branch of §4.2, where it is `L + (A − 1)`. The journey logger reports the same adjusted reduction.
 
   A successful draw clears carriage presence, the carriage acquisition date, the carriage mechanisms and `microbiome_r`, and counts as a carriage clearance on that day. Otherwise carriage resumes ordinary updates from the next day. The 0.80 is therefore a conditional probability per drug-assisted resolution in a carrier of the same bacterium. It does not mean that 80% of all treated infections clear carriage. Immune-clearance resolutions, and resolutions whose final drug effect is 1e-6 or less, get no extra carriage draw. The draw follows the earlier engine at `775ab76`. Earlier revisions of the current engine resumed carriage without it.
 - **Carriage reporting.** The reporting split for new carriage uses the exposure snapshot above 0.1. The clearance split uses current treatment membership. These two counts can classify residual drug exposure differently. See [the reporting reference](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences).
 
 **Immune action before control.** The daily draw uses the bacterial level at the start of step 11. The usual probability `p` is the logistic transform of the base, organism, age and immunodeficiency terms plus `clearance_level_log_odds_per_unit × max(level, 0)` (coefficient −0.3 by default) and `0.25 × d`, where `d` is the number of completed daily updates since acquisition. The ordinary duration term has no cap. Syndrome 9 uses the bounded term below. An immune event may establish control or clear the infection completely.
 
-The model assigns a higher propensity for early immune control once per episode. The assignment is hidden from prescribing and testing. For an episode with this propensity, the draw on updates `d = 0` through `6` uses `p + (1 − p) × 0.25 × (d + 1) / 7`. The additional opportunity begins on acquisition day and can precede symptoms. The last of these seven updates uses an extra chance of 0.25 conditional on escaping the usual event. This is separate from the daily clearance probability after control.
+The model assigns a higher propensity for early immune control once per episode. The assignment is hidden from prescribing and testing. For an episode with this propensity, the probability on updates `d = 0` through `6` is `p + (1 − p) × 0.25 × w[d] / 7`, with weights `[1, 3, 5, 7, 6, 4, 2]`. Day 0 is acquisition. The conditional extra opportunity peaks on day 3 and tapers to zero by day 7. The seven weights are a rearrangement of 1 through 7, preserving the seven-day probability of escaping this extra control alone. Earlier control can change symptoms, treatment and subsequent risk. This provisional timing assumption does not change bacterial growth, the severe symptom threshold, admission or sepsis probabilities conditional on clinical state. The four genital STI pathways use their own clearance rules.
 
 **Effect of a successful draw.** The model first computes the tentative level after growth and drug activity. For an uncontrolled general episode, if that level is above the symptom-resolution threshold and the threshold exceeds 0.001, the level falls to the threshold and the episode comes under immune control. Otherwise the event clears the episode. A drug-induced zero stays zero. Once under control, the infection has no baseline growth. Outside the bone and joint exception, each subsequent day has a 0.25 chance of complete immune clearance, independent of when control began. Drug activity can still clear the infection.
 
@@ -902,7 +902,7 @@ These values are compiled in [course.rs](../../src/engine_v3/genotype_epoch/cour
 | Decision | Working value | Unit and timing |
 |---|---|---|
 | Higher early-control propensity | 0.80 for gastrointestinal, 0.10 for bloodstream, intra-abdominal, CNS and bone/joint, 0.45 for the remaining sites | One draw at acquisition by primary syndrome |
-| Additional early control | Rises to 0.25 over 7 updates | Only for episodes with the higher propensity, starting at acquisition |
+| Additional early control | Peaks at 0.25 on day 3 and tapers through day 6 | Only for episodes with the higher propensity, starting at acquisition |
 | Complete clearance after immune control | 0.25 | Each subsequent day under the ordinary rule. See below for syndrome 9. |
 | Symptom resolution | 0.5 × onset threshold | After the level update, with no current sepsis |
 | Severe-symptom threshold | Uniform around the configured centre, half-width 0.75 at the current centre of 3.0 | One draw per general episode, giving 2.25–3.75. The half-width cannot exceed a non-negative centre. |
@@ -929,7 +929,7 @@ The revised site table gives provisional bone/joint shares of 4% for *S. aureus*
 
 For syndrome 9 the duration contribution to the immune event log odds is 0.05 times the lesser of elapsed days and 30. This cap prevents an old infection returning to near-certain immune control immediately after relapse. The existing early-control draw and host and level terms still apply. Successful immune action can clear infection directly. Otherwise control suppresses baseline growth. After control, one daily draw gives a 2% chance of definitive immune clearance and a separate, mutually exclusive 1% chance of losing control if viable burden remains above 0.001 after drug activity. Drug clearance takes precedence over loss of control. Growth can resume on the following day. Symptoms must recur through the usual level-dependent process. A cleared episode cannot reactivate. These probabilities are exploratory.
 
-A numerical safeguard applies only to uncontrolled bone/joint infection below level 1. If total drug activity times response exceeds 1, the unmodified update would give a higher next level for a smaller starting level. This could alternate symptoms on unchanged therapy. V3 bounds the resulting level by the nonnegative result at a starting level of 1 with the same growth and activity. Lower activity, other sites and the upper part of the level curve are unchanged.
+Bone and joint episodes use the common low-level safeguard described in §4.2. The site-specific rules for immune control, loss of control and planned treatment are unchanged.
 
 <a name="persistent-stis"></a>
 
@@ -992,7 +992,7 @@ After each technology becomes available, its base testing rate is multiplied by 
 
 For the four STIs, an episode-level access check precedes ordinary susceptibility testing. It does not restrict identification. The two assessments can have different outcomes (§4.5).
 
-For general episodes, new identification and new AST orders require a consultation or reassessment that day. An AST panel already ordered can be completed without further contact while the record is active. Symptoms may have resolved in the meantime. A retained identification or AST result guides current drug selection only if that general episode is above the activity threshold and symptomatic or septic.
+For general episodes, new identification and new AST orders require a consultation or reassessment that day. An AST panel already ordered can be completed without further contact, even after the episode clears. Symptoms may have resolved in the meantime. A retained identification or AST result guides current drug selection only if that general episode is above the activity threshold and symptomatic or septic.
 
 A successful identification draw records the organism immediately. There is no separate pending culture order. AST, by contrast, has an order date and a result date.
 
@@ -1000,10 +1000,16 @@ A successful identification draw records the organism immediately. There is no s
 |------|-----------|-------|-------------|
 | **Bacterial identification delay** | `test_delay_days` | 3 days | Bacterial identification cannot be recorded until 3 days after infection acquisition. This is a simplified aggregate representation of specimen collection, culture, and identification. |
 | **AST result delay** | `resistance_test_result_delay_days` | 2 days | Once AST is ordered following bacterial identification, its result panel remains pending for 2 days. Treatment selection cannot use that panel during the pending interval. |
-| **Reporting error** | `test_r_error_probability` | 2% per drug result | At panel completion an error replaces a value below `INFECTION_EPS` with 0.25 and any other value with zero. Without an error the panel retains the model value at that time. |
+| **Reporting error** | `test_r_error_probability` | 2% per drug result | At panel completion an error replaces a value below `INFECTION_EPS` with 0.25 and any other value with zero. Without an error the panel retains the value sampled at test order. |
 
 
-For each identified infection the AST state is unrequested, pending or ready. An all-zero panel can be ready. The model retains the result and its reporting errors until the diagnostic record is cleared, including on a fall below the active threshold. Selection uses only reported results already available when the decision is made. Today's testing follows today's treatment decisions.
+For each identified infection the AST state is unrequested, pending or ready. An all-zero panel can be ready. Ordering the test fixes the underlying susceptibility profile. Reporting errors are applied once at completion. Treatment during the waiting period can affect the patient, but cannot change the specimen. The order day approximates sampling because there is no separate specimen collection process. Selection uses only reported results already available when the decision is made. Today's testing follows today's treatment decisions.
+
+**Results after recovery.** An outstanding test survives clearance or loss of the active infection record. The model retains the specimen, order day and a reference to the source episode and the courses linked at its last active observation. This includes any replacements introduced during the wait. A late result does not create an active infection, enter the active testing stocks or transfer to a subsequent episode. Death ends follow-up.
+
+An active symptomatic or septic indication follows the usual suitability review (§6). After recovery, a new report of resistance to a continuing course gives one extra chance to stop that drug on the following day. The provisional probability is `recovered_ast_stop_probability = 0.50` per flagged continuing drug. The same rule applies when residual bacteria are present without clinical illness. The normal daily stopping rules still operate. This review does not restart or automatically replace treatment. A later start of the same drug, a new or shared episode needing that course, protected planned treatment and shared external treatment are excluded. The exact moment of bacterial clearance is not itself a signal to stop.
+
+This is a simplified representation of review of outstanding results. The probability is a sensitivity parameter. [Post-discharge culture follow-up](https://pubmed.ncbi.nlm.nih.gov/21661103/) supports allowing for later review but does not establish that probability for this population.
 
 For example, the reliability of susceptibility results for *Stenotrophomonas maltophilia* varies with the drug and testing method ([Rhoads DD, 2021](https://doi.org/10.1128/JCM.01094-21)). The common 2% error probability simplifies this variation. It should not be interpreted as a measured error rate for each organism–drug pair.
 
@@ -1095,15 +1101,16 @@ At each review the model can leave treatment unchanged, remove a drug from one i
 
 For a treated episode, the default is to continue. A first consultation or new information can reopen the treatment decision. The model distinguishes a routine assessment of stable illness from a review prompted by deterioration, recurrence, identification or an AST result. An episode under restart monitoring cannot ordinarily restart on the day of stopping unless there is a new reason to review treatment or sepsis is present. A background or prophylactic course can begin when there is no symptomatic or septic illness and the person has no current drug.
 
-**Sepsis without ordinary symptoms.** Sepsis alone supplies a therapeutic indication. It excludes the no-indication penalty and prophylaxis. The ordinary symptom contribution is still conditional on the actual symptom flag. For an unidentified infection with sepsis and no visible site, the selector uses the systemic empiric template (syndrome 4). This choice leaves both the primary site and the observation of bloodstream involvement unchanged.
+**Sepsis with or without ordinary symptoms.** Sepsis supplies a therapeutic indication. It replaces both the ordinary symptom contribution and the dominant site multiplier in the candidate calculation. Regional and hospital effects, immunodeficiency, identification and existing-drug terms still apply. A visible source guides drug choice. If the infection is unidentified and there is no visible focus, the selector uses the systemic empirical template (site 4) without changing the primary site or blood involvement. A prescribing opportunity and eligible drug are still required. This is a daily approximation of urgency and does not measure treatment delay in hours.
 
 **Candidate probability.** The following terms determine the daily chance of entering the routine selection process. A candidate must also have a prescribing opportunity and a suitable drug. The regional adjustments to prescribing and testing remain in those decisions, separate from the first-contact draw.
 
 | Factor | Log-odds | Approximate effect | Clinical rationale |
 |--------|----------|-------------------|-------------------|
 | Intercept | −5.5 | About 0.4% before other terms | The no-indication penalty can also apply to an asymptomatic person. |
-| Symptomatic infection | +6.2 | About 67% with the intercept alone | This is the probability of becoming a candidate before the syndrome and other adjustments. |
-| Sepsis | +6.5 | Strong additional boost | Sepsis is a medical emergency requiring immediate antibiotics |
+| Symptomatic infection without sepsis | +6.2 | About 67% with the intercept alone | Before the site and other adjustments |
+| Sepsis | +9.0 | About 97% with the intercept alone | Replaces the ordinary symptom and site terms |
+| Ordinary non-severe community illness | ×0.10 on odds | Applies before drawing a routine candidate | Includes a symptomatic presentation without sepsis or a high-priority indication |
 | Hospitalised | +0.7 | About 2-fold higher odds | Inpatients have faster access to empiric treatment once infection is suspected |
 | Immunodeficiency | +0.2 | weak positive effect in isolation | Immunodeficiency alone is not usually a stand-alone treatment indication; symptoms, sepsis, test confirmation, and the constrained prophylaxis pool drive most starts |
 | No indication | −1.1 | Odds multiplier about 0.33 | Applies only in the absence of symptoms, sepsis and immunodeficiency. |
@@ -1111,7 +1118,9 @@ For a treated episode, the default is to continue. A first consultation or new i
 | Already on an antibiotic | +0.18 | About 1.2 times the candidate odds | A separate check determines whether there is a clinical reason to change the current regimen. |
 
 
-**Syndrome antibiotic-initiation odds ratios.** For the observed symptomatic syndromes, the model takes the largest applicable `syndrome_<id>_initiation_multiplier` and adds its natural logarithm to the initiation log-odds. It uses this increment once even when several infections share a syndrome. An asymptomatic infection does not by itself supply a visible syndrome. Evidence of blood involvement in a symptomatic episode adds a visible bloodstream syndrome. These multipliers affect the candidate probability.
+**Ordinary community illness.** The model uses the current symptom severity, hospital state and visible sites. The reduction in odds applies only outside hospital with ordinary symptoms, no severe symptoms and no sepsis. Visible bloodstream involvement, an intra-abdominal or CNS presentation, the bone and joint pathway, and identified STI or CDI indications are exempt. Recognised secondary blood involvement can add a visible systemic site. The hidden cause of an unidentified infection does not determine its prescribing category. A change in severity updates the treatment context even if symptoms persist.
+
+**Syndrome antibiotic-initiation odds ratios.** In the absence of sepsis, for the observed symptomatic syndromes, the model takes the largest applicable `syndrome_<id>_initiation_multiplier` and adds its natural logarithm to the initiation log-odds. It uses this increment once even when several infections share a syndrome. An asymptomatic infection does not by itself supply a visible syndrome. Evidence of blood involvement in a symptomatic episode adds a visible bloodstream syndrome. These multipliers affect the candidate probability.
 
 | Syndrome parameter | Live value | Log-odds contribution | Interpretation |
 |--------------------|------------|----------------------|----------------|
@@ -1129,9 +1138,9 @@ For a treated episode, the default is to continue. A first consultation or new i
 These syndrome-level initiation multipliers are separate from the drug-bacterium `initiation_multiplier` values described in Section 6.2. The former answers "how likely is any antibiotic to be started today?"; the latter answers "if a drug is being selected for an identified organism, how much does prescribing practice favour this drug-organism pairing?"
 
 
-**Two examples.** For a 65-year-old immunosuppressed inpatient with a symptomatic *E. coli* UTI and no identification, the candidate log-odds are approximately `−5.5 + 6.2 + 0.7 + 0.2 + ln(6) = 3.39` before the regional adjustment. Sepsis adds 6.5.
+**Two examples.** For a 65-year-old immunosuppressed inpatient with a symptomatic *E. coli* UTI and no identification, the candidate log-odds are approximately `−5.5 + 6.2 + 0.7 + 0.2 + ln(6) = 3.39` before the regional adjustment. With sepsis the corresponding log-odds are `−5.5 + 9.0 + 0.7 + 0.2 = 4.4` for this patient.
 
-For an immunocompetent person in the community in Europe with ordinary gastrointestinal symptoms, no other infection, no sepsis, no current drug, no prior contact or identification and an available formulary, the daily candidate probability is about 94.2% (`−5.5 + 6.2 + ln(8)` on the log-odds scale). The conditional opportunity fraction is `0.20 + 0.80 × 0.05 = 0.24`. Thus about 22.6% reach routine drug selection under these assumptions. Some selections may still produce no suitable drug. This calculation describes one day and is not a fitted prescribing rate.
+For an immunocompetent person in Europe with ordinary gastrointestinal symptoms in the community, no other infection, no sepsis, no current drug or previous contact or identification and an available formulary, the daily candidate probability is about 61.7% (`−5.5 + 6.2 + ln(8) + ln(0.10)` on the log-odds scale). The opportunity fraction is `0.20 + 0.80 × 0.05 = 0.24`. Thus about 14.8% reach routine selection on that day. The corresponding candidate probability with severe symptoms is about 94.2%, with a separate urgent contact process. These are illustrative probabilities before calibration.
 
 The routine candidate probability is zero when the person already takes three current ordinary drugs or the formulary is empty. Otherwise, the number of available drugs does not alter this probability. The available choices and individual restrictions determine whether selection succeeds. Withdrawal of a drug that is unsuitable for its current indications can occur before this check. Failure and restart have separate decision rules and remain subject to the three-drug limit for ordinary prescribing.
 
@@ -1186,13 +1195,18 @@ Syndrome 0 is therefore not an eleventh clinical infection syndrome. It is a bac
 
 **Historical empiric syndrome-era scores.** Empiric prescribing templates can also have time-varying syndrome-drug overrides of the form `syndrome_<id>_empiric_drug_<drug>_score_before_<YYYY>`. These are used only in the empiric branch, before organism identification. They allow the model to represent historical syndromic prescribing practice without giving the clinician hidden knowledge of the true organism. For example, genital/STI syndrome prescribing can favour sulfonamides, penicillin, tetracyclines, fluoroquinolones, cephalosporins, or azithromycin in the eras when those drugs were used empirically for urethritis/cervicitis/PID or suspected gonorrhoea. The same syntax can be used for other syndromes in future if their empiric guideline history needs to vary by era.
 
+**Single-agent choices and gastrointestinal illness.** Sepsis without a visible focus uses the empirical bloodstream scores. These are shared with primary bloodstream presentations. The provisional scores for amikacin, gentamicin and tobramycin are 4, 4 and 2, with 35 for ceftriaxone. These reflect selection as an individual drug. They do not encode how often an agent appears within a combination regimen. For example, the [WHO AWaRe summary](https://pmc.ncbi.nlm.nih.gov/articles/PMC10042089/) describes aminoglycosides as components of empirical adult sepsis combinations. The model retains separate options for infection with a visible focus.
+
+For gastrointestinal illness the revised weights favour azithromycin and ciprofloxacin over cefalexin, cefuroxime and penicillin G. This affects selection after the decision to treat. No syndrome weight uses the hidden cause of an individual infection. The scores are provisional and require comparison with age- and region-specific prescribing, including inappropriate use. [Infectious diarrhoea guidance](https://www.idsociety.org/practice-guideline/infectious-diarrhea/) and [observed prescribing in the VIDA study](https://pmc.ncbi.nlm.nih.gov/articles/PMC10116514/) address different populations and questions.
+
 These syndrome-era scores are separate from drug-bacterium `initiation_multiplier_before_<YYYY>` values. Syndrome-era scores answer "what was commonly chosen empirically for this clinical syndrome before microbiology results?"; drug-bacterium multipliers answer "once a bacterium is identified, how strongly does prescribing favour this drug-organism pair?". Drug introduction dates and regional availability gates still apply to both pathways, so an era score cannot make a drug available before it exists in the simulation.
 
 | Scoring factor | Empiric phase | Targeted phase | What it captures |
 |---------------|---------------|----------------|-----------------|
-| Syndrome-specific template score | Primary driver; may be static or era-specific; scores >1.0 count as positive empiric signals | Not used directly | How well this drug matches usual empiric prescribing for the infection site and calendar era |
+| Syndrome-specific template score | For clinical sites, a score above 0.01 indicates a usual role. Use the score for the applicable era. | Not used directly | Preference within a syndrome and era |
 | Spectrum width | With a positive syndrome signal, ×1.15 for breadth ≥3.5 and ×1.2 for breadth ≤2.0 | With adequate potency, ×0.45 for breadth ≥4.0 | Drug selection uses different thresholds in the two contexts. |
-| No usual empiric role for syndrome | Strong penalty (×0.001) when no positive syndrome-template signal is present | — | Prevents drugs from competing empirically on generic breadth or availability alone; this is not a claim about intrinsic activity against the hidden true organism |
+| No usual empirical role for syndrome | ×0.001 when all applicable clinical template scores are at most 0.01 | — | The default for an unlisted option is 0.01. The underlying organism remains unknown. |
+| Hospital-managed or parenteral agent in ordinary community illness | ×0.20 | ×0.20 | Applied to the selection score before the temperature transformation and subject to route exceptions |
 | Insufficient intrinsic bacterium-drug activity | — | Near-zero score (×0.001) or exclusion when potency is below the targeted threshold | Once the organism is identified, potency and susceptibility guide whether the drug can work |
 | Drug-bacterium initiation multiplier | — | Score multiplier, default 1.0 | Organism-specific prescribing preference for identified infections; distinct from potency and susceptibility |
 | Narrow-spectrum bonus | — | ×5.0 | Reward de-escalation to targeted therapy |
@@ -1207,6 +1221,8 @@ These syndrome-era scores are separate from drug-bacterium `initiation_multiplie
 - **Nitrofurantoin.** Under the adopted 27 September 2026 modeling decision, this lower-UTI (urinary tract infection) niche drug is eligible only when the person's unique set of observed, strictly above-threshold symptomatic production syndromes is exactly `{UTI}` and the person has no sepsis. Multiple visible infection records are allowed when their unique syndrome set is still UTI only. A visible symptomatic non-UTI syndrome blocks eligibility; an asymptomatic, at-or-below-threshold, syndrome-zero, or otherwise unobserved infection does not enter the set. The same gate applies in empiric and targeted selection and under routine, failure-replacement, and restart triggers. This person-level interpretation resolves previously uncertain intent with moderate confidence; it does not settle whether a future indication-specific multi-drug design should allow separate local UTI therapy alongside guaranteed treatment of another simultaneous infection. Syndrome 1 also cannot distinguish every lower, upper, or complicated UTI presentation. The lower-UTI rationale reflects nitrofurantoin's renal concentration and low systemic bioavailability (Brunton LL et al., 2018).
 
 - **Fosfomycin** follows the same adopted UTI-only visible-syndrome predicate. Its modeled oral lower-UTI role includes situations where prior cultures or resistance history would make ESBL-active oral cover attractive (e.g., ESBL-producing *E. coli* UTI where oral options are limited). Passing the niche gate does not bypass availability, age, allergy, reported resistance, potency, surveillance, toxicity, trigger exclusions, scoring, or the weighted draw. Both drugs remain excluded from sepsis and undifferentiated/no-syndrome starts (Gupta K et al., 2011).
+
+- **Severity at the urinary treatment decision.** For a severe urinary indication, multiply the empirical scores of both local agents by `drug_selection_multiplier_local_uti_severe_community` (0.03) outside hospital or `drug_selection_multiplier_local_uti_severe_inpatient` (0.01) in hospital, before applying the selection temperature. The multiplier does not apply to identified treatment or to severity in an unrelated infection. Sepsis and evidence of blood involvement still override local eligibility. The severe flag is a proxy for concern about upper tract disease. It does not diagnose pyelonephritis. [NICE evidence on renal tissue exposure](https://www.nice.org.uk/guidance/ng111/chapter/Summary-of-the-evidence) informs the direction of this adjustment. The numerical weights are provisional.
 
 For example, urinary symptoms with unrecognised secondary blood involvement can still present as a UTI alone. Once the clinician has evidence of blood involvement, the symptomatic presentation includes both urinary and bloodstream syndromes. This removes eligibility for the two local UTI drugs. The recorded evidence can outlast blood involvement. The primary syndrome and site-specific drug penetration stay urinary.
 
@@ -1338,11 +1354,13 @@ For example, an episode starting treatment at level 4 is assessed against that r
 
 Stopping one component removes its link. Response tracking continues while another linked drug remains. Removing the last component ends tracking and restores the ordinary response multiplier. Treatment of an unrelated infection does not reset this clock.
 
-The assessment day counts completed infection updates. A start at step 6 of day S records zero and the first level update follows in step 11. A threshold of N completed updates is reached on day S + N. The model assesses a continuing clinical indication at most once per treatment period. It requires a current linked drug, a level above 0.001 and symptoms or sepsis. The assessment precedes routine prescribing and toxicity checks that day.
+The assessment day counts completed infection updates. A start in step 6 of day S records zero and the first level update follows in step 11. At N completed updates on day S + N the response assessment becomes due. The episode must still be active above 0.001, symptomatic or septic, with a current linked drug. Only one assessment is completed per treatment period.
+
+**Access to replacement.** An inpatient or someone consulting today can be assessed immediately. For someone previously under care, the scheduled assessment counts as an explicit reassessment. Before first contact the same daily 5% non-consultation opportunity used for routine prescribing can permit assessment. If neither route is available, the assessment remains due. The model retries on subsequent eligible days, retaining the original reference level and reassessing the then-current response. A delay alone does not record failure or stop treatment. Clearance, clinical recovery or loss of the last linked drug prevents an inappropriate switch. The existing priority of failure over restart and routine prescribing is preserved.
 
 **Assessment and response.** With the current settings the usual check is on day 4. Respiratory, bloodstream, intra-abdominal and CNS syndromes use day 3. The minimum is six days for bone or joint infection. A level at least 50% of the reference level constitutes failure. The model records the failure against that person and organism. The 14-day memory can survive clearance and become relevant again if the same organism is active.
 
-All due failures are recorded before selecting one response for the person. If several episodes fail together, a need for replacement takes priority over stopping without second-line therapy. The selector excludes current and recently used drugs when attempting a failure switch. A switch affects the failing indications together. Drugs needed by another illness can remain in use. If no suitable replacement is available, or sharing prevents a slot being freed at the three-drug limit, the existing regimen is preserved.
+All failures established at an accessible assessment are recorded before selecting one response for the person. If several episodes fail together, a need for replacement takes priority over stopping without second-line therapy. The selector excludes current and recently used drugs when attempting a failure switch. A switch affects the failing indications together. Drugs needed by another illness can remain in use. If no suitable replacement is available, or sharing prevents a slot being freed at the three-drug limit, the existing regimen is preserved.
 
 **Restart.** When the last linked drug stops through ordinary cessation or toxicity and the infection remains present, the model records the day, drug and level. With the window enabled, days 1 through 5 after stopping are eligible. An unrelated course can continue. A new treatment link to this infection closes the window.
 
@@ -1454,6 +1472,8 @@ Fidaxomicin retains its reserve classification for reporting. It is restricted t
 
 V3 keeps one drug identity for vancomycin. A sparse oral-course record allows concurrent systemic use. An oral course alone does not induce admission for parenteral treatment or add systemic toxicity. Simultaneous routes count once in the general drug-day totals, with separate disruption contributions. The same route rule applies to prevention before syndrome allocation and to activity against active infection. Oral vancomycin and fidaxomicin can act on CDI, with no ordinary systemic treatment or prevention. IV vancomycin alone cannot treat or prevent CDI. These are simplified indication-based rules. See the product information for [vancomycin](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=ae6efaaf-37eb-4510-ba71-5f3dc3abdbd3) and [fidaxomicin](https://www.dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=70769fe5-5505-4de7-837b-02eb6de09a5a).
 
+**Interpreting scores.** The ten clinical templates use 0.01 as the threshold for the ineffective empirical choice penalty. For example, gastrointestinal scores of 0.70 for azithromycin and 0.72 for ciprofloxacin retain their relative weights. The threshold for background prescribing (site 0) and for identifying strong ordinary alternatives when considering reserve drugs remains strictly above 1. The pre-existing age, allergy, regional availability, toxicity and reported resistance restrictions apply throughout.
+
 **Reserve agents.** Empirical selection normally requires both a recent treatment failure and high regional resistance to the ordinary options for the presenting syndrome. Routine selection, switching after failure and restarting use the same rule.
 
 The model first applies the formulary, age, allergy, site, toxicity, test-result and applicable failed-drug exclusions. It considers the remaining non-reserve drugs with an empirical score above 1 for at least one presenting syndrome. It averages their regional resistance values using each drug's unpenalised syndrome score multiplied by its availability as the weight. For multiple sites the model uses the existing product of site scores. A mean of at least 45% qualifies under the current settings. If there is no qualifying ordinary option, this route cannot establish high regional resistance. A reserve drug's own resistance can reduce its selection score but cannot make it eligible.
@@ -1463,6 +1483,10 @@ The existing exception permits immediate escalation for a hospitalised patient w
 The [prescribing rule](../../src/engine_v3/treatment.rs) and the [analysis](../../amr_simulation_output_analysis/calibration_summary.py) use the same 17 model reserve drugs. These are meropenem, meropenem–vaborbactam, imipenem–cilastatin, ertapenem, colistin, linezolid, tedizolid, dalbavancin, teicoplanin, quinupristin–dalfopristin, daptomycin, ceftolozane–tazobactam, cefiderocol, ceftazidime–avibactam, aztreonam–avibactam, fidaxomicin and tigecycline. This model grouping spans several drug classes and is separate from WHO AWaRe.
 
 Recent toxicity excludes the drug from empirical and targeted selection, including a failure switch or restart, throughout the configured avoidance period (§6.7). Earlier reported AST results are applied consistently to new choices and to current therapy for the affected clinical indication. Treatment review does not require a change to the regimen.
+
+**Community selection and placement.** In ordinary community illness (§6.1) a hospital-managed or outpatient parenteral therapy (OPAT) candidate receives the provisional multiplier 0.20 before the temperature transformation. This changes relative selection probabilities, without forbidding escalation. The same distinction applies to routine, failure and restart scoring. The existing preference for a still-eligible previous drug at restart remains. The model treats [cefuroxime](https://www.medicines.org.uk/emc/product/3811/smpc) as oral in this context. It receives no parenteral penalty or admission trial there. Other contexts retain its OPAT rule. This proxy uses one drug identity. It does not create separate route-specific dose or potency values. Oral treatment for CDI and existing single-administration exceptions retain their own rules.
+
+[Linezolid](https://www.medicines.org.uk/emc/product/10239/smpc) and [tedizolid](https://www.ema.europa.eu/en/medicines/human/EPAR/sivextro) have oral formulations. Their existing hospital restriction for ordinary prescribing represents a simplifying access assumption, independent of formulation. Revisit this at calibration. External TB treatment retains its separate rules.
 
 A new course of a drug requiring hospital care can itself cause admission. This applies to routine starts, replacements and restarts. A decision to continue a current drug causes no additional admission trial, dose or treatment-start event.
 
@@ -2758,7 +2782,8 @@ See: [§6.1 Treatment initiation](#61-treatment-initiation-deciding-to-start-ant
 | antibiotic_initiation_log_odds_test_identified | 0.92 |
 | antibiotic_initiation_log_odds_already_on_drug | 0.18 |
 | antibiotic_initiation_log_odds_immunodeficiency | 0.2 |
-| antibiotic_initiation_log_odds_sepsis | 6.5 |
+| antibiotic_initiation_log_odds_sepsis | 9 |
+| antibiotic_initiation_multiplier_nonsevere_community | 0.1 |
 | antibiotic_initiation_log_odds_hospitalized | 0.7 |
 | antibiotic_initiation_log_odds_no_indication | -1.1 |
 
@@ -2779,7 +2804,11 @@ See: [§6.1 Treatment initiation](#61-treatment-initiation-deciding-to-start-ant
 | Parameter | Value |
 | --- | ---: |
 | minimal_potency_threshold_for_drug_selection | 0.15 |
+| drug_selection_multiplier_local_uti_severe_community | 0.03 |
+| drug_selection_multiplier_local_uti_severe_inpatient | 0.01 |
+| recovered_ast_stop_probability | 0.5 |
 | drug_selection_temperature | 0.55 |
+| drug_selection_multiplier_parenteral_nonsevere_community | 0.2 |
 | reserve_drug_score_penalty | 0.35 |
 
 #### Treatment Failure and Restart
@@ -5980,7 +6009,7 @@ Only scores differing from the effective default 0.01 by more than 1e-6 are show
 | bloodstream | amoxicillin | 3.96 |
 | bloodstream | cephalexin | 2 |
 | bloodstream | cefazolin | 5.9 |
-| bloodstream | ceftriaxone | 5.74 |
+| bloodstream | ceftriaxone | 35 |
 | bloodstream | ceftazidime | 9.02 |
 | bloodstream | cefepime | 40 |
 | bloodstream | ceftaroline | 25 |
@@ -5988,9 +6017,9 @@ Only scores differing from the effective default 0.01 by more than 1e-6 are show
 | bloodstream | meropenem | 1600 |
 | bloodstream | imipenem_c | 1200 |
 | bloodstream | aztreonam | 30 |
-| bloodstream | gentamicin | 73.8 |
-| bloodstream | tobramycin | 65.6 |
-| bloodstream | amikacin | 73.8 |
+| bloodstream | gentamicin | 4 |
+| bloodstream | tobramycin | 2 |
+| bloodstream | amikacin | 4 |
 | bloodstream | ciprofloxacin | 1.62 |
 | bloodstream | levofloxacin | 1.62 |
 | bloodstream | vancomycin | 150 |
@@ -6044,23 +6073,23 @@ Only scores differing from the effective default 0.01 by more than 1e-6 are show
 | cns_meningitis | rifampicin | 1 |
 | cns_meningitis | piperacillin_tazobactam | 1.1 |
 | cns_meningitis | cefixime | 0.7216 |
-| gastrointestinal | penicillin_g | 2.024 |
-| gastrointestinal | ampicillin | 2.024 |
-| gastrointestinal | amoxicillin | 2.024 |
-| gastrointestinal | cephalexin | 3 |
-| gastrointestinal | cefuroxime | 3 |
-| gastrointestinal | azithromycin | 0.7 |
-| gastrointestinal | ciprofloxacin | 0.72 |
+| gastrointestinal | penicillin_g | 0.15 |
+| gastrointestinal | ampicillin | 0.85 |
+| gastrointestinal | amoxicillin | 0.95 |
+| gastrointestinal | cephalexin | 0.55 |
+| gastrointestinal | cefuroxime | 0.75 |
+| gastrointestinal | azithromycin | 4.5 |
+| gastrointestinal | ciprofloxacin | 4 |
 | gastrointestinal | levofloxacin | 0.747 |
 | gastrointestinal | doxycycline | 1.2 |
 | gastrointestinal | minocycline | 1 |
-| gastrointestinal | trim_sulf | 0.23 |
+| gastrointestinal | trim_sulf | 1.4 |
 | gastrointestinal | metronidazole | 2 |
 | gastrointestinal | furazolidone | 0.2576 |
 | gastrointestinal | rifampicin | 0.5 |
-| gastrointestinal | amoxicillin_clavulanate | 2.42 |
-| gastrointestinal | ampicillin_sulbactam | 1.98 |
-| gastrointestinal | cefixime | 2.87 |
+| gastrointestinal | amoxicillin_clavulanate | 1 |
+| gastrointestinal | ampicillin_sulbactam | 0.8 |
+| gastrointestinal | cefixime | 1.6 |
 | genital_sti | penicillin_g | 3.96 |
 | genital_sti | ampicillin | 2.992 |
 | genital_sti | amoxicillin | 2.024 |
@@ -9806,7 +9835,7 @@ See: [§9.1 Transfer compatibility](#91-transfer-compatibility), [§9.2 The HGT 
 
 ### B.12 Complete AMR Configuration Inventory
 
-The [configuration file](../../inputs/amr-config.toml) contains **12,248 entries** across **237 named sections** and the top-level `format_version` key. Use the links below or search for the exact key with **Ctrl+F**.
+The [configuration file](../../inputs/amr-config.toml) contains **12,253 entries** across **237 named sections** and the top-level `format_version` key. Use the links below or search for the exact key with **Ctrl+F**.
 
 Each table shows the values as written in the TOML file, including trailing zeros. Underscores group digits. For a specific simulation, check its saved inputs and effective run settings. A missing override can inherit a default, whereas an explicit zero is a supplied value.
 
@@ -9814,7 +9843,7 @@ Each table shows the values as written in the TOML file, including trailing zero
 | --- | ---: |
 | [B.12.1 Run controls](#b121-run-controls) | 5 |
 | [B.12.2 Population and health](#b122-population-and-health) | 121 |
-| [B.12.3 Testing and treatment](#b123-testing-and-treatment) | 83 |
+| [B.12.3 Testing and treatment](#b123-testing-and-treatment) | 88 |
 | [B.12.4 Infection and resistance](#b124-infection-and-resistance) | 56 |
 | [B.12.5 Initial population weights](#b125-initial-population-weights) | 108 |
 | [B.12.6 Drug introduction dates](#b126-drug-introduction-dates) | 62 |
@@ -10038,18 +10067,22 @@ Starting a course, choosing a drug and assessing a response are separate decisio
 | `antibiotic_initiation_log_odds_hospitalized` | `0.7` | Adjustment to initiation log-odds in hospital. |
 | `antibiotic_initiation_log_odds_immunodeficiency` | `0.2` | Adjustment to initiation log-odds during immune deficiency. |
 | `antibiotic_initiation_log_odds_no_indication` | `-1.1` | Adjustment if ordinary symptoms, sepsis and immunodeficiency are all absent. |
-| `antibiotic_initiation_log_odds_sepsis` | `6.5` | Adjustment to initiation log-odds in sepsis. |
-| `antibiotic_initiation_log_odds_symptomatic_infection` | `6.2` | Adjustment to initiation log-odds when a symptomatic infection is present. |
+| `antibiotic_initiation_log_odds_sepsis` | `9.0` | Sepsis term replacing the ordinary symptom and site terms for treatment initiation. |
+| `antibiotic_initiation_log_odds_symptomatic_infection` | `6.2` | Initiation log-odds contribution for symptoms in the absence of sepsis. |
 | `antibiotic_initiation_log_odds_test_identified` | `0.92` | Adjustment for identification relevant to the current treatment decision (§6.2). |
+| `antibiotic_initiation_multiplier_nonsevere_community` | `0.10` | Odds multiplier for ordinary non-severe community presentations (§6.1). |
 
 ##### `[parameters.treatment_selection]`
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
+| `drug_selection_multiplier_parenteral_nonsevere_community` | `0.20` | Pre-temperature score multiplier for hospital-managed or parenteral drugs in ordinary community presentations (§6.2). |
+| `drug_selection_multiplier_local_uti_severe_community` | `0.03` | Empirical score multiplier for nitrofurantoin and oral fosfomycin in severe community urinary presentations (§6.2). |
+| `drug_selection_multiplier_local_uti_severe_inpatient` | `0.01` | Empirical score multiplier for the same two drugs in severe urinary presentations in hospital (§6.2). |
 | `drug_selection_temperature` | `0.55` | Controls how strongly a higher score favours a drug in the weighted choice. Lower values concentrate choices on the highest scores. |
 | `effective_potency_threshold_for_targeted_therapy` | `0.1` | Potency a candidate must exceed for at least one identified organism to receive the targeted spectrum adjustment. |
 | `empiric_therapy_broad_spectrum_bonus` | `1.15` | Score multiplier for broad empirical cover when the syndrome scores support that candidate. |
-| `empiric_therapy_ineffective_drug_penalty` | `0.001` | Score multiplier when the candidate lacks an empirical prescribing signal. |
+| `empiric_therapy_ineffective_drug_penalty` | `0.001` | Multiplier when all applicable clinical syndrome scores are at most 0.01. Background prescribing retains its own threshold (§6.2). |
 | `minimal_potency_threshold_for_drug_selection` | `0.15` | Minimum baseline activity used by the drug eligibility check and default resistance applicability rules. |
 | `multi_drug_penalty_threshold_num_drugs` | `2.0` | Number of qualifying concurrent drugs needed for the combination adjustment in the resistance calculation (Section 7). |
 | `regional_resistance_penalty_high` | `0.5` | Factor on the drug choice score in the high regional resistance band. |
@@ -10074,6 +10107,7 @@ Starting a course, choosing a drug and assessing a response are separate decisio
 | `enable_treatment_failure_assessment` | `1.0` | Switch for assessing the change in infection level during treatment. |
 | `random_drug_cessation_probability` | `0.0045` | Daily stopping probability for an unidentified continuing clinical indication, before regional and syndrome adjustments. |
 | `random_drug_cessation_probability_if_no_active_infection` | `0.15` | Daily stopping probability without a continuing linked clinical indication, including after clinical recovery. |
+| `recovered_ast_stop_probability` | `0.50` | Probability of stopping an otherwise unneeded continuing course when a newly available AST report flags the drug after clinical recovery (§5.2). |
 | `restart_bacteria_level_threshold` | `1.5` | Ratio of current infection level to level at cessation that meets the relative restart criterion. |
 | `restart_window_days` | `5.0` | Days after the last linked drug stops in which the first qualifying deterioration or recurrence can prompt a return draw. |
 | `restart_window_probability` | `0.3` | Single chance of returning for treatment on the first qualifying day within the window. |
@@ -11310,7 +11344,7 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
 | `syndrome_4_bacteria_growth_multiplier` | `1.4` | Factor on baseline growth at the primary site before immune control. |
-| `syndrome_4_empiric_drug_amikacin_score` | `73.8` | Relative score for amikacin in empirical treatment unless an earlier period applies. |
+| `syndrome_4_empiric_drug_amikacin_score` | `4.0` | Relative score for amikacin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_amoxicillin_clavulanate_score` | `3.85` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_amoxicillin_score` | `3.96` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_ampicillin_score` | `3.96` | Relative score for ampicillin in empirical treatment unless an earlier period applies. |
@@ -11323,14 +11357,14 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_4_empiric_drug_ceftazidime_avibactam_score` | `22.0` | Relative score for ceftazidime avibactam in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_ceftazidime_score` | `9.02` | Relative score for ceftazidime in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_ceftolozane_tazobactam_score` | `28.0` | Relative score for ceftolozane tazobactam in empirical treatment unless an earlier period applies. |
-| `syndrome_4_empiric_drug_ceftriaxone_score` | `5.74` | Relative score for ceftriaxone in empirical treatment unless an earlier period applies. |
+| `syndrome_4_empiric_drug_ceftriaxone_score` | `35.0` | Relative score for ceftriaxone in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_cephalexin_score` | `2.0` | Relative score for cephalexin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_ciprofloxacin_score` | `1.62` | Relative score for ciprofloxacin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_colistin_score` | `0.3` | Relative score for colistin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_dalbavancin_score` | `110.0` | Relative score for dalbavancin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_daptomycin_score` | `140.0` | Relative score for daptomycin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_flucloxacillin_score` | `7.92` | Relative score for flucloxacillin in empirical treatment unless an earlier period applies. |
-| `syndrome_4_empiric_drug_gentamicin_score` | `73.8` | Relative score for gentamicin in empirical treatment unless an earlier period applies. |
+| `syndrome_4_empiric_drug_gentamicin_score` | `4.0` | Relative score for gentamicin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_imipenem_c_score` | `1200.0` | Relative score for imipenem c in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_levofloxacin_score` | `1.62` | Relative score for levofloxacin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_linezolid_score` | `150.0` | Relative score for linezolid in empirical treatment unless an earlier period applies. |
@@ -11341,7 +11375,7 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | `syndrome_4_empiric_drug_quinu_dalfo_score` | `8.5` | Relative score for quinu dalfo in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_rifampicin_score` | `0.5` | Relative score for rifampicin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_tedizolid_score` | `120.0` | Relative score for tedizolid in empirical treatment unless an earlier period applies. |
-| `syndrome_4_empiric_drug_tobramycin_score` | `65.6` | Relative score for tobramycin in empirical treatment unless an earlier period applies. |
+| `syndrome_4_empiric_drug_tobramycin_score` | `2.0` | Relative score for tobramycin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_empiric_drug_vancomycin_score` | `150.0` | Relative score for vancomycin in empirical treatment unless an earlier period applies. |
 | `syndrome_4_initiation_multiplier` | `16.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
@@ -11400,23 +11434,23 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
 | `syndrome_7_bacteria_growth_multiplier` | `1.1` | Factor on baseline growth at the primary site before immune control. |
-| `syndrome_7_empiric_drug_amoxicillin_clavulanate_score` | `2.42` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
-| `syndrome_7_empiric_drug_amoxicillin_score` | `2.024` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
-| `syndrome_7_empiric_drug_ampicillin_score` | `2.024` | Relative score for ampicillin in empirical treatment unless an earlier period applies. |
-| `syndrome_7_empiric_drug_ampicillin_sulbactam_score` | `1.98` | Relative score for ampicillin sulbactam in empirical treatment unless an earlier period applies. |
-| `syndrome_7_empiric_drug_azithromycin_score` | `0.7` | Relative score for azithromycin in empirical treatment unless an earlier period applies. |
-| `syndrome_7_empiric_drug_cefixime_score` | `2.87` | Relative score for cefixime in empirical treatment unless an earlier period applies. |
-| `syndrome_7_empiric_drug_cefuroxime_score` | `3.0` | Relative score for cefuroxime in empirical treatment unless an earlier period applies. |
-| `syndrome_7_empiric_drug_cephalexin_score` | `3.0` | Relative score for cephalexin in empirical treatment unless an earlier period applies. |
-| `syndrome_7_empiric_drug_ciprofloxacin_score` | `0.72` | Relative score for ciprofloxacin in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_amoxicillin_clavulanate_score` | `1.0` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_amoxicillin_score` | `0.95` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_ampicillin_score` | `0.85` | Relative score for ampicillin in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_ampicillin_sulbactam_score` | `0.8` | Relative score for ampicillin sulbactam in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_azithromycin_score` | `4.5` | Relative score for azithromycin in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_cefixime_score` | `1.6` | Relative score for cefixime in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_cefuroxime_score` | `0.75` | Relative score for cefuroxime in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_cephalexin_score` | `0.55` | Relative score for cephalexin in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_ciprofloxacin_score` | `4.0` | Relative score for ciprofloxacin in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_doxycycline_score` | `1.2` | Relative score for doxycycline in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_furazolidone_score` | `0.2576` | Relative score for furazolidone in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_levofloxacin_score` | `0.747` | Relative score for levofloxacin in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_metronidazole_score` | `2.0` | Relative score for metronidazole in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_minocycline_score` | `1.0` | Relative score for minocycline in empirical treatment unless an earlier period applies. |
-| `syndrome_7_empiric_drug_penicillin_g_score` | `2.024` | Relative score for penicillin g in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_penicillin_g_score` | `0.15` | Relative score for penicillin g in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_rifampicin_score` | `0.5` | Relative score for rifampicin in empirical treatment unless an earlier period applies. |
-| `syndrome_7_empiric_drug_trim_sulf_score` | `0.23` | Relative score for trim sulf in empirical treatment unless an earlier period applies. |
+| `syndrome_7_empiric_drug_trim_sulf_score` | `1.4` | Relative score for trim sulf in empirical treatment unless an earlier period applies. |
 | `syndrome_7_initiation_multiplier` | `8.0` | Multiplier on routine candidate odds for the dominant visible syndrome. |
 
 ##### `[parameters.syndrome_08_genital_and_sti]`
@@ -23500,10 +23534,28 @@ Every retained row has every column. There is no blank, `NA`, null, or sentinel 
 | Bacterial level and symptoms | The viewer plots the closing level after step 11. The daily detail gives the earlier level, immune-event probability and drug reduction. A successful immune event can lead to control or clearance. |
 | Consultation, sepsis and diagnosis | Contact is assessed in step 4. Sepsis reflects the status after the day's recovery check and before episode removal. Diagnostic results include the reported AST panel and its realised errors. A result arriving on a clearance day can appear here even when the aggregate cascade excludes it. Prescribing decisions precede those results. |
 | Treatment | Rows show all the person's current antibiotics, including courses for other conditions. A plus sign marks the recorded start. The reduction in bacterial level is specific to the episode and can include residual drug after treatment stops. |
-| Clearance | The logger records the model's clearance classification at retirement. Drug-assisted clearance alone cannot establish whether a course was necessary. Follow-up includes up to seven additional days of person-level observations, with the original infection fields left empty. |
+| Clearance | The logger records the model's clearance classification at retirement. Drug-assisted clearance alone cannot establish whether a course was necessary. Follow-up includes up to seven additional days of person-level observations, with clinical fields left empty. A late laboratory report and an associated drug stop can still be recorded. |
 | Death | The person’s recorded cause of death ends observation. A death before the day's progression uses the last available level. Death during follow-up leaves the original clearance outcome intact. |
 
-The viewer marks external components in purple. Select a day to see the indication or overlapping indications for each drug. The viewer allows inspection of a random sample, a subset selected by clinical features or an illustrative individual case. Use the unfiltered sampling frame and account for censoring when interpreting frequencies. Individual plots cannot establish a treatment effect.
+**Prescribing information from journey format v3.2 onwards.** The observer takes a snapshot after sepsis onset and before step 5. The fields ending in `_at_review` describe symptoms, severity, sepsis, hospital status, identification, AST and the drugs already linked to this episode. `reported_positive_at_review` uses the stored AST panel available at that point. This snapshot records the information available even if there is no consultation or prescription. It is blank on acquisition day, because acquisition follows prescribing, and after clearance. Later test results in `ast` and `reported_positive_drugs` cannot explain an earlier decision on the same day. The order is a modelling convention within each fixed daily step. Assess the response at the next eligible decision, allowing for intervening clinical recovery, clearance or death. For policies that change time to identification or AST, consider whether rounding to daily steps systematically affects comparisons. When the bacterial level falls into the fading band, the model can retire the diagnostic record after observation. The following day's snapshot therefore takes precedence over the preceding day's closing result.
+
+The observer keeps the following distinctions in both output modes. It leaves the ordinary model's treatment-context tracking setting unchanged.
+
+| Field | Interpretation |
+|---|---|
+| `current_drugs` | All the person's current antibiotics with levels, initial treatment context, any external indications and physical start day. A drug can already be in use when the infection starts. |
+| `course_origins` | Model organisms that prompted the original ordinary prescription, where present. A shared drug can have several indications. An original organism name alone cannot identify an episode after reacquisition. |
+| `linked_at_review`, `linked_drugs` | Courses linked to the sampled episode before prescribing and at the later observation. A link can end while the person continues the drug for another reason. Following clearance only person-level exposures are shown. |
+| `treatment_events` | Successful selections and link removals for this episode, in order. Selections distinguish starting an ordinary course, linking an existing drug and continuing an existing link. The recorded trigger distinguishes routine selection, switching after failure and restarting. A routine selection can follow new diagnostic information without establishing that the result caused the choice. |
+| `treatment_failure` | A recorded failure followed by switching, withdrawal or no change. An empty field means the snapshot does not apply. |
+
+**Additional observations in v3.3.** The optional journey file records `admission_reason` as `ordinary` for the usual illness or background admission process, `hospital_drug` for a required placement, `opat` for a successful probabilistic placement and `none` otherwise. The two drug routes also supply `admission_drug`. A person-level transition may appear in several concurrent journeys. Deduplicate by simulation, person and day before counting observed admissions. An ordinary admission can precede acquisition on the same day. The `failure_access` field records inpatient assessment, contact today, a scheduled review after earlier contact, access without consultation or deferral. It is blank if no assessment was due. These fields require no change to the main or regional CSV.
+
+**Additional observations in v3.4.** A result completed after clearance appears in `ast` and `reported_positive_drugs` on the day it arrives during sampled follow-up. An empty list can accompany a ready result. `recovered_ast_stops` lists drugs actually stopped by the one-off review after clinical recovery. The follow-up fields do not imply that the original episode is still active. Results beyond the follow-up window are not visible in this file.
+
+Link removals distinguish the ordinary stopping rule with or without a continuing indication, clinical review for systemic disease, low baseline potency, reported resistance, a change of regimen, toxicity, planned completion or interruption, and other withdrawal. These are reasons for the recorded episode action. There is no inference about why an unrelated antibiotic stopped. Death and clearance are recorded separately from prescribing decisions.
+
+In the viewer, teal drug markers indicate a current episode link and grey indicates other exposure. Purple marks an external component without a current episode link. Select a day to inspect the treatment context and any overlapping indications. Older v3.1 files have only the original person-level drug information. The viewer allows inspection of a random sample, a subset selected by clinical features or an illustrative individual case. Use the unfiltered sampling frame and account for censoring when interpreting frequencies. Individual plots cannot establish a treatment effect.
 
 **Clinical course summaries.** [Appendix D](#course-observations) describes counters held in each worker's Rust run report. They do not add columns to the main or regional CSV. The published syndrome counts still use the primary site. The daily files alone cannot give the proportion who recovered after mild symptoms without antibiotic exposure, the duration of residual infection or the number of repeated episodes of secondary spread within one infection. The bloodstream window records the first spread only.
 
@@ -23581,8 +23633,9 @@ These quantities have one value for each infection, except the counts, which hav
 | Recent person-level recovery | Day on which the person's last active sepsis flag cleared. | A sparse record lets the headline count recognise one-day gaps across bacteria. | `recent_sepsis_recoveries` |
 | Sepsis about to end | Septic infections that have faded. | Noted in step 11. The sepsis ends at the start of step 4 on the next day, after a check that the infection is still fading. | `pending_lingering_sepsis_clears` |
 | Identification | Whether a test has identified the bacterium. A missing value means that it has not been identified. It does not mean a negative test. | Can be set in step 11. Removed when the infection fades or ends. | `diagnostic_slot`, `identified_infections_by_person` |
-| Susceptibility test (AST) | The day of the order, the result and its reporting errors. A result without any resistance is still a result. | Ordered and completed in step 11, after identification. The result reflects the infection on the day of completion and is not updated later. Removed when the infection fades or ends. | `DiagnosticStore.initiated_day`, `result_profile`, `result_error_mask` |
-| Reported serious resistance | The number of infections with a positive reported result for the marker drug (§5.4). Resistance to the marker drug when the infection begins is a separate observation. | Changes when a result is completed or removed. | `serious_resistance_infections_by_person` |
+| Susceptibility test (AST) | The day of the order, the result and its reporting errors. A result without any resistance is still a result. | The order fixes the susceptibility profile. The report becomes available in step 11 after the specified delay. A pending test survives clearance and remains specific to the original episode. | `DiagnosticStore.initiated_day`, `sampled_profile`, `result_profile`, `result_error_mask` |
+| Outstanding AST and review after recovery | A pending specimen and its linked courses at clearance, or a newly reported drug requiring review. | The next prescribing step can stop a flagged continuing course after recovery. No infection is recreated. | [`late_ast::Followup`](../../src/engine_v3/genotype_epoch/late_ast.rs) |
+| Reported serious resistance | The number of infections with a positive reported result for the marker drug (§5.4). Resistance to the marker drug when the infection begins is a separate observation. | Changes when an active result is completed or removed. A result after clearance cannot add a serious-resistance flag. | `serious_resistance_infections_by_person` |
 
 <a name="episode-dictionary"></a>
 
@@ -23711,7 +23764,7 @@ The tables use the step numbers of the day in [§1.1](#11-framework-structure). 
 
 | Rule | Step | Depends on | What happens | Program name |
 |---|---|---|---|---|
-| Review and ordinary stop | 5 | Linked illness, recognised blood involvement, available identification and reported AST, primary syndrome and current region (§6.2). | The model reviews suitability first. Routine stopping uses the lowest applicable probability or the post-recovery probability if no indication remains. | `reconsider_existing`, `primary_cessation_infection`, `progress_treatment_cessation` |
+| Review and ordinary stop | 5 | Linked illness, recognised blood involvement, available identification and reported AST, primary syndrome and current region (§6.2). | A new AST report may stop an eligible continuing drug after recovery. The model reviews suitability for active indications. Routine stopping uses the lowest applicable probability or the post-recovery probability if no indication remains. | `review_recovered_ast`, `reconsider_existing`, `primary_cessation_infection`, `progress_treatment_cessation` |
 | Planned courses | 5 and 6 | Drug, clinical assessment, indication and start day (§6.2). | Genital short courses and bone/joint plans can survive clearance. Review the deadline before the next refill. | [`Courses`](../../src/engine_v3/genotype_epoch/planned_courses.rs) |
 | Drug levels | 5 | Whether the drug is still being taken, its level and its half-life (§6.3). | A current drug returns to its starting level. The level of a stopped drug falls until it counts as zero. | [treatment.rs](../../src/engine_v3/treatment.rs): `decay_and_refill` |
 | Response to treatment | 6 | The level now and at the latest treatment change for a continuing indication, the elapsed days, bacterium and primary syndrome (§6.2). | The model records all due failures after step 5 stopping decisions and before acting on failures. It can then replace treatment, withdraw it for the affected indications or continue. | `progress_treatment_tracking`, `process_treatment_failure` |

@@ -4860,6 +4860,7 @@ pub(crate) mod bloodstream;
 pub(super) mod course;
 mod external;
 pub mod journeys;
+mod late_ast;
 mod planned_courses;
 mod regimen;
 use crate::engine_v3::{bone_joint as bone, cdi, sti};
@@ -5186,6 +5187,7 @@ impl InfectionSlab {
 #[derive(Default)]
 struct DiagnosticStore {
     initiated_day: Vec<u32>,
+    sampled_profile: Vec<GenotypeProfileId>,
     result_profile: Vec<GenotypeProfileId>,
     result_error_mask: Vec<u64>,
     free_slots: Vec<u32>,
@@ -5208,6 +5210,7 @@ impl DiagnosticStore {
             .try_into()
             .expect("v3 diagnostic slot overflow");
         self.initiated_day.push(NO_DIAGNOSTIC_DAY);
+        self.sampled_profile.push(GenotypeProfileId::INVALID);
         self.result_profile.push(GenotypeProfileId::INVALID);
         self.result_error_mask.push(0);
         slot
@@ -5215,7 +5218,14 @@ impl DiagnosticStore {
 
     fn release(&mut self, slot: u32) -> GenotypeProfileId {
         let idx = slot as usize;
-        let result_profile = self.result_profile[idx];
+        // A pending or a reported panel owns exactly one retained reference.
+        let sample = self.take_sample(slot);
+        let result_profile = if sample.is_valid() {
+            debug_assert!(!self.result_profile[idx].is_valid());
+            sample
+        } else {
+            self.result_profile[idx]
+        };
         self.initiated_day[idx] = NO_DIAGNOSTIC_DAY;
         self.result_profile[idx] = GenotypeProfileId::INVALID;
         self.result_error_mask[idx] = 0;
@@ -5230,6 +5240,19 @@ impl DiagnosticStore {
     }
 
     #[inline]
+    fn take_sample(&mut self, slot: u32) -> GenotypeProfileId {
+        std::mem::replace(
+            &mut self.sampled_profile[slot as usize],
+            GenotypeProfileId::INVALID,
+        )
+    }
+
+    fn order_ast(&mut self, slot: u32, day: u32, sample: GenotypeProfileId) {
+        debug_assert!(sample.is_valid() && !self.sampled_profile[slot as usize].is_valid());
+        self.sampled_profile[slot as usize] = sample;
+        self.initiate(slot, day);
+    }
+
     fn initiate(&mut self, slot: u32, day: u32) {
         self.initiated_day[slot as usize] = day;
     }
@@ -5255,6 +5278,7 @@ impl DiagnosticStore {
     fn clear_result(&mut self, slot: u32) -> GenotypeProfileId {
         let idx = slot as usize;
         let profile = self.result_profile[idx];
+        self.initiated_day[idx] = NO_DIAGNOSTIC_DAY;
         self.result_profile[idx] = GenotypeProfileId::INVALID;
         self.result_error_mask[idx] = 0;
         profile
@@ -5929,6 +5953,7 @@ struct GenotypeShard {
     // become septic. Keep only recent transitions to zero septic records.
     recent_sepsis_recoveries: BTreeMap<usize, u64>,
     diagnostics: DiagnosticStore,
+    ast_followup: late_ast::Followup,
     acquisition_population: AcquisitionPopulation,
     care_population: CarePopulation,
     mortality_population: MortalityPopulation,
@@ -6581,6 +6606,7 @@ impl GenotypeShard {
                     region_living_by_person[person],
                 ),
                 symptomatic_infection_present: false,
+                nonsevere_community: false,
                 has_identified_symptomatic_infection: false,
                 has_sepsis: false,
                 hospitalized: care_population.is_hospitalized(person),
@@ -6958,6 +6984,7 @@ impl GenotypeShard {
             pending_lingering_sepsis_clears: Vec::new(),
             recent_sepsis_recoveries: BTreeMap::new(),
             diagnostics: DiagnosticStore::default(),
+            ast_followup: late_ast::Followup::default(),
             acquisition_population,
             care_population,
             mortality_population,
@@ -8761,6 +8788,10 @@ impl GenotypeShard {
             clinical_elapsed = clinical_elapsed.saturating_add(stage_start.elapsed());
             let mut treatment_stage_start = Instant::now();
             self.synchronize_treatment_contexts();
+            if let Some(mut observer) = self.journeys.take() {
+                observer.before_prescribing(self);
+                self.journeys = Some(observer);
+            }
             self.expire_external_treatments(epoch);
             self.expire_planned_courses(epoch);
             self.review_cdi_prescriptions(epoch);
@@ -14970,7 +15001,20 @@ impl GenotypeShard {
         {
             return false;
         }
-        self.admit_person_to_hospital(person, timestep)
+        let admitted = self.admit_person_to_hospital(person, timestep);
+        if admitted {
+            if let Some(observer) = &mut self.journeys {
+                observer.admitted(
+                    person,
+                    if self.treatment_program.requires_hospital_management(drug) {
+                        journeys::Admission::HospitalDrug(drug)
+                    } else {
+                        journeys::Admission::Opat(drug)
+                    },
+                );
+            }
+        }
+        admitted
     }
 
     fn progress_hospitalization(
@@ -15012,6 +15056,9 @@ impl GenotypeShard {
             let person = event.person as usize;
             if !self.admit_person_to_hospital(person, timestep) {
                 continue;
+            }
+            if let Some(observer) = &mut self.journeys {
+                observer.admitted(person, journeys::Admission::Ordinary);
             }
             // Only ordinary admissions can reveal a new illness. Placement
             // for treatment alone bypasses this path and preserves any window.
@@ -15183,20 +15230,49 @@ impl GenotypeShard {
         accumulator.finish()
     }
 
+    // Derived from the clinical presentation, never the unidentified
+    // organism. Keep invasive sites and the bone/joint planning pathway
+    // outside the ordinary community adjustment.
+    fn nonsevere_community(
+        &self,
+        person: usize,
+        sites: ActiveSyndromeSet,
+        mut identified: u64,
+    ) -> bool {
+        if sites.is_empty()
+            || self.care_population.is_hospitalized(person)
+            || self.sepsis_infections_by_person[person] != 0
+            || self.severe_symptomatic_infections_by_person[person] != 0
+            || [4, 5, 6, 9].into_iter().any(|site| sites.contains(site))
+        {
+            return false;
+        }
+        while identified != 0 {
+            let b = identified.trailing_zeros() as usize;
+            identified &= identified - 1;
+            if b == cdi::CDI || sti::kind(b).is_some() {
+                return false;
+            }
+        }
+        true
+    }
+
     fn treatment_initiation_context(&self, person: usize) -> TreatmentInitiationContext {
         // A retained result in a recovered episode is history, not an
         // indication to direct treatment of a different episode.
         let active_syndromes = self.active_syndromes_for_person(person);
-        let identified = self.identified_infections_by_person[person] != 0
-            && self
-                .person_infections
-                .records_for_person(person)
-                .any(|reference| {
-                    let infection = &self.infections[reference.bacteria as usize];
-                    let i = reference.record as usize;
-                    infection.diagnostic_slot[i] != NO_DIAGNOSTIC_SLOT
-                        && infection.current_indication(i)
-                });
+        let mut identified = 0u64;
+        if self.identified_infections_by_person[person] != 0 {
+            for reference in self.person_infections.records_for_person(person) {
+                let infection = &self.infections[reference.bacteria as usize];
+                let i = reference.record as usize;
+                if infection.diagnostic_slot[i] != NO_DIAGNOSTIC_SLOT
+                    && infection.current_indication(i)
+                {
+                    identified |= 1u64 << reference.bacteria;
+                }
+            }
+        }
         TreatmentInitiationContext {
             region_living: self.region_living_by_person[person],
             availability_region: treatment_availability_region(
@@ -15204,7 +15280,8 @@ impl GenotypeShard {
                 self.region_living_by_person[person],
             ),
             symptomatic_infection_present: !active_syndromes.is_empty(),
-            has_identified_symptomatic_infection: identified,
+            nonsevere_community: self.nonsevere_community(person, active_syndromes, identified),
+            has_identified_symptomatic_infection: identified != 0,
             has_sepsis: self.sepsis_infections_by_person[person] != 0,
             hospitalized: self.care_population.is_hospitalized(person),
             immunodeficient: self.immunodeficient_by_person[person] != 0,
@@ -15272,6 +15349,7 @@ impl GenotypeShard {
     }
 
     fn progress_treatment_cessation(&mut self, timestep: u64, seed: u64) -> (u64, u64, u64) {
+        let late_stops = self.review_recovered_ast(timestep, seed);
         self.treatment_active_scratch.clear();
         self.treatment_active_scratch.extend(
             self.treatments
@@ -15279,7 +15357,7 @@ impl GenotypeShard {
                 .filter(|exposure| exposure.is_current()),
         );
         let mut evaluations = 0u64;
-        let mut stops = 0u64;
+        let mut stops = late_stops;
         let mut checksum = 0x5BE0_CD19_137E_2179u64;
         for scratch_idx in 0..self.treatment_active_scratch.len() {
             let exposure = self.treatment_active_scratch[scratch_idx];
@@ -15324,6 +15402,15 @@ impl GenotypeShard {
                 continue;
             }
             self.current_state_drug_stopped(person, drug);
+            self.observe_link_end(
+                person,
+                drug,
+                if primary_infection.is_some() {
+                    "routine_ill"
+                } else {
+                    "routine_no_active_indication"
+                },
+            );
             self.record_persistent_infections_after_drug_stop(person, drug, timestep);
             stops += 1;
             mark_person_once(
@@ -15383,6 +15470,7 @@ impl GenotypeShard {
         let mut detected_resistance_drug_mask = 0u64;
         let mut recent_failure_bacteria_mask = 0u64;
         let mut active_syndrome_accumulator = ActiveSyndromeAccumulator::default();
+        let mut severe_uti = false;
         // Keep failure history across episodes. Selection uses it only while the same
         // bacterium has a level strictly above `INFECTION_EPS` and the failure lies
         // within the configured window (rules:4103-4118, :4181-4197). A rebound or
@@ -15421,6 +15509,9 @@ impl GenotypeShard {
             let record = reference.record as usize;
             let infection = &self.infections[bacteria];
             infection.observe_presentation(record, bacteria, &mut active_syndrome_accumulator);
+            severe_uti |= indications & (1u64 << bacteria) != 0
+                && infection.syndrome[record] == 1
+                && infection.clinical_flags[record] & INFECTION_CLINICAL_SEVERE_SYMPTOMATIC != 0;
             let diagnostic_slot = infection.diagnostic_slot[record];
             if indications & (1u64 << bacteria) == 0
                 || diagnostic_slot == NO_DIAGNOSTIC_SLOT
@@ -15465,6 +15556,12 @@ impl GenotypeShard {
                 self.age_delta_at(timestep),
             ),
             symptomatic_infection_present: !active_syndromes.is_empty(),
+            severe_uti,
+            nonsevere_community: self.nonsevere_community(
+                person,
+                active_syndromes,
+                identified_bacteria_mask,
+            ),
             has_sepsis: self.sepsis_infections_by_person[person] != 0,
             hospitalized: self.care_population.is_hospitalized(person),
             immunodeficient: self.immunodeficient_by_person[person] != 0,
@@ -15481,6 +15578,27 @@ impl GenotypeShard {
             toxicity_avoid_drug_mask: self.treatments.toxicity_avoid_mask(person),
             selection_trigger: TreatmentSelectionTrigger::Routine,
             trigger_exclusion_mask: 0,
+        }
+    }
+
+    fn course_context(
+        &self,
+        person: usize,
+        context: TreatmentSelectionContext,
+    ) -> TreatmentUseContext {
+        if context.identified_bacteria_mask != 0 {
+            TreatmentUseContext::Targeted
+        } else if !context.has_sepsis
+            && !context.symptomatic_infection_present
+            && context.immunodeficient
+        {
+            TreatmentUseContext::Prophylaxis
+        } else if context.symptomatic_infection_present || context.has_sepsis {
+            TreatmentUseContext::Empiric
+        } else if self.active_above_eps_infections_by_person[person] != 0 {
+            TreatmentUseContext::OtherActiveAsymptomaticModelledInfection
+        } else {
+            TreatmentUseContext::OtherNoActiveModelledInfection
         }
     }
 
@@ -15623,20 +15741,7 @@ impl GenotypeShard {
                 splitmix64(choice_draw ^ 0x3C6E_F372_FE94_F82B),
             );
             let course_context = if self.treatments.context_tracking_enabled() {
-                if context.identified_bacteria_mask != 0 {
-                    TreatmentUseContext::Targeted
-                } else if !context.has_sepsis
-                    && !context.symptomatic_infection_present
-                    && context.immunodeficient
-                {
-                    TreatmentUseContext::Prophylaxis
-                } else if context.symptomatic_infection_present || context.has_sepsis {
-                    TreatmentUseContext::Empiric
-                } else if self.active_above_eps_infections_by_person[person] != 0 {
-                    TreatmentUseContext::OtherActiveAsymptomaticModelledInfection
-                } else {
-                    TreatmentUseContext::OtherNoActiveModelledInfection
-                }
+                self.course_context(person, context)
             } else {
                 TreatmentUseContext::None
             };
@@ -15692,6 +15797,9 @@ impl GenotypeShard {
             self.note_treatment_state_change(person);
             let admission_draw = splitmix64(choice_draw ^ 0xBE54_66CF_34E9_0C6C);
             if !single_outpatient
+                && self
+                    .treatment_program
+                    .requires_parenteral_placement(drug, context.nonsevere_community)
                 && self.apply_treatment_triggered_admission(person, drug, timestep, admission_draw)
             {
                 self.observe_sti_admission(indications, timestep);
@@ -15802,6 +15910,7 @@ impl GenotypeShard {
             checksum ^= reservoir
                 .to_bits()
                 .rotate_right((drug as usize % 63) as u32);
+            self.observe_link_end(person, drug as usize, "toxicity");
             self.record_persistent_infections_after_drug_stop(person, drug as usize, timestep);
             self.mark_treatment_context_dirty(person);
             let blocking = u8::from(self.treatments.active_records_for_person(person).any(
@@ -16321,6 +16430,9 @@ impl GenotypeShard {
         let suspended_mask = self.treatments.current_mask(person);
         let mut ended = suspended_mask;
         while ended != 0 {
+            if let Some(observer) = self.journeys.as_mut() {
+                observer.end_course(person, ended.trailing_zeros() as usize);
+            }
             self.planned_courses.close(
                 person,
                 ended.trailing_zeros() as usize,
@@ -16408,6 +16520,22 @@ impl GenotypeShard {
                                 infection.syndrome[record],
                             )
                     {
+                        if infection.course_centre.is_some() {
+                            let person = infection.person[record] as usize;
+                            let access = infection.course[record].failure_access(
+                                self.care_population.is_hospitalized(person),
+                                regimen::access_draw(seed, timestep, infection.stream[record]),
+                            );
+                            if let Some(observer) = &mut self.journeys {
+                                observer.failure_access(person, bacteria, access);
+                            }
+                            if access == course::FailureAccess::Deferred {
+                                // Keep the original treatment clock and reference level.
+                                // Retry only while an indication and a linked drug persist.
+                                position += 1;
+                                continue;
+                            }
+                        }
                         failure_assessments += 1;
                         infection.treatment_failure_assessed[record] = 1;
                         let failed = self.treatment_program.treatment_failed(
@@ -16541,6 +16669,9 @@ impl GenotypeShard {
                 timestep,
                 seed,
             );
+            if let Some(observer) = self.journeys.as_mut() {
+                observer.failure(person as usize, failing, switched, abandoned);
+            }
             switches += u64::from(switched);
             no_second_line += u64::from(abandoned);
             if switched || abandoned {
@@ -16800,22 +16931,7 @@ impl GenotypeShard {
             return true;
         }
         let course_context = if self.treatments.context_tracking_enabled() {
-            if selection_context.identified_bacteria_mask != 0 {
-                TreatmentUseContext::Targeted
-            } else if !selection_context.has_sepsis
-                && !selection_context.symptomatic_infection_present
-                && selection_context.immunodeficient
-            {
-                TreatmentUseContext::Prophylaxis
-            } else if selection_context.symptomatic_infection_present
-                || selection_context.has_sepsis
-            {
-                TreatmentUseContext::Empiric
-            } else if self.active_above_eps_infections_by_person[person] != 0 {
-                TreatmentUseContext::OtherActiveAsymptomaticModelledInfection
-            } else {
-                TreatmentUseContext::OtherNoActiveModelledInfection
-            }
+            self.course_context(person, selection_context)
         } else {
             TreatmentUseContext::None
         };
@@ -16884,6 +17000,9 @@ impl GenotypeShard {
         self.link_prescription(person, indications, drug, response_draw);
         self.note_treatment_state_change(person);
         if !single_outpatient
+            && self
+                .treatment_program
+                .requires_parenteral_placement(drug, selection_context.nonsevere_community)
             && self.apply_treatment_triggered_admission(person, drug, timestep, admission_draw)
         {
             self.observe_sti_admission(indications, timestep);
@@ -17025,6 +17144,9 @@ impl GenotypeShard {
     /// Remove one current drug for `person`.
     fn current_state_drug_stopped(&mut self, person: usize, drug: usize) {
         if self.treatments.ordinary_mask(person) & (1u64 << drug) == 0 {
+            if let Some(observer) = self.journeys.as_mut() {
+                observer.end_course(person, drug);
+            }
             self.planned_courses
                 .close(person, drug, &mut self.sti_summary);
         }
@@ -18506,8 +18628,8 @@ impl GenotypeShard {
         let mut bacterial_identifications = 0u64;
         let mut resistance_test_evaluations = 0u64;
         let mut resistance_tests_initiated = 0u64;
-        let mut resistance_result_evaluations = 0u64;
-        let mut resistance_results = 0u64;
+        let mut resistance_results = self.complete_outstanding_ast(timestep, seed);
+        let mut resistance_result_evaluations = resistance_results;
         let mut mechanism_evaluations = 0u64;
         let mut updates = 0u64;
         let mut checksum = 0xA076_1D64_78BD_642Fu64;
@@ -18786,7 +18908,11 @@ impl GenotypeShard {
                                 probability.to_bits().rotate_right(13) ^ draw.rotate_right(11);
                             if unit_f64(draw) < probability {
                                 initiated_day = timestep.min(u32::MAX as u64) as u32;
-                                diagnostics.initiate(diagnostic_slot, initiated_day);
+                                // Freeze the ordered specimen. The pending profile is
+                                // invisible to prescribing until the panel is due.
+                                let sample = infection.profile[infection_idx];
+                                infection_genotypes.retain_profile(bacteria_idx, sample);
+                                diagnostics.order_ast(diagnostic_slot, initiated_day, sample);
                                 // Official v1 `ed0243b4`: initiation alone does
                                 // not publish; the result-ready stock moves
                                 // only when the panel completes.
@@ -18805,7 +18931,8 @@ impl GenotypeShard {
                                 global_person,
                                 bacteria_idx,
                             );
-                            let profile_id = infection.profile[infection_idx];
+                            let profile_id = diagnostics.take_sample(diagnostic_slot);
+                            debug_assert!(profile_id.is_valid());
                             let (has_positive, has_serious_resistance) = {
                                 let profile = infection_genotypes.profile(bacteria_idx, profile_id);
                                 (
@@ -18826,7 +18953,20 @@ impl GenotypeShard {
                             // elapsed, always — the error model perturbs
                             // reported values, but readiness, not positivity,
                             // completes and publishes the result exactly once.
-                            infection_genotypes.retain_profile(bacteria_idx, profile_id);
+                            if general && episode.treatment_drugs != 0 {
+                                self.ast_followup.reported(
+                                    late_ast::CourseAtReport::new(
+                                        person,
+                                        bacteria_idx,
+                                        infection.stream[infection_idx],
+                                        clinical_output_day,
+                                        episode.treatment_drugs,
+                                    ),
+                                    infection_genotypes.profile(bacteria_idx, profile_id),
+                                    error_mask,
+                                    testing_program,
+                                );
+                            }
                             if let Some(k) = incident {
                                 self.sti_summary.0[k][4] += 1;
                             }
@@ -18955,14 +19095,6 @@ impl GenotypeShard {
                     infection.response_multiplier[infection_idx],
                     max_level,
                 );
-                if bone_joint && previous_level < 1.0 && !episode.immune_controlled {
-                    next = bone::limit_rebound(
-                        next,
-                        infection.baseline_change[infection_idx],
-                        infection.antibiotic_effect[infection_idx]
-                            * infection.response_multiplier[infection_idx],
-                    );
-                }
                 // First immune control can leave the same positive record in place.
                 // Only final clearance releases diagnostics, carriage and episode ownership.
                 let immune_clearance = if sti_kind.is_some() {
@@ -19339,6 +19471,7 @@ impl GenotypeShard {
                         && next > severe_threshold
                         && (sti_kind.is_none() || episode.bloodstream_involvement);
                     if is_severe != was_severe {
+                        mark_person_once(person, treatment_dirty, treatment_dirty_people);
                         if is_severe {
                             episode.review_due = true;
                             infection.clinical_flags[infection_idx] |=
@@ -19518,6 +19651,24 @@ impl GenotypeShard {
                         effective_targeted,
                         active_now,
                     );
+                }
+                // Transfer an unreported specimen before the active slot is released.
+                // Capture all links at retirement, including replacements after ordering.
+                if general && (clears || next <= INFECTION_EPS) {
+                    let slot = infection.diagnostic_slot[infection_idx];
+                    if slot != NO_DIAGNOSTIC_SLOT {
+                        self.ast_followup.detach(
+                            diagnostics,
+                            slot,
+                            late_ast::CourseAtReport::new(
+                                infection.person[infection_idx] as usize,
+                                bacteria_idx,
+                                infection.stream[infection_idx],
+                                clinical_output_day,
+                                infection.course[infection_idx].treatment_drugs,
+                            ),
+                        );
+                    }
                 }
                 // Snapshot after the clinical update but before physical retirement,
                 // while diagnostics and the actual clearance route are available.
@@ -20120,8 +20271,14 @@ fn adjusted_antibiotic_effect(
     total_reduction_due_to_antibiotic: f64,
     antibiotic_effect_multiplier: f64,
 ) -> f64 {
-    let bacteria_level_scaling_factor = old_level.min(1.0);
-    total_reduction_due_to_antibiotic * antibiotic_effect_multiplier * bacteria_level_scaling_factor
+    let activity = total_reduction_due_to_antibiotic * antibiotic_effect_multiplier;
+    if old_level > 0.0 && old_level < 1.0 && activity > 1.0 {
+        // The excess over one acts on today's growth. Report the same
+        // pre-clamp reduction used in the bounded update.
+        old_level + (activity - 1.0)
+    } else {
+        activity * old_level.min(1.0)
+    }
 }
 
 #[inline(always)]
@@ -20132,6 +20289,17 @@ fn infection_level_step(
     antibiotic_effect_multiplier: f64,
     max_level: f64,
 ) -> f64 {
+    // The previous bone/joint bound applies at every site. Using the
+    // level-one result directly avoids loss of monotonicity from roundoff
+    // when subtracting a nearly equal amount from the starting burden.
+    if old_level > 0.0 && old_level < 1.0 {
+        let activity = total_reduction_due_to_antibiotic * antibiotic_effect_multiplier;
+        if activity > 1.0 {
+            return (1.0 + adjusted_baseline_change - activity)
+                .max(0.0)
+                .min(max_level);
+        }
+    }
     let drug_term = adjusted_antibiotic_effect(
         old_level,
         total_reduction_due_to_antibiotic,

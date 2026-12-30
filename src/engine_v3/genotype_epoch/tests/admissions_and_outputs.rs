@@ -806,7 +806,9 @@ fn schema6_ast_ready_on_fading_day_is_retained_but_physical_retirement_is_not() 
             DailyTestingField::IdentifiedInfections,
             bacteria,
         );
-        shard.diagnostics.initiate(slot, 25_550);
+        let sample = shard.infections[bacteria].profile[record];
+        shard.infection_genotypes.retain_profile(bacteria, sample);
+        shard.diagnostics.order_ast(slot, 25_550, sample);
         let mut day = 25_550u64;
         while !shard.testing_program.result_due(25_550, day) {
             day += 1;
@@ -1268,10 +1270,38 @@ fn treatment_admission_schedules_first_eligible_discharge_after_admission_day() 
     );
 }
 
+// These tests condition on a successful candidate, then independently
+// check placement. Find a draw satisfying both the current initiation
+// probability and the requested side of the OPAT threshold.
+fn admission_test_seed(probe: &GenotypeShard, day: u64, expected_admit: bool) -> u64 {
+    let masks = probe.treatment_program.available_drug_masks(day);
+    let mut candidates = Vec::new();
+    (0u64..4_096)
+        .find(|&seed| {
+            probe.treatment_initiation_index.generate_candidates(
+                &probe.treatment_program,
+                day,
+                seed ^ 0xA54F_F53A_5F1D_36F1,
+                &masks,
+                &mut candidates,
+            );
+            if !candidates.contains(&0) {
+                return false;
+            }
+            let choice_draw = splitmix64(
+                seed ^ day.wrapping_mul(0x94D0_49BB_1331_11EB)
+                    ^ (probe.global_start as u64).wrapping_mul(0xA076_1D64_78BD_642F)
+                    ^ 0x4528_21E6_38D0_1377,
+            );
+            let draw = splitmix64(choice_draw ^ 0xBE54_66CF_34E9_0C6C);
+            (unit_f64(draw) < 0.70) == expected_admit
+        })
+        .unwrap()
+}
+
 #[test]
 fn treatment_admission_is_trigger_invariant_after_success() {
     let day = 25_550u64;
-    let (probe, _) = route_test_shard(1);
     // Fixed contract fixtures: expected classes are not derived from the
     // predicates under test.
     let hospital_drug = DRUG_SHORT_NAMES
@@ -1286,19 +1316,6 @@ fn treatment_admission_is_trigger_invariant_after_success() {
         .iter()
         .position(|&d| d == "amoxicillin")
         .unwrap();
-    let routine_seed = |expected_admit: bool| {
-        (0u64..4_096)
-            .find(|&seed| {
-                let choice_draw = splitmix64(
-                    seed ^ day.wrapping_mul(0x94D0_49BB_1331_11EB)
-                        ^ (probe.global_start as u64).wrapping_mul(0xA076_1D64_78BD_642F)
-                        ^ 0x4528_21E6_38D0_1377,
-                );
-                let draw = splitmix64(choice_draw ^ 0xBE54_66CF_34E9_0C6C);
-                (unit_f64(draw) < 0.70) == expected_admit
-            })
-            .unwrap()
-    };
     let forced_draw = |expected_admit: bool| {
         (0u64..4_096)
             .find(|&response_draw| {
@@ -1308,11 +1325,11 @@ fn treatment_admission_is_trigger_invariant_after_success() {
             .unwrap()
     };
 
-    for (drug, seed, expected, label) in [
-        (hospital_drug, 0xAD01_0001, true, "hospital-managed"),
-        (opat_drug, routine_seed(true), true, "OPAT-positive"),
-        (opat_drug, routine_seed(false), false, "OPAT-negative"),
-        (ordinary_drug, 0xAD01_0002, false, "ordinary"),
+    for (drug, expected, label) in [
+        (hospital_drug, true, "hospital-managed"),
+        (opat_drug, true, "OPAT-positive"),
+        (opat_drug, false, "OPAT-negative"),
+        (ordinary_drug, false, "ordinary"),
     ] {
         let (mut routine, program) = route_test_shard(1);
         reset_route_test_state(
@@ -1334,6 +1351,7 @@ fn treatment_admission_is_trigger_invariant_after_success() {
         routine.routine_drug_override_for_test = Some(drug);
         routine.mark_treatment_context_dirty(0);
         routine.synchronize_treatment_contexts();
+        let seed = admission_test_seed(&routine, day, expected);
         let (_, initiation, _) =
             routine.progress_treatment_observation_actions_and_toxicity(day, seed);
         assert_eq!(initiation.3, 1, "{label} routine action");
@@ -1403,7 +1421,6 @@ fn treatment_admission_is_trigger_invariant_after_success() {
 #[test]
 fn continuing_a_course_does_not_repeat_the_admission_trial() {
     let day = 25_550u64;
-    let (probe, _) = route_test_shard(1);
     let hospital_drug = DRUG_SHORT_NAMES
         .iter()
         .position(|&d| d == "meropenem")
@@ -1412,24 +1429,10 @@ fn continuing_a_course_does_not_repeat_the_admission_trial() {
         .iter()
         .position(|&d| d == "ceftriaxone")
         .unwrap();
-    let seed_for_opat = |expected_admit: bool| {
-        (0u64..4_096)
-            .find(|&seed| {
-                let choice_draw = splitmix64(
-                    seed ^ day.wrapping_mul(0x94D0_49BB_1331_11EB)
-                        ^ (probe.global_start as u64).wrapping_mul(0xA076_1D64_78BD_642F)
-                        ^ 0x4528_21E6_38D0_1377,
-                );
-                let draw = splitmix64(choice_draw ^ 0xBE54_66CF_34E9_0C6C);
-                (unit_f64(draw) < 0.70) == expected_admit
-            })
-            .unwrap()
-    };
-
-    for (drug, seed, _expected_admit, label) in [
-        (hospital_drug, 0xAD01_0001, true, "hospital-managed"),
-        (opat_drug, seed_for_opat(true), true, "OPAT-positive"),
-        (opat_drug, seed_for_opat(false), false, "OPAT-negative"),
+    for (drug, expected_admit, label) in [
+        (hospital_drug, true, "hospital-managed"),
+        (opat_drug, true, "OPAT-positive"),
+        (opat_drug, false, "OPAT-negative"),
     ] {
         let (mut shard, program) = route_test_shard(1);
         reset_route_test_state(
@@ -1461,6 +1464,7 @@ fn continuing_a_course_does_not_repeat_the_admission_trial() {
         shard.routine_drug_override_for_test = Some(drug);
         shard.mark_treatment_context_dirty(0);
         shard.synchronize_treatment_contexts();
+        let seed = admission_test_seed(&shard, day, expected_admit);
         let (_, initiation, _) =
             shard.progress_treatment_observation_actions_and_toxicity(day, seed);
         assert_eq!(initiation.3, 0, "{label} refresh action");
@@ -1507,8 +1511,9 @@ fn continuing_a_course_does_not_repeat_the_admission_trial() {
     inpatient.routine_drug_override_for_test = Some(opat_drug);
     inpatient.mark_treatment_context_dirty(0);
     inpatient.synchronize_treatment_contexts();
+    let seed = admission_test_seed(&inpatient, day, true);
     let (_, initiation, _) =
-        inpatient.progress_treatment_observation_actions_and_toxicity(day, seed_for_opat(true));
+        inpatient.progress_treatment_observation_actions_and_toxicity(day, seed);
     assert_eq!(initiation.3, 0);
     assert_eq!(
         inpatient.routine_start_outcome_for_test,

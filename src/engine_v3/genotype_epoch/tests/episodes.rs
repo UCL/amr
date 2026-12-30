@@ -776,7 +776,9 @@ fn mdr_tb_serious_marker_exclusion_production_witness() {
             DailyTestingField::IdentifiedInfections,
             bacteria,
         );
-        shard.diagnostics.initiate(slot, 25_550);
+        let sample = shard.infections[bacteria].profile[0];
+        shard.infection_genotypes.retain_profile(bacteria, sample);
+        shard.diagnostics.order_ast(slot, 25_550, sample);
         let mut day = DAY;
         while !shard.testing_program.result_due(25_550, day) {
             day += 1;

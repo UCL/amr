@@ -280,7 +280,20 @@ python -B amr_simulation_output_analysis/infection_journeys.py infection_journey
 Open `infection_journeys_demo.html` locally. The page includes all the data
 it uses, with no network or Python dependency once generated. It can filter,
 step through days and print an individual case. Add `#journey-5` to a file URL
-to open case 5. The renderer uses Python 3.10 or later with the standard library.
+to open case 5, or `#journey-5-day-3` to select day 3 of that episode.
+The renderer uses Python 3.10 or later with the standard library.
+
+Journey format v3.4 shows which antibiotics are linked to the sampled infection,
+separately from all current drugs in the person. The daily panel shows the
+information available before treatment decisions, then the later observations.
+A same-day test result can first inform a subsequent day's decision.
+The viewer also shows whether a new admission arose from the ordinary admission
+process, a hospital-required drug or the outpatient parenteral therapy rule.
+For a due response assessment, it records access or deferral. A late AST panel
+is shown on its report day during follow-up. `recovered_ast_stops` identifies
+courses stopped at the subsequent review after clinical recovery. The viewer
+still reads v3.1, v3.2 and v3.3 logs, which lack some of these details. The additional
+observations are available in both state-only and full runs.
 Use `-o new.html` to choose a different path. Replacing an existing page
 requires `--force`.
 

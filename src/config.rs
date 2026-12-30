@@ -271,12 +271,12 @@ const ORIGINAL_EQ01_SHA256: [u8; 32] = [
     0x50, 0xc9, 0xf7, 0x2c, 0x8d, 0xb2, 0x66, 0x4e, 0x15, 0xf0, 0xc6, 0xab, 0x13, 0x6c, 0x23, 0x85,
 ];
 const V1_REFERENCE_INPUT_SHA256: [u8; 32] = [
-    0x8f, 0x51, 0x58, 0x03, 0x94, 0x27, 0x6a, 0xae, 0x9f, 0x69, 0x42, 0xe0, 0x35, 0xfc, 0xed, 0xf0,
-    0xb7, 0x41, 0x5a, 0x6a, 0x62, 0xd6, 0xd2, 0x61, 0x7b, 0xba, 0x1f, 0x56, 0xce, 0xb7, 0x12, 0x52,
+    0x60, 0x89, 0xf1, 0xc6, 0x6b, 0xf6, 0xdd, 0xb5, 0xff, 0x93, 0x22, 0x46, 0x42, 0x76, 0xfa, 0x88,
+    0x2c, 0x19, 0x7c, 0x83, 0x4d, 0x5b, 0xf1, 0xc8, 0x4f, 0x56, 0x18, 0xe9, 0x8f, 0xe2, 0x37, 0xa8,
 ];
 const V1_INPUT_LAYOUT_SHA256: [u8; 32] = [
-    0x19, 0x37, 0xde, 0xf5, 0xd1, 0xa0, 0x26, 0x87, 0x83, 0x1e, 0x29, 0xd5, 0x17, 0xd2, 0xb8, 0xe2,
-    0x9b, 0xc9, 0xd3, 0xaa, 0x8d, 0x84, 0x79, 0xe0, 0x5e, 0x9c, 0x0d, 0x53, 0x72, 0xf9, 0xbb, 0xbb,
+    0x7f, 0x13, 0xdf, 0x5b, 0x6c, 0x1a, 0x0e, 0xab, 0x5f, 0xd8, 0xa2, 0xad, 0x4c, 0xb8, 0x0e, 0xa6,
+    0x53, 0x42, 0x90, 0xfa, 0x9c, 0xba, 0x8d, 0xd3, 0x7c, 0x5d, 0x01, 0x29, 0x64, 0x34, 0x97, 0xba,
 ];
 
 // Exact v3 construction-time `get_or_default` consumption after the EQ-01 P2
@@ -1521,7 +1521,12 @@ mod matched_baseline_input_tests {
             let mut rows = include_str!("../tests/fixtures/eq01-inputs.txt")
                 .lines()
                 .filter(|line| !line.starts_with('#'));
-            const EXTRA: [&str; 26] = [
+            const EXTRA: [&str; 31] = [
+                "antibiotic_initiation_multiplier_nonsevere_community",
+                "drug_selection_multiplier_parenteral_nonsevere_community",
+                "drug_selection_multiplier_local_uti_severe_community",
+                "drug_selection_multiplier_local_uti_severe_inpatient",
+                "recovered_ast_stop_probability",
                 "external_ds_tb_days",
                 "external_ds_tb_rate_africa",
                 "external_ds_tb_rate_asia",
@@ -1556,7 +1561,17 @@ mod matched_baseline_input_tests {
                     .cloned(),
                 &mut rows,
             );
-            numeric.extend(EXTRA.map(|name| (name.to_owned(), 0.0)));
+            // Neutral multipliers and disabled late review preserve historical inputs.
+            let extra_value = |name: &str| {
+                if name.ends_with("_nonsevere_community")
+                    || name.starts_with("drug_selection_multiplier_local_uti_")
+                {
+                    1.0
+                } else {
+                    0.0
+                }
+            };
+            numeric.extend(EXTRA.map(|name| (name.to_owned(), extra_value(name))));
             let store = build(
                 numeric,
                 reference_table(STRING_PARAMETERS.keys().cloned(), &mut rows),
@@ -1569,7 +1584,7 @@ mod matched_baseline_input_tests {
             assert_eq!(rows.next(), None);
             let mut original = store.source_numeric.clone();
             for name in EXTRA {
-                assert_eq!(original.remove(name), Some(0.0));
+                assert_eq!(original.remove(name), Some(extra_value(name)));
             }
             assert_eq!(
                 ParameterStore::identity_for_sources(

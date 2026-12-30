@@ -16,7 +16,7 @@ class JourneyTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "sample.csv"
-        self.row = {k: "0" for k in viewer.META + viewer.CASE + viewer.DAY}
+        self.row = {k: "0" for k in viewer.META + viewer.CASE + viewer.DAY_V31}
         self.row.update(
             schema="v3.1", run_id="81", workers="1", seed="18446744073709551615",
             filter_bacterium="all", maximum_days="60", sample_size="1", eligible="2",
@@ -28,8 +28,9 @@ class JourneyTest(unittest.TestCase):
         )
 
     def write(self, *rows):
+        fields = viewer.DAY_FIELDS[rows[0]["schema"]] if rows else viewer.DAY_V31
         with self.path.open("w", encoding="utf-8", newline="") as output:
-            writer = csv.DictWriter(output, viewer.META + viewer.CASE + viewer.DAY)
+            writer = csv.DictWriter(output, viewer.META + viewer.CASE + fields)
             writer.writeheader()
             writer.writerows(rows)
 
@@ -46,12 +47,70 @@ class JourneyTest(unittest.TestCase):
 
     def test_clearance_follow_up_and_later_death(self):
         follow = dict(self.row, state="death_background", observation_end="death", day=1, step=1)
-        follow.update({k: "" for k in viewer.DAY[6:]})
+        follow.update({k: "" for k in viewer.DAY_V31[6:]})
         self.write(dict(self.row, state="cleared_drug", level=0, symptomatic=0, observation_end=""), follow)
         days = viewer.load_journeys(self.path)["cases"][0]["days"]
         self.assertEqual(days[0]["level"], 0)
         self.assertIsNone(days[1]["level"])
         self.assertEqual(days[1]["state"], "death_background")
+
+    def test_attribution_and_late_results(self):
+        first = dict(self.row, schema="v3.2", observation_end="", course_origins="test_drug:another",
+                     identified="0", ast="none", reported_positive_drugs="")
+        later = dict(first, day=1, step=1, observation_end="run_end", symptomatic_at_review=1,
+                     severe_at_review=0, sepsis_at_review=0, hospital_at_review=0,
+                     identified_at_review=1, ast_at_review="pending", identified=1, ast="ready",
+                     reported_positive_drugs="test_drug", treatment_failure="none",
+                     linked_drugs="test_drug", treatment_events="test_drug:link:routine:Targeted")
+        self.write(first, later)
+        days = viewer.load_journeys(self.path)["cases"][0]["days"]
+        self.assertEqual(days[0]["linked_drugs"], [])
+        self.assertEqual(days[1]["course_origins"], {"test_drug": ["another"]})
+        self.assertEqual(days[1]["linked_drugs"], ["test_drug"])
+        self.assertEqual(days[1]["treatment_events"][0][1], "link")
+        self.assertIsNone(days[1]["reported_positive_at_review"])
+        self.assertEqual(days[1]["reported_positive_drugs"], "test_drug")
+        for change in [dict(reported_positive_at_review="test_drug"), dict(linked_drugs="unknown"),
+                       dict(treatment_events="malformed"), dict(identified_at_review="0")]:
+            self.write(first, dict(later, **change))
+            with self.assertRaises(ValueError):
+                viewer.load_journeys(self.path)
+        self.write(dict(first, linked_drugs="test_drug"), later)
+        with self.assertRaises(ValueError):
+            viewer.load_journeys(self.path)
+
+    def test_admission_and_access_are_distinct_from_treatment(self):
+        first = dict(self.row, schema="v3.3", observation_end="", admission_reason="none")
+        later = dict(first, day=1, step=1, observation_end="run_end", symptomatic_at_review=1,
+                     severe_at_review=0, sepsis_at_review=0, hospital_at_review=0,
+                     identified_at_review=1, ast_at_review="ready", treatment_failure="switched",
+                     contact="review", failure_access="scheduled_review", admission_reason="opat",
+                     admission_drug="ceftriaxone", hospital=1)
+        self.write(first, later)
+        day = viewer.load_journeys(self.path)["cases"][0]["days"][1]
+        self.assertEqual(day["admission_drug"], "ceftriaxone")
+        self.assertEqual(day["failure_access"], "scheduled_review")
+        for change in [dict(admission_drug=""), dict(failure_access="deferred"), dict(contact="none")]:
+            self.write(first, dict(later, **change))
+            with self.assertRaises(ValueError):
+                viewer.load_journeys(self.path)
+
+    def test_late_ast_report_and_course_stop_preserve_empty_clinical_fields(self):
+        first = dict(self.row, schema="v3.4", level=0, state="cleared_drug", symptomatic=0,
+                     ast="pending", reported_positive_drugs="", observation_end="", admission_reason="none")
+        report = {k: v for k, v in first.items() if k in viewer.META + viewer.CASE}
+        report.update(step=1, day=1, state="follow_up", hospital=0, immunodeficient=0,
+                      current_drugs=first["current_drugs"], ast="ready",
+                      reported_positive_drugs="test_drug", admission_reason="none")
+        stop = dict(report, step=2, day=2, ast="", reported_positive_drugs="", current_drugs="",
+                    recovered_ast_stops="test_drug", observation_end="run_end")
+        self.write(first, report, stop)
+        days = viewer.load_journeys(self.path)["cases"][0]["days"]
+        self.assertIsNone(days[1]["level"])
+        self.assertEqual(days[1]["reported_positive_drugs"], "test_drug")
+        self.assertIsNone(days[2]["ast_at_review"])
+        self.assertEqual(days[2]["recovered_ast_stops"], "test_drug")
+        self.assertIn("Stopped after recovery", viewer.render(self.path))
 
     def test_bad_or_incomplete_input(self):
         for change in (dict(shift=1), dict(step=1), dict(day=1), dict(observation_end=""),

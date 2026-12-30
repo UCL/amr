@@ -828,7 +828,7 @@ fn modern_era_current_demography_activates_treatment_testing_and_output_paths() 
     } else {
         assert_eq!(
             identity.source_identity_sha256_hex(),
-            "8f51580394276aae9f6942e035fcedf0b7415a6a62d6d2617bba1f56ceb71252"
+            "6089f1c66bf6ddb5ff9322464276fa882c197c834d5bf1c84f5618e98fe237a8"
         );
         assert_eq!(
             identity.compiled_program_root_sha256_hex(),
