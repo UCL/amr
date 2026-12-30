@@ -7918,6 +7918,14 @@ impl GenotypeShard {
                 && self.infections[bacteria].diagnostic_slot[record] != NO_DIAGNOSTIC_SLOT
             {
                 mask |= 1u64 << bacteria;
+                // At selection, before any panel can be published later today.
+                let inf = &mut self.infections[bacteria];
+                let ready = inf.clinical_flags[record] & INFECTION_RESISTANCE_RESULT_READY != 0;
+                inf.course[record]
+                    .observed
+                    .diagnosis
+                    .first_targeted_with_result
+                    .get_or_insert(ready);
             }
         }
         *self.schema6_targeted_starts.entry(person).or_default() |= mask;
@@ -18732,6 +18740,7 @@ impl GenotypeShard {
             );
             for infection_idx in 0..infection.len() {
                 let episode = &mut infection.course[infection_idx];
+                let mut reported_today = false;
                 let incident = sti_kind.filter(|_| {
                     sti::in_window(timestep)
                         && timestep.saturating_sub(u64::from(
@@ -18905,6 +18914,9 @@ impl GenotypeShard {
                                 self.sti_summary.0[k][3] += 1;
                             }
                             diagnostic_slot = diagnostics.allocate();
+                            if episode.observed.diagnosis.panel == pathways::Panel::Unidentified {
+                                episode.observed.diagnosis.panel = pathways::Panel::Identified;
+                            }
                             infection.diagnostic_slot[infection_idx] = diagnostic_slot;
                             identified_counts[person] = identified_counts[person].saturating_add(1);
                             if collect_testing_summary {
@@ -18979,6 +18991,9 @@ impl GenotypeShard {
                                 let sample = infection.profile[infection_idx];
                                 infection_genotypes.retain_profile(bacteria_idx, sample);
                                 diagnostics.order_ast(diagnostic_slot, initiated_day, sample);
+                                if episode.observed.diagnosis.panel == pathways::Panel::Identified {
+                                    episode.observed.diagnosis.panel = pathways::Panel::Ordered;
+                                }
                                 // Official v1 `ed0243b4`: initiation alone does
                                 // not publish; the result-ready stock moves
                                 // only when the panel completes.
@@ -19037,6 +19052,7 @@ impl GenotypeShard {
                                 self.sti_summary.0[k][4] += 1;
                             }
                             diagnostics.set_result(diagnostic_slot, profile_id, error_mask);
+                            reported_today = true;
                             infection.clinical_flags[infection_idx] |=
                                 INFECTION_RESISTANCE_RESULT_READY;
                             if collect_testing_summary {
@@ -19205,6 +19221,23 @@ impl GenotypeShard {
                 }
                 infection.level[infection_idx] = next;
                 let clears = next <= 0.0 || immune_clearance;
+                // Use the same active-infection boundary as the detached
+                // specimen. Only a completed report counts as a result.
+                let leaving = clears || next <= INFECTION_EPS;
+                if reported_today {
+                    episode.observed.diagnosis.report(leaving);
+                }
+                let diagnostic_site = if general
+                    && leaving
+                    && episode.observed.entry != pathways::Entry::Outside
+                    && episode.has_sought_medical_attention
+                    && episode.observed.diagnosis.panel == pathways::Panel::Ordered
+                {
+                    episode.observed.diagnosis.panel = pathways::Panel::Detached;
+                    Some(infection.syndrome[infection_idx])
+                } else {
+                    None
+                };
                 if general && !clears {
                     let blood_draw = splitmix64(
                         seed ^ infection.stream[infection_idx]
@@ -19703,13 +19736,10 @@ impl GenotypeShard {
                             current_targeted_drug_mask |= 1u64 << exposure.drug as usize;
                         }
                     }
-                    // Current-v1 resets every infection activity value on a
-                    // physical D18 clearance before the post-rule diagnostic
-                    // observer runs. The output-only D16 mask intentionally
-                    // survives for other boundaries, so suppress it here only
-                    // when this record actually clears.
+                    // As in the sepsis observer, credit activity applied before
+                    // clearance. The tracker still requires ID and a genuine
+                    // targeted start, and closes the episode exactly once.
                     let effective_targeted = observe_treatment
-                        && !clears
                         && infection.output_effective_drug_mask(infection_idx)
                             & current_targeted_drug_mask
                             != 0;
@@ -19742,6 +19772,7 @@ impl GenotypeShard {
                                 clinical_output_day,
                                 infection.course[infection_idx].treatment_drugs,
                             ),
+                            diagnostic_site,
                         );
                     }
                 }

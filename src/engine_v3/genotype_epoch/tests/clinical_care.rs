@@ -179,7 +179,7 @@ fn clinical_episode_death_route_retains_person_bacterium_multiplicity() {
 }
 
 #[test]
-fn diagnostic_cascade_d18_clearance_erases_pre_clearance_effectiveness() {
+fn diagnostic_cascade_credits_applied_activity_before_clearance() {
     let (mut shard, program) = route_test_shard_with_infection_context(1, false, false);
     configure_sepsis_recovery_region_fixture(
         &mut shard,
@@ -250,12 +250,13 @@ fn diagnostic_cascade_d18_clearance_erases_pre_clearance_effectiveness() {
         bacteria,
         false,
         true,
-        false,
+        true, // already identified
         false,
         false,
         false,
         true,
     );
+    shard.schema6_targeted_starts.insert(0, 1 << bacteria);
     shard.clinical_episode_outputs = Some(tracker);
 
     let progression = shard.progress_infections(u64::from(day), 0xA17E_5EED);
@@ -290,13 +291,13 @@ fn diagnostic_cascade_d18_clearance_erases_pre_clearance_effectiveness() {
     assert_eq!(count(DailyClinicalEpisodeCount::DiagnosticEligible), 1);
     assert_eq!(
         count(DailyClinicalEpisodeCount::DiagnosticTargetedTreatment),
-        0,
-        "current-v1 clears activity before observing the diagnostic cascade"
+        1,
+        "the course started before today's clearance"
     );
     assert_eq!(
         count(DailyClinicalEpisodeCount::DiagnosticEffectiveTargetedTreatment),
-        0,
-        "a pre-clearance D16 snapshot cannot survive physical D18 clearance"
+        1,
+        "the activity had already been applied before physical clearance"
     );
 }
 

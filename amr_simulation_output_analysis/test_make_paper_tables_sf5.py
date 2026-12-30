@@ -10,6 +10,56 @@ from xml.etree import ElementTree
 import pandas as pd
 
 from . import make_paper_tables as paper
+from . import calibration_summary as calibration, diagnostic_testing as diagnostic
+
+
+class DiagnosticContactTests(unittest.TestCase):
+    def window(self, counts):
+        days = range(diagnostic.FIRST_DAY, diagnostic.LAST_DAY + 1)
+        data = pd.DataFrame({"time_step": days, diagnostic.COLUMN: "0;0"})
+        data.loc[len(days) - 1, diagnostic.COLUMN] = ";".join(map(str, [*counts, *([0] * 81)]))
+        return data
+
+    def test_organism_day_denominator_is_pooled_and_paired(self):
+        raw = pd.DataFrame({
+            "total_currently_infected": [1, 1],
+            "a_currently_infected": [1, 1],
+            "a_infected_with_test_identified": [1, 0],
+            "a_infected_with_test_for_resistance": [0, 0],
+            "b_currently_infected": [1, 0],
+            "b_infected_with_test_identified": [1, 0],
+            "b_infected_with_test_for_resistance": [1, 0],
+            "helicobacter_pylori_currently_infected": [100, 100],
+            "mdr_mycobacterium_tuberculosis_currently_infected": [10, 10],
+        })
+        table = calibration._calculate_testing_summary_table(raw, "2022–2025")
+        for actual, expected in zip(table.iloc[:, 1], (200 / 3, 100 / 3, 50), strict=True):
+            self.assertAlmostEqual(actual, expected)
+        raw.loc[0, "b_infected_with_test_identified"] = None
+        self.assertTrue(calibration._calculate_testing_summary_table(raw, "2022–2025").empty)
+
+    def test_timing_and_start_percentages_use_independent_denominators(self):
+        raw = self.window([10, 8, 6, 2, 1, 2, 3, 3, 1])
+        counts = diagnostic.decode(raw)
+        coverage, timing, starts = diagnostic.tables([counts])
+        self.assertEqual(coverage.iloc[0]["Order without observed result"], "1")
+        self.assertEqual(timing.iloc[0]["Before (%)"], "40.0")
+        self.assertEqual(timing.iloc[0]["On day (%)"], "20.0")
+        self.assertEqual(timing.iloc[0]["After (%)"], "40.0")
+        self.assertEqual(starts.iloc[0]["AST available / starts (%)"], "25.0")
+        self.assertEqual(starts.iloc[-1]["AST available / starts (%)"], "—")
+        zero = diagnostic.decode(self.window([0] * 9))
+        self.assertEqual(diagnostic.tables([counts, zero])[1].iloc[0]["After (%)"], "40.0")
+
+    def test_invalid_contact_windows(self):
+        good = self.window([10, 8, 6, 2, 1, 2, 3, 3, 1])
+        for invalid in (good.iloc[1:], good.assign(time_step=diagnostic.LAST_DAY),
+                        good.assign(diagnostic_contact_window="0;0"),
+                        self.window([10, 8, 6, 2, 1, 3, 2, 3, 1]),
+                        self.window([10, 8, 6, 2, 1, 2, 3, 3, 4])):
+            with self.assertRaises(ValueError):
+                diagnostic.decode(invalid)
+
 
 
 COLUMNS = [
@@ -26,7 +76,7 @@ SCHEMA = "simulation_summary_schema_version"
 def entry(counts=(100, 80, 20, 60, 50), community=None):
     if community is None:
         community = [n // 2 for n in counts]
-    data = {SCHEMA: 16, FLAG: 1, "time_in_years": 92, "policy_option": 0, "run_id": 7}
+    data = {SCHEMA: 17, FLAG: 1, "time_in_years": 92, "policy_option": 0, "run_id": 7}
     for column, total, local in zip(COLUMNS, counts, community, strict=True):
         data[column] = total
         data[column + "_community"] = local
@@ -66,6 +116,17 @@ class StandaloneS5Tests(unittest.TestCase):
             self.assertGreater(stem.with_suffix(".svg").stat().st_size, 0)
         return stem.with_suffix(".html").read_text(encoding="utf-8")
 
+    def test_contact_table_and_sources_use_the_final_baseline_row(self):
+        rows = [entry() | {"time_step": day, "time_in_years": day / 365,
+                           diagnostic.COLUMN: "0;0"}
+                for day in range(diagnostic.FIRST_DAY, diagnostic.LAST_DAY + 1)]
+        rows[-1][diagnostic.COLUMN] = ";".join(map(str, [10, 8, 6, 2, 1, 2, 3, 3, 1] + [0] * 81))
+        page = self.render(self.csv(*rows))
+        self.assertIn("Information available at the first targeted start", page)
+        self.assertIn("https://pubmed.ncbi.nlm.nih.gov/30135230/", page)
+        self.assertIn("After (%)", page)
+        self.assertNotIn("partial results", page)
+
     def test_branching_percentages_in_both_rendered_tables(self):
         with paper.matplotlib.rc_context({"svg.fonttype": "none"}):
             page = self.render(self.csv(entry(community=[60, 50, 15, 45, 40])))
@@ -79,7 +140,7 @@ class StandaloneS5Tests(unittest.TestCase):
         overall, settings = map(table_rows, re.findall(r"<table>.*?</table>", page, re.S)[:2])
         self.assertEqual([r["Prerequisite denominator"] for r in overall], ["—", "100", "80", "80", "60"])
         self.assertEqual([r["% of prerequisite stage"] for r in overall], ["—", "80.0", "25.0", "75.0", "83.3"])
-        self.assertEqual(overall[2]["Stage"], "AST result available")
+        self.assertEqual(overall[2]["Stage"], "AST result before clearance")
         targeted = overall[3]
         self.assertEqual(targeted["Stage"], "Targeted antibiotic treatment started")
         self.assertEqual(targeted["Prerequisite stage"], "Bacterial identification done")

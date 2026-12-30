@@ -17,7 +17,7 @@ Use after structural development. Record the commit, resolved settings, calendar
 
 ## Antibiotic use checks after Stage 5A(iv)
 
-- [ ] Confirm the four new daily counts in a full-size schema-16 run. Review inpatient treatment prevalence, drugs per treated inpatient and the proportion receiving two or more. Compare with hospital surveys only after matching population, products and observation time.
+- [ ] Confirm the four daily antibiotic use counts in a full-size schema-17 run. Review inpatient treatment prevalence, drugs per treated inpatient and the proportion receiving two or more. Compare with hospital surveys only after matching population, products and observation time.
 - [ ] Compare unique users, drug-days and initiations per person-year across the four coverage scenarios where supported. Check the daily DDD conversion assumptions and separate H. pylori and TB use.
 - [ ] Review Figure 3's five WHO comparisons, total cephalosporin use and AWaRe shares. Separate the reported Access share from the policy objective. Keep rare classes descriptive.
 - [ ] Check course lengths in journeys, including switches, shared courses and incomplete follow-up. Review 1–3, 4–7, 8–14, 15–28 and longer courses. The period ratio of drug-days to starts cannot give this distribution.
@@ -35,6 +35,13 @@ Use after structural development. Record the commit, resolved settings, calendar
 - [ ] During parameter calibration, assess severe symptoms per symptomatic episode separately from first hospital admission per symptomatic community episode. Check gastrointestinal and urinary infections and the individual Campylobacter and Shigella comparisons first. Review the relative frequency of ordinary and drug-triggered admissions.
 - [ ] Use journeys to compare admission after the first severe day among those still outside hospital and to distinguish one-day severe episodes. The prior-severity percentage in the report conditions on admission. It cannot give the reverse probability.
 - [ ] Check the relationship between sepsis and clinical recognition separately. All infection deaths divided by sepsis onsets is not sepsis case fatality. Defer matched all-cause follow-up and any further structural assessment until the existing calibration checks have been evaluated.
+
+## Diagnostic comparisons after Stage 5A(viii)
+
+- [ ] Check each S5 attendance denominator against the same primary site in S9. Compare urinary, gastrointestinal and respiratory identification and AST availability. Review admissions alongside these percentages.
+- [ ] Check first targeted starts with and without an available AST panel, time of reporting relative to clearance, and orders still without results at death or the cutoff. Use journeys to check effects on continuing prescriptions.
+- [ ] For a later diagnostic policy comparison, use the attended cohort and compare timing from a common clinical event. Check rapid testing with comparable stewardship against the bloodstream evidence listed under S5 in manual section 12.1. A delay from acquisition is different from laboratory turnaround time.
+- [ ] Review Figure 9 background prescribing alongside inpatient targeted use, and the 2024 US CDI surveillance definitions alongside recurrence in the separately planned treatment comparison.
 
 ## Before fitting
 

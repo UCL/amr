@@ -49,8 +49,8 @@ class HospitalReports(unittest.TestCase):
 
     def test_schema_and_counters(self):
         header = fixtures.BloodstreamTests.header
-        self.assertEqual(len(header), 64878)
-        self.assertEqual(header[-2:], [hospital.ORDINARY, hospital.DRUG])
+        self.assertEqual(len(header), 64879)
+        self.assertEqual(header[-3:-1], [hospital.ORDINARY, hospital.DRUG])
         self.assertTrue(set(hospital.COLUMNS) <= set(get_required_columns(header)))
         df = pd.DataFrame([events(), events()])
         self.assertEqual(hospital.totals(df), {k: 2*v for k, v in events().items()})

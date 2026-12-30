@@ -9,10 +9,10 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-Schema **16** has **64,878 columns**. It preserves the existing column
-positions from schema 15 and appends two admission counts.
+Schema **17** has **64,879 columns**. It preserves the column positions
+from schema 16 and appends the diagnostic contact window.
 The header-line SHA-256 is
-`8abadbbe51648f0c503e8292d54057f830eb26c5329b67b3e5028c8c5de1bf53`.
+`67b9f5e245889c72f50963ff6b4921b89564b2f111cfab2987512ccb70384760`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -32,8 +32,8 @@ for each of 62 drugs. The regional address is
 production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
-Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts. The CDI field holds 628 counts on the reporting day and a two-zero marker otherwise. The bloodstream and clinical pathway fields hold 840 and 11,340 counts respectively on that day and the same two-zero marker otherwise.
-Expanding these gives **80,016 numeric elements on the complete window row (67,214 on other rows)**. Column, expanded-element,
+Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts. The CDI field holds 628 counts on the reporting day and a two-zero marker otherwise. The bloodstream and clinical pathway fields hold 840 and 11,340 counts respectively on that day and the same two-zero marker otherwise. The diagnostic contact field holds 90 counts on that day and two zeros otherwise.
+Expanding these gives **80,106 numeric elements on the complete window row (67,216 on other rows)**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -126,10 +126,48 @@ day and entry care setting. This is separate from the current S50/S51 stock.
 | 1 identification | Record the identified bacterium while that episode is open. |
 | 2 AST | Require a result-ready panel and identification recorded in this episode. On a positive fading day (`0 < level <= INFECTION_EPS`), retain a panel that became ready at D17 before closing. Do not record stage 2 if the infection record physically retires that day. |
 | 3 targeted start | Require an open episode with identification recorded in that episode, plus a genuinely new Targeted course and a selection-time event for this bacterium, identified and active when selected. A refresh or later same-day identification is not a new start. A valid selection event is not erased by later fade; no active-now observation gate is added. |
-| 4 effective targeted | Keep the declared identified/start episode prerequisites and applied-activity criterion; no stage back-fill. |
+| 4 effective targeted | Require recorded identification and a new targeted start. Count qualifying activity from any current targeted drug before clearance, including on the clearance day. |
 
 The death-day observation uses the same event rules before episode closure.
 These are output events, not changes to testing, prescribing or treatment rules.
+
+## Diagnostic contact window
+
+Column 64878, `diagnostic_contact_window`, contains ten consecutive groups of nine
+counts in primary syndrome order (1–10). It is populated on day 35039 for a
+complete baseline window and contains `0;0` on other rows. Count acquisitions
+during 2022–2025 followed by clinical attention by window end. Include brief
+episodes and sepsis-only presentations. Each episode counts once. The first
+count matches the attendance cell of the clinical pathway for that site.
+The separate external treatment streams for H. pylori and TB are excluded.
+
+| Offset | Episode observation |
+|---:|---|
+| 0 | Clinical attention |
+| 1 | Identification |
+| 2 | AST ordered |
+| 3 | First result before the end of active infection |
+| 4 | First result on the day active infection ends |
+| 5 | First result later, by window end |
+| 6 | Pending order transferred to follow-up at the end of active infection |
+| 7 | First targeted start with identification alone |
+| 8 | First targeted start with a result available at selection |
+
+The end of active infection means clearance or loss of activity at the
+reporting threshold. Use offsets 3–5 for total observed reports and their
+timing distribution. Offset 5 is a subset of 6. Subtract reports from orders
+to obtain orders without observed results, including deaths and censoring.
+Detached orders retain the original site even after reinfection. Only an
+actual report contributes. Death before completion and follow-up past 2025
+cannot add a report. Offsets 7 and 8 partition first targeted starts. The
+prescribing step precedes reporting, so a new result later that day does
+not qualify for offset 8. These are observations of availability only.
+
+The bars in S5 use the separate B20 eligibility cohort, including follow-up
+to the simulation horizon. The snapshot instead divides summed S50 and S51
+by matching S02 infection-days over the window, excluding the two external
+treatment streams. S51 divided by S50 describes result availability among
+identified infection-days. Denominators of zero are undefined.
 
 ## Death scope and toxicity stops
 
@@ -337,7 +375,7 @@ more drugs. The old separate multiplicity bins remain compatibility zeros.
 
 ## Hospital admissions
 
-Two daily event counts complete the schema-16 row, in zero-based order.
+Two daily event counts record hospital admissions, in zero-based order.
 
 | Index | Column | Event |
 |---:|---|---|
@@ -401,7 +439,7 @@ an organism or site percentage. Use an unavailable value for a zero denominator.
 
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,878 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,879 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not
@@ -425,11 +463,11 @@ the definition of MDR-TB (upstream `95c9a51`; DR-08, aligned 19 October
 
 ### Sepsis episodes from Stage 4C(i)
 
-The Stage 4C(i) sepsis fields retain their earlier positions in schema 16. For comparisons across revisions, check the source commit. Earlier runs could count a one-day interruption as a new onset and miss effective therapy on the day of definitive clearance. Regenerate the simulation to use the revised definitions.
+The Stage 4C(i) sepsis fields retain their earlier positions in schema 17. For comparisons across revisions, check the source commit. Earlier runs could count a one-day interruption as a new onset and miss effective therapy on the day of definitive clearance. Regenerate the simulation to use the revised definitions.
 
 - B07 counts new episodes per person. The person's last septic flag must have been clear for two consecutive days before another onset counts. The recovery day counts as the first day. A new organism can have its own onset during the same person-level episode.
 - S10 and B21–B22 use organism episodes. If the same infection resumes sepsis after one clear day, the original onset, antibiotic context, time to first effective treatment and mortality clock are retained. Clinical assessment and treatment remain immediate. The minimum time to another recovery draw uses the current uninterrupted spell.
-- B22 records effective therapy for survivors after step 10 activity and before step 11 clearance. A qualifying current drug is counted once, even if it clears the infection that day. Death uses the pre-removal observation. A second clear day closes a pending recovery before new treatment can be credited. Definitive clearance closes follow-up immediately. The diagnostic cascade B20 is unchanged.
+- B22 records effective therapy for survivors after step 10 activity and before step 11 clearance. A qualifying current drug is counted once, even if it clears the infection that day. Death uses the pre-removal observation. A second clear day closes a pending recovery before new treatment can be credited. Definitive clearance closes follow-up immediately. B20 uses the same pre-clearance activity boundary from schema 17.
 
 B06 `number_with_sepsis`
 and S09 count end-of-step flags, including a same-day fading septic record

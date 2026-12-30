@@ -299,6 +299,7 @@ impl Episode {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Observation {
     pub(super) entry: super::pathways::Entry,
+    pub(super) diagnosis: super::pathways::Diagnosis,
     pub(super) prescribed: bool,
     pub(super) inpatient: bool,
     pub(super) sepsis_counted: bool,

@@ -783,6 +783,38 @@ fn schema6_grid_projection_observes_thresholds_without_narrowing_profiles() {
 }
 
 #[test]
+fn diagnostic_first_targeted_start_uses_the_panel_at_selection() {
+    let (mut shard, program) = route_test_shard(1);
+    reset_route_test_state(
+        &mut shard,
+        1,
+        program.bacteria_count(),
+        program.mechanism_count(),
+    );
+    shard.clinical_episode_outputs = Some(ClinicalEpisodeOutputTracker::default());
+    for (name, ready) in [("escherichia_coli", false), ("staphylococcus_aureus", true)] {
+        let b = route_test_bacteria_idx(name);
+        let i = push_route_test_infection(&mut shard, &program, 0, b, 0, 0);
+        shard.infections[b].diagnostic_slot[i] = shard.diagnostics.allocate();
+        for (outcome, panel_available) in [
+            (TreatmentStartOutcome::Refreshed, !ready),
+            (TreatmentStartOutcome::Started, ready),
+            (TreatmentStartOutcome::Started, !ready),
+        ] {
+            let flags = &mut shard.infections[b].clinical_flags[i];
+            if panel_available {
+                *flags |= INFECTION_RESISTANCE_RESULT_READY;
+            } else {
+                *flags &= !INFECTION_RESISTANCE_RESULT_READY;
+            }
+            shard.record_schema6_targeted_start(0, TreatmentUseContext::Targeted, outcome, 1 << b);
+        }
+        let diagnosis = shard.infections[b].course[i].observed.diagnosis;
+        assert_eq!(diagnosis.first_targeted_with_result, Some(ready));
+    }
+}
+
+#[test]
 fn schema6_targeted_start_survives_unretained_day_and_fade_but_not_reselection() {
     let (mut shard, program) = route_test_shard(1);
     reset_route_test_state(

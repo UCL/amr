@@ -359,6 +359,34 @@ SOURCES = {
         "Global-PPS · adult inpatient prescribing (2015)",
         "https://pubmed.ncbi.nlm.nih.gov/29681513/",
     ),
+    "dx_uti": (
+        "English general practice · suspected lower UTI, 2015–2022",
+        "https://bmjopen.bmj.com/content/14/8/e084485",
+    ),
+    "dx_gi": (
+        "US FoodNet · acute diarrhoea, 2018–2019",
+        "https://pubmed.ncbi.nlm.nih.gov/39509171/",
+    ),
+    "dx_time": (
+        "Tabak et al. · time to blood culture results in 13 US hospitals",
+        "https://pubmed.ncbi.nlm.nih.gov/30135230/",
+    ),
+    "dx_sepsis": (
+        "Rhee et al. · empirical therapy in culture-positive sepsis",
+        "https://pubmed.ncbi.nlm.nih.gov/32297949/",
+    ),
+    "dx_rapid": (
+        "Rapid diagnostics and stewardship · network meta-analysis",
+        "https://pubmed.ncbi.nlm.nih.gov/38676943/",
+    ),
+    "cdi24": (
+        "CDC · US EIP reporting sites, 2024",
+        "https://www.cdc.gov/healthcare-associated-infections/media/pdfs/2024-CDI-Report-508.pdf",
+    ),
+    "cdi_trial": (
+        "Louie et al. · recurrence within four weeks of completing therapy",
+        "https://pubmed.ncbi.nlm.nih.gov/21288078/",
+    ),
     "discord": (
         "Kadri et al. · empirical concordance in bloodstream infections",
         "https://pubmed.ncbi.nlm.nih.gov/32916100/",
@@ -559,6 +587,31 @@ GROUPS = (
         "9", "Review evidence",
         "Inpatient exposure, outpatient duration and prescribing in childhood diarrhoea use different populations.",
         "pps ukrx usrx malab vidac",
+    ),
+    (
+        "S5", "Community testing",
+        "Among suspected lower urinary tract infections in English general practice, 42.2% had a urine culture and 8.5% had a recorded positive culture. In the US FoodNet survey, 22.0% of people with acute diarrhoea sought care and 4.7% submitted a stool sample. The survey includes those who never sought care. Both studies include illness without confirmed bacterial infection. Sampling, positive cultures and model identification have different denominators.",
+        "dx_uti dx_gi",
+    ),
+    (
+        "S5", "Timing",
+        "In 13 US hospitals, median times from blood collection were 1.81 days to identification and 2.71 days to AST. The model starts its clocks at acquisition and AST ordering respectively. Specimen collection is unobserved. Rapid diagnostics with stewardship shortened time to optimal treatment by an estimated 18 hours compared with conventional testing with stewardship. Use that comparison in a later policy check with daily timing.",
+        "dx_time dx_rapid",
+    ),
+    (
+        "9 S5", "Targeted treatment",
+        "In the 2015 Global PPS, 20.9% of adult inpatient antibiotic prescriptions for community-acquired infections and 36.9% for healthcare-associated infections were targeted. Figure 9 counts people across settings. S5 counts episodes and classifies care setting at entry. Neither percentage is a direct target.",
+        "pps",
+    ),
+    (
+        "10 S5", "Empirical treatment",
+        "In US patients with culture-positive community-onset sepsis, 81.6% of assessable cases received adequate empirical antibiotics. This selected population and laboratory definition differ from model activity at underlying sepsis onset and from targeted treatment in S5.",
+        "dx_sepsis",
+    ),
+    (
+        "13 S9", "Review evidence",
+        "US EIP sites reported 124.4 incident C. difficile cases per 100,000 in 2024, including 67.4 community-associated and 57.0 healthcare-associated. Cases required age at least one year and a positive test after eight weeks without a positive. Prior antibiotic exposure over 12 weeks was reported for 70% of reviewed cases. The trial reported four-week recurrence of 15.4% with fidaxomicin and 25.3% with vancomycin among initial responders. Keep surveillance and trial outcomes separate from acquisition and symptom return.",
+        "cdi24 cdi_trial",
     ),
     (
         "10 S5", "Review evidence",

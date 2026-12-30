@@ -47,7 +47,7 @@ class MappingTests(unittest.TestCase):
         # Header identity from ops/bench/validate_v3_current_full_output.py.
         self.assertEqual(
             hashlib.sha256((",".join(names) + "\n").encode()).hexdigest(),
-            "8abadbbe51648f0c503e8292d54057f830eb26c5329b67b3e5028c8c5de1bf53",
+            "67b9f5e245889c72f50963ff6b4921b89564b2f111cfab2987512ccb70384760",
         )
         self.assertEqual(len(unavailable), 4285)
         self.assertTrue(POLYPHARMACY <= unavailable)
@@ -133,7 +133,7 @@ class PlotProvenanceTests(unittest.TestCase):
         for index in range(1, 13):
             setattr(self.config, f"create_grouped_figure_{index}", index in {1, 5, 9})
 
-    def write_fixture(self, schema=16, runs=(17, 17), population=10, *, last=None):
+    def write_fixture(self, schema=17, runs=(17, 17), population=10, *, last=None):
         rows = [",".join(self.columns)]
         for index, run in enumerate(runs):
             values = dict(time_step=index, simulation_summary_schema_version=schema,
@@ -405,7 +405,7 @@ class PlotProvenanceTests(unittest.TestCase):
 
     def test_legacy_version_and_partial_header_keep_fallback_and_validation_errors(self):
         flags = profile_flags("default")
-        for schema, missing, reason in ((5, None, "schema version"), (16, COMMUNITY_POSITIVE, "header")):
+        for schema, missing, reason in ((5, None, "schema version"), (17, COMMUNITY_POSITIVE, "header")):
             with self.subTest(schema=schema, missing=missing):
                 if missing:
                     self.columns[self.columns.index(missing)] = "historical_field"
@@ -936,7 +936,7 @@ class PlotProvenanceTests(unittest.TestCase):
 class RunnerPlotIdentityTests(NodeAnalysisCLIFixture):
     def _snapshot_inputs(self):
         columns = ("time_step", "simulation_summary_schema_version", "policy_option", "run_id", "total_population")
-        rows = [",".join(columns), *(f"{step},16,0,{self.run_id},10" for step in range(2048))]
+        rows = [",".join(columns), *(f"{step},17,0,{self.run_id},10" for step in range(2048))]
         self.csv.write_bytes(("\n".join(rows) + "\n").encode())
         regional = self.csv.with_name(f"regional_resistance_{self.artifact}.csv")
         regional.write_bytes(b"time_step,run_id,value\n0,17,10\n")
@@ -1061,7 +1061,7 @@ class RunnerPlotIdentityTests(NodeAnalysisCLIFixture):
         columns = ("time_step", "simulation_summary_schema_version", "policy_option", "run_id",
                    "total_population", "total_currently_infected", "total_deaths", "total_with_resistance",
                    "infected_10_days_count", "infected_21_days_count", "time_in_years")
-        rows = [",".join(columns), *(f"{step},16,0,{self.run_id},10,1,0,0,0,0,0" for step in range(2048))]
+        rows = [",".join(columns), *(f"{step},17,0,{self.run_id},10,1,0,0,0,0,0" for step in range(2048))]
         raw = ("\n".join(rows) + "\n").encode()
         self.csv.write_bytes(raw)
         self.manifest["outputs"]["full"].update(

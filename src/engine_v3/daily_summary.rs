@@ -800,7 +800,9 @@ impl DailySummaryLog {
     pub fn resident_bytes(&self) -> usize {
         self.epochs.capacity() * std::mem::size_of::<u64>()
             + self.count_rows.capacity() * std::mem::size_of::<u64>()
-            + usize::from(self.pathways.is_some()) * pathways::WIDTH * std::mem::size_of::<u64>()
+            + usize::from(self.pathways.is_some())
+                * (pathways::WIDTH + pathways::DIAGNOSTIC_WIDTH)
+                * std::mem::size_of::<u64>()
             + usize::from(self.bloodstream.is_some()) * std::mem::size_of::<bloodstream::Summary>()
             + usize::from(self.cdi.is_some()) * std::mem::size_of::<super::cdi::Summary>()
             + usize::from(self.bone.is_some()) * std::mem::size_of::<super::bone_joint::Summary>()
@@ -810,7 +812,7 @@ impl DailySummaryLog {
     pub fn fingerprint(&self) -> u64 {
         let mut fingerprint = 0xD6E8_FEB8_6659_FD93u64;
         if let Some(episodes) = &self.pathways {
-            for &n in episodes.0.iter() {
+            for &n in episodes.0.iter().chain(episodes.1.iter()) {
                 fingerprint = fingerprint.rotate_left(7) ^ n;
             }
         }

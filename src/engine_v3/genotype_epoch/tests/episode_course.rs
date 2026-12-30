@@ -1281,6 +1281,10 @@ fn ast_after_clearance_reviews_the_replacement_and_never_restarts() {
     let profile = shard.infections[b].profile[i];
     shard.infection_genotypes.retain_profile(b, profile);
     shard.diagnostics.order_ast(slot, day as u32, profile);
+    let episode = &mut shard.infections[b].course[i];
+    episode.observed.entry = pathways::Entry::Community;
+    episode.has_sought_medical_attention = true;
+    episode.observed.diagnosis.panel = pathways::Panel::Ordered;
     shard.replace_indications(0, 1 << b);
     shard.treatments.start(0, replacement, day as u32 + 1, 1.0);
     shard.link_prescription(0, 1 << b, replacement, 6);
@@ -1290,6 +1294,7 @@ fn ast_after_clearance_reviews_the_replacement_and_never_restarts() {
     assert!(shard.infections[b].len() == 0);
     assert_eq!(shard.diagnostics.active_records(), 0);
     assert_eq!(shard.complete_outstanding_ast(day + 1, 1), 0);
+    assert_eq!(&shard.pathway_summary.1[..9], &[1, 1, 1, 0, 0, 0, 1, 0, 0]);
     // A deterministic reporting error flags the otherwise susceptible drug.
     let seed = (0..10000)
         .find(|&s| {
@@ -1305,6 +1310,7 @@ fn ast_after_clearance_reviews_the_replacement_and_never_restarts() {
     shard.treatment_program = Arc::new(tx);
     assert_eq!(shard.complete_outstanding_ast(day + 2, seed), 1);
     assert_eq!(shard.complete_outstanding_ast(day + 2, seed), 0);
+    assert_eq!(&shard.pathway_summary.1[..9], &[1, 1, 1, 0, 0, 1, 1, 0, 0]);
     assert!(shard.treatments.has_current_drug(0, replacement));
     assert_eq!(shard.review_recovered_ast(day + 3, 1), 1);
     assert_eq!(shard.review_recovered_ast(day + 4, 1), 0);

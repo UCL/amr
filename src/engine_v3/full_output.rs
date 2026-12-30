@@ -1,7 +1,7 @@
-//! V3 Full schema 16 adds person-level admissions by route.
+//! V3 Full schema 17 adds diagnostics among attended incident infections.
 //!
 //! The native artifact is a borrowed, allocation-free view over the seven
-//! retained typed logs. The compatibility adapter streams the pinned 64,878
+//! retained typed logs. The compatibility adapter streams the pinned 64,879
 //! column schema using bounded reusable buffers. It never materializes a
 //! second output history. Schema compatibility does not preserve documented
 //! v1 reporting defects: S03 and S35-S38 project their populated v3 daily
@@ -37,10 +37,10 @@ pub const V1_FULL_COMPAT_MECHANISM_COUNT: usize = 46;
 pub const V1_FULL_COMPAT_HEADER_SHA256: &str =
     "5768a53e2abb798cd284884ec98d7a2df1fd28218ab92364ad85ebd2e392cbd7";
 
-/// Full schema 16 appends two admission counts to schema 15.
+/// Full schema 17 appends one diagnostic contact vector to schema 16.
 /// These constants describe the target format only. They do not certify the
 /// observation definitions or select a production writer.
-pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 16;
+pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 17;
 const CFR_START: usize = 64_704;
 const CARE_FIELDS: [DailyScalar; 6] = [
     DailyScalar::InpatientAntibioticUsers,
@@ -68,9 +68,9 @@ pub const CURRENT_V1_FULL_COLUMN_COUNT: usize = CFR_START
     + super::sti::COLUMNS.len()
     + 2
     + super::daily_summary::V1_OUTPUT_SYNDROME_COUNT
-    + 2;
+    + 3;
 pub const CURRENT_V1_FULL_HEADER_SHA256: &str =
-    "8abadbbe51648f0c503e8292d54057f830eb26c5329b67b3e5028c8c5de1bf53";
+    "67b9f5e245889c72f50963ff6b4921b89564b2f111cfab2987512ccb70384760";
 pub const CURRENT_V1_DIAGNOSTIC_COLLECTION_COLUMN: usize = 34;
 pub const CURRENT_V1_REGIONAL_COLLECTION_COLUMN: usize = 33_203;
 
@@ -863,6 +863,11 @@ fn finish_row(
     for field in CARE_FIELDS {
         encoder.push_u64(row.daily.scalar(field));
     }
+    if let Some(episodes) = row.daily.pathways {
+        encoder.push_u64_vector(&episodes.1);
+    } else {
+        encoder.push_zero_vector(2);
+    }
     encoder.finish()
 }
 
@@ -917,7 +922,7 @@ pub fn canonical_v1_full_header_line() -> &'static str {
     })
 }
 
-/// Current Full header, including the schema-16 additions.
+/// Current Full header, including the schema-17 additions.
 pub fn canonical_current_v1_full_header_line() -> &'static str {
     static VALIDATED: OnceLock<()> = OnceLock::new();
     VALIDATED.get_or_init(|| {
@@ -2367,7 +2372,7 @@ mod tests {
             );
         }
         assert_eq!(
-            &header[header.len() - CARE_FIELDS.len() - 2],
+            &header[header.len() - CARE_FIELDS.len() - 3],
             &super::super::genotype_epoch::bloodstream::COLUMN
         );
         assert_eq!(header[64_871], "episode_pathway_window");
@@ -2380,6 +2385,7 @@ mod tests {
                 "antibiotic_course_starts",
                 "hospital_admissions_ordinary",
                 "hospital_admissions_drug_triggered",
+                "diagnostic_contact_window",
             ]
         );
     }

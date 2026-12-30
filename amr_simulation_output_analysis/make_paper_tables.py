@@ -84,12 +84,12 @@ import numpy as np
 import pandas as pd
 
 try:
-    from . import antibiotic_use, carriage, figure2_references, hospital_use, pathway_figures
+    from . import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures
     from .target_references import source_notes, source_links
     from .report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
     from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 except ImportError:  # Allows direct script execution from this folder.
-    import antibiotic_use, carriage, figure2_references, hospital_use, pathway_figures
+    import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures
     from target_references import source_notes, source_links
     from report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
     from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
@@ -2502,7 +2502,7 @@ def make_figure_2_calibration_resistance_fit(
 # Figures 2A and 2B — Resistance among active-infection person-days by care setting
 # ---------------------------------------------------------------------------
 
-# Schema 16 records two matching daily counts for each care setting: the active
+# Schema 17 records two matching daily counts for each care setting: the active
 # infection records of a bacterium, and those with a positive stored resistance
 # value for a drug. Both are counted at the end of the day and use the person's
 # hospital tag from the start of that day, so their sums over days are person-days.
@@ -2740,8 +2740,8 @@ def _f2_setting_person_days(
             window = baseline.loc[selected]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("16").all():
-                raise ValueError("schema 16 is required on each selected day")
+            if not window["simulation_summary_schema_version"].eq("17").all():
+                raise ValueError("schema 17 is required on each selected day")
             days.extend(step[selected].tolist())
             run_ids.update(window["run_id"])
             infected = {
@@ -2918,7 +2918,7 @@ def _make_figure_2_setting_resistance_fit(
         unavailable(
             "no-eligible-runs",
             f"No run supplied measured {setting} active-infection person-days for 2022–2025. "
-            "Each run needs the schema 16 simulation CSV recorded by its own calibration summary, "
+            "Each run needs the schema 17 simulation CSV recorded by its own calibration summary, "
             f"with valid daily {setting} counts on every baseline day. Nothing is substituted "
             "for a run that lacks them.",
             problems,
@@ -3797,7 +3797,7 @@ def _figure_7_rows_from_simulation_csv(
 
     header = _simulation_csv_columns(csv_path)
     if not header or not set(_F7_REQUIRED_COLUMNS).issubset(header):
-        report("missing required schema-16 regional observations or run metadata")
+        report("missing required schema-17 regional observations or run metadata")
         return []
     if any(f"{name}.1" in header for name in _F7_REQUIRED_COLUMNS):
         report("duplicate regional input columns")
@@ -3827,8 +3827,8 @@ def _figure_7_rows_from_simulation_csv(
             or not 1 <= int(ids.iloc[0]) <= 1_000_000):
         report("expected one valid baseline run ID")
         return []
-    if not window["simulation_summary_schema_version"].eq("16").all():
-        report("schema 16 is required throughout the baseline window")
+    if not window["simulation_summary_schema_version"].eq("17").all():
+        report("schema 17 is required throughout the baseline window")
         return []
     if not window["regional_resistance_collected"].eq("1").all():
         report("regional observations were not collected throughout the baseline window")
@@ -8982,14 +8982,14 @@ _SF5_TITLE = "Supplementary Figure S5. Diagnostic testing and targeted-treatment
 _SF5_STEM = _report_stem("make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade")
 _SF5_COLLECTION_ENABLED_COLUMN = "diagnostic_cascade_collection_enabled"
 _SF5_SCHEMA_COLUMN = "simulation_summary_schema_version"
-_SF5_REQUIRED_MESSAGE = "S5 requires a schema-16 simulation summary with diagnostic-cascade collection enabled."
+_SF5_REQUIRED_MESSAGE = "S5 requires a schema-17 simulation summary with diagnostic-cascade collection enabled."
 _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "eligible",
         "parent": None,
         "label": "Eligible symptomatic infection",
         "column": "diagnostic_cascade_eligible_symptomatic_infections",
-        "definition": "An active symptomatic infection qualifies for available testing after the identification delay.",
+        "definition": "An active symptomatic infection qualifies for available testing after the acquisition-based delay. Entry does not require attendance.",
     },
     {
         "key": "id",
@@ -9001,9 +9001,9 @@ _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "ast",
         "parent": "id",
-        "label": "AST result available",
+        "label": "AST result before clearance",
         "column": "diagnostic_cascade_resistance_testing_done",
-        "definition": "Antimicrobial susceptibility testing (AST) has produced a result for the identified bacterium.",
+        "definition": "An antimicrobial susceptibility testing (AST) result was observed during the active episode. The contact tables also capture results on or after clearance.",
     },
     {
         "key": "targeted",
@@ -9015,7 +9015,7 @@ _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "effective",
         "parent": "targeted",
-        "label": "Effective targeted antibiotic treatment started",
+        "label": "Effective activity after targeted start",
         "column": "diagnostic_cascade_effective_targeted_treatment_started",
         "definition": "After a targeted start, a current targeted drug reaches applied activity of at least 0.500 for this bacterium.",
     },
@@ -9052,8 +9052,8 @@ def _sf5_definitions_table_html() -> str:
             "Aggregate simulation_summary_run#.csv columns only; calibration_summary_*.txt is not reader-facing for this figure.",
             "Hospital status is captured at cascade entry. Community means not hospitalized; hospital means hospitalized.",
             "Identification requires eligibility. Both AST results and targeted starts require identification. Effective targeted therapy requires a targeted start.",
-            "AST result availability records completion of resistance/susceptibility testing.",
-            "A genuinely new course is attributed to the active identified bacteria considered at selection. Effectiveness is not restricted to the newly selected drug.",
+            "The bars require an observed result before physical clearance. An order alone does not qualify.",
+            "A genuinely new course is attributed to the active identified bacteria considered at selection. Any current targeted drug can meet the activity threshold, including on the day of clearance. This measure does not establish clinical cure.",
             "All downstream stages are assigned back to the episode's cascade-entry timestep/year. The model uses daily timesteps, so same-day order is not a precise sub-day clinical timestamp.",
             "The diagnostic cascade excludes H. pylori and TB. T. pallidum remains included.",
             "Counts are raw simulated counts. Episodes that resolve, die, or are censored before a later stage remain in the earlier-stage denominator and are not imputed into later stages.",
@@ -9147,7 +9147,9 @@ def _sf5_totals(group: pd.DataFrame, columns: list[str]) -> dict[str, int]:
     return {column: sum(values) for column, values in counts.items()}
 
 
-def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]], list[str]]:
+def _sf5_rows_from_csvs(
+    csv_paths: list[Path], contacts: list[pd.DataFrame] | None = None,
+) -> tuple[list[dict[str, object]], list[str]]:
     rows: list[dict[str, object]] = []
     problems: list[str] = []
     stage_columns = [
@@ -9168,6 +9170,8 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             continue
 
         wanted = required + (["run_id"] if "run_id" in header else [])
+        if contacts is not None:
+            wanted.extend(c for c in ("time_step", diagnostic_testing.COLUMN) if c in header)
         if any(f"{name}.1" in header for name in wanted):
             problems.append(f"{csv_path.name}: duplicate S5 input columns.")
             continue
@@ -9181,8 +9185,8 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             problems.append(f"{csv_path.name}: simulation CSV has no rows.")
             continue
 
-        if not df[_SF5_SCHEMA_COLUMN].eq("16").all():
-            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 16.")
+        if not df[_SF5_SCHEMA_COLUMN].eq("17").all():
+            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 17.")
             continue
         run_id = csv_path.stem
         if "run_id" in df.columns:
@@ -9217,6 +9221,13 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
         except ValueError as exc:
             problems.append(f"{context}: {exc}.")
             continue
+        if contacts is not None:
+            try:
+                contacts.append(diagnostic_testing.decode(df))
+            except ValueError as exc:
+                # Keep valid daily cascade data even for a partial window.
+                problems.append(f"{context}: {exc}.")
+
         for setting_label, suffix in _SF5_SETTINGS:
             counts = {stage["key"]: totals[f"{stage['column']}{suffix}"] for stage in _SF5_STAGES}
             eligible = counts["eligible"]
@@ -9285,7 +9296,8 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
     out_dir: Path,
     agg: dict | None = None,
 ) -> None:
-    rows, problems = _sf5_rows_from_csvs(csv_paths)
+    contacts = []
+    rows, problems = _sf5_rows_from_csvs(csv_paths, contacts)
     if agg and len(csv_paths) < agg.get("n_runs", 0):
         problems.append("Some snapshots have no matching simulation CSV.")
     summary = _sf5_summarise(rows)
@@ -9365,6 +9377,28 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
     })
     extra_html = "<h2>Overall Cascade</h2>\n" + _html_table(overall_table)
     extra_html += "<h2>Cascade by Hospital/Community Status</h2>\n" + _html_table(setting_table)
+    extra_html += "<h2>Infections reaching clinical attention</h2>"
+    if contacts:
+        coverage, timing, starts = diagnostic_testing.tables(contacts)
+        extra_html += (
+            f"<p>Based on {len(contacts)} complete run(s). Each infection acquired in 2022–2025 "
+            "with a clinical consultation counts once under its primary site, including brief "
+            "infections and sepsis without ordinary symptoms. Follow-up ends in 2025. "
+            "This group can include infections that never qualified for the bars above.</p>"
+            + _html_table(coverage)
+            + "<p>Orders without an observed result include deaths and incomplete follow-up.</p>"
+            "<h3>When the first AST result arrived</h3>"
+            "<p>Percentages use reported results for each site. Clearance here means the end "
+            "of active infection, including a fall below the reporting threshold.</p>"
+            + _html_table(timing)
+            + "<h3>Information available at the first targeted start</h3>"
+            "<p>ID only includes pending and unrequested panels. A result later that day was "
+            "unavailable at the decision. Availability alone does not establish that a result "
+            "changed the prescription.</p>"
+            + _html_table(starts)
+        )
+    else:
+        extra_html += "<p>Contact comparisons unavailable without complete 2022–2025 observations.</p>"
     extra_html += _sf5_stage_definition_table_html()
     extra_html += _sf5_definitions_table_html()
 
@@ -9374,7 +9408,12 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
         "Counts and percentages are medians of per-run values. A dash marks an inapplicable or undefined value. Percentages omit runs with a zero denominator.",
         "All stages after eligibility are assigned back to the episode's cascade-entry timestep/year, so the 2022-2025 filter is based on cascade-entry year.",
         "Community and hospital groups use hospital status at cascade entry; community means not hospitalized and hospital means hospitalized.",
-        "AST results and targeted starts are separate branches after bacterial identification.",
+        "AST results and targeted starts are separate branches after bacterial identification. "
+        "The bars omit reports on and after physical clearance. The attendance tables include these reports.",
+        "Identification requires an eligible assessment. The usual three-day minimum runs from acquisition. "
+        "The usual two-day AST delay runs from ordering. Neither interval measures time from specimen collection.",
+        "The contact tables use acquisition year and the original syndrome. Each panel counts once. "
+        "A patient can contribute multiple infections. Results arriving after clearance can still inform a continuing course.",
         "The model uses daily timesteps, so same-model-day ordering is not a precise sub-day clinical timestamp.",
         "Data source: aggregate simulation_summary_run#.csv fields only. calibration_summary_*.txt is not used as a reader-facing substitute for this figure.",
         f"S5 includes {n_runs} simulation run{'s' if n_runs != 1 else ''}.",
@@ -11248,8 +11287,8 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
             window = baseline.loc[days.ge(first) & days.lt(stop)]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("16").all():
-                raise ValueError("schema 16 required")
+            if not window["simulation_summary_schema_version"].eq("17").all():
+                raise ValueError("schema 17 required")
             run_ids.update(window["run_id"])
             counts = [_f2_setting_exact_counts(window[name]) for name in _CFR_COLUMNS]
             for day, vector, values in zip(window["time_step"], window[acquisitions], zip(*counts)):
@@ -11392,7 +11431,7 @@ def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict
 
     if not included:
         _save_figure(None, out_dir, _CFR_STEM, _CFR_TITLE,
-                     "Figure 15 requires a complete 2022–2025 baseline window with schema 16 follow-up counts.",
+                     "Figure 15 requires a complete 2022–2025 baseline window with schema 17 follow-up counts.",
                      excluded, status="no-eligible-runs")
         return
 
@@ -11630,7 +11669,7 @@ def _columns_for_figures(csv_path: Path) -> set[str]:
         *_sf4_exact_required_columns(),  # Figure 12
         _SF1_NUMERATOR_COLUMN, _SF1_DENOMINATOR_COLUMN,
         *_SF3_REQUIRED_COLUMNS, *_SF3_ANY_R_COLUMNS,
-        _SF5_SCHEMA_COLUMN, _SF5_COLLECTION_ENABLED_COLUMN,
+        _SF5_SCHEMA_COLUMN, _SF5_COLLECTION_ENABLED_COLUMN, diagnostic_testing.COLUMN,
         _SF6_TOTAL_COLUMN,
         # Figure 12 also reads the active infection-days of Supplementary Figure S8.
         *_ST1_REQUIRED_VECTOR_COLUMNS, *_ST1_REQUIRED_SEPSIS_COLUMNS, *_ST1_OPTIONAL_VECTOR_COLUMNS,

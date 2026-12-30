@@ -1487,54 +1487,37 @@ def _calculate_testing_summary_table(
     year_df: pd.DataFrame,
     window_label: str,
 ) -> pd.DataFrame:
-    mean_column = f"{window_label} window mean (%)"
-    columns = ["Metric", mean_column, "Window", "Notes"]
-    if year_df.empty or "total_currently_infected" not in year_df.columns:
+    pct = f"{window_label} infection-days (%)"
+    columns = ["Metric", pct, "Window", "Notes"]
+    # Match raw prefixes exactly, including p_stuartii. A person infected
+    # with two organisms contributes two organism-days to this table.
+    suffix = "_currently_infected"
+    slugs = sorted(
+        col[:-len(suffix)] for col in year_df if col.endswith(suffix)
+        and col[:-len(suffix)] not in episode_pathways.RESERVED | {"total"}
+    )
+    if year_df.empty or not slugs:
         return pd.DataFrame(columns=columns)
 
-    total_infected = pd.to_numeric(year_df["total_currently_infected"], errors="coerce")
-    valid_mask = total_infected > 0
-    if not valid_mask.any():
+    def pooled(field):
+        return sum(_observed_sum(year_df, slug + field) for slug in slugs)
+
+    active = pooled(suffix)
+    identified = pooled("_infected_with_test_identified")
+    ready = pooled("_infected_with_test_for_resistance")
+    if not (0 < active and 0 <= identified <= active and 0 <= ready <= identified):
         return pd.DataFrame(columns=columns)
 
-    def _mean_testing_percent(suffix: str) -> Optional[float]:
-        matching_cols = [
-            col
-            for col in year_df.columns
-            if col.endswith(suffix) and not col.startswith("helicobacter_pylori_")
-        ]
-        if not matching_cols:
-            return None
-
-        numerator = year_df[matching_cols].apply(pd.to_numeric, errors="coerce").sum(axis=1)
-        proportion = numerator[valid_mask] / total_infected[valid_mask]
-        return _safe_mean(proportion * 100.0)
-
-    records = []
-
-    bacterial_identification_mean = _mean_testing_percent("_infected_with_test_identified")
-    if bacterial_identification_mean is not None:
-        records.append(
-            {
-                "Metric": "Bacterial identification done",
-                mean_column: bacterial_identification_mean,
-                "Window": window_label,
-                "Notes": "Descriptive measure across the 40 active categories",
-            }
-        )
-
-    resistance_testing_mean = _mean_testing_percent("_infected_with_test_for_resistance")
-    if resistance_testing_mean is not None:
-        records.append(
-            {
-                "Metric": "Resistance testing done",
-                mean_column: resistance_testing_mean,
-                "Window": window_label,
-                "Notes": "Descriptive measure across the 40 active categories",
-            }
-        )
-
-    return pd.DataFrame(records, columns=columns)
+    rows = [
+        ("Bacterium identified", 100 * identified / active, "All active infection-days"),
+        ("AST result available", 100 * ready / active, "All active infection-days"),
+        ("AST available given ID", 100 * ready / identified if identified else np.nan,
+         "Identified infection-days"),
+    ]
+    return pd.DataFrame(
+        [(metric, value, window_label, f"{note} across {len(slugs)} organisms")
+         for metric, value, note in rows], columns=columns,
+    )
 
 
 def _slugify_value(name: str) -> str:

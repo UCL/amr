@@ -130,6 +130,8 @@ GROUPED_PLOT_PATTERNS = [
 
 # Additional patterns for calibration summary
 CALIBRATION_PATTERNS = [
+    # Matched active organism-days, identified days and result-ready days.
+    r"^.+_(?:currently_infected|infected_with_test_identified|infected_with_test_for_resistance)$",
     # Exact current-schema global infection-death calibration numerator
     r'^deaths_sepsis_model_scope$',
     r'^deaths_infection_non_sepsis_model_scope$',

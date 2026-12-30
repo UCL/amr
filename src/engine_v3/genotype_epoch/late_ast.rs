@@ -35,6 +35,8 @@ struct Outstanding {
     course: CourseAtReport,
     ordered: u32,
     sample: GenotypeProfileId,
+    // Frozen at clearance. Never look up the person’s next infection.
+    diagnostic_site: Option<u8>,
 }
 
 #[derive(Default)]
@@ -51,12 +53,14 @@ impl Followup {
         diagnostics: &mut DiagnosticStore,
         slot: u32,
         course: CourseAtReport,
+        diagnostic_site: Option<u8>,
     ) {
         let sample = diagnostics.take_sample(slot);
         if sample.is_valid() {
             self.pending.push(Outstanding {
                 course,
                 ordered: diagnostics.initiated_day(slot),
+                diagnostic_site,
                 sample,
             });
         }
@@ -99,7 +103,12 @@ impl GenotypeShard {
                 i += 1;
                 continue;
             }
-            let Outstanding { course, sample, .. } = self.ast_followup.pending.swap_remove(i);
+            let Outstanding {
+                course,
+                sample,
+                diagnostic_site,
+                ..
+            } = self.ast_followup.pending.swap_remove(i);
             let b = course.bacteria;
             if alive {
                 let errors = self.testing_program.result_error_mask(
@@ -123,6 +132,9 @@ impl GenotypeShard {
                         }
                     }
                     observer.late_report(course.person, b, course.stream, positive);
+                }
+                if let Some(site) = diagnostic_site.filter(|_| sti::in_window(day)) {
+                    self.pathway_summary.late_report(site);
                 }
                 completed += 1;
             }

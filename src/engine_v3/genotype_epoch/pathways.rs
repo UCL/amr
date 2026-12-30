@@ -12,6 +12,39 @@ use crate::simulation::population::BACTERIA_COUNT;
 
 pub(crate) const CELLS: usize = 27;
 pub(crate) const WIDTH: usize = BACTERIA_COUNT * SITES * CELLS;
+pub(crate) const DIAGNOSTIC_CELLS: usize = 9;
+pub(crate) const DIAGNOSTIC_WIDTH: usize = SITES * DIAGNOSTIC_CELLS;
+
+// The clinical-attendance cohort is independent of test eligibility. Follow the
+// first panel even when the underlying infection record is retired.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Panel {
+    #[default]
+    Unidentified,
+    Identified,
+    Ordered,
+    BeforeClearance,
+    OnClearance,
+    Detached,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Diagnosis {
+    pub(super) panel: Panel,
+    pub(super) first_targeted_with_result: Option<bool>,
+}
+
+impl Diagnosis {
+    pub(super) fn report(&mut self, cleared: bool) {
+        if self.panel == Panel::Ordered {
+            self.panel = if cleared {
+                Panel::OnClearance
+            } else {
+                Panel::BeforeClearance
+            };
+        }
+    }
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Entry {
@@ -32,18 +65,55 @@ pub(super) enum End {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Summary(pub(crate) Box<[u64]>);
+pub(crate) struct Summary(pub(crate) Box<[u64]>, pub(crate) Box<[u64]>);
 
 impl Default for Summary {
     fn default() -> Self {
-        Self(vec![0; WIDTH].into_boxed_slice())
+        Self(
+            vec![0; WIDTH].into_boxed_slice(),
+            vec![0; DIAGNOSTIC_WIDTH].into_boxed_slice(),
+        )
     }
 }
 
 impl Summary {
     pub(crate) fn merge(&mut self, other: &Self) {
-        for (sum, count) in self.0.iter_mut().zip(other.0.iter()) {
+        for (sum, count) in self
+            .0
+            .iter_mut()
+            .zip(other.0.iter())
+            .chain(self.1.iter_mut().zip(other.1.iter()))
+        {
             *sum += count;
+        }
+    }
+
+    fn diagnostics(&mut self, site: u8) -> &mut [u64] {
+        let offset = (usize::from(site) - 1) * DIAGNOSTIC_CELLS;
+        &mut self.1[offset..offset + DIAGNOSTIC_CELLS]
+    }
+
+    pub(super) fn late_report(&mut self, site: u8) {
+        self.diagnostics(site)[5] += 1;
+    }
+
+    // Match diagnostic_testing.py. Count once at episode closure. The late
+    // result itself is credited only on actual completion before window end.
+    fn attended(&mut self, site: u8, diagnosis: Diagnosis) {
+        let panel = diagnosis.panel;
+        let flags: [bool; DIAGNOSTIC_CELLS] = [
+            true,
+            panel != Panel::Unidentified,
+            !matches!(panel, Panel::Unidentified | Panel::Identified),
+            panel == Panel::BeforeClearance,
+            panel == Panel::OnClearance,
+            false, // credited in late_report
+            panel == Panel::Detached,
+            diagnosis.first_targeted_with_result == Some(false),
+            diagnosis.first_targeted_with_result == Some(true),
+        ];
+        for (count, present) in self.diagnostics(site).iter_mut().zip(flags) {
+            *count += u64::from(present);
         }
     }
 
@@ -55,6 +125,9 @@ impl Summary {
         let offset = (b * SITES + usize::from(site) - 1) * CELLS;
         let sym = h.symptomatic_days != 0;
         let attended = ep.has_sought_medical_attention;
+        if attended {
+            self.attended(site, h.diagnosis);
+        }
         let hospital = h.entry == Entry::Hospital;
         let admitted = matches!(h.entry, Entry::Admitted { .. });
         let open = matches!(end, End::Window);
@@ -153,6 +226,28 @@ impl GenotypeShard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostic_window_keeps_first_start_and_report_timing_separate() {
+        let mut a = Summary::default();
+        let mut b = Summary::default();
+        let mut ep = Episode::new(1, 7, 3.0);
+        ep.observed.entry = Entry::Community;
+        a.finish(1, 7, &ep, End::Window); // no contact
+        ep.has_sought_medical_attention = true;
+        a.finish(1, 7, &ep, End::Window); // no identification
+        ep.observed.diagnosis.panel = Panel::Ordered;
+        b.finish(1, 7, &ep, End::Death(DEATH_CAUSE_BACKGROUND));
+        ep.observed.diagnosis.report(false);
+        ep.observed.diagnosis.first_targeted_with_result = Some(true);
+        a.finish(1, 7, &ep, End::Clearance);
+        ep.observed.diagnosis.panel = Panel::Ordered;
+        ep.observed.diagnosis.report(true);
+        ep.observed.diagnosis.first_targeted_with_result = Some(false);
+        b.finish(1, 7, &ep, End::Clearance);
+        a.merge(&b);
+        assert_eq!(a.diagnostics(7), &[4, 3, 3, 1, 1, 0, 0, 1, 1]);
+    }
+
     #[test]
     fn closed_episodes_preserve_origin_and_separate_symptomatic_denominators() {
         let mut out = Summary::default();
