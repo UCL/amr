@@ -303,6 +303,18 @@ Each cell follows incident infections to clearance, death or 31 December 2025. P
 - For the distribution of origins, divide each involved subset by the total involved across all sites for that organism. Include primary systemic disease. Report the three Salmonella groups separately and as a subtotal because site 4 includes systemic proxies.
 - For the proportion spreading, divide each secondary count by all acquisitions at that site and for that organism. The denominator includes asymptomatic infections. An empty denominator is reported as `n/a`.
 
+## Matching carriage counts in the analysis
+
+S30 (carriage) and S31 (carriage with any resistance) use closing stocks.
+Figure 5 compares S30 with the same day's total population. S2 panel A uses
+S31 divided by S30. For drug-specific resistance in S2 panels B and C, pair
+each opening S61 observation with **the previous day's S30**. Panel D uses
+the previous day's living population for its denominator. These are ratios
+of totals over matched days. In a full baseline run, match steps 33580–35039
+to 33579–35038. No earlier day is needed for the end-of-day comparisons.
+S24 measures people at risk and excludes owned infections, so it cannot
+replace an opening carriage count.
+
 ## Inpatient antibiotic use and course starts
 
 Schema 15 appends these daily counts after the clinical pathway vector. Earlier

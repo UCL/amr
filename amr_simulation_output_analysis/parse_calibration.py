@@ -29,9 +29,9 @@ import numpy as np
 import pandas as pd
 
 if __package__:
-    from . import antibiotic_use, episode_pathways
+    from . import antibiotic_use, carriage, episode_pathways
 else:
-    import antibiotic_use, episode_pathways
+    import antibiotic_use, carriage, episode_pathways
 
 # ---------------------------------------------------------------------------
 # Encoding correction
@@ -114,6 +114,7 @@ _SECTION_PATTERNS: list[tuple[str, str]] = [
     ("Largest Contributors",                      "largest_contributors"),
     ("Drug Class Share (",                        "drug_class_share_window"),  # archived snapshots
     ("Drug Class Shares 2022-2025",             "drug_class_share"),
+    (carriage.TITLE,                            "carriage_review"),
     (antibiotic_use.TITLE,                        "antibiotic_use"),
     ("Drug Class Share History",                  "drug_class_share"),
     ("Overall Infection Resistance",              "overall_resistance_header"),
@@ -494,6 +495,8 @@ def parse_file(path: Union[str, Path]) -> dict:
     }
 
     parsed: dict = {"meta": meta}
+    if "carriage_review" in sec:
+        parsed["carriage_review"] = carriage.parse(sec["carriage_review"][1:])
     if "antibiotic_use" in sec:
         parsed["antibiotic_use"] = antibiotic_use.parse_counts(sec["antibiotic_use"][1:])
     if "pathway_counts" in sec:
@@ -813,6 +816,13 @@ def aggregate(parsed_list: list[dict]) -> dict:
 
     # Keep exact counts and denominators per run. Percentages cannot be
     # recovered from the already rounded organism comparison table.
+    if any("carriage_review" in item for item in parsed_list):
+        if not all("carriage_review" in item for item in parsed_list):
+            raise ValueError("Cannot combine snapshots with different carriage definitions")
+        registers = [item["carriage_review"]["ranges"] for item in parsed_list]
+        if any(r != registers[0] for r in registers[1:]):
+            raise ValueError("Cannot combine different carriage ranges")
+        agg["carriage_ranges"] = registers[0]
     if any("antibiotic_use" in item for item in parsed_list):
         if not all("antibiotic_use" in item for item in parsed_list):
             raise ValueError("Cannot mix annual and 2022–2025 antibiotic reports")

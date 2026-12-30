@@ -111,6 +111,16 @@ for a snapshot. The [earlier engine](../README.md#runs-from-the-earlier-engine)
 wrote a different output format with a shorter reporting window. Use the
 reader from its own revision for its reports.
 
+**Stage 5A(vi).** The updated calibration snapshot includes a versioned
+carriage review (5Avi-v1). The historical v2 files are unchanged. The review
+applies the new all-age points to the carriage discrepancy and provides
+plausibility ranges for Figure 5. Its descriptive Legionella row has no
+target. The three new population markers are unscored. Regenerate the
+calibration summary from the existing schema-15 CSV to use these changes.
+Keep the day immediately before the calibration window when extracting a
+subset. The reader omits the first day from drug-specific comparisons if
+its opening counts are missing. Do not combine old and new snapshots.
+
 **Stage 5A(iv).** The current summary has an additional versioned section
 `Antibiotic use observations (5Aiv-v1)` containing the totals behind Figures
 1 and 3. The frozen v2 reference files still document the historical targets.
@@ -240,6 +250,16 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   use medians with the 5th to 95th percentiles. Both describe variation between
   runs. They do not cover uncertainty in parameters, reference values or model
   structure. A report on one run shows no such range.
+- **Figure 5** divides closing carriage counts by the corresponding living
+  population, summed over the observation window. Grey ranges are judgements.
+  The [V3 description](../model_description/v3/MODEL_DESCRIPTION.md#carriage-and-resistant-carriage-in-figure-5-and-supplementary-figure-s2)
+  gives the revised points, sources and interpretation.
+- **Supplementary Figure S2** uses resistance among carriers in A. Panel B
+  includes all eligible carriage measurements. C restricts both measures
+  to organism–drug pairs with carrier-days and infection-days. D uses all
+  living person-days at day start, including non-carriers. The text summary
+  reports the exact inputs per run. The separate population-wide estimate
+  for any resistant bacterium assumes independence across species.
 - **Figure 3** counts current drug-days across the 61 prescribable antibiotics.
   A person on two drugs for one day contributes two drug-days. Nalidixic acid
   counts towards both quinolones (J01M) and the denominator. The report

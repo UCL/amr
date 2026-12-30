@@ -84,12 +84,12 @@ import numpy as np
 import pandas as pd
 
 try:
-    from . import antibiotic_use, figure2_references, pathway_figures
+    from . import antibiotic_use, carriage, figure2_references, pathway_figures
     from .target_references import source_notes, source_links
     from .report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
     from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 except ImportError:  # Allows direct script execution from this folder.
-    import antibiotic_use, figure2_references, pathway_figures
+    import antibiotic_use, carriage, figure2_references, pathway_figures
     from target_references import source_notes, source_links
     from report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
     from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
@@ -3138,35 +3138,39 @@ def _paper_paired_bars(
     if frame["_tgt_med"].notna().any():
         series.append(("_tgt", -0.5, _PAPER_TARGET_COLOUR, "Calibration target"))
     drawn = []
+    reviewed = "_tgt_lo" in frame
     for prefix, side, colour, label in series:
         values = frame[f"{prefix}_med"].to_numpy(dtype=float)
         positions = y + side * bar_height
         if not np.isfinite(values).any():
             drawn.append((values, positions, values, colour))
             continue
-        has_range = prefix == "_sim" and n_runs > 1
+        is_reference = reviewed and prefix == "_tgt"
+        has_range = is_reference or (prefix == "_sim" and n_runs > 1)
         errors = None
         if has_range:
             ranges = np.vstack(_asymmetric_errors(frame, prefix))
-            ranges[:, frame["_sim_n"].to_numpy() < 2] = np.nan
+            if not is_reference:
+                ranges[:, frame["_sim_n"].to_numpy() < 2] = np.nan
             if np.isfinite(ranges).any():
                 errors = ranges
         ax.barh(
             positions,
             np.where(np.isfinite(values), values, 0.0),
             bar_height,
-            color=colour,
+            color=frame["_shade"].tolist() if is_reference else colour,
             alpha=0.85,
-            label=label,
+            label="_nolegend_" if is_reference else label,
             xerr=errors,
-            error_kw=dict(_PAPER_ERROR_STYLE),
+            error_kw=dict(_PAPER_ERROR_STYLE, ecolor="#595959") if is_reference else dict(_PAPER_ERROR_STYLE),
         )
         upper = frame[f"{prefix}_hi"].to_numpy(dtype=float) if has_range else values
         drawn.append((values, positions, np.fmax(values, upper), colour))
     shortest = _PAPER_SHORT_BAR_SHARE * np.ptp(ax.get_xlim())
     for values, positions, ends, colour in drawn:
         for position in positions[~np.isfinite(values)]:
-            ax.text(0, position, " not available", va="center", fontsize=7, color="#666666")
+            missing = " descriptive only" if reviewed and side < 0 else " not available"
+            ax.text(0, position, missing, va="center", fontsize=7, color="#666666")
         for value, position, end in zip(values, positions, ends):
             if 0 <= value < shortest:
                 ax.text(
@@ -3180,7 +3184,13 @@ def _paper_paired_bars(
     )
     ax.tick_params(axis="x", labelsize=9)
     ax.set_xlabel(xlabel, fontsize=11)
-    ax.legend(fontsize=9, frameon=False, loc="lower right")
+    if reviewed:
+        handles, _ = ax.get_legend_handles_labels()
+        handles.extend(mpatches.Patch(color=shade, label=label, alpha=.85)
+                       for shade, label in _CARRIAGE_SHADES.items())
+        ax.legend(handles=handles, fontsize=9, frameon=False, loc="lower right")
+    else:
+        ax.legend(fontsize=9, frameon=False, loc="lower right")
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="x", linewidth=0.4, alpha=0.5)
     fig.tight_layout()
@@ -3565,6 +3575,46 @@ def make_figure_4_calibration_infection_deaths(
 # Figure 5 — Carriage prevalence per organism
 # ---------------------------------------------------------------------------
 
+_CARRIAGE_SHADES = {
+    "#737373": "Study-informed estimate",
+    "#c5c5c5": "Less certain placeholder",
+}
+
+
+def _carriage_comparison(bi, name, ranges):
+    """Bind only a matching snapshot's all-age ranges to its central values."""
+    values = bi[name].map(carriage.key)
+    bounds = values.map(ranges)
+    med = bounds.map(lambda r: r[0] if isinstance(r, list) else np.nan)
+    if not np.allclose(bi["_tgt_med"].to_numpy(float), med.to_numpy(float),
+                       rtol=0, atol=.000051, equal_nan=True):
+        raise ValueError("Figure 5 targets differ from the carriage register")
+    bi["_tgt_med"] = med
+    bi["_tgt_lo"] = bounds.map(lambda r: r[1] if isinstance(r, list) else np.nan)
+    bi["_tgt_hi"] = bounds.map(lambda r: r[2] if isinstance(r, list) else np.nan)
+    dark, light = _CARRIAGE_SHADES
+    bi["_shade"] = np.where(values.isin(carriage.BETTER_SUPPORTED), dark, light)
+    return bi
+
+
+def _carriage_table(bi, name):
+    """Small carriage percentages can be hard to distinguish at the full scale."""
+    def percent(value):
+        return f"{value:.4f}".rstrip("0").rstrip(".") if np.isfinite(value) else "—"
+
+    table = pd.DataFrame({
+        "Bacterium": bi[name].map(_paper_bacterium_label).map(escape),
+        "Simulation (%)": bi["_sim_med"].map(percent),
+        "Working estimate (%)": bi["_tgt_med"].map(percent),
+        "Plausible range (%)": [
+            f"{percent(lo)}–{percent(hi)}" if np.isfinite(lo) else "Descriptive only"
+            for lo, hi in zip(bi["_tgt_lo"], bi["_tgt_hi"])
+        ],
+        "Runs": bi["_sim_n"].fillna(0).astype(int),
+    })
+    return "<h2>Population carriage by organism</h2>" + _html_table(table.iloc[::-1])
+
+
 def make_figure_5_calibration_carriage_prevalence(
     agg: dict, out_dir: Path, *, require_simulation: bool = False,
 ) -> str | None:
@@ -3614,22 +3664,35 @@ def make_figure_5_calibration_carriage_prevalence(
 
     sort_col = "_tgt_med" if bi["_tgt_med"].notna().any() else "_sim_med"
     bi = bi.sort_values(sort_col, ascending=True, na_position="first").reset_index(drop=True)
+    ranges = agg.get("carriage_ranges")
+    if ranges:
+        bi = _carriage_comparison(bi, bact_col, ranges)
     fig = _paper_paired_bars(
         bi, [_paper_bacterium_label(value) for value in bi[bact_col]],
         "Carriage prevalence (% of world population)", n,
     )
     has_simulation = bi["_sim_med"].notna().any()
+    notes = [
+        "Burgundy bars show days of carriage divided by all living person-days. A person may "
+        "carry several species and may have a concurrent infection. Do not sum the bars.",
+        "Grey whiskers show broad judgement ranges for the global all-age population, not "
+        "statistical intervals. Lighter grey indicates less directly applicable evidence. "
+        "Legionella pneumophila is descriptive only.",
+        "Published estimates differ by age, health, care setting, region, vaccination, time, "
+        "body site, specimen collection, detection method and species definition. A single survey "
+        "may measure transient carriage. Relative abundance and post-infection persistence do "
+        "not directly measure population prevalence.",
+    ] if ranges else [
+        "Targets recorded as zero are retained and labelled 0.",
+        *([_PAPER_POINT_TARGET_NOTE] if tgt_col else []),
+        *_CARRIAGE_TARGET_SOURCE_NOTES,
+    ]
     _save_figure(
         fig, out_dir, stem, title,
         f"STI prevalence is reported separately in the calibration snapshot. Values cover {_paper_window(agg)}. {_paper_run_note(n, has_simulation)} {_PAPER_SHORT_BAR_NOTE}",
-        [
-            "Targets recorded as zero are retained and labelled 0.",
-            "Bacteria appear if either value is available. Rows are sorted by target where "
-            "available, otherwise by simulation.",
-        ] + ([_PAPER_POINT_TARGET_NOTE] if tgt_col else []) + _CARRIAGE_TARGET_SOURCE_NOTES,
-        agg=agg,
+        notes, agg=agg,
         status=None if has_simulation else "partial",
-        extra_html=_paper_caption(title),
+        extra_html=_paper_caption(title) + (_carriage_table(bi, bact_col) if ranges else ""),
     )
 
 
@@ -7351,10 +7414,10 @@ def _sf2_panel_a_rows_from_runs(
 
 def _sf2_class_rows_from_runs(
     runs: list[dict],
-) -> tuple[list[dict[str, object]], list[str]]:
-    rows: list[dict[str, object]] = []
-    problems: list[str] = []
-    required = ["Class", "Micro sim (%)", "Inf sim (%)", "Carrier days", "Inf days"]
+) -> tuple[list[dict], list[dict], list[str]]:
+    """B uses every carrier observation. C additionally requires infection data."""
+    carrier_rows, rows, problems = [], [], []
+    required = ["Class", "Micro sim (%)", "Carrier days"]
     for run in runs:
         run_id = run.get("meta", {}).get("run_id", "run")
         rb = _comparison_drugs(run.get("resistance_benchmarks", pd.DataFrame()))
@@ -7373,6 +7436,7 @@ def _sf2_class_rows_from_runs(
         rb = rb[rb["sf2_class"].ne("") & rb["sf2_class"].ne("nan")].copy()
         for drug_class, class_rows in rb.groupby("sf2_class", dropna=False):
             total_rows = int(len(class_rows))
+            all_num = all_den = 0.0
             carrier_num = 0.0
             carrier_den = 0.0
             infection_num = 0.0
@@ -7386,16 +7450,12 @@ def _sf2_class_rows_from_runs(
                 inf = _sf2_numeric(row.get("Inf sim (%)"))
                 carrier_days = _sf2_numeric(row.get("Carrier days"))
                 inf_days = _sf2_numeric(row.get("Inf days"))
-                include = (
-                    not negligible
-                    and np.isfinite(micro)
-                    and np.isfinite(inf)
-                    and np.isfinite(carrier_days)
-                    and np.isfinite(inf_days)
-                    and carrier_days > 0.0
-                    and inf_days > 0.0
-                )
-                if include:
+                if negligible or not np.isfinite(micro) or not np.isfinite(carrier_days) or carrier_days <= 0:
+                    excluded_rows += 1
+                    continue
+                all_num += micro * carrier_days
+                all_den += carrier_days
+                if np.isfinite(inf) and np.isfinite(inf_days) and inf_days > 0:
                     carrier_num += micro * carrier_days
                     carrier_den += carrier_days
                     infection_num += inf * inf_days
@@ -7404,6 +7464,10 @@ def _sf2_class_rows_from_runs(
                 else:
                     excluded_rows += 1
 
+            if all_den:
+                carrier_rows.append({"drug_class": str(drug_class),
+                                     "microbiome_resistance_percent": all_num / all_den,
+                                     "carrier_days": all_den})
             if included_rows == 0 or carrier_den <= 0.0 or infection_den <= 0.0:
                 continue
             micro_percent = carrier_num / carrier_den
@@ -7420,7 +7484,7 @@ def _sf2_class_rows_from_runs(
                 "excluded_rows": excluded_rows,
                 "total_rows": total_rows,
             })
-    return rows, problems
+    return carrier_rows, rows, problems
 
 
 def _sf2_summarise_panel_a(rows: list[dict[str, object]]) -> pd.DataFrame:
@@ -7515,38 +7579,80 @@ def _sf2_format_int(value: object) -> str:
     return f"{int(np.rint(value_f)):,}"
 
 
+def _sf2_panel_d(axis, markers):
+    """Population prevalence from exact person-days per run, then medians."""
+    table = []
+    for i, marker in enumerate(carriage.MARKERS):
+        y = len(carriage.MARKERS) - i - 1
+        values = carriage.rates(markers, marker)
+        low, mid, high = np.percentile(values, [5, 50, 95]) if values else (np.nan,) * 3
+        if values:
+            axis.barh(y + .19, mid, .33, color=_PAPER_SIM_COLOUR, alpha=.85)
+            if len(values) > 1:
+                axis.errorbar(mid, y + .19, xerr=[[mid - low], [high - mid]], fmt="none",
+                              ecolor=_PAPER_SIM_ERROR_COLOUR, capsize=3, lw=1)
+            label = f"{mid:.3g}%"
+        else:
+            label = "Unavailable"
+        axis.annotate(label, (high if values else 0, y + .19), xytext=(6, 0),
+                      textcoords="offset points", va="center", fontsize=8, color=_PAPER_SIM_ERROR_COLOUR)
+        axis.barh(y - .19, marker.point, .33, color="#999999", alpha=.85,
+                  xerr=[[marker.point - marker.low], [marker.high - marker.point]],
+                  error_kw={"ecolor": "#555555", "capsize": 3, "lw": 1})
+        limits = f"{marker.point:g}% ({marker.low:g}–{marker.high:g}%)"
+        axis.annotate(limits, (marker.high, y - .19), xytext=(6, 0), textcoords="offset points",
+                      va="center", fontsize=8, color="#444444")
+        table.append({"Marker": marker.label, "Population prevalence": label,
+                      "Working estimate (range)": limits, "Runs": len(values)})
+    axis.set_yticks(range(len(carriage.MARKERS)), [m.label for m in reversed(carriage.MARKERS)], fontsize=9)
+    axis.set_xlim(0, axis.dataLim.xmax * 1.22)
+    axis.set_xlabel("Percentage of all living people carrying the organism with the indicated resistance effect")
+    axis.set_title("D. Selected resistant carriage markers in the whole population",
+                   loc="left", fontsize=10, fontweight="bold")
+    axis.legend(handles=[mpatches.Patch(color=_PAPER_SIM_COLOUR, label="Simulation"),
+                         mpatches.Patch(color="#999999", label="Plausibility reference")],
+                fontsize=8, loc="lower right", frameon=False)
+    axis.spines[["top", "right"]].set_visible(False)
+    axis.grid(axis="x", linewidth=.35, alpha=.45)
+    return pd.DataFrame(table)
+
+
 def make_supplementary_figure_s2_microbiome_resistance_reservoir(
     runs: list[dict],
     out_dir: Path,
     agg: dict | None = None,
 ) -> None:
     panel_a_rows, panel_a_problems = _sf2_panel_a_rows_from_runs(runs)
-    class_rows, class_problems = _sf2_class_rows_from_runs(runs)
+    carriers, class_rows, class_problems = _sf2_class_rows_from_runs(runs)
+    panel_b = pd.DataFrame(carriers)
+    if carriers:
+        panel_b = panel_b.groupby("drug_class", as_index=False).agg(
+            microbiome_resistance_percent=("microbiome_resistance_percent", "median"),
+            carrier_days=("carrier_days", "median"), n=("carrier_days", "size"))
+    markers = [r["carriage_review"]["markers"] for r in runs if "carriage_review" in r]
+    show_d = bool(markers)
     panel_a = _sf2_summarise_panel_a(panel_a_rows)
     class_summary = _sf2_summarise_classes(class_rows)
     n_runs = len(runs)
 
-    if panel_a.empty and class_summary.empty:
+    incomplete_d = show_d and any(len(carriage.rates(markers, m)) < n_runs for m in carriage.MARKERS)
+    if panel_a.empty and panel_b.empty and not show_d:
         _sf2_placeholder(out_dir, agg, _SF2_REQUIRED_MESSAGE)
         print("  Supplementary Figure S2: placeholder (required microbiome resistance tables missing).")
         return
 
     panel_a_count = int(len(panel_a))
-    class_count = int(len(class_summary))
+    class_count = len(panel_b)
     fig_height = max(8.2, 2.2 + 0.25 * max(panel_a_count, class_count, 16))
-    fig, axes = plt.subplots(
-        1,
-        3,
-        figsize=(16.5, fig_height),
-        constrained_layout=True,
-        # Constrained layout already makes room for the labels. More wspace only narrows the panels.
-        gridspec_kw={"width_ratios": [1.35, 1.05, 2.1], "wspace": 0.05},
-    )
+    fig = plt.figure(figsize=(17.5, fig_height + (3.2 if show_d else 0)), constrained_layout=True)
+    grid = fig.add_gridspec(2 if show_d else 1, 3, width_ratios=[1.35, 1.05, 2.1],
+                            height_ratios=[fig_height, 3.2] if show_d else [1], wspace=.05)
+    axes = [fig.add_subplot(grid[0, i]) for i in range(3)]
 
     if panel_a.empty:
         _sf2_axis_placeholder(
             axes[0],
-            "A. Microbiome resistance prevalence by bacterium",
+            "A. Resistance among carriers",
             "Bacteria burden table or Microbiome Resistance Prevalence (%) column missing.",
         )
     else:
@@ -7555,9 +7661,9 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
         axes[0].barh(y, plot_a["microbiome_resistance_percent"].to_numpy(float), color="#3F7F93")
         axes[0].set_yticks(y)
         axes[0].set_yticklabels(plot_a["bacterium"].values, fontsize=7.0, fontstyle="italic")
-        axes[0].set_xlabel("Microbiome resistance prevalence (%)", fontsize=9)
+        axes[0].set_xlabel("Carriers with any resistance (%)", fontsize=9)
         axes[0].set_title(
-            "A. Microbiome resistance prevalence by bacterium",
+            "A. Resistance among carriers",
             loc="left",
             fontsize=10,
             fontweight="bold",
@@ -7566,26 +7672,21 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
         axes[0].spines[["top", "right"]].set_visible(False)
         axes[0].grid(axis="x", linewidth=0.35, alpha=0.45)
 
-    if class_summary.empty:
+    if panel_b.empty:
         _sf2_axis_placeholder(
             axes[1],
-            "B. Microbiome resistance by drug class",
-            "Resistance Benchmarks columns for Micro sim (%), Carrier days, Inf sim (%), Inf days, and Class were not all available.",
-        )
-        _sf2_axis_placeholder(
-            axes[2],
-            "C. Microbiome versus active-infection resistance",
-            "Drug-class weighted resistance summaries could not be calculated.",
+            "B. Carriage resistance by drug class",
+            "No usable observations with carrier-days and class labels.",
         )
     else:
-        plot_b = class_summary.sort_values("microbiome_resistance_percent", ascending=True)
+        plot_b = panel_b.sort_values("microbiome_resistance_percent", ascending=True)
         y = np.arange(len(plot_b))
         axes[1].barh(y, plot_b["microbiome_resistance_percent"].to_numpy(float), color="#2A9D8F")
         axes[1].set_yticks(y)
         axes[1].set_yticklabels(plot_b["drug_class"].values, fontsize=7.0)
         axes[1].set_xlabel("Carrier-day-weighted microbiome resistance (%)", fontsize=9)
         axes[1].set_title(
-            "B. Microbiome resistance by drug class",
+            "B. Carriage resistance by drug class",
             loc="left",
             fontsize=10,
             fontweight="bold",
@@ -7594,6 +7695,10 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
         axes[1].spines[["top", "right"]].set_visible(False)
         axes[1].grid(axis="x", linewidth=0.35, alpha=0.45)
 
+    if class_summary.empty:
+        _sf2_axis_placeholder(axes[2], "C. Carriage versus active infection",
+                              "No pairs have both carrier-days and infection-days.")
+    else:
         x = class_summary["microbiome_resistance_percent"].to_numpy(float)
         y_vals = class_summary["infection_resistance_percent"].to_numpy(float)
         sizes = np.clip(
@@ -7612,7 +7717,7 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
         axes[2].set_xlabel("Microbiome resistance, carrier-day weighted (%)", fontsize=9)
         axes[2].set_ylabel("Active-infection resistance, infection-day weighted (%)", fontsize=9)
         axes[2].set_title(
-            "C. Microbiome versus active-infection resistance",
+            "C. Matched carriage and infection resistance",
             loc="left",
             fontsize=10,
             fontweight="bold",
@@ -7646,6 +7751,17 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
     fig.suptitle(_SF2_TITLE, fontsize=11, fontweight="bold")
 
     extra_html = ""
+    if show_d:
+        marker_table = _sf2_panel_d(fig.add_subplot(grid[1, :]), markers)
+        extra_html += "<h2>D. Population carriage of selected markers</h2>" + _html_table(marker_table)
+    if not panel_b.empty:
+        table_b = pd.DataFrame({
+            "Drug class": panel_b.drug_class,
+            "Resistance among carriers (%)": panel_b.microbiome_resistance_percent.map(_sf2_format_percent),
+            "Carrier-days across drug pairs": panel_b.carrier_days.map(_sf2_format_days),
+            "Runs": panel_b.n,
+        })
+        extra_html += "<h2>B. Carriage observations by class</h2>" + _html_table(table_b)
     if not class_summary.empty:
         class_table_base = class_summary.copy()
         class_table_base["abs_difference"] = class_table_base["difference_pp"].abs()
@@ -7660,12 +7776,12 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
             "Number of bacterium-drug rows included": class_table_base["included_rows"].map(_sf2_format_int),
             "Reliability flag": class_table_base["reliability_flag"],
         })
-        extra_html += "<h2>Drug-Class Microbiome vs Infection Resistance</h2>\n"
+        extra_html += "<h2>C. Drug classes with matched carriage and infection data</h2>\n"
         extra_html += _html_table(class_table)
     if not panel_a.empty:
         bacterium_table = pd.DataFrame({
             "Bacterium": panel_a["bacterium"],
-            "Microbiome resistance prevalence (%)": panel_a["microbiome_resistance_percent"].map(_sf2_format_percent),
+            "Carriers with any resistance (%)": panel_a["microbiome_resistance_percent"].map(_sf2_format_percent),
             "Carriage simulation (%)": panel_a["carriage_simulation_percent"].map(_sf2_format_percent),
             "Reliability flag": np.where(
                 pd.to_numeric(panel_a["carriage_simulation_percent"], errors="coerce") < 0.1,
@@ -7679,21 +7795,36 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
     footnotes = [
         "Microbiome resistance describes resistance in the simulated microbiome / carriage reservoir. "
         "It is not restricted to active infections and should not be interpreted as clinical isolate resistance.",
-        "Panel B is carrier-day weighted. Panel C compares carrier-day-weighted microbiome resistance with "
-        "infection-day-weighted active-infection resistance by drug class. It names the classes with the "
-        "five largest absolute differences.",
-        "Rows flagged as negligible potency or with missing denominators are excluded from the weighted drug-class summaries.",
+        "A divides carrier-days with a positive resistance effect for any model drug by all carrier-days "
+        "of that bacterium. A person can carry several organisms.",
+        "B uses all eligible drug–organism pairs with carrier-days, even when there were no infections. "
+        "C uses only pairs observed in both settings and labels up to five largest differences. "
+        "Carriage and infection percentages are weighted by their respective days for each pair. "
+        "The same day may contribute to multiple drugs. Negligible-potency pairs are excluded from B and C.",
         "Because this figure uses resistance benchmarks from the calibration summary, the values reflect the 2022-2025 "
         "calibration window unless otherwise stated.",
-        "This figure is descriptive simulation output and does not introduce new calibration targets.",
+        "Class estimates are descriptive. The plausible marker ranges are unscored.",
         f"Values are medians across {n_runs} calibration summary run{'s' if n_runs != 1 else ''}; "
         "run-level weighted numerators and denominators are calculated before cross-run summarisation.",
     ]
+    if show_d:
+        footnotes.extend([
+            "D counts marker-positive carrier-days per 100 living person-days, including non-carriers "
+            "in the denominator. B, C and D use start-of-day carriage and the preceding closing counts. "
+            "A uses end-of-day counts.",
+            "Ceftriaxone, flucloxacillin and vancomycin resistance effects approximate ESBL-producing "
+            "E. coli, MRSA and vancomycin-resistant E. faecium respectively. Positive model effects can "
+            "differ from laboratory phenotypes. VRE studies can include other enterococci.",
+            "Grey whiskers are judgement ranges. Burgundy whiskers show 5th–95th percentiles across "
+            "repeated runs. Source populations differ in age, sampling, body site and healthcare contact.",
+        ])
+        if any(m and m["omitted"] for m in markers):
+            footnotes.append("A missing previous close excludes the first observation day for that run.")
     problems = panel_a_problems + class_problems
     if problems:
         footnotes.append("Parser notes: " + " ".join(problems[:4]))
     if n_runs > 1:
-        footnotes.append("5th-95th intervals are omitted to keep the three-panel figure readable.")
+        footnotes.append("Panels A–C omit run intervals for readability.")
 
     _save_figure(
         fig,
@@ -7704,7 +7835,7 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
         footnotes,
         agg=agg,
         extra_html=extra_html,
-        status="partial" if panel_a.empty or class_summary.empty else None,
+        status="partial" if panel_a.empty or class_summary.empty or incomplete_d else None,
     )
     status = "real data"
     if panel_a.empty or class_summary.empty:
@@ -11511,7 +11642,10 @@ def main(input_args: list[str]) -> None:
             expected_points=expected_points,
         )
     elif references is not None:
-        agg["calibration_target_ranges"] = load_reference_ranges(references)
+        register = load_reference_ranges(references)
+        agg["calibration_target_ranges"] = (
+            carriage.reviewed_registry(register) if agg.get("carriage_ranges") else register
+        )
     print(f"  -> {len(runs)} run(s) parsed and aggregated.")
 
     # A renderer may discover invalid data late. Keep the last usable report
@@ -11750,10 +11884,18 @@ def _single_page_eligibility(
             return "No usable resistance benchmark report rows.", []
     elif name == "make_supplementary_figure_s2_microbiome_resistance_reservoir":
         panel, _problems = _sf2_panel_a_rows_from_runs(parsed)
-        classes, _problems = _sf2_class_rows_from_runs(parsed)
-        if _sf2_summarise_panel_a(panel).empty or _sf2_summarise_classes(classes).empty:
-            return "The available report rows cannot populate all three panels without a placeholder.", []
-        return None, ["microbiome by bacterium", "microbiome by drug class", "microbiome compared with active infection"]
+        carriers, classes, _problems = _sf2_class_rows_from_runs(parsed)
+        panels = []
+        if panel:
+            panels.append("microbiome by bacterium")
+        if carriers:
+            panels.append("microbiome by drug class")
+        if classes:
+            panels.append("microbiome compared with active infection")
+        observations = [r.get("carriage_review", {}).get("markers") for r in parsed]
+        if any(carriage.rates(observations, marker) for marker in carriage.MARKERS):
+            panels.append("resistant carriage in the population")
+        return (None, panels) if panels else (_SF2_REQUIRED_MESSAGE, [])
     elif name == _S9_ID:
         if not pathway_figures.cohorts(agg, parsed):
             return _S9_MESSAGE, []

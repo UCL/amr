@@ -2489,7 +2489,7 @@ The table labels each target family by its evidential role: reported observation
 | Incident bacterial sepsis | 70 million episodes per year (50–100 million) | GBD 2021 Global Sepsis Collaborators, 2025 (PMID 41135560) | Derived bacterial subset | The published estimate covers all causes. The bacterial subset and its range are assumptions for this model. |
 | Per-bacteria infection incidence | Per-organism annual infection targets in the calibration summary | Ikuta KS et al., 2022; Murray CJL et al., 2022; Rowley J et al., 2019; WHO STI fact sheet, 2025; Havelaar AH et al., 2015 and Majowicz SE et al., 2026; WHO Global Tuberculosis Report 2025 | Mix of direct disease estimates and derived calibration anchors | Common pathogens and named diseases are better anchored; smaller healthcare-associated organisms use placeholder estimates with high uncertainty. |
 | Per-bacteria mortality | Per-organism death targets in the calibration summary | Ikuta KS et al., 2022; Murray CJL et al., 2022; WHO Global Tuberculosis Report 2025; Plummer M et al., 2015; Troeger C et al., 2018; Guh AY et al., 2020 | Mix of direct estimates, modelled burden estimates, and derived anchors | Pathogen attribution differs between sources, and polymicrobial attribution can make summed organism deaths exceed headline infection deaths. |
-| Carriage prevalence | Per-organism carriage target percentages | Human Microbiome Project Consortium, 2012; Wertheim HFL et al., 2005; Bogaert D et al., 2004; Gorrie CL et al., 2017; Verani JR et al., 2010; Forslund K et al., 2013 | Mix of colonisation estimates and model-design anchors | Some entries are model-design zeros or structural reservoirs rather than direct carriage prevalence estimates; microbiome resistance prevalence is a simulated state, not a direct target for every species. |
+| Carriage prevalence | 35 working comparisons and a descriptive Legionella row | Studies listed in §12.1 | All-age estimates with judgement ranges | Percentage of living person-days with each organism in the carriage compartment. |
 | Drug-class shares | 28 descriptive groups, five WHO comparisons and AWaRe | WHO GLASS 2022, Fig. 9 and WHO AWaRe 2025 | Plausibility | Compare shares of current antibiotic-days with DDD shares over matched groups. See §12.1. |
 | Bacteria/drug resistance targets | Infection prevalence and mean resistance level among positives | Reviewed resistance_targets_v2 and its source register | Mixed references and model assumptions | The two components have separate eligibility flags. An unassigned target is distinct from a zero prior. |
 
@@ -2533,6 +2533,49 @@ We use a broad judgement range of ±20 percentage points where estimates exist f
 
 The historical v2 inputs and scoring remain separate from this display. The [figure reference rules](../../amr_simulation_output_analysis/figure2_references.py) define the coverage categories. The companion CSV records the drugs contributing to each side and the illustrative bounds.
 
+#### Carriage and resistant carriage in Figure 5 and Supplementary Figure S2
+
+**Figure 5** divides carrier-days by living person-days over 2022–2025, both measured at day end. Different species can coexist, and a carrier may also have an active infection. Four established STIs are reported separately. H. pylori and TB contribute no carriage. The 36 remaining organisms have 35 all-age reference points. V3 permits respiratory carriage of *Legionella pneumophila*, so the figure shows its simulated value without an assumed zero target.
+
+The Stage 5A(vi) review applies the following working percentages over the frozen v2 inputs. The remaining 15 numerical comparisons retain their historical points and ranges. The point estimate enters the existing carriage discrepancy calculation. Neither the ranges nor the resistant-carriage comparisons enter it. Darker grey denotes more directly relevant carriage studies. Light grey denotes weaker placeholders. All bounds are judgements. They describe plausible variation in population carriage rather than sampling uncertainty. The age distribution, anatomical sites, detection method, geographical coverage and distinction between transient and persistent carriage can all affect the comparison.
+
+| Organism | Working prevalence | Plausible range |
+|---|---:|---:|
+| *Escherichia coli* | 95% | 85–100% |
+| *Klebsiella pneumoniae* | 20% | 5–40% |
+| *Enterococcus faecalis* | 70% | 40–95% |
+| *Enterococcus faecium* | 30% | 10–60% |
+| *Bacteroides fragilis* | 70% | 35–95% |
+| *Enterobacter spp.* | 8% | 2–30% |
+| *Enterobacter cloacae* | 6% | 1–25% |
+| *Citrobacter spp.* | 5% | 1–20% |
+| *Proteus spp.* | 5% | 1–15% |
+| *Morganella spp.* | 2% | 0.5–10% |
+| *Serratia spp.* | 2% | 0.5–10% |
+| *Staphylococcus aureus* | 30% | 15–40% |
+| *Staphylococcus epidermidis* | 95% | 80–100% |
+| *Streptococcus pneumoniae* | 20% | 8–40% |
+| *Streptococcus pyogenes* | 7% | 2–15% |
+| *Streptococcus agalactiae* | 15% | 5–30% |
+| *Haemophilus influenzae* | 25% | 10–50% |
+| *Moraxella catarrhalis* | 15% | 3–35% |
+| *Neisseria meningitidis* | 10% | 3–20% |
+| *Clostridioides difficile* | 5% | 1–15% |
+
+**Supplementary Figure S2.** Panel A reports the fraction of each organism's carrier-days with a positive stored effect against at least one drug, using end-of-day counts. Panel B includes every eligible organism–drug pair with measured carriage, even without observed infection. Panel C compares only pairs with both carrier-days and infection-days. Within each class the two sides use their respective person-day denominators. One person-day can contribute to several drug pairs. Low-potency exclusions follow the reference flags. Runs are summarised separately before taking medians.
+
+Drug-specific resistant carriage is recorded at the beginning of the day. The preceding close supplies the corresponding carrier and living population counts. If the first opening is unavailable, both numerator and denominator omit that day. Panel D divides marker-positive days by all living person-days, including non-carriers. The estimates are for all ages and settings. They are indirect comparisons because population screening, anatomical sampling and laboratory breakpoints differ from any positive stored effect in the model.
+
+| Panel D comparison | Working percentage of all people | Plausible range |
+|---|---:|---:|
+| *E. coli* with a ceftriaxone resistance effect, an ESBL proxy | 23% | 10–40% |
+| *S. aureus* with a flucloxacillin resistance effect, an MRSA proxy | 2% | 0.5–5% |
+| *E. faecium* with a vancomycin resistance effect, a VRE proxy | 2% | 0.1–8% |
+
+The community ESBL estimate of 23.4% concerns people screened for ESBL-producing *E. coli*. MRSA studies vary in age and sample site. The 2% general-population VRE estimate can include enterococci other than *E. faecium*. These external studies inform the judgements. They do not directly measure the three model indicators.
+
+The separate summary estimate of the population carrying any resistant organism assumes independence between species. It averages one minus the product of the daily probabilities of no resistant carriage for each species. Co-carriage is unknown from the marginal counts. This approximation has no calibration target.
+
 #### Sources by paper figure
 
 This list accompanies the HTML figure footnotes. The studies listed as review evidence inform proposed comparisons only. They do not change the published values in the frozen V3 input files. The register identifies judgement-based entries and gaps in the older evidence. T2 denotes Supplementary Table S2.
@@ -2555,7 +2598,11 @@ This list accompanies the HTML figure footnotes. The studies listed as review ev
 - **4, 8, 14 · Review evidence.** Age, region, cause and organism scope require alignment before a new comparison. [Ikuta et al. · GBD 2019, 33 bacterial pathogens](https://pubmed.ncbi.nlm.nih.gov/36423648/) · [GBD 2023 · 101 pathogens, 1990–2023](https://pubmed.ncbi.nlm.nih.gov/43216595/)
 - **4, 13 · Review evidence.** Invasive non-typhoidal Salmonella requires separate incidence and mortality definitions. [WHO · iNTS estimates for 2019](https://www.who.int/teams/immunization-vaccines-and-biologicals/diseases/nontyphoidal-salmonella-disease) · [GBD 2021 · invasive Salmonella analysis](https://journals.plos.org/plosntds/article?id=10.1371/journal.pntd.0012960) · [GBD 2023 · enteric disease mortality](https://www.sciencedirect.com/science/article/pii/S1473309926001945)
 - **5 · Carriage.** Sites, ages and study populations differ. The file also contains assumptions and design constraints. [Human Microbiome Project (2012)](https://doi.org/10.1038/nature11234) · [Wertheim et al. (2005) · S. aureus nasal carriage](https://doi.org/10.1016/S1473-3099(05)70295-4) · [Bogaert et al. (2004) · pneumococcal carriage](https://doi.org/10.1016/S1473-3099(04)00938-7) · [Gorrie et al. (2017) · Klebsiella carriage in intensive care](https://doi.org/10.1093/cid/cix270) · [Verani et al. (2010) · group B streptococci](https://www.cdc.gov/mmwr/preview/mmwrhtml/rr5910a1.htm) · [Forslund et al. (2013) · gut resistome](https://doi.org/10.1101/gr.155465.113) · [Reference ranges and source classifications](https://github.com/UCL/amr/blob/ecc9894a4a7a0ef35521da4e4d0c6ec68df5b2c8/data/v3/calibration_target_ranges_v1.csv)
-- **5, S2 · Review evidence.** Community carriage of ESBL-producing E. coli is a separate comparison from carriage of the organism or resistance among carriers. [Community ESBL-producing E. coli carriage · meta-analysis (2025)](https://pubmed.ncbi.nlm.nih.gov/39866328/)
+- **5 · Intestinal carriage.** Studies of individual populations and species inform the working all-age estimates. Detection methods and taxonomy vary. [E. coli carriage in the human gut](https://pmc.ncbi.nlm.nih.gov/articles/PMC9075585/) · [Tromsø population study of Klebsiella carriage](https://pubmed.ncbi.nlm.nih.gov/34182896/) · [Enterococci in healthy Portuguese adults](https://pmc.ncbi.nlm.nih.gov/articles/PMC11784074/) · [B. fragilis species and group in healthy adults](https://pubmed.ncbi.nlm.nih.gov/6102157/)
+- **5 · Respiratory and genitourinary carriage.** Age, specimen site, region and vaccination affect estimates. Pregnancy and childhood studies alone cannot represent the whole population. [Pneumococcal carriage in children](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0103293) · [Pneumococcal carriage in adults](https://pubmed.ncbi.nlm.nih.gov/38514352/) · [Group A streptococcal carriage](https://journals.plos.org/plosntds/article?id=10.1371/journal.pntd.0006335) · [Group B streptococci in non-pregnant populations](https://pubmed.ncbi.nlm.nih.gov/33813109/) · [H. influenzae carriage in China](https://pubmed.ncbi.nlm.nih.gov/31226950/) · [M. catarrhalis carriage by age](https://pubmed.ncbi.nlm.nih.gov/2126266/) · [Australian respiratory carriage survey](https://pmc.ncbi.nlm.nih.gov/articles/PMC2974682/) · [Meningococcal carriage by age](https://pubmed.ncbi.nlm.nih.gov/21075057/)
+- **5 · C. difficile.** V3 includes carriage irrespective of toxin status. Detection rates differ by age and clinical population. [Asymptomatic toxigenic C. difficile carriage](https://doi.org/10.1186/s13099-024-00674-0) · [C. difficile detection in children](https://pubmed.ncbi.nlm.nih.gov/34338715/)
+- **5, S2 · Staphylococcal carriage.** Carriage of S. aureus, the proportion of isolates resistant and population MRSA carriage have different denominators. [S. aureus and methicillin resistance in community studies](https://pubmed.ncbi.nlm.nih.gov/40054669/) · [MRSA carriage in children](https://pubmed.ncbi.nlm.nih.gov/38296611/) · [MRSA carriage in healthy populations](https://doi.org/10.3390/pathogens10081000)
+- **S2 · Resistant intestinal carriage.** ESBL-producing E. coli and VRE studies inform broad population checks. A drug-specific model effect is an imperfect proxy. [Community ESBL-producing E. coli carriage · meta-analysis (2025)](https://pubmed.ncbi.nlm.nih.gov/39866328/) · [VRE carriage in the general public](https://academic.oup.com/jac/article/80/4/908/7978105)
 - **6 · Review evidence.** Historical comparisons require compatible tested populations and sampling years. [WHO GLASS · surveillance report 2025, chapter 3](https://www.who.int/publications/i/item/9789240116337/) · [ECDC EARS-Net · resistance, 2023](https://www.ecdc.europa.eu/en/publications-data/antimicrobial-resistance-eueea-ears-net-annual-epidemiological-report-2023)
 - **9 · Review evidence.** Inpatient exposure, outpatient duration and prescribing in childhood diarrhoea use different populations. [Global-PPS · adult inpatient prescribing (2015)](https://pubmed.ncbi.nlm.nih.gov/29681513/) · [Pouwels et al. · English primary care durations](https://www.bmj.com/content/364/bmj.l440) · [US outpatient treatment durations (2017)](https://pubmed.ncbi.nlm.nih.gov/32936884/) · [MAL-ED · antibiotic use under age two](https://bmjopen.bmj.com/content/12/4/e058740) · [VIDA · childhood diarrhoea prescribing in three countries](https://pubmed.ncbi.nlm.nih.gov/37074427/)
 - **10, S5 · Review evidence.** Laboratory discordance in bloodstream infections and the model’s activity threshold measure different quantities. [Kadri et al. · empirical concordance in bloodstream infections](https://pubmed.ncbi.nlm.nih.gov/32916100/) · [GBD 2021 Global Sepsis Collaborators · 1990–2021](https://pubmed.ncbi.nlm.nih.gov/41135560/)

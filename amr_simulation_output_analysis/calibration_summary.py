@@ -25,7 +25,8 @@ if __name__ == "__main__" and not __package__:
 import numpy as np
 import pandas as pd
 
-from . import antibiotic_use, bloodstream, bone_joint, cdi, episode_pathways, figure2_references, sti_treatment
+from . import antibiotic_use, bloodstream, bone_joint, carriage, cdi, episode_pathways, figure2_references, sti_treatment
+from .calibration_target_ranges import load_reference_ranges
 from .config import PlotConfig
 from .report_inputs import MANIFEST_SHA256, TOPICAL_ONLY_DRUGS, ReportInputError, ReportInputs, load_report_inputs
 from .data_loader import DataCache, get_csv_columns
@@ -1092,11 +1093,13 @@ def _gather_calibration_context(
     microbiome_resident_targets = _load_bacteria_drug_matrix(
         targets.microbiome_resident_path, references=targets.references
     )
+    opening = carriage.opening_stocks(df, year_df)
     resistance_df = _calculate_resistance_table(
         df,
         resistance_window_df,
         resistance_expanded_df,
         resistance_targets,
+        opening=opening,
         average_targets=resistance_average_targets,
         microbiome_targets=microbiome_resident_targets,
         window_label=resistance_window_label,
@@ -1173,6 +1176,11 @@ def _gather_calibration_context(
     regional_resistance_df = explicit_organisms(regional_resistance_df)
     overall_resistance = _calculate_overall_resistance(resistance_df)
     bacteria_burden_df = _calculate_bacteria_burden_table(year_df, targets, scale_factor, window_years)
+    carriage_review = None
+    if targets.references is not None:
+        carriage_review = carriage.snapshot(
+            load_reference_ranges(targets.references), carriage.markers(year_df, opening)
+        )
     (
         calibration_window_new_infections_df,
         calibration_window_new_infections_total,
@@ -1226,6 +1234,7 @@ def _gather_calibration_context(
         "headline_df": headline_df,
         "testing_summary_df": testing_summary_df,
         "microbiome_df": microbiome_df,
+        "carriage_review": carriage_review,
         "drug_class_df": drug_class_df,
         "drug_class_history_df": drug_class_history_df,
         "antibiotic_use": consumption,
@@ -2084,24 +2093,14 @@ def _conditional_stats(
     return (min(total_any / total_positive, 1.0) * 100.0, total_positive, False)
 
 
-def _compute_microbiome_stats(
-    frame: pd.DataFrame,
-    presence_col: str,
-    resistant_col: str,
-) -> Optional[Tuple[float, float]]:
-    if frame.empty or presence_col not in frame or resistant_col not in frame:
-        return None
-
-    presence_series = frame[presence_col]
-    total_presence = float(presence_series.sum(skipna=True))
-    if total_presence <= 0:
-        return (np.nan, 0.0)
-
-    resistant_series = frame[resistant_col]
-    total_resistant = float(resistant_series.sum(skipna=True))
-    share = total_resistant / total_presence
-    percent = float(share * 100.0)
-    return (percent, total_presence)
+def _compute_microbiome_stats(frame, opening, presence_col, resistant_col):
+    """S61 counts and carrier-days both refer to the start of the day."""
+    if (opening is None or opening.empty or presence_col not in opening
+            or resistant_col not in frame):
+        return np.nan, 0.0
+    positive, carriers = carriage.positive_counts(frame, opening, presence_col, resistant_col)
+    days = int(carriers.sum())
+    return (100.0 * int(positive.sum()) / days if days else np.nan), days
 
 
 def _calculate_resistance_table(
@@ -2110,6 +2109,7 @@ def _calculate_resistance_table(
     expanded_df: pd.DataFrame,
     resistance_targets: pd.DataFrame,
     *,
+    opening: Optional[pd.DataFrame] = None,
     average_targets: Optional[pd.DataFrame] = None,
     microbiome_targets: Optional[pd.DataFrame] = None,
     window_label: Optional[str] = None,
@@ -2144,6 +2144,8 @@ def _calculate_resistance_table(
     if resistance_targets.empty and average_targets.empty and microbiome_targets.empty:
         return pd.DataFrame(columns=columns)
 
+    if opening is None:
+        opening = carriage.opening_stocks(df, year_df)
     bacteria_set, drug_set = _extract_bacteria_and_drugs(df)
     # Map canonical slug (used in benchmark targets) → raw slug (used in CSV column names).
     # Needed for organisms like p_stuartii whose internal simulation name differs from the
@@ -2347,18 +2349,9 @@ def _calculate_resistance_table(
                 lambda frame: _compute_average_resistant_stats(frame, sum_any_r_col, positive_col)
             )
 
-        microbiome_simulation = np.nan
-        total_carriers = 0.0
-        microbiome_used_expanded = False
-        if presence_col in year_df.columns and microbiome_positive_col in year_df.columns:
-            (
-                microbiome_simulation,
-                total_carriers,
-                microbiome_used_expanded,
-                _,
-            ) = compute_with_fallback(
-                lambda frame: _compute_microbiome_stats(frame, presence_col, microbiome_positive_col)
-            )
+        microbiome_simulation, total_carriers = _compute_microbiome_stats(
+            year_df, opening, presence_col, microbiome_positive_col
+        )
 
         prevalence_note = False
         if np.isnan(prevalence_simulation) or total_infected == 0.0:
@@ -2720,6 +2713,13 @@ def _calculate_bacteria_burden_table(
 
     incidence_target_map = _build_target_map(incidence_targets_df)
     carriage_target_map = _build_target_map(carriage_targets_df)
+    if targets.references is not None:
+        for slug in list(carriage_target_map):
+            name = carriage.key(slug)
+            if name in carriage.NO_TARGET:
+                del carriage_target_map[slug]
+            elif name in carriage.REVIEW:
+                carriage_target_map[slug] = carriage.REVIEW[name][0] / 100
     deaths_target_map = _build_target_map(deaths_targets_df)
 
     name_map: Dict[str, str] = {}
@@ -3097,9 +3097,7 @@ def _calculate_microbiome_resistance_table(
 
     # Calculate P(at least one resistant bacterium) = 1 - P(none resistant) = 1 - ∏(1 - P_i)
     # NOTE: This assumes independence between carriage of different resistant species.
-    # If resistances are positively correlated (e.g., same person carries multiple resistant
-    # species due to shared antibiotic exposure), this slightly overestimates "any resistant".
-    # Independence is the standard assumption when correlation structure is unknown.
+    # Marginal counts cannot identify overlap. The error can be substantial.
     prob_none = np.ones(len(year_df), dtype=float)
     for resistant_col in resistant_cols:
         resistant_series = year_df[resistant_col].astype(float)
@@ -3118,7 +3116,7 @@ def _calculate_microbiome_resistance_table(
     sim_percent = float(np.nanmean(any_resistant) * 100.0)
 
     row = {
-        "Metric": microbiome_cfg.get("label", "Population with resistant microbiome (%)"),
+        "Metric": "Any resistant carriage (% of population, independence approximation)",
         "Simulation": sim_percent,
         "Unit": microbiome_cfg.get("unit", "percent"),
     }
@@ -5091,9 +5089,7 @@ def generate_calibration_summary(
             "low infection incidence yields unstable resistance percentages at simulation scale.\n"
         )
         handle.write(
-            "These fit metrics average over bacteria/drug combinations, whereas the microbiome "
-            "benchmarks below describe the share of the total population carrying any resistant "
-            "microbiome.\n"
+            "The separate estimate of any resistant carriage assumes independence across species.\n"
         )
 
         def _format_abs_delta(value: Optional[float]) -> str:
@@ -5316,19 +5312,14 @@ def generate_calibration_summary(
             "    nosocomial surveillance data with greater uncertainty.\n"
         )
         handle.write(
-            "\n(6) Per-bacteria carriage targets sourced from: Human Microbiome Project (HMP,\n"
-            "    NIH 2012) for core gut commensals (E. coli ~95%, B. fragilis ~85%,\n"
-            "    E. faecalis ~80%). S. epidermidis ~95% is a skin-carriage\n"
-            "    benchmark. Other sources include Wertheim et al. (2005, Lancet Infect\n"
-            "    Dis 5:751-762) for S. aureus nasal carriage (~20-30%); Bogaert et al. (2004,\n"
-            "    Lancet Infect Dis 4:144-154) for S. pneumoniae nasopharyngeal carriage\n"
-            "    (~35% population-weighted average); CDC GBS screening guidelines for S.\n"
-            "    agalactiae (~25% vaginal/rectal colonization). K. pneumoniae gut carriage\n"
-            "    (20%) from Gorrie et al. (2017, PNAS 114:7655-7660) and regional point-\n"
-            "    prevalence surveys. Neither H. pylori nor TB generates carriage. Their\n"
-            "    reserved rows do not enter these comparisons. STIs use one infection record,\n"
-            "    with age-specific prevalence reported separately. Legacy STI carriage and mortality\n"
-            "    targets and syphilis resistance targets are excluded from scoring.\n"
+            "\n(6) Carriage prevalence uses closing carrier-days divided by living person-days.\n"
+            "    The Stage 5A(vi) comparisons are all-age judgements. See Figure 5 and the V3\n"
+            "    model description for ranges, sources and differences in sampling. Legionella\n"
+            "    has no numerical target. Four established STIs are reported separately.\n"
+            "    Any resistant carriage across species assumes independence. The estimate is\n"
+            "    approximate because co-carriage is unknown. It is excluded from calibration.\n"
+            "    Drug-specific resistance uses the previous day's closing carrier counts to\n"
+            "    match the beginning of each day. See the carriage review for coverage.\n"
         )
         handle.write(
             "\n(7) Per-bacteria mortality targets use the GBD 2019 33-pathogen central\n"
@@ -5351,16 +5342,12 @@ def generate_calibration_summary(
             "    shares and daily user counts carry no weight in the current score.\n"
         )
         handle.write(
-            "\n(9) Microbiome resistance simulation output (not calibrated). The simulation\n"
-            "    tracks whether each individual carries ANY resistant mechanism in their\n"
-            "    microbiome for each bacteria/drug combination. No reliable external targets\n"
-            "    exist for this \"any resistance\" definition: surveillance data measures\n"
-            "    resistance of cultured clinical isolates (dominant strain), while the\n"
-            "    simulation counts any mechanism present. Forslund et al. (2013, Nature\n"
-            "    Commun 4:2151) found resistance genes in virtually all human gut\n"
-            "    metagenomes, suggesting the true \"any resistance\" proportion is 80-100%.\n"
-            "    These values are presented for information only and are excluded from the\n"
-            "    calibration score.\n"
+            "\n(9) Any resistant carriage is an approximation from marginal counts. We average\n"
+            "    one minus the product of species-specific daily probabilities of no resistant\n"
+            "    carriage. Overlap between species is unknown. This is not a direct count of\n"
+            "    people or a target. S2 A uses carriers of each species as its denominator.\n"
+            "    Micro sim (%) is drug-specific resistance per 100 opening carrier-days.\n"
+            "    S2 D uses all opening person-days for the three population markers.\n"
         )
         handle.write(
             "\n(10) Resistance targets are benchmarks, not measured observations for every pair.\n"
@@ -5397,6 +5384,8 @@ def generate_calibration_summary(
         organisms = _ordered_bacteria_slugs_from_columns(df)
         bloodstream.write_summary(handle, df, organisms)
         episode_pathways.write_summary(handle, df, organisms, targets.world_population)
+        if context.get("carriage_review") is not None:
+            carriage.write_summary(handle, context["carriage_review"])
         if context.get("antibiotic_use") is not None:
             antibiotic_use.write_summary(handle, context["antibiotic_use"], targets.world_population)
 

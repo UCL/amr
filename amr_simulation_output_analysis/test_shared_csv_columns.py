@@ -338,7 +338,7 @@ class ActiveFigureTests(SharingCase):
         folder = self.root / "isolated"
         folder.mkdir()
         for name in ("make_paper_tables", "calibration_target_ranges", "run_identity", "parse_calibration",
-                     "episode_pathways", "pathway_figures", "report_inputs", "antibiotic_use", "figure2_references", "target_references"):
+                     "episode_pathways", "pathway_figures", "report_inputs", "antibiotic_use", "carriage", "figure2_references", "target_references"):
             shutil.copy(Path(paper.__file__).with_name(f"{name}.py"), folder)
         shutil.copy(paper._CATALOG_PATH, folder)
         code = (

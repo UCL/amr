@@ -23,6 +23,12 @@ Use after structural development. Record the commit, resolved settings, calendar
 - [ ] Check course lengths in journeys, including switches, shared courses and incomplete follow-up. Review 1–3, 4–7, 8–14, 15–28 and longer courses. The period ratio of drug-days to starts cannot give this distribution.
 - [ ] Review Figure 9 against the inpatient subset of empirical, targeted and prophylactic treatment where those denominators can be matched. The current whole-population split alone cannot establish the inpatient mix.
 
+## Carriage checks after Stage 5A(vi)
+
+- [ ] In the next full-size run, compare Figure 5 with the working all-age ranges, particularly pneumococci, H. influenzae, M. catarrhalis and streptococci. Review C. difficile with symptomatic incidence, recent healthcare contact, prior antibiotics and recurrence.
+- [ ] If all-age discrepancies would affect antibiotic policy conclusions, consider age-specific carriage for S. pneumoniae, H. influenzae, M. catarrhalis, S. pyogenes, S. agalactiae, N. meningitidis and C. difficile. Compare children and adults separately where possible. The current CSV cannot recover these breakdowns from population age counts.
+- [ ] Check the S2 population proxies for ESBL-producing E. coli, MRSA and VRE against appropriately sampled populations. Review hospital versus community coverage and sensitivity to the marker definitions. Do not use the independence approximation as a calibration target.
+
 ## Before fitting
 
 - [ ] Establish a full-size baseline. Review the definitions and sources of the calibration targets before tuning. Distinguish infection acquisition, symptoms, clinical attendance, identification, laboratory results and antibiotic exposure.
