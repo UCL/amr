@@ -61,7 +61,8 @@ impl ExternalProgram {
         id: &mut crate::engine_v3::compiled_identity::CanonicalComponentBuilder,
     ) {
         if self.enabled {
-            id.u32("external.rules_version", 1);
+            // Version 2 uses the documented age column order.
+            id.u32("external.rules_version", 2);
             id.f64_slice("external.starts_per_100k", self.rates.as_flattened());
             id.f64_slice("external.relative_age_rates", AGE.as_flattened());
             id.u32_slice("external.component_days", &self.days);
@@ -98,9 +99,9 @@ impl ExternalProgram {
         let band = if age_days < 15 * 365 {
             0
         } else if age_days < 60 * 365 {
-            2
-        } else {
             1
+        } else {
+            2
         };
         self.rates[kind][region] * AGE[kind][band] * Self::uptake(kind, year) / 36_500_000.0
     }
@@ -497,6 +498,23 @@ mod tests {
         assert_eq!(s.external_masks(0), [0; 3]);
         assert_eq!(s.expire_external(16), None);
         assert_ne!(s.toxicity_avoid_mask(0) & 4, 0);
+    }
+
+    #[test]
+    fn external_age_bands_follow_documented_boundaries() {
+        let mut x = ExternalProgram::new(parameter_store());
+        let boundaries = [(5_474, 0), (5_475, 1), (21_899, 1), (21_900, 2)];
+        for (kind, factors) in AGE.iter().enumerate() {
+            // Use a unit rate at full uptake so zero settings cannot mask a swap.
+            x.rates[kind][0] = 1.0;
+            for (age_days, column) in boundaries {
+                assert_eq!(
+                    x.daily_rate(kind, 0, age_days, 2025),
+                    factors[column] / 36_500_000.0,
+                    "kind {kind}, age {age_days} days"
+                );
+            }
+        }
     }
 
     #[test]
