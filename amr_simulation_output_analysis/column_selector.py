@@ -397,6 +397,7 @@ def get_required_columns(
         include_patterns.extend(GROUPED_PLOT_PATTERNS)
     if include_calibration:
         include_patterns.extend(CALIBRATION_PATTERNS)
+        include_patterns.append(r"^hospital_admissions_(?:ordinary|drug_triggered)$")
         include_patterns.extend([
             r"^inpatient_(?:antibiotic_users|antibiotic_drug_days|multiple_antibiotic_users)$",
             r"^(?:antibiotic_course_starts|new_drug_initiations_count|number_in_hospital|taking_two_drugs_count)$",

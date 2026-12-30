@@ -84,12 +84,12 @@ import numpy as np
 import pandas as pd
 
 try:
-    from . import antibiotic_use, carriage, figure2_references, pathway_figures
+    from . import antibiotic_use, carriage, figure2_references, hospital_use, pathway_figures
     from .target_references import source_notes, source_links
     from .report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
     from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 except ImportError:  # Allows direct script execution from this folder.
-    import antibiotic_use, carriage, figure2_references, pathway_figures
+    import antibiotic_use, carriage, figure2_references, hospital_use, pathway_figures
     from target_references import source_notes, source_links
     from report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
     from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
@@ -2219,7 +2219,7 @@ _F2_REVIEW_NOTES = [
     f"members and ±{figure2_references.HALF_WIDTH['partial']} points for partial coverage (lighter grey), "
     "limited to 0–100%. These are judgements, not statistical intervals or fitting criteria. "
     "Even full coverage leaves substantial uncertainty about the source values.",
-    "<strong>Who is counted?</strong> V3 includes symptomatic, asymptomatic and residual infections, "
+    "<strong>Who is counted?</strong> The model includes symptomatic, asymptomatic and residual infections, "
     "including people who never seek care or receive antibiotics. Each active day counts, so longer "
     "infections contribute more. Surveillance often counts a first or deduplicated clinical isolate. "
     "Access to care and testing, referral, severity, treatment failure and previous antibiotic use "
@@ -2502,7 +2502,7 @@ def make_figure_2_calibration_resistance_fit(
 # Figures 2A and 2B — Resistance among active-infection person-days by care setting
 # ---------------------------------------------------------------------------
 
-# Schema 15 records two matching daily counts for each care setting: the active
+# Schema 16 records two matching daily counts for each care setting: the active
 # infection records of a bacterium, and those with a positive stored resistance
 # value for a drug. Both are counted at the end of the day and use the person's
 # hospital tag from the start of that day, so their sums over days are person-days.
@@ -2740,8 +2740,8 @@ def _f2_setting_person_days(
             window = baseline.loc[selected]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("15").all():
-                raise ValueError("schema 15 is required on each selected day")
+            if not window["simulation_summary_schema_version"].eq("16").all():
+                raise ValueError("schema 16 is required on each selected day")
             days.extend(step[selected].tolist())
             run_ids.update(window["run_id"])
             infected = {
@@ -2918,7 +2918,7 @@ def _make_figure_2_setting_resistance_fit(
         unavailable(
             "no-eligible-runs",
             f"No run supplied measured {setting} active-infection person-days for 2022–2025. "
-            "Each run needs the schema 15 simulation CSV recorded by its own calibration summary, "
+            "Each run needs the schema 16 simulation CSV recorded by its own calibration summary, "
             f"with valid daily {setting} counts on every baseline day. Nothing is substituted "
             "for a run that lacks them.",
             problems,
@@ -3291,6 +3291,61 @@ def _consumption_figure(frame, labels, runs):
     return fig
 
 
+def _hospital_comparisons_html(agg):
+    events = agg.get("hospital_use")
+    if not events:
+        return ""
+    courses = agg["antibiotic_use"]
+    cohorts = agg["episode_pathways"]
+    rows = []
+    per_run = []
+    for totals, exposure, cohort in zip(events, courses, cohorts, strict=True):
+        if not cohort or cohort.person_days != exposure["total_population"]:
+            raise ValueError("Hospital reporting requires matching population windows")
+        per_run.append(hospital_use.measures(totals, exposure, cohort.world))
+    for group in zip(*per_run, strict=True):
+        label, _, reference = group[0]
+        valid = [v for _, v, _ in group if np.isfinite(v)]
+        rows.append({
+            "Measure": label,
+            "Median" if len(events) > 1 else "Simulation": (
+                hospital_use.display(np.median(valid), 3) if valid else "n/a"
+            ),
+            "Reference (plausible range)": reference.label() if reference else "—",
+            "Runs": len(valid),
+        })
+    return (
+        "<h2>Hospital utilisation and sepsis</h2>"
+        "<p>Entries count once per admission, even with concurrent infections. Repeat stays count separately. "
+        "Hospital days per admission approximate length of stay because some stays cross the observation boundaries. "
+        "Hospital status uses the start of each day among survivors. Antibiotic use is current at day end. "
+        "Population equivalents, admissions, stay and occupancy are related checks. Ranges are judgements.</p>"
+        + _html_table(pd.DataFrame(rows))
+    )
+
+
+def _admission_checks_html(cohorts):
+    rows = []
+    for check, valid, _, mid, _ in hospital_use.comparisons(cohorts):
+        n = len(valid)
+        if len(cohorts) == 1:
+            denominator = f"{valid[0][0]:,} / {valid[0][1]:,}" if n else "n/a"
+        else:
+            denominator = f"{n} / {len(cohorts)}"
+        rows.append({
+            "Outcome": check.label,
+            "Episodes / eligible" if len(cohorts) == 1 else "Contributing runs": denominator,
+            "Median (%)" if len(cohorts) > 1 else "Simulation (%)": hospital_use.display(mid),
+            "Reference % (range)": check.reference.label(),
+        })
+    return (
+        "<h2>Severity and admission checks</h2>"
+        "<p>GI means gastrointestinal. Severity uses symptomatic episodes, including those acquired in hospital. "
+        "Admission uses symptomatic episodes acquired outside hospital. Each range is a clinical judgement. "
+        "Small denominators can produce unstable percentages.</p>" + _html_table(pd.DataFrame(rows))
+    )
+
+
 def make_figure_1_calibration_headline_metrics(
     agg: dict, out_dir: Path, *, require_simulation: bool = False,
 ) -> str | None:
@@ -3333,7 +3388,7 @@ def make_figure_1_calibration_headline_metrics(
         if 'infection deaths'    in lo: return 'Infection\ndeaths (M/yr)'
         if 'antibiotics'         in lo: return 'People on\nantibiotics (M)'
         if 'incidence'           in lo: return 'Infection\nincidence (%/yr)'
-        if 'sepsis'              in lo: return 'Sepsis\ncases (M/yr)'
+        if 'sepsis'              in lo: return 'Sepsis\nepisodes (M/yr)'
         return re.sub(r'\s*\(\d+\)\s*$', '', str(raw).strip())
 
     hm[metric_col] = hm[metric_col].apply(_short)
@@ -3341,6 +3396,7 @@ def make_figure_1_calibration_headline_metrics(
 
     has_values = False
     has_simulation = False
+    show_sepsis_note = False
     for ax, (_, row) in zip(axes[0], hm.iterrows()):
         simulation = row.get(sim_col)
         sim_p = _paper_interval(simulation)
@@ -3352,6 +3408,11 @@ def make_figure_1_calibration_headline_metrics(
             if tgt_first is not None and np.isfinite(tgt_first):
                 tgt_p = (tgt_first, tgt_first, tgt_first)
 
+        sepsis_range = None
+        if ("Sepsis" in row[metric_col] and tgt_p
+                and tgt_p[0] == hospital_use.SEPSIS_MILLIONS.point):
+            sepsis_range = hospital_use.SEPSIS_MILLIONS
+            show_sepsis_note = True
         if exposure and "antibiotics" in row[metric_col]:
             tgt_p = None
             lo, hi = antibiotic_use.DAILY_MILLIONS
@@ -3375,6 +3436,10 @@ def make_figure_1_calibration_headline_metrics(
         has_values = True
         x = np.arange(len(vals))
         ax.bar(x, vals, color=colors, width=0.55, edgecolor="none", alpha=0.85)
+        if sepsis_range:
+            point, lower, upper = sepsis_range
+            ax.errorbar(x[-1], point, yerr=[[point - lower], [upper - point]],
+                        fmt="none", color="#23282b", capsize=5, lw=1.5)
         if sim_p:
             err_lo, err_hi = max(0, sim_p[0] - sim_p[1]), max(0, sim_p[2] - sim_p[0])
             if err_lo + err_hi > 0:
@@ -3385,8 +3450,12 @@ def make_figure_1_calibration_headline_metrics(
         # Each value sits above its bar and range, inside the panel, and reads 0 only for zero.
         for i, v in enumerate(vals):
             top = max(v, sim_p[2]) if sim_p and i == 0 else v
+            display = f"{v:.1f}" if abs(v) >= 0.05 else _paper_small_value(v)
+            if sepsis_range and i == len(vals) - 1:
+                top = sepsis_range.upper
+                display = sepsis_range.label()
             ax.annotate(
-                f"{v:.1f}" if abs(v) >= 0.05 else _paper_small_value(v), (i, top),
+                display, (i, top),
                 xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
                 fontsize=9, zorder=5, annotation_clip=False,
                 bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.75, "pad": 0.3},
@@ -3401,12 +3470,16 @@ def make_figure_1_calibration_headline_metrics(
         fig, out_dir, stem, title,
         f"Values cover {_paper_window(agg)}. Antibiotic users are a daily average. {_paper_run_note(n, has_simulation)}"
         if has_values else "The requested headline metrics contain no numeric observations.",
-        ([_PAPER_POINT_TARGET_NOTE] if tgt_col else []) + (
+        (["The sepsis whisker shows the provisional 50–100 million range around 70 million "
+          "bacterial sepsis episodes per year. This judgement is separate from between-run variation. "
+          "Overlapping infections count once per person. A recurrence requires two consecutive "
+          "clear days to count as a new episode."] if show_sepsis_note else []) + (
             _HEADLINE_TARGET_SOURCE_NOTES if agg.get("meta", {}).get("summary_reference_set")
             else ["The input snapshots do not identify a verified reference set."]
         ),
         agg=agg,
-        extra_html=(_paper_caption(title) if has_values else "") + (_use_summary_html(exposure) if exposure else ""),
+        extra_html=(_paper_caption(title) if has_values else "") + _hospital_comparisons_html(agg)
+        + (_use_summary_html(exposure) if exposure else ""),
         status=None if has_simulation else ("partial" if has_values else "no-values"),
     )
 
@@ -3724,7 +3797,7 @@ def _figure_7_rows_from_simulation_csv(
 
     header = _simulation_csv_columns(csv_path)
     if not header or not set(_F7_REQUIRED_COLUMNS).issubset(header):
-        report("missing required schema-15 regional observations or run metadata")
+        report("missing required schema-16 regional observations or run metadata")
         return []
     if any(f"{name}.1" in header for name in _F7_REQUIRED_COLUMNS):
         report("duplicate regional input columns")
@@ -3754,8 +3827,8 @@ def _figure_7_rows_from_simulation_csv(
             or not 1 <= int(ids.iloc[0]) <= 1_000_000):
         report("expected one valid baseline run ID")
         return []
-    if not window["simulation_summary_schema_version"].eq("15").all():
-        report("schema 15 is required throughout the baseline window")
+    if not window["simulation_summary_schema_version"].eq("16").all():
+        report("schema 16 is required throughout the baseline window")
         return []
     if not window["regional_resistance_collected"].eq("1").all():
         report("regional observations were not collected throughout the baseline window")
@@ -8909,7 +8982,7 @@ _SF5_TITLE = "Supplementary Figure S5. Diagnostic testing and targeted-treatment
 _SF5_STEM = _report_stem("make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade")
 _SF5_COLLECTION_ENABLED_COLUMN = "diagnostic_cascade_collection_enabled"
 _SF5_SCHEMA_COLUMN = "simulation_summary_schema_version"
-_SF5_REQUIRED_MESSAGE = "S5 requires a schema-15 simulation summary with diagnostic-cascade collection enabled."
+_SF5_REQUIRED_MESSAGE = "S5 requires a schema-16 simulation summary with diagnostic-cascade collection enabled."
 _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "eligible",
@@ -9108,8 +9181,8 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             problems.append(f"{csv_path.name}: simulation CSV has no rows.")
             continue
 
-        if not df[_SF5_SCHEMA_COLUMN].eq("15").all():
-            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 15.")
+        if not df[_SF5_SCHEMA_COLUMN].eq("16").all():
+            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 16.")
             continue
         run_id = csv_path.stem
         if "run_id" in df.columns:
@@ -10127,7 +10200,14 @@ def make_supplementary_figure_s9_clinical_pathways(agg: dict, out_dir: Path, *, 
             "illness and can appear for more than one organism. The calibration summary also counts "
             "sepsis without symptoms and separates death causes.",
             _episode_run_note(cohorts),
-        ], agg=agg, extra_html="<h2>Clinical percentages by syndrome</h2>" + _html_table(sites)
+            "The lower panel compares the model with broad judgement ranges, not statistical intervals. "
+            "The model's severe flag uses an episode-specific bacterial level threshold during symptoms. "
+            "Published studies use different clinical scores, age groups, settings and follow-up times. "
+            "The urinary group includes upper and lower infections. Enteric studies may cover only foodborne illness.",
+            "Admission during an infection can be an ordinary entry or follow a drug placement decision. "
+            "These counts describe infection episodes, not the number of unique hospital entries.",
+        ], agg=agg, extra_html=_admission_checks_html(cohorts) + _hospital_comparisons_html(agg)
+        + "<h2>Clinical percentages by syndrome</h2>" + _html_table(sites)
         + "<h2>Clinical percentages by organism</h2>" + _html_table(organisms)
         + "<details><summary>Organism and site combinations with acquisitions</summary>"
         + _html_table(pairs) + "</details>"
@@ -11168,8 +11248,8 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
             window = baseline.loc[days.ge(first) & days.lt(stop)]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("15").all():
-                raise ValueError("schema 15 required")
+            if not window["simulation_summary_schema_version"].eq("16").all():
+                raise ValueError("schema 16 required")
             run_ids.update(window["run_id"])
             counts = [_f2_setting_exact_counts(window[name]) for name in _CFR_COLUMNS]
             for day, vector, values in zip(window["time_step"], window[acquisitions], zip(*counts)):
@@ -11312,7 +11392,7 @@ def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict
 
     if not included:
         _save_figure(None, out_dir, _CFR_STEM, _CFR_TITLE,
-                     "Figure 15 requires a complete 2022–2025 baseline window with schema 15 follow-up counts.",
+                     "Figure 15 requires a complete 2022–2025 baseline window with schema 16 follow-up counts.",
                      excluded, status="no-eligible-runs")
         return
 

@@ -36,7 +36,7 @@ class AntibioticUseTests(unittest.TestCase):
 
     def test_schema_and_matched_denominators(self):
         header = (ROOT / "inputs/full-output-header.csv").read_text().strip().split(",")
-        self.assertEqual(tuple(header[-4:]), ab.NEW)
+        self.assertEqual(tuple(header[64872:64876]), ab.NEW)
         self.assertTrue(set(ab.BASE + ab.NEW).issubset(get_required_columns(header)))
         counts = ab.observations(self.frame(), self.classes)
         self.assertEqual(counts["antibiotic_course_starts"], 3)

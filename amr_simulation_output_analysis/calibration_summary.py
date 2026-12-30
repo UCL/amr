@@ -25,7 +25,7 @@ if __name__ == "__main__" and not __package__:
 import numpy as np
 import pandas as pd
 
-from . import antibiotic_use, bloodstream, bone_joint, carriage, cdi, episode_pathways, figure2_references, sti_treatment
+from . import antibiotic_use, bloodstream, bone_joint, carriage, cdi, episode_pathways, figure2_references, hospital_use, sti_treatment
 from .calibration_target_ranges import load_reference_ranges
 from .config import PlotConfig
 from .report_inputs import MANIFEST_SHA256, TOPICAL_ONLY_DRUGS, ReportInputError, ReportInputs, load_report_inputs
@@ -5383,7 +5383,11 @@ def generate_calibration_summary(
         cdi.write_summary(handle,df)
         organisms = _ordered_bacteria_slugs_from_columns(df)
         bloodstream.write_summary(handle, df, organisms)
-        episode_pathways.write_summary(handle, df, organisms, targets.world_population)
+        cohort = episode_pathways.write_summary(handle, df, organisms, targets.world_population)
+        if context.get("antibiotic_use") is not None:
+            admissions = hospital_use.totals(year_df)
+            if admissions is not None:
+                hospital_use.write_summary(handle, admissions, context["antibiotic_use"], cohort, targets.world_population)
         if context.get("carriage_review") is not None:
             carriage.write_summary(handle, context["carriage_review"])
         if context.get("antibiotic_use") is not None:

@@ -17,7 +17,7 @@ Use after structural development. Record the commit, resolved settings, calendar
 
 ## Antibiotic use checks after Stage 5A(iv)
 
-- [ ] Confirm the four new daily counts in a full-size schema-15 run. Review inpatient treatment prevalence, drugs per treated inpatient and the proportion receiving two or more. Compare with hospital surveys only after matching population, products and observation time.
+- [ ] Confirm the four new daily counts in a full-size schema-16 run. Review inpatient treatment prevalence, drugs per treated inpatient and the proportion receiving two or more. Compare with hospital surveys only after matching population, products and observation time.
 - [ ] Compare unique users, drug-days and initiations per person-year across the four coverage scenarios where supported. Check the daily DDD conversion assumptions and separate H. pylori and TB use.
 - [ ] Review Figure 3's five WHO comparisons, total cephalosporin use and AWaRe shares. Separate the reported Access share from the policy objective. Keep rare classes descriptive.
 - [ ] Check course lengths in journeys, including switches, shared courses and incomplete follow-up. Review 1–3, 4–7, 8–14, 15–28 and longer courses. The period ratio of drug-days to starts cannot give this distribution.
@@ -28,6 +28,13 @@ Use after structural development. Record the commit, resolved settings, calendar
 - [ ] In the next full-size run, compare Figure 5 with the working all-age ranges, particularly pneumococci, H. influenzae, M. catarrhalis and streptococci. Review C. difficile with symptomatic incidence, recent healthcare contact, prior antibiotics and recurrence.
 - [ ] If all-age discrepancies would affect antibiotic policy conclusions, consider age-specific carriage for S. pneumoniae, H. influenzae, M. catarrhalis, S. pyogenes, S. agalactiae, N. meningitidis and C. difficile. Compare children and adults separately where possible. The current CSV cannot recover these breakdowns from population age counts.
 - [ ] Check the S2 population proxies for ESBL-producing E. coli, MRSA and VRE against appropriately sampled populations. Review hospital versus community coverage and sensitivity to the marker definitions. Do not use the independence approximation as a calibration target.
+
+## Sepsis and hospital utilisation after Stage 5A(vii)
+
+- [ ] On a full-size run, compare sepsis onsets per person-year, occupancy, admissions by route, hospital days per admission and inpatient antibiotic use. Check overall totals alongside the mix of infections.
+- [ ] During parameter calibration, assess severe symptoms per symptomatic episode separately from first hospital admission per symptomatic community episode. Check gastrointestinal and urinary infections and the individual Campylobacter and Shigella comparisons first. Review the relative frequency of ordinary and drug-triggered admissions.
+- [ ] Use journeys to compare admission after the first severe day among those still outside hospital and to distinguish one-day severe episodes. The prior-severity percentage in the report conditions on admission. It cannot give the reverse probability.
+- [ ] Check the relationship between sepsis and clinical recognition separately. All infection deaths divided by sepsis onsets is not sepsis case fatality. Defer matched all-cause follow-up and any further structural assessment until the existing calibration checks have been evaluated.
 
 ## Before fitting
 

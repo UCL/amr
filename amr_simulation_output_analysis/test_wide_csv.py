@@ -87,7 +87,7 @@ class WorkerBudgetTests(unittest.TestCase):
 
         def readers(cpus, gib, *, verified=True):
             return wide_csv._worker_count(
-                cpus, gib * 1024**3, batches, 64876, 16679, "batched", verified_full=verified,
+                cpus, gib * 1024**3, batches, 64878, 16679, "batched", verified_full=verified,
             )
 
         # Regional CPUs and memory have already been deducted. Another CPU

@@ -213,6 +213,7 @@ def write_summary(handle: TextIO, frame: pd.DataFrame, organisms: list[str], wor
     for b, name in enumerate(organisms):
         for s, row in enumerate(cohort.cells[b], 1):
             handle.write(f"{name} {s} " + " ".join(map(str, row)) + "\n")
+    return cohort
 
 
 def parse_counts(lines):

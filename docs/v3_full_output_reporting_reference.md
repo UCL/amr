@@ -9,10 +9,10 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-Schema **15** has **64,876 columns**. It preserves the existing column
-positions from schema 14 and appends four antibiotic counts.
+Schema **16** has **64,878 columns**. It preserves the existing column
+positions from schema 15 and appends two admission counts.
 The header-line SHA-256 is
-`b11bd2acaf198e0358165cf9619e5ff464e6713066a6930b7b1d463034c33f8a`.
+`8abadbbe51648f0c503e8292d54057f830eb26c5329b67b3e5028c8c5de1bf53`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -33,7 +33,7 @@ production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
 Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts. The CDI field holds 628 counts on the reporting day and a two-zero marker otherwise. The bloodstream and clinical pathway fields hold 840 and 11,340 counts respectively on that day and the same two-zero marker otherwise.
-Expanding these gives **80,014 numeric elements on the complete window row (67,212 on other rows)**. Column, expanded-element,
+Expanding these gives **80,016 numeric elements on the complete window row (67,214 on other rows)**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -335,6 +335,26 @@ does not count again. A same-day stop before the observation is excluded.
 For concurrent use, taking_two_drugs_count includes people taking three or
 more drugs. The old separate multiplicity bins remain compatibility zeros.
 
+## Hospital admissions
+
+Two daily event counts complete the schema-16 row, in zero-based order.
+
+| Index | Column | Event |
+|---:|---|---|
+| 64876 | hospital_admissions_ordinary | Successful entry via the ordinary admission decision |
+| 64877 | hospital_admissions_drug_triggered | Successful entry for antibiotic placement, including an OPAT decision that leads to admission |
+
+An event counts once on entry regardless of concurrent infections, survival
+to day end or later discharge. A readmission is another event. These are
+all-person flows on every day. The episode pathway below instead records
+the first linked admission during each community-acquired infection.
+
+Divide the total entries by living person-days / 365 to obtain the annual
+rate per person. Hospital person-days divided by entries approximate mean
+stay. The numerator sums number_in_hospital (start-of-day status among
+survivors), so window boundaries and deaths can affect this ratio. Use
+the same denominator for inpatient antibiotic prevalence.
+
 ## Clinical pathways
 
 The main-CSV column, `episode_pathway_window` (zero-based position 64871),
@@ -381,7 +401,7 @@ an organism or site percentage. Use an unavailable value for a zero denominator.
 
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,876 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,878 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not
@@ -405,7 +425,7 @@ the definition of MDR-TB (upstream `95c9a51`; DR-08, aligned 19 October
 
 ### Sepsis episodes from Stage 4C(i)
 
-The Stage 4C(i) sepsis fields retain their earlier positions in schema 15. For comparisons across revisions, check the source commit. Earlier runs could count a one-day interruption as a new onset and miss effective therapy on the day of definitive clearance. Regenerate the simulation to use the revised definitions.
+The Stage 4C(i) sepsis fields retain their earlier positions in schema 16. For comparisons across revisions, check the source commit. Earlier runs could count a one-day interruption as a new onset and miss effective therapy on the day of definitive clearance. Regenerate the simulation to use the revised definitions.
 
 - B07 counts new episodes per person. The person's last septic flag must have been clear for two consecutive days before another onset counts. The recovery day counts as the first day. A new organism can have its own onset during the same person-level episode.
 - S10 and B21–B22 use organism episodes. If the same infection resumes sepsis after one clear day, the original onset, antibiotic context, time to first effective treatment and mortality clock are retained. Clinical assessment and treatment remain immediate. The minimum time to another recovery draw uses the current uninterrupted spell.

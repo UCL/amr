@@ -4,7 +4,10 @@ use super::{
     course::Episode, GenotypeShard, DEATH_CAUSE_BACKGROUND, DEATH_CAUSE_DRUG_TOXICITY,
     DEATH_CAUSE_INFECTION_NON_SEPSIS, DEATH_CAUSE_SEPSIS,
 };
-use crate::engine_v3::{daily_summary::V1_OUTPUT_SYNDROME_COUNT as SITES, sti};
+use crate::engine_v3::{
+    daily_summary::{DailyScalar, V1_OUTPUT_SYNDROME_COUNT as SITES},
+    sti,
+};
 use crate::simulation::population::BACTERIA_COUNT;
 
 pub(crate) const CELLS: usize = 27;
@@ -113,6 +116,14 @@ impl GenotypeShard {
     // The person may carry several overlapping infections. This records
     // temporal association and never assigns the reason for admission.
     pub(super) fn pathway_admission(&mut self, person: usize, day: u64, drug: bool) {
+        // Both callers have already completed the admission. Count the
+        // entry once, even outside the episode window or without infection.
+        let field = if drug {
+            DailyScalar::HospitalAdmissionsDrugTriggered
+        } else {
+            DailyScalar::HospitalAdmissionsOrdinary
+        };
+        self.daily_summary.add_scalar(field, 1);
         if !self.daily_summary.enabled() || !sti::in_window(day) {
             return;
         }

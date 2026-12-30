@@ -7,8 +7,10 @@ import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap
 
 if __package__:
+    from . import hospital_use
     from .episode_pathways import Cohort, SITES, SHARES, count
 else:
+    import hospital_use
     from episode_pathways import Cohort, SITES, SHARES, count
 
 # Source counts in millions and 95% uncertainty bounds, checked against
@@ -173,6 +175,35 @@ def absolute_outcomes(cohorts):
     return pd.DataFrame(rows)
 
 
+def _clinical_checks(axis, cohorts):
+    """Show observed proportions and judgement ranges on a common percentage scale."""
+    labels = []
+    for i, (check, valid, low, centre, high) in enumerate(hospital_use.comparisons(cohorts)):
+        ref = check.reference
+        n = len(valid)
+        size = (f"{valid[0][0]:,}/{valid[0][1]:,}" if n else "no denominator") if len(cohorts) == 1 else f"{n} runs"
+        labels.append(f"{check.label}   ({size})")
+        axis.plot([ref.lower, ref.upper], [i, i], color="#b6b9bc", lw=7,
+                  solid_capstyle="butt", label="Plausible range" if i == 0 else None)
+        axis.scatter(ref.point, i, color="#4a5157", marker="D", s=28, zorder=3,
+                     label="Working reference" if i == 0 else None)
+        if n:
+            if n > 1:
+                axis.plot([low, high], [i + .22, i + .22], color=TEAL, lw=1.5)
+            axis.scatter(centre, i + .22, color=TEAL, s=34, zorder=4)
+            axis.text(102, i + .12, f"{centre:.1f}%", va="center", fontsize=9, color=NAVY)
+        else:
+            axis.text(102, i + .12, "n/a", va="center", fontsize=9)
+    axis.scatter([], [], color=TEAL, s=34, label="Simulation median" if len(cohorts) > 1 else "Simulation")
+    axis.set(yticks=range(len(labels)), yticklabels=labels, ylim=(len(labels) - .3, -.5),
+             xlim=(-1, 101), xticks=np.arange(0, 101, 10), xlabel="Percentage of eligible episodes")
+    axis.tick_params(labelsize=9, length=0, pad=6)
+    axis.set_axisbelow(True)
+    axis.grid(axis="x", color="#e3e7ea", lw=.7)
+    axis.spines[["top", "bottom", "left", "right"]].set_visible(False)
+    axis.legend(loc="lower center", bbox_to_anchor=(.5, 1.01), ncol=3, frameon=False, fontsize=9)
+
+
 def supplementary(cohorts):
     cube, years = _stack(cohorts)
     totals = cube.sum(axis=2)
@@ -185,8 +216,8 @@ def supplementary(cohorts):
         valid=values[:,i,j]
         if np.isfinite(valid).any():
             matrix[i,j]=np.nanmedian(valid)
-    fig, ax=plt.subplots(figsize=(12.4,14.8))
-    fig.subplots_adjust(left=.345, right=.98, top=.91, bottom=.064)
+    fig = plt.figure(figsize=(12.4, 19.5))
+    ax = fig.add_axes([.345, .305, .635, .63])
     fig.suptitle("Supplementary Figure S9. Clinical course by bacterium, 2022–2025",
                  y=.985,fontsize=15,fontweight="bold",color=NAVY)
     fig.text(.5,.951,"Numbers in brackets are acquisition counts (median across runs). Outcomes overlap.",
@@ -207,10 +238,17 @@ def supplementary(cohorts):
                 color="white" if value>=65 else NAVY)
     for spine in ax.spines.values():
         spine.set_visible(False)
-    fig.text(.5,.030,"Symptoms per acquisition. Admission per symptomatic community acquisition. Other columns per symptomatic episode.",
+    fig.text(.5,.288,"Symptoms per acquisition. Admission per symptomatic community acquisition. Other columns per symptomatic episode.",
              ha="center",fontsize=9)
-    fig.text(.5,.016,"Grey dashes indicate no denominator. Death is a person-level event during observation and may have another cause.",
+    fig.text(.5,.275,"Grey dashes indicate no denominator. Death is a person-level event during observation and may have another cause.",
              ha="center",fontsize=9)
+    fig.text(.5, .245, "Clinical severity and first hospital admission", ha="center",
+             fontsize=13, fontweight="bold", color=NAVY)
+    _clinical_checks(fig.add_axes([.345, .061, .58, .147]), cohorts)
+    fig.text(.5, .016, "GI means gastrointestinal. Grey ranges are clinical judgements. "
+             + ("Teal lines show 5th–95th percentiles across contributing runs."
+                if len(cohorts) > 1 else "Brackets give observed events / eligible episodes."),
+             ha="center", fontsize=9)
     def record(name, x):
         row={"Group":name,"Acquisitions":_span(count(x,"acquired")),
              "Symptomatic n":_span(count(x,"symptomatic")),

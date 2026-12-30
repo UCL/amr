@@ -104,10 +104,13 @@ pub enum DailyScalar {
     InpatientAntibioticDrugDays,
     InpatientMultipleAntibioticUsers,
     AntibioticCourseStarts,
+    /// Successful entries, not the number of concurrent infection records.
+    HospitalAdmissionsOrdinary,
+    HospitalAdmissionsDrugTriggered,
 }
 
 impl DailyScalar {
-    pub const COUNT: usize = Self::AntibioticCourseStarts as usize + 1;
+    pub const COUNT: usize = Self::HospitalAdmissionsDrugTriggered as usize + 1;
 }
 
 /// B19/B24 trailing-365-retained-row fields in exact current-v1 Full order.

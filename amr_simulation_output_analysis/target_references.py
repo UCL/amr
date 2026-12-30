@@ -9,6 +9,38 @@ import re
 
 
 SOURCES = {
+    "globalInpatient": (
+        "GBD · inpatient utilisation through 2016",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC6323358/",
+    ),
+    "admissions19": (
+        "Global inpatient utilisation · 2019 estimates, conference abstract",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC10596635/",
+    ),
+    "stay": (
+        "OECD Health at a Glance 2025 · acute hospital activity",
+        "https://www.oecd.org/en/publications/health-at-a-glance-2025_8f9e3f98-en/full-report/hospital-activity_8d89d2a3.html",
+    ),
+    "maledAdmit": (
+        "MAL-ED · severity scores, consultations and hospital admission",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC5084640/",
+    ),
+    "shigAdmit": (
+        "USDA · US foodborne Shigella outcomes, Fig. 18",
+        "https://ers.usda.gov/sites/default/files/_laserfiche/publications/43984/52807_eib140.pdf#page=41",
+    ),
+    "urinaryAdmit": (
+        "Admission within 30 days after lower UTI in primary care",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC10394611/",
+    ),
+    "adultSepsis": (
+        "Sepsis-3 · adult clinical definition",
+        "https://pubmed.ncbi.nlm.nih.gov/26903338/",
+    ),
+    "childSepsis": (
+        "Phoenix · paediatric clinical definition",
+        "https://pubmed.ncbi.nlm.nih.gov/38245889/",
+    ),
     "aware25": (
         "WHO AWaRe classification (2025)",
         "https://www.who.int/publications/i/item/B09489",
@@ -425,7 +457,7 @@ GROUPS = (
     ),
     (
         "2i 2ii 2iii", "Interpretation of the placeholders",
-        "WHO GLASS describes resistance in tested specimens. GRAM combines multiple sources and EARS-Net focuses on invasive isolates. These sources give context but none measures V3 infection-days or supplies the grey ranges.",
+        "WHO GLASS describes resistance in tested specimens. GRAM combines multiple sources and EARS-Net focuses on invasive isolates. These sources give context but none measures the model’s infection-days or supplies the grey ranges.",
         "glassAMR eucastCategories",
     ),
     (
@@ -449,9 +481,24 @@ GROUPS = (
         "glassFig9 aware25 awareList who26",
     ),
     (
-        "1 3 9", "Review evidence",
-        "Inpatient studies provide context for hospital use. They do not supply targets for all treated people.",
+        "1 3 9 S9", "Inpatient antimicrobial use",
+        "The surveys cover different ages, hospitals and antimicrobial products. They motivate broad checks for inpatient antibiotic use only.",
         "ecdcPPS globalPPS",
+    ),
+    (
+        "1 S9", "Hospital utilisation",
+        "Admissions, discharges and acute stays inform the working references. Occupancy and scaled totals are derived checks.",
+        "globalInpatient admissions19 stay",
+    ),
+    (
+        "1 S9", "Clinical definitions",
+        "Clinical definitions rely on organ dysfunction. The model has an underlying sepsis state and counts onsets even without ordinary symptoms.",
+        "adultSepsis childSepsis sepsis",
+    ),
+    (
+        "S9", "Severity and admission",
+        "These studies inform the gastrointestinal and urinary ranges. For MAL-ED, 143 hospitalisations represent 1.4% of 10,159 episodes and 4.0% of the 3,578 episodes for which care was sought.",
+        "maled maledAdmit us uk au shigAdmit urinaryAdmit",
     ),
     (
         "4", "Organism mortality",
@@ -490,7 +537,7 @@ GROUPS = (
     ),
     (
         "5", "C. difficile",
-        "V3 includes carriage irrespective of toxin status. Detection rates differ by age and clinical population.",
+        "The model includes carriage irrespective of toxin status. Detection rates differ by age and clinical population.",
         "cdcar cdkid",
     ),
     (

@@ -90,14 +90,16 @@ The build checks the revision and tracked file bytes, including line endings.
 ```
 
 The preview does not start the simulation or measure free memory. Check the
-memory and disk available for the full run. The main CSV has 64,876 columns and one row
-per day. Schema 15 adds four counts for antibiotic use in hospital and new
-physical courses. It retains the 92 counts for 30-day case fatality (Figure 15)
+memory and disk available for the full run. The main CSV has 64,878 columns and one row
+per day. Schema 16 adds daily ordinary and drug-triggered hospital admissions.
+It retains the four antibiotic use fields, the 92 counts for 30-day case fatality (Figure 15)
 and 50 external treatment and recovery fields. Ten daily event counts retain every infection by primary syndrome. Eight window vectors summarise the four
 persistent STIs, [bone and joint infections](docs/v3_full_output_reporting_reference.md#bone-and-joint-window),
 [CDI](docs/v3_full_output_reporting_reference.md#cdi-window), [bloodstream involvement](docs/v3_full_output_reporting_reference.md#bloodstream-window)
 and [clinical pathways](docs/v3_full_output_reporting_reference.md#clinical-pathways) over 2022–2025.
-The calibration summary includes outcomes by organism and primary site.
+The calibration summary includes hospital utilisation and outcomes by organism
+and primary site. Figure 1 includes the sepsis plausibility range. Supplementary
+Figure S9 compares observed severity and admission percentages with working ranges.
 Figure 13 compares acquisition and symptomatic incidence, with selected
 external references. Supplementary Figure S9 shows the clinical percentages.
 The [calibration checklist](docs/V3_CALIBRATION_CHECKLIST.md) includes the deferred simulated comparisons. See the [field definitions](docs/v3_full_output_reporting_reference.md#sti-window). A run with the defaults also writes the regional resistance

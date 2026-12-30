@@ -29,9 +29,9 @@ import numpy as np
 import pandas as pd
 
 if __package__:
-    from . import antibiotic_use, carriage, episode_pathways
+    from . import antibiotic_use, carriage, episode_pathways, hospital_use
 else:
-    import antibiotic_use, carriage, episode_pathways
+    import antibiotic_use, carriage, episode_pathways, hospital_use
 
 # ---------------------------------------------------------------------------
 # Encoding correction
@@ -114,6 +114,7 @@ _SECTION_PATTERNS: list[tuple[str, str]] = [
     ("Largest Contributors",                      "largest_contributors"),
     ("Drug Class Share (",                        "drug_class_share_window"),  # archived snapshots
     ("Drug Class Shares 2022-2025",             "drug_class_share"),
+    (hospital_use.TITLE,                        "hospital_use"),
     (carriage.TITLE,                            "carriage_review"),
     (antibiotic_use.TITLE,                        "antibiotic_use"),
     ("Drug Class Share History",                  "drug_class_share"),
@@ -495,6 +496,8 @@ def parse_file(path: Union[str, Path]) -> dict:
     }
 
     parsed: dict = {"meta": meta}
+    if "hospital_use" in sec:
+        parsed["hospital_use"] = hospital_use.parse(sec["hospital_use"][1:])
     if "carriage_review" in sec:
         parsed["carriage_review"] = carriage.parse(sec["carriage_review"][1:])
     if "antibiotic_use" in sec:
@@ -541,7 +544,7 @@ def parse_file(path: Union[str, Path]) -> dict:
 def validate_scoped_death_identity(meta: dict) -> None:
     """Check the evidence named in either supported death report format."""
     schema = meta.get("scoped_death_schema")
-    native = schema == "V3 Full schema 15"
+    native = schema == "V3 Full schema 16"
     if not native and schema != "amr.v3-scoped-infection-deaths.v1":
         raise ValueError(f"Unsupported scoped infection-death schema: {schema}")
     bindings = {
@@ -816,6 +819,10 @@ def aggregate(parsed_list: list[dict]) -> dict:
 
     # Keep exact counts and denominators per run. Percentages cannot be
     # recovered from the already rounded organism comparison table.
+    if any("hospital_use" in item for item in parsed_list):
+        if not all("hospital_use" in item and "antibiotic_use" in item for item in parsed_list):
+            raise ValueError("Cannot combine incomplete and complete hospital utilisation snapshots")
+        agg["hospital_use"] = [item["hospital_use"] for item in parsed_list]
     if any("carriage_review" in item for item in parsed_list):
         if not all("carriage_review" in item for item in parsed_list):
             raise ValueError("Cannot combine snapshots with different carriage definitions")

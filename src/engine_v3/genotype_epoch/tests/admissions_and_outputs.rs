@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn hospital_entry_counts_once_with_two_infections_and_resets_daily() {
+    let (mut shard, program) = route_test_shard(1);
+    reset_route_test_state(
+        &mut shard,
+        1,
+        program.bacteria_count(),
+        program.mechanism_count(),
+    );
+    for name in ["escherichia_coli", "staphylococcus_aureus"] {
+        let b = route_test_bacteria_idx(name);
+        let r = push_route_test_infection(&mut shard, &program, 0, b, 0, 0);
+        shard.infections[b].course[r].observed.entry = pathways::Entry::Community;
+    }
+    shard.daily_summary.begin_day(true);
+    shard.pathway_admission(0, 33_580, false);
+    let field = DailyScalar::HospitalAdmissionsOrdinary;
+    assert_eq!(shard.daily_summary.scalar_for_test(field), 1);
+    for name in ["escherichia_coli", "staphylococcus_aureus"] {
+        let b = route_test_bacteria_idx(name);
+        assert!(matches!(
+            shard.infections[b].course[0].observed.entry,
+            pathways::Entry::Admitted { drug: false, .. }
+        ));
+    }
+    shard.daily_summary.begin_day(true);
+    assert_eq!(shard.daily_summary.scalar_for_test(field), 0);
+}
+
+#[test]
 fn serious_illness_survives_discharge_and_counts_each_person_once() {
     let store = crate::config::parameter_store().with_numeric_overrides_for_test(&[
         ("hospitalization_base_log_odds", 40.0),
@@ -22,6 +51,7 @@ fn serious_illness_survives_discharge_and_counts_each_person_once() {
     reset_route_test_care(&mut shard, 3);
     shard.discharge_blocking_drugs_by_person.fill(0);
     let day = 25_550;
+    shard.daily_summary.begin_day(true);
     // Initialise before treatment placement, as the normal daily loop does.
     shard
         .care_population
@@ -31,8 +61,16 @@ fn serious_illness_survives_discharge_and_counts_each_person_once() {
         .position(|&d| d == "meropenem")
         .unwrap();
     assert!(shard.apply_treatment_triggered_admission(2, drug, day, 0));
+    assert!(!shard.apply_treatment_triggered_admission(2, drug, day, 0));
     assert!(!shard.serious_illness.contains(2));
     assert_eq!(shard.progress_hospitalization(day, 77).0.admissions, 2);
+    for (field, count) in [
+        (DailyScalar::HospitalAdmissionsOrdinary, 2),
+        (DailyScalar::HospitalAdmissionsDrugTriggered, 1),
+    ] {
+        assert_eq!(shard.daily_summary.scalar_for_test(field), count);
+    }
+    shard.daily_summary.begin_day(true);
     assert_eq!(shard.serious_illness.len(), 2);
     // The first patient stays for treatment. The second is discharged.
     shard.discharge_blocking_drugs_by_person[0] = 1;

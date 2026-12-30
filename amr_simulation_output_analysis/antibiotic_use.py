@@ -89,7 +89,7 @@ def observations(frame, classes):
     """Sum the analysis window before taking ratios. No extrapolation of short runs."""
     if not any(k in frame for k in NEW) and not (
         "simulation_summary_schema_version" in frame
-        and frame["simulation_summary_schema_version"].astype(str).eq("15").any()
+        and frame["simulation_summary_schema_version"].astype(str).eq("16").any()
     ):
         return None  # earlier snapshot or partial analysis
     if "time_step" not in frame or frame.time_step.tolist() != list(range(FIRST, END)):
@@ -99,8 +99,8 @@ def observations(frame, classes):
         raise ValueError("Check the antibiotic consumption and AWaRe rosters")
     if "simulation_summary_schema_version" in frame:
         schema = pd.to_numeric(frame["simulation_summary_schema_version"], errors="raise")
-        if not schema.eq(15).all():
-            raise ValueError("The new antibiotic counts require schema 15")
+        if not schema.eq(16).all():
+            raise ValueError("The new antibiotic counts require schema 16")
     sources = {k: k for k in BASE + NEW}
     sources.update({d: d + "_currently_on_drug" for d in DRUGS})
     missing = set(sources.values()).difference(frame.columns)
