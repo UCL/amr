@@ -84,12 +84,12 @@ import numpy as np
 import pandas as pd
 
 try:
-    from . import pathway_figures
+    from . import antibiotic_use, pathway_figures
     from .target_references import source_notes, source_links
     from .report_inputs import TOPICAL_ONLY_DRUGS
     from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
 except ImportError:  # Allows direct script execution from this folder.
-    import pathway_figures
+    import antibiotic_use, pathway_figures
     from target_references import source_notes, source_links
     from report_inputs import TOPICAL_ONLY_DRUGS
     from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
@@ -583,10 +583,10 @@ _HEADLINE_TARGET_SOURCE_NOTES = [
     "The GBD 2019 benchmark covers deaths associated with 33 bacterial pathogens "
     "(7.7 million, 95% uncertainty interval 5.7–10.2 million). Organism coverage "
     "differs from the model, which excludes deaths involving only H. pylori or MDR-TB.",
-    "Antibiotic-use target: Klein EY et al. (2018). Global increase and geographic "
-    "convergence in antibiotic consumption between 2000 and 2015. <em>PNAS</em> "
-    "115:E3463-E3470. The model uses a person-prevalence proxy for daily users, rather "
-    "than DDD-equivalent consumption.",
+    "Antibiotic users count once per day across all indications. For Stage 5A(iv) the shaded "
+    "100–170 million range illustrates sensitivity to dosing and overlap. It has no score or gate. "
+    "Klein et al. (2024) estimated sales of 17 DDD per 1,000 inhabitants per day in 2023. "
+    "This is a volume measure. See the exposure table for a comparison excluding rifampicin.",
     "Acquisition incidence counts a person once on each day with one or more new infections. "
     "The reference is 20 acquisition days per 100 person-years (plausible range 15–30), "
     "informed by WHO FERG estimates for selected organisms (Majowicz et al., 2026).",
@@ -2418,7 +2418,7 @@ def make_figure_2_calibration_resistance_fit(
 # Figures 2A and 2B — Resistance among active-infection person-days by care setting
 # ---------------------------------------------------------------------------
 
-# Schema 14 records two matching daily counts for each care setting: the active
+# Schema 15 records two matching daily counts for each care setting: the active
 # infection records of a bacterium, and those with a positive stored resistance
 # value for a drug. Both are counted at the end of the day and use the person's
 # hospital tag from the start of that day, so their sums over days are person-days.
@@ -2656,8 +2656,8 @@ def _f2_setting_person_days(
             window = baseline.loc[selected]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("14").all():
-                raise ValueError("schema 14 is required on each selected day")
+            if not window["simulation_summary_schema_version"].eq("15").all():
+                raise ValueError("schema 15 is required on each selected day")
             days.extend(step[selected].tolist())
             run_ids.update(window["run_id"])
             infected = {
@@ -2834,7 +2834,7 @@ def _make_figure_2_setting_resistance_fit(
         unavailable(
             "no-eligible-runs",
             f"No run supplied measured {setting} active-infection person-days for 2022–2025. "
-            "Each run needs the schema 14 simulation CSV recorded by its own calibration summary, "
+            "Each run needs the schema 15 simulation CSV recorded by its own calibration summary, "
             f"with valid daily {setting} counts on every baseline day. Nothing is substituted "
             "for a run that lacks them.",
             problems,
@@ -3113,6 +3113,90 @@ def _has_simulation_column(frame: pd.DataFrame, column: str | None) -> bool:
 # Figure 1 — Headline metrics
 # ---------------------------------------------------------------------------
 
+def _use_summary_html(observations):
+    rows = pd.DataFrame([antibiotic_use.measures(c) for c in observations])
+    table = pd.DataFrame({
+        "Measure, 2022–2025": rows.columns,
+        "Median" if len(rows) > 1 else "Simulation": [
+            antibiotic_use.display(x) for x in rows.median()
+        ],
+        "Runs": rows.count().values,
+    })
+    return (
+        "<h2>Antibiotic exposure</h2><p>Current prescriptions at day end. A person taking two "
+        "antibiotics contributes one treated person-day and two drug-days. The period ratio includes "
+        "courses crossing the window boundaries.</p>"
+        "<p>Klein et al. estimated 17 DDD per 1,000 inhabitants per day in 2023. The illustrative "
+        "comparison range is 12–21 drug-days per 1,000 person-days excluding rifampicin. "
+        "Neither daily users nor class shares contribute to the score.</p>" + _html_table(table)
+    )
+
+
+def _consumption_figure(frame, labels, runs):
+    """Keep days of therapy distinct from WHO sales volumes and country variation."""
+    fig = plt.figure(figsize=(15, 11))
+    grid = fig.add_gridspec(2, 2, width_ratios=[1.15, 1], left=.19, right=.97,
+                            bottom=.08, top=.93, hspace=.43, wspace=.61)
+    ax = fig.add_subplot(grid[:, 0])
+    y = np.arange(len(frame))
+    values = frame["_sim_med"].to_numpy(float)
+    ax.barh(y, values, color=_PAPER_SIM_COLOUR, height=.58)
+    if len(runs) > 1:
+        ax.hlines(y, frame["_sim_lo"], frame["_sim_hi"], color=_PAPER_SIM_ERROR_COLOUR)
+    for row, value, hi in zip(y, values, frame["_sim_hi"]):
+        if np.isfinite(value):
+            ax.annotate(f"{value:.3g}", (max(value, hi), row), xytext=(5, 0),
+                        textcoords="offset points", va="center", fontsize=8)
+    ax.set_yticks(y, labels, fontsize=9)
+    ax.set_xlim(0, max(1, frame["_sim_hi"].max() * 1.22))
+    ax.set_title("A    All antibiotic classes", loc="left", fontweight="bold", pad=14)
+    ax.set_xlabel("Share of all simulated antibiotic-days (%)")
+
+    def panel(axis, groups, title, benchmarks=False):
+        for row, (name, drugs) in enumerate(groups.items()):
+            label = name.split(" (")[0]
+            shares = [antibiotic_use.share(c, drugs) for c in runs]
+            valid = [v for v in shares if np.isfinite(v)]
+            if valid:
+                low, mid, high = np.percentile(valid, [5, 50, 95])
+                axis.hlines(row, low, high, color=_PAPER_SIM_COLOUR, lw=2)
+                axis.scatter(mid, row, color=_PAPER_SIM_COLOUR, s=45, zorder=3,
+                             label="Simulation" if row == 0 else None)
+                axis.annotate(f"{mid:.3g}", (high, row), xytext=(7, 0),
+                              textcoords="offset points", va="center", fontsize=9)
+            else:
+                axis.text(0, row, "Unavailable", va="center", fontsize=8)
+            if benchmarks:
+                med, lo, hi, _ = antibiotic_use.WHO_CLASSES[name]
+                axis.hlines(row + .24, lo, hi, lw=3, color=_PAPER_TARGET_COLOUR)
+                axis.scatter(med, row + .24, marker="D", color=_PAPER_TARGET_COLOUR,
+                             s=36, label="WHO median and IQR" if row == 0 else None)
+        axis.set_yticks(range(len(groups)), [k.split(" (")[0] for k in groups], fontsize=9)
+        axis.set_ylim(len(groups) - .45, -.55)
+        axis.set_xlim(-.7 if benchmarks else -2, max(32 if benchmarks else 100, axis.dataLim.xmax * 1.2))
+        axis.set_xlabel("Share excluding rifampicin (%)")
+        axis.set_title(title, loc="left", fontweight="bold", pad=14)
+        if benchmarks:
+            axis.legend(loc="upper center", bbox_to_anchor=(.5, -.15),
+                        ncol=2, frameon=False, fontsize=8)
+
+    panel(fig.add_subplot(grid[0, 1]),
+          {k: v[3] for k, v in antibiotic_use.WHO_CLASSES.items()},
+          "B    Selected groups and WHO consumption", True)
+    panel(fig.add_subplot(grid[1, 1]), antibiotic_use.AWARE,
+          "C    WHO AWaRe groups")
+    reference = antibiotic_use.ACCESS_REFERENCE
+    access = fig.axes[-1]
+    access.scatter(reference, .26, color=_PAPER_TARGET_COLOUR, marker="D", s=36)
+    access.annotate(f"WHO {reference}% of use", (reference, .26), xytext=(7, 0),
+                    textcoords="offset points", va="center", fontsize=8)
+    for axis in fig.axes:
+        axis.set_axisbelow(True)
+        axis.grid(axis="x", color="#e5e7eb", lw=.7)
+        axis.spines[["top", "right", "left"]].set_visible(False)
+    return fig
+
+
 def make_figure_1_calibration_headline_metrics(
     agg: dict, out_dir: Path, *, require_simulation: bool = False,
 ) -> str | None:
@@ -3122,6 +3206,7 @@ def make_figure_1_calibration_headline_metrics(
     title = "Figure 1. Headline health and antibiotic-use estimates"
     stem = _report_stem("make_figure_1_calibration_headline_metrics")
     hm = _paper_table(agg, "headline_metrics")
+    exposure = agg.get("antibiotic_use")
     n  = agg.get("n_runs", 1)
     sim_col    = next((c for c in hm.columns if "simulation" in c.lower()), None)
     if require_simulation and not _has_simulation_column(hm, sim_col):
@@ -3173,6 +3258,13 @@ def make_figure_1_calibration_headline_metrics(
             if tgt_first is not None and np.isfinite(tgt_first):
                 tgt_p = (tgt_first, tgt_first, tgt_first)
 
+        if exposure and "antibiotics" in row[metric_col]:
+            tgt_p = None
+            lo, hi = antibiotic_use.DAILY_MILLIONS
+            ax.axhspan(lo, hi, color="#dbe7ec", zorder=0)
+            ax.text(.025, hi, f"{lo}–{hi} M", transform=ax.get_yaxis_transform(),
+                    va="bottom", fontsize=8, color="#40596b")
+            ax.set_ylim(0, max(hi, sim_p[2] if sim_p else 0) * 1.18)
         vals, labels, colors = [], [], []
         if sim_p:
             has_simulation = True
@@ -3213,14 +3305,14 @@ def make_figure_1_calibration_headline_metrics(
     fig.tight_layout()
     _save_figure(
         fig, out_dir, stem, title,
-        f"Values cover {_paper_window(agg)}. Totals are annual equivalents. {_paper_run_note(n, has_simulation)}"
+        f"Values cover {_paper_window(agg)}. Antibiotic users are a daily average. {_paper_run_note(n, has_simulation)}"
         if has_values else "The requested headline metrics contain no numeric observations.",
         ([_PAPER_POINT_TARGET_NOTE] if tgt_col else []) + (
             _HEADLINE_TARGET_SOURCE_NOTES if agg.get("meta", {}).get("summary_reference_set")
             else ["The input snapshots do not identify a verified reference set."]
         ),
         agg=agg,
-        extra_html=_paper_caption(title) if has_values else "",
+        extra_html=(_paper_caption(title) if has_values else "") + (_use_summary_html(exposure) if exposure else ""),
         status=None if has_simulation else ("partial" if has_values else "no-values"),
     )
 
@@ -3247,7 +3339,10 @@ def make_figure_3_calibration_drug_class_share(
     tgt_col   = next((c for c in dc.columns
                       if ("target" in c.lower() or "observed estimate" in c.lower()) and "%" in c), None)
     year = re.search(r"\b20\d{2}\b", sim_col or "")
-    title = "Figure 3. Antibiotic use by drug class" + (f", {year.group()}" if year else "")
+    exposure = agg.get("antibiotic_use")
+    title = "Figure 3. Antibiotic use by drug class" + (
+        ", 2022–2025" if exposure else (f", {year.group()}" if year else "")
+    )
     if dc.empty or (sim_col is None and tgt_col is None):
         _save_figure(
             None, out_dir, stem, title,
@@ -3268,6 +3363,26 @@ def make_figure_3_calibration_drug_class_share(
     plot_df = plot_df.sort_values(sort_col, ascending=True, na_position="first").reset_index(drop=True)
     # Drop ATC codes from the labels but keep qualifiers such as (5G).
     labels = [re.sub(r"\s*\(J[0-9A-Z]+\)\s*$", "", str(value)) for value in plot_df[class_col]]
+    if exposure:
+        fig = _consumption_figure(plot_df, labels, exposure)
+        _save_figure(
+            fig, out_dir, stem, title,
+            "A counts all current treatment, including H. pylori and TB. B and C exclude rifampicin. "
+            "Model points and bars show drug-day shares. WHO diamonds measure DDD shares. "
+            + _paper_run_note(n, True),
+            [
+                "Panel B uses matched ATC subgroups. The WHO lines show the middle 50% of "
+                "60 reporting countries and territories in 2022. Different doses, coverage "
+                "and country weights limit comparability. These references are unscored.",
+                "Panel C uses WHO AWaRe, independently of the model reserve rule. Oral fosfomycin "
+                "counts as Watch. Minocycline depends on route and furazolidone is unmapped. "
+                "WHO reported 57% Access use in its 2026 update. The 70% goal concerns policy.",
+                "The denominator in panels B and C includes unmapped and route-dependent drugs. "
+                "Model intervals show the 5th–95th percentiles across available runs.",
+            ],
+            agg=agg, extra_html=_paper_caption(title) + _use_summary_html(exposure),
+        )
+        return
     fig = _paper_paired_bars(
         plot_df, labels, "Share of active antibiotic drug exposure (%)", n,
         bar_height=0.36, label_style="normal",
@@ -3462,7 +3577,7 @@ def _figure_7_rows_from_simulation_csv(
 
     header = _simulation_csv_columns(csv_path)
     if not header or not set(_F7_REQUIRED_COLUMNS).issubset(header):
-        report("missing required schema-14 regional observations or run metadata")
+        report("missing required schema-15 regional observations or run metadata")
         return []
     if any(f"{name}.1" in header for name in _F7_REQUIRED_COLUMNS):
         report("duplicate regional input columns")
@@ -3492,8 +3607,8 @@ def _figure_7_rows_from_simulation_csv(
             or not 1 <= int(ids.iloc[0]) <= 1_000_000):
         report("expected one valid baseline run ID")
         return []
-    if not window["simulation_summary_schema_version"].eq("14").all():
-        report("schema 14 is required throughout the baseline window")
+    if not window["simulation_summary_schema_version"].eq("15").all():
+        report("schema 15 is required throughout the baseline window")
         return []
     if not window["regional_resistance_collected"].eq("1").all():
         report("regional observations were not collected throughout the baseline window")
@@ -8579,7 +8694,7 @@ _SF5_TITLE = "Supplementary Figure S5. Diagnostic testing and targeted-treatment
 _SF5_STEM = _report_stem("make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade")
 _SF5_COLLECTION_ENABLED_COLUMN = "diagnostic_cascade_collection_enabled"
 _SF5_SCHEMA_COLUMN = "simulation_summary_schema_version"
-_SF5_REQUIRED_MESSAGE = "S5 requires a schema-14 simulation summary with diagnostic-cascade collection enabled."
+_SF5_REQUIRED_MESSAGE = "S5 requires a schema-15 simulation summary with diagnostic-cascade collection enabled."
 _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "eligible",
@@ -8778,8 +8893,8 @@ def _sf5_rows_from_csvs(csv_paths: list[Path]) -> tuple[list[dict[str, object]],
             problems.append(f"{csv_path.name}: simulation CSV has no rows.")
             continue
 
-        if not df[_SF5_SCHEMA_COLUMN].eq("14").all():
-            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 14.")
+        if not df[_SF5_SCHEMA_COLUMN].eq("15").all():
+            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 15.")
             continue
         run_id = csv_path.stem
         if "run_id" in df.columns:
@@ -10838,8 +10953,8 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
             window = baseline.loc[days.ge(first) & days.lt(stop)]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("14").all():
-                raise ValueError("schema 14 required")
+            if not window["simulation_summary_schema_version"].eq("15").all():
+                raise ValueError("schema 15 required")
             run_ids.update(window["run_id"])
             counts = [_f2_setting_exact_counts(window[name]) for name in _CFR_COLUMNS]
             for day, vector, values in zip(window["time_step"], window[acquisitions], zip(*counts)):
@@ -10982,7 +11097,7 @@ def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict
 
     if not included:
         _save_figure(None, out_dir, _CFR_STEM, _CFR_TITLE,
-                     "Figure 15 requires a complete 2022–2025 baseline window with schema 14 follow-up counts.",
+                     "Figure 15 requires a complete 2022–2025 baseline window with schema 15 follow-up counts.",
                      excluded, status="no-eligible-runs")
         return
 

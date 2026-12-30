@@ -37,7 +37,7 @@ class ExternalReportingTests(unittest.TestCase):
         return pd.DataFrame([row])
 
     def test_header_and_projection(self):
-        self.assertEqual(len(self.header), 64872)
+        self.assertEqual(len(self.header), 64876)
         self.assertEqual(len(set(self.header[64804:64854])), 50)
         self.assertTrue(set(self.frame().columns) <= set(get_required_columns(self.header)))
 

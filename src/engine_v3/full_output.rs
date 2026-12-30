@@ -1,7 +1,7 @@
-//! V3 Full schema 14 adds episode follow-up by organism and primary site.
+//! V3 Full schema 15 adds inpatient antibiotic use and physical course starts.
 //!
 //! The native artifact is a borrowed, allocation-free view over the seven
-//! retained typed logs. The compatibility adapter streams the pinned 64,872
+//! retained typed logs. The compatibility adapter streams the pinned 64,876
 //! column schema using bounded reusable buffers. It never materializes a
 //! second output history. Schema compatibility does not preserve documented
 //! v1 reporting defects: S03 and S35-S38 project their populated v3 daily
@@ -37,11 +37,17 @@ pub const V1_FULL_COMPAT_MECHANISM_COUNT: usize = 46;
 pub const V1_FULL_COMPAT_HEADER_SHA256: &str =
     "5768a53e2abb798cd284884ec98d7a2df1fd28218ab92364ad85ebd2e392cbd7";
 
-/// Full schema 14 appends one calibration vector to schema 13.
+/// Full schema 15 appends four antibiotic-use counts to schema 14.
 /// These constants describe the target format only. They do not certify the
 /// observation definitions or select a production writer.
-pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 14;
+pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 15;
 const CFR_START: usize = 64_704;
+const ANTIBIOTIC_USE_FIELDS: [DailyScalar; 4] = [
+    DailyScalar::InpatientAntibioticUsers,
+    DailyScalar::InpatientAntibioticDrugDays,
+    DailyScalar::InpatientMultipleAntibioticUsers,
+    DailyScalar::AntibioticCourseStarts,
+];
 const ILLNESS_FIELDS: [DailyScalar; 8] = [
     DailyScalar::InHospitalBeforeMortality,
     DailyScalar::InHospitalWithActiveInfection,
@@ -54,6 +60,7 @@ const ILLNESS_FIELDS: [DailyScalar; 8] = [
 ];
 pub const CURRENT_V1_FULL_COLUMN_COUNT: usize = CFR_START
     + super::resistant_case_fatality::CELLS
+    + ANTIBIOTIC_USE_FIELDS.len()
     + ILLNESS_FIELDS.len()
     + super::daily_summary::EXTERNAL_NAMES.len()
     + super::sti::COLUMNS.len()
@@ -61,7 +68,7 @@ pub const CURRENT_V1_FULL_COLUMN_COUNT: usize = CFR_START
     + super::daily_summary::V1_OUTPUT_SYNDROME_COUNT
     + 2;
 pub const CURRENT_V1_FULL_HEADER_SHA256: &str =
-    "9fdc967ed3f9eda792f1db219cc9743c277e4b372a8fa07fc75854366615662a";
+    "b11bd2acaf198e0358165cf9619e5ff464e6713066a6930b7b1d463034c33f8a";
 pub const CURRENT_V1_DIAGNOSTIC_COLLECTION_COLUMN: usize = 34;
 pub const CURRENT_V1_REGIONAL_COLLECTION_COLUMN: usize = 33_203;
 
@@ -851,6 +858,9 @@ fn finish_row(
     } else {
         encoder.push_zero_vector(2);
     }
+    for field in ANTIBIOTIC_USE_FIELDS {
+        encoder.push_u64(row.daily.scalar(field));
+    }
     encoder.finish()
 }
 
@@ -905,7 +915,7 @@ pub fn canonical_v1_full_header_line() -> &'static str {
     })
 }
 
-/// Current Full header, including the schema-14 additions.
+/// Current Full header, including the schema-15 additions.
 pub fn canonical_current_v1_full_header_line() -> &'static str {
     static VALIDATED: OnceLock<()> = OnceLock::new();
     VALIDATED.get_or_init(|| {
@@ -2251,7 +2261,7 @@ mod tests {
 
     const EPOCH: u64 = 365;
     const NATIVE_COVERAGE_GOLDEN_SHA256: &str =
-        "2426f9c63c99505e0c4cc47494f9729b2e0a2e047ebdc2bd54c17932482a0928";
+        "12f21dd8d3aa59f013423821fec1fbc8916c4c63f16e35bb383af04bfe5e0c07";
 
     #[test]
     fn current_header_preserves_legacy_order_and_exact_collection_positions() {
@@ -2355,10 +2365,19 @@ mod tests {
             );
         }
         assert_eq!(
-            &header[header.len() - 2],
+            &header[header.len() - ANTIBIOTIC_USE_FIELDS.len() - 2],
             &super::super::genotype_epoch::bloodstream::COLUMN
         );
-        assert_eq!(header.last().unwrap(), &"episode_pathway_window");
+        assert_eq!(header[64_871], "episode_pathway_window");
+        assert_eq!(
+            &header[64_872..],
+            &[
+                "inpatient_antibiotic_users",
+                "inpatient_antibiotic_drug_days",
+                "inpatient_multiple_antibiotic_users",
+                "antibiotic_course_starts",
+            ]
+        );
     }
 
     struct FixtureLogs {
@@ -2876,7 +2895,7 @@ mod tests {
                 .expect("write bounded Full-output acceptance artifact");
         }
         assert_eq!(write_attestation.sha256, NATIVE_COVERAGE_GOLDEN_SHA256);
-        assert_eq!(compatible.len(), 5_753_499);
+        assert_eq!(compatible.len(), 5_753_642);
     }
 
     #[test]
@@ -3021,7 +3040,7 @@ mod tests {
         let ranges = mapping_ranges();
         let start = |id: &str| ranges.get(id).expect("mapped record").0;
         assert_eq!(values.get(start("B01")), Some("365"));
-        assert_eq!(values.get(start("B02")), Some("14"));
+        assert_eq!(values.get(start("B02")), Some("15"));
         assert_eq!(values.get(start("B03")), Some("0"));
         assert_eq!(values.get(start("B04")), Some("42"));
         assert_eq!(values.get(start("B05")), Some("1.000"));
@@ -3368,6 +3387,7 @@ mod tests {
             )
             .chain(std::iter::once("0;0".to_owned()))
             .chain(std::iter::once("0;0".to_owned()))
+            .chain(ANTIBIOTIC_USE_FIELDS.map(|field| daily.scalar(field).to_string()))
             .collect::<Vec<_>>();
         let ending = format!(",{},{}\n", cells[3..].join(","), outcomes.join(","));
         assert!(output.ends_with(ending.as_bytes()));

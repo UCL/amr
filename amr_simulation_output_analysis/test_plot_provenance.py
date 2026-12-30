@@ -47,7 +47,7 @@ class MappingTests(unittest.TestCase):
         # Header identity from ops/bench/validate_v3_current_full_output.py.
         self.assertEqual(
             hashlib.sha256((",".join(names) + "\n").encode()).hexdigest(),
-            "9fdc967ed3f9eda792f1db219cc9743c277e4b372a8fa07fc75854366615662a",
+            "b11bd2acaf198e0358165cf9619e5ff464e6713066a6930b7b1d463034c33f8a",
         )
         self.assertEqual(len(unavailable), 4285)
         self.assertTrue(POLYPHARMACY <= unavailable)
@@ -133,7 +133,7 @@ class PlotProvenanceTests(unittest.TestCase):
         for index in range(1, 13):
             setattr(self.config, f"create_grouped_figure_{index}", index in {1, 5, 9})
 
-    def write_fixture(self, schema=14, runs=(17, 17), population=10, *, last=None):
+    def write_fixture(self, schema=15, runs=(17, 17), population=10, *, last=None):
         rows = [",".join(self.columns)]
         for index, run in enumerate(runs):
             values = dict(time_step=index, simulation_summary_schema_version=schema,
@@ -405,7 +405,7 @@ class PlotProvenanceTests(unittest.TestCase):
 
     def test_legacy_version_and_partial_header_keep_fallback_and_validation_errors(self):
         flags = profile_flags("default")
-        for schema, missing, reason in ((5, None, "schema version"), (14, COMMUNITY_POSITIVE, "header")):
+        for schema, missing, reason in ((5, None, "schema version"), (15, COMMUNITY_POSITIVE, "header")):
             with self.subTest(schema=schema, missing=missing):
                 if missing:
                     self.columns[self.columns.index(missing)] = "historical_field"
@@ -473,8 +473,8 @@ class PlotProvenanceTests(unittest.TestCase):
                 independent_panel.extend(line.get_label() for line in axes[2].lines)
             if Path(path).name.startswith("grouped_figure_9"):
                 panel = plt.gcf().axes[1]
-                annotations.extend(text.get_text() for text in panel.texts)
-                self.assertFalse(panel.collections)
+                annotations.extend(panel.get_legend_handles_labels()[1])
+                self.assertEqual(len(panel.collections), 2)
 
         with (
             patch.object(data_loader, "is_polars_available", return_value=False),
@@ -483,7 +483,7 @@ class PlotProvenanceTests(unittest.TestCase):
             self.assertLogs(provenance.logger, level="WARNING") as warnings,
         ):
             analysis.create_all_plots(self.config)
-        self.assertIn("Polypharmacy data\nnot available", annotations)
+        self.assertEqual(annotations, ["One antibiotic", "Two or more"])
         self.assertTrue(any(label.startswith("Currently On Drug") for label in independent_panel))
         self.assertTrue(any(label.startswith("Currently Infected") for label in independent_panel))
         self.assertIn(message, warnings.output[0])
@@ -936,7 +936,7 @@ class PlotProvenanceTests(unittest.TestCase):
 class RunnerPlotIdentityTests(NodeAnalysisCLIFixture):
     def _snapshot_inputs(self):
         columns = ("time_step", "simulation_summary_schema_version", "policy_option", "run_id", "total_population")
-        rows = [",".join(columns), *(f"{step},14,0,{self.run_id},10" for step in range(2048))]
+        rows = [",".join(columns), *(f"{step},15,0,{self.run_id},10" for step in range(2048))]
         self.csv.write_bytes(("\n".join(rows) + "\n").encode())
         regional = self.csv.with_name(f"regional_resistance_{self.artifact}.csv")
         regional.write_bytes(b"time_step,run_id,value\n0,17,10\n")
@@ -1061,7 +1061,7 @@ class RunnerPlotIdentityTests(NodeAnalysisCLIFixture):
         columns = ("time_step", "simulation_summary_schema_version", "policy_option", "run_id",
                    "total_population", "total_currently_infected", "total_deaths", "total_with_resistance",
                    "infected_10_days_count", "infected_21_days_count", "time_in_years")
-        rows = [",".join(columns), *(f"{step},14,0,{self.run_id},10,1,0,0,0,0,0" for step in range(2048))]
+        rows = [",".join(columns), *(f"{step},15,0,{self.run_id},10,1,0,0,0,0,0" for step in range(2048))]
         raw = ("\n".join(rows) + "\n").encode()
         self.csv.write_bytes(raw)
         self.manifest["outputs"]["full"].update(

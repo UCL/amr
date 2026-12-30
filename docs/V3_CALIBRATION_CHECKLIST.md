@@ -2,7 +2,7 @@
 
 The [Stage 5A(i) review of Figure 1](calibration/v3/Stage_5A_i.html) and its
 [provisional target register](calibration/v3/stage_5a_i.json) document the
-proposed comparisons and the current scoring rules. Open the HTML locally
+proposed comparisons and the original scoring rules. Open the HTML locally
 for the interactive examples. Neither file supplies inputs to the simulation
 or changes how the calibration summary is scored.
 
@@ -14,6 +14,14 @@ groups in `amr_simulation_output_analysis/target_references.py` and refresh
 the manual block using its `manual_section()` function.
 
 Use after structural development. Record the commit, resolved settings, calendar window, run IDs and random seeds for every comparison. This is a work list. The comparisons below have been deferred.
+
+## Antibiotic use checks after Stage 5A(iv)
+
+- [ ] Confirm the four new daily counts in a full-size schema-15 run. Review inpatient treatment prevalence, drugs per treated inpatient and the proportion receiving two or more. Compare with hospital surveys only after matching population, products and observation time.
+- [ ] Compare unique users, drug-days and initiations per person-year across the four coverage scenarios where supported. Check the daily DDD conversion assumptions and separate H. pylori and TB use.
+- [ ] Review Figure 3's five WHO comparisons, total cephalosporin use and AWaRe shares. Separate the reported Access share from the policy objective. Keep rare classes descriptive.
+- [ ] Check course lengths in journeys, including switches, shared courses and incomplete follow-up. Review 1–3, 4–7, 8–14, 15–28 and longer courses. The period ratio of drug-days to starts cannot give this distribution.
+- [ ] Review Figure 9 against the inpatient subset of empirical, targeted and prophylactic treatment where those denominators can be matched. The current whole-population split alone cannot establish the inpatient mix.
 
 ## Before fitting
 

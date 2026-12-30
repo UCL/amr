@@ -90,8 +90,9 @@ The build checks the revision and tracked file bytes, including line endings.
 ```
 
 The preview does not start the simulation or measure free memory. Check the
-memory and disk available for the full run. The main CSV has 64,872 columns and one row
-per day. Schema 14 retains the 92 counts for 30-day case fatality (Figure 15)
+memory and disk available for the full run. The main CSV has 64,876 columns and one row
+per day. Schema 15 adds four counts for antibiotic use in hospital and new
+physical courses. It retains the 92 counts for 30-day case fatality (Figure 15)
 and 50 external treatment and recovery fields. Ten daily event counts retain every infection by primary syndrome. Eight window vectors summarise the four
 persistent STIs, [bone and joint infections](docs/v3_full_output_reporting_reference.md#bone-and-joint-window),
 [CDI](docs/v3_full_output_reporting_reference.md#cdi-window), [bloodstream involvement](docs/v3_full_output_reporting_reference.md#bloodstream-window)

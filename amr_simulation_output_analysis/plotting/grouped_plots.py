@@ -1687,25 +1687,18 @@ def _draw(df, config, run_identifier, size, savefig, policy_rows=(), *, before_l
             axes9[0].set_axis_off()
         
         # 2. Polypharmacy Distribution Over Time (top-right, panel 9b)
-        polypharmacy_cols = ['people_on_1_drug', 'people_on_2_drugs', 'people_on_3plus_drugs']
+        polypharmacy_cols = ['currently_taking_drug_count', 'taking_two_drugs_count']
         if all(col in df.columns for col in polypharmacy_cols):
-            print("Processing polypharmacy data")
-            
-            # Apply smoothing to polypharmacy data like other plots
-            people_1_smooth = pd.Series(df['people_on_1_drug']).rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean()
-            people_2_smooth = pd.Series(df['people_on_2_drugs']).rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean()
-            people_3plus_smooth = pd.Series(df['people_on_3plus_drugs']).rolling(window=SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean()
-            
-            # Create stacked area plot showing polypharmacy distribution
-            axes9[1].stackplot(df['time_in_years'], 
-                              people_1_smooth, 
-                              people_2_smooth, 
-                              people_3plus_smooth,
-                              labels=['1 Drug', '2 Drugs', '≥3 Drugs'],
-                              colors=['lightblue', 'orange', 'red'],
-                              alpha=0.8)
-            
-            axes9[1].set_title('Polypharmacy Distribution Over Time')
+            # The historical one/two/three-plus cells are uncollected. The
+            # observed second counter includes everyone taking at least two.
+            users = df['currently_taking_drug_count']
+            multiple = df['taking_two_drugs_count']
+            counts = pd.DataFrame({'One antibiotic': users - multiple,
+                                   'Two or more': multiple})
+            smoothed = counts.rolling(SMOOTHING_WINDOW_DAYS, min_periods=1, center=True).mean()
+            axes9[1].stackplot(df['time_in_years'], *smoothed.to_numpy().T,
+                               labels=counts.columns, colors=['lightblue', 'orange'], alpha=0.8)
+            axes9[1].set_title('Concurrent antibiotic use')
             axes9[1].set_xlabel('Time (Years)')
             axes9[1].set_ylabel('Number of People')
             axes9[1].set_ylim(bottom=0)

@@ -42,7 +42,7 @@ for the snapshot alone. Both standalone commands require `--simulation-csv`.
 Job Runner supplies its own `--csv`, selection and cache directory
 automatically.
 
-A run with the committed defaults produces a 64,872-column main CSV
+A run with the committed defaults produces a 64,876-column main CSV
 (`simulation_summary_<id>.csv`) and a 31,504-column regional resistance CSV.
 A local run from a settings JSON omits the regional file. Keep the run
 manifest (`run_manifest_<id>.json`) beside the main CSV. The plot reader uses
@@ -111,21 +111,26 @@ for a snapshot. The [earlier engine](../README.md#runs-from-the-earlier-engine)
 wrote a different output format with a shorter reporting window. Use the
 reader from its own revision for its reports.
 
-**Stage 5A(ii)(b).** Use a fresh schema-14 baseline run for the complete
+**Stage 5A(iv).** The current summary has an additional versioned section
+`Antibiotic use observations (5Aiv-v1)` containing the totals behind Figures
+1 and 3. The frozen v2 reference files still document the historical targets.
+The revised consumption checks are separate and unscored. Use the same code
+revision and complete 2022–2025 window for each run in a report.
+
+**Stage 5A(ii)(b).** Use a fresh schema-15 baseline run for the complete
 clinical comparisons. Search its calibration snapshot for **Clinical pathways
 by organism and primary syndrome**. The final counts table supplies both Figure
-13 and S9 for local or Job Runner analysis. The new column is at the end of the
-main CSV. The scientific inputs, clinical decisions and regional CSV are unchanged.
+13 and S9 for local or Job Runner analysis. The episode vector precedes the four antibiotic counters. The scientific inputs, clinical decisions and regional CSV are unchanged.
 
 [Stage 4C(ii)(c)](../model_description/v3/MODEL_DESCRIPTION.md#bloodstream-involvement-and-clinical-evidence) adds ten daily syndrome event counts and the [bloodstream window](v3_full_output_reporting_reference.md#bloodstream-window) to the main CSV. **Syndrome Incidence Breakdown** counts every accepted infection, including two organisms acquired by one person on the same day. The earlier person counts remain available. Search the calibration text for **Bloodstream involvement among infections** to see rates by organism, the distribution of primary sites among bloodstream cases and the proportion of infections at each site that spread. The latter two measures have different denominators.
 
-[Stage 4B(iii)](../model_description/v3/MODEL_DESCRIPTION.md#cdi-report) adds the [CDI window](v3_full_output_reporting_reference.md#cdi-window) to the main CSV. The CDI section of the calibration text covers symptomatic incidence, carriage after treatment, 30- and 90-day exposure histories and three definitions of recurrence. Use a fresh simulation with the matching schema 14 analysis. The [calibration checklist](V3_CALIBRATION_CHECKLIST.md) records the planned comparisons.
+[Stage 4B(iii)](../model_description/v3/MODEL_DESCRIPTION.md#cdi-report) adds the [CDI window](v3_full_output_reporting_reference.md#cdi-window) to the main CSV. The CDI section of the calibration text covers symptomatic incidence, carriage after treatment, 30- and 90-day exposure histories and three definitions of recurrence. Use a fresh simulation with the matching schema 15 analysis. The [calibration checklist](V3_CALIBRATION_CHECKLIST.md) records the planned comparisons.
 
-[Stage 4B(ii)](../model_description/v3/MODEL_DESCRIPTION.md#bone-joint) adds one [bone and joint observation vector](v3_full_output_reporting_reference.md#bone-and-joint-window) to the main CSV. The calibration summary uses it for incidence, clinical outcomes, treatment lengths and antibiotic use in 2022–25. Use a fresh run with the schema 14 analysis code.
+[Stage 4B(ii)](../model_description/v3/MODEL_DESCRIPTION.md#bone-joint) adds one [bone and joint observation vector](v3_full_output_reporting_reference.md#bone-and-joint-window) to the main CSV. The calibration summary uses it for incidence, clinical outcomes, treatment lengths and antibiotic use in 2022–25. Use a fresh run with the schema 15 analysis code.
 
 [Stage 4B(i)](../model_description/v3/MODEL_DESCRIPTION.md#persistent-stis) retains all four STI categories, including acquired syphilis, within the 40 active categories. Use the new STI section of the calibration snapshot for prevalence, treatment choice, duration, incidental exposure and susceptibility information. The reader uses [four summary vectors](v3_full_output_reporting_reference.md#sti-window) on day 35,039. It excludes the historical STI carriage and mortality comparisons, the M. genitalium incidence placeholder and syphilis resistance benchmarks from fitting. The frozen reference files themselves are unchanged.
 
-[Stage 4A treatment outputs](v3_full_output_reporting_reference.md#external-treatment-and-recovery) are in the main CSV and the calibration text report. The 42 organism positions are retained. Two are reserved and excluded from clinical comparisons. The 40 active incidence references sum to 19.8364% per year. Drug shares include external treatment and the historical rifamycin share is excluded from scoring until recalibration. Scores should only be compared within the same model and reporting revision.
+[Stage 4A treatment outputs](v3_full_output_reporting_reference.md#external-treatment-and-recovery) are in the main CSV and the calibration text report. The 42 organism positions are retained. Two are reserved and excluded from clinical comparisons. The 40 active incidence references sum to 19.8364% per year. Drug shares include external treatment. Stage 5A(iv) removes daily users and drug-class shares from the diagnostic score. Scores should only be compared within the same model and reporting revision.
 
 The current definition, `amr.v3.summary.v2`, takes its targets from commit
 `c437b6721039a0a21d61745ce94d68e81a767003` and compares them with current
@@ -139,7 +144,7 @@ Do not combine snapshots or compare scores across definitions.
 | Annual or daily comparison | Point | Display range |
 |---|---:|---:|
 | Infection deaths per year (millions) | 7.7 | 5.7–10.2 |
-| People on antibiotics on an average day (millions) | 100 | 70–150 |
+| People on antibiotics on an average day (millions) | Unscored | 100–170 (sensitivity) |
 | Annual infection incidence (%) | 20 | 15–30 |
 | Bacterial sepsis episodes per year (millions) | 70 | 50–100 |
 
@@ -238,8 +243,11 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
 - **Figure 3** counts current drug-days across the 61 prescribable antibiotics.
   A person on two drugs for one day contributes two drug-days. Nalidixic acid
   counts towards both quinolones (J01M) and the denominator. The report
-  applies this grouping when it reads the pinned targets, preserving their
-  numerical values and original keys. The physical vectors retain 62 slots.
+  now pools 2022–2025 before taking percentages. The WHO subplot compares
+  five aligned ATC groups with country median DDD shares and interquartile
+  ranges. The AWaRe panel is independent of the internal reserve classification.
+  Both secondary panels exclude rifampicin. These descriptive comparisons
+  replace the single-year target bars. The physical vectors retain 62 slots.
   V3 excludes the topical-only retapamulin slot from exposure totals and
   from infection, carriage and regional resistance comparisons. Fusidic
   acid represents systemic exposure. The frozen resistance reference still
@@ -273,7 +281,7 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   the median and the 5th and 95th percentiles. No site and no organism is a
   distinct-person statistic. A single admission or death can appear in more
   than one concurrent episode.
-- **Figure 15** uses the 92 `cfr30_` columns of the schema-14 main CSV. Each row
+- **Figure 15** uses the 92 `cfr30_` columns of the schema-15 main CSV. Each row
   of the figure compares resistant (red) and susceptible (blue) episodes for
   one model marker. Shading gives the broad mortality band for the resistant
   group in [WHO BPPL 2024, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43).
@@ -399,7 +407,7 @@ scope. Background and toxicity counts have broader coverage. The combined
 curve adds the reported causes. It does not estimate regional all-cause
 mortality. The same distinction applies to the regional age charts.
 
-The calibration snapshot and paper Figure 14 can use the schema-14 main CSV
+The calibration snapshot and paper Figure 14 can use the schema-15 main CSV
 without the optional scoped-death CSV. Keep its matching run manifest.
 The reader checks the main CSV digest, run and repeat, ordered header, source
 commit and executable identity. Each day, age counts must sum to their region

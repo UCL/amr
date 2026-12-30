@@ -99,10 +99,15 @@ pub enum DailyScalar {
     DeathsBackgroundInHospitalWithActiveInfection,
     DeathsInfectionInHospital,
     DeathsWithSeriousUnderlyingIllness,
+    /// End-of-day inpatient stocks and physical course starts across all settings.
+    InpatientAntibioticUsers,
+    InpatientAntibioticDrugDays,
+    InpatientMultipleAntibioticUsers,
+    AntibioticCourseStarts,
 }
 
 impl DailyScalar {
-    pub const COUNT: usize = Self::DeathsWithSeriousUnderlyingIllness as usize + 1;
+    pub const COUNT: usize = Self::AntibioticCourseStarts as usize + 1;
 }
 
 /// B19/B24 trailing-365-retained-row fields in exact current-v1 Full order.

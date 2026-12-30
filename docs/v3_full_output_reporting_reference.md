@@ -9,10 +9,10 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-Schema **14** has **64,872 columns**. It preserves the existing column
-positions from schema 13 and appends one clinical episode vector.
+Schema **15** has **64,876 columns**. It preserves the existing column
+positions from schema 14 and appends four antibiotic counts.
 The header-line SHA-256 is
-`9fdc967ed3f9eda792f1db219cc9743c277e4b372a8fa07fc75854366615662a`.
+`b11bd2acaf198e0358165cf9619e5ff464e6713066a6930b7b1d463034c33f8a`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -33,7 +33,7 @@ production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
 Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts. The CDI field holds 628 counts on the reporting day and a two-zero marker otherwise. The bloodstream and clinical pathway fields hold 840 and 11,340 counts respectively on that day and the same two-zero marker otherwise.
-Expanding these gives **80,010 numeric elements on the complete window row (67,208 on other rows)**. Column, expanded-element,
+Expanding these gives **80,014 numeric elements on the complete window row (67,212 on other rows)**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -303,9 +303,29 @@ Each cell follows incident infections to clearance, death or 31 December 2025. P
 - For the distribution of origins, divide each involved subset by the total involved across all sites for that organism. Include primary systemic disease. Report the three Salmonella groups separately and as a subtotal because site 4 includes systemic proxies.
 - For the proportion spreading, divide each secondary count by all acquisitions at that site and for that organism. The denominator includes asymptomatic infections. An empty denominator is reported as `n/a`.
 
+## Inpatient antibiotic use and course starts
+
+Schema 15 appends these daily counts after the clinical pathway vector. Earlier
+columns retain their positions. Inpatients are survivors classified by hospital
+status at the start of the day, consistent with number_in_hospital. Treatments
+are current at day end and include external indications.
+
+| Index | Column | Measurement |
+|---:|---|---|
+| 64872 | inpatient_antibiotic_users | Distinct inpatients taking any antibiotic |
+| 64873 | inpatient_antibiotic_drug_days | Current inpatient person-drug pairs |
+| 64874 | inpatient_multiple_antibiotic_users | Distinct inpatients on at least two drugs |
+| 64875 | antibiotic_course_starts | Current person-drug pairs newly started or restarted today in all settings |
+
+The earlier new_drug_initiations_count counts people with one or more such
+starts. A continuation or a second indication using the same physical course
+does not count again. A same-day stop before the observation is excluded.
+For concurrent use, taking_two_drugs_count includes people taking three or
+more drugs. The old separate multiplicity bins remain compatibility zeros.
+
 ## Clinical pathways
 
-The last main-CSV column, `episode_pathway_window` (zero-based position 64871),
+The main-CSV column, `episode_pathway_window` (zero-based position 64871),
 contains 11,340 semicolon-separated counts on step 35039 of a complete 2022–25
 baseline window. Other rows and incomplete windows use `0;0`. The marker
 does not represent observed zero events. No new file or daily history is needed.
@@ -349,7 +369,7 @@ an organism or site percentage. Use an unavailable value for a zero denominator.
 
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,872 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,876 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not
@@ -373,7 +393,7 @@ the definition of MDR-TB (upstream `95c9a51`; DR-08, aligned 19 October
 
 ### Sepsis episodes from Stage 4C(i)
 
-The Stage 4C(i) sepsis fields retain their earlier positions in schema 14. For comparisons across revisions, check the source commit. Earlier runs could count a one-day interruption as a new onset and miss effective therapy on the day of definitive clearance. Regenerate the simulation to use the revised definitions.
+The Stage 4C(i) sepsis fields retain their earlier positions in schema 15. For comparisons across revisions, check the source commit. Earlier runs could count a one-day interruption as a new onset and miss effective therapy on the day of definitive clearance. Regenerate the simulation to use the revised definitions.
 
 - B07 counts new episodes per person. The person's last septic flag must have been clear for two consecutive days before another onset counts. The recovery day counts as the first day. A new organism can have its own onset during the same person-level episode.
 - S10 and B21–B22 use organism episodes. If the same infection resumes sepsis after one clear day, the original onset, antibiotic context, time to first effective treatment and mortality clock are retained. Clinical assessment and treatment remain immediate. The minimum time to another recovery draw uses the current uninterrupted spell.

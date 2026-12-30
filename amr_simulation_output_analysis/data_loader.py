@@ -223,7 +223,7 @@ def _requested_source_columns(
         enabled_detail_plots=enabled_detail_plots,
     )
     if omit_hospital_sums:
-        # Schema 14 supplies the split positive counts (S64/S65) for every
+        # Schema 15 supplies the split positive counts (S64/S65) for every
         # snapshot pair. Only the optional hospital chart still needs S67.
         selected = [name for name in selected if "_sum_any_r_hospital_" not in name]
         if batch is not None:

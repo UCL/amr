@@ -301,8 +301,26 @@ fn b18_post_rule_start_projection_uses_surviving_courses_and_distinct_people() {
         TreatmentStartOutcome::Started
     );
 
+    // Person 0 also arrived today. Only person 3 has a treated inpatient day.
+    assert!(shard.care_population.admit(0, 100));
+    shard.schema6_classification_tags.insert(0, (0, false));
+    assert!(shard.care_population.admit(1, 100));
+    assert!(shard.care_population.admit(2, 100));
+    // Person 2 arrived today and person 3 left. Use their original status.
+    shard.schema6_classification_tags.insert(2, (0, false));
+    shard.schema6_classification_tags.insert(3, (0, true));
     shard.daily_summary.begin_day(true);
     shard.finish_current_treatment_outputs(u64::from(day));
+    // Two new drugs for person 0, a stopped course for 1, a refresh for 2
+    // and a continuing course for 3, who began the day in hospital.
+    for (field, expected) in [
+        (DailyScalar::InpatientAntibioticUsers, 1),
+        (DailyScalar::InpatientAntibioticDrugDays, 1),
+        (DailyScalar::InpatientMultipleAntibioticUsers, 0),
+        (DailyScalar::AntibioticCourseStarts, 2),
+    ] {
+        assert_eq!(shard.daily_summary.scalar_for_test(field), expected);
+    }
     assert_eq!(
         shard
             .daily_summary

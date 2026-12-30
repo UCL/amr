@@ -34,7 +34,7 @@ class EpisodePathwayTests(unittest.TestCase):
         return frame
 
     def test_window_validation_and_independent_denominators(self):
-        self.assertEqual(self.header[-1], ep.COLUMN)
+        self.assertEqual(self.header[64871], ep.COLUMN)
         self.assertIn(ep.COLUMN, get_required_columns(self.header))
         frame = self.frame()
         self.assertIsNone(ep.from_window(frame.iloc[:-1], self.organisms, 8200000000))

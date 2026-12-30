@@ -9686,11 +9686,15 @@ impl GenotypeShard {
     fn finish_current_treatment_outputs(&mut self, timestep: u64) {
         debug_assert!(self.daily_summary.enabled());
         // Current-v1 B18 is an end-of-day state projection: a same-day course
-        // that has already stopped is absent, a surviving start or refresh
+        // that has already stopped is absent, a surviving start
         // retains today's initiation date, and infection is intersected only
         // after D18 progression. This method runs at that post-rule boundary
         // and shares the existing sparse traversal of current-treatment people.
         let mut new_drug_initiations = 0u64;
+        let mut course_starts = 0u64;
+        let mut inpatients = 0u64;
+        let mut inpatient_drug_days = 0u64;
+        let mut inpatient_multiple = 0u64;
         let mut new_drug_initiations_with_active_infection = 0u64;
         let clinical_infections_by_person = &self.active_clinical_infections_by_person;
         let mut empiric = 0u64;
@@ -9720,7 +9724,8 @@ impl GenotypeShard {
             let mut saw_other_no_active = false;
             let mut saw_unknown = false;
             let mut due_courses = 0u64;
-            let mut started_today = false;
+            let mut starts_today = 0u64;
+            let mut current_drugs = 0u64;
             // Every current course is active, even at zero level. The active
             // list also contains stopped courses with residual levels.
             for exposure in treatments.active_records_for_person(person) {
@@ -9734,7 +9739,10 @@ impl GenotypeShard {
                         .or_default() += 1;
                     telemetry_on_drug[exposure.drug as usize] += 1;
                 }
-                started_today |= u64::from(exposure.current_start_day) == timestep;
+                // One physical course can serve several indications. Changes of
+                // indication do not reset its current_start_day.
+                current_drugs += 1;
+                starts_today += u64::from(u64::from(exposure.current_start_day) == timestep);
                 if ordinary & (1u64 << exposure.drug) == 0 {
                     continue;
                 }
@@ -9807,7 +9815,19 @@ impl GenotypeShard {
                 }
             }
 
-            if started_today {
+            // Match number_in_hospital: day-end survivors classified at
+            // day start. The sparse tags retain admissions and discharges.
+            let in_hospital = self
+                .schema6_classification_tags
+                .get(&person)
+                .map_or_else(|| self.care_population.is_hospitalized(person), |tag| tag.1);
+            if in_hospital {
+                inpatients += 1;
+                inpatient_drug_days += current_drugs;
+                inpatient_multiple += u64::from(current_drugs >= 2);
+            }
+            if starts_today > 0 {
+                course_starts += starts_today;
                 new_drug_initiations += 1;
                 new_drug_initiations_with_active_infection +=
                     u64::from(clinical_infections_by_person[person] != 0);
@@ -9828,6 +9848,16 @@ impl GenotypeShard {
             }
         }
         let external_only = daily_summary.external_counts_mut()[external::EXTERNAL_ONLY];
+        daily_summary.set_scalar(DailyScalar::InpatientAntibioticUsers, inpatients);
+        daily_summary.set_scalar(
+            DailyScalar::InpatientAntibioticDrugDays,
+            inpatient_drug_days,
+        );
+        daily_summary.set_scalar(
+            DailyScalar::InpatientMultipleAntibioticUsers,
+            inpatient_multiple,
+        );
+        daily_summary.set_scalar(DailyScalar::AntibioticCourseStarts, course_starts);
         daily_summary.set_scalar(DailyScalar::NewDrugInitiationsCount, new_drug_initiations);
         daily_summary.set_scalar(
             DailyScalar::NewDrugInitiationsCountInfected,

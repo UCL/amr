@@ -19,7 +19,7 @@ from .cache_provenance import SourceChangedError, assert_source_unchanged, sourc
 
 logger = logging.getLogger(__name__)
 _MAPPING = Path(__file__).resolve().parents[1] / "docs/v1_current_v3_full_field_mapping.tsv"
-_SCHEMA_COLUMNS = 64_872
+_SCHEMA_COLUMNS = 64_876
 
 
 class NativeInputError(ValueError):
@@ -41,7 +41,7 @@ def check_run_rows(frame: pd.DataFrame, expected_run_id: int | None = None) -> N
     # and missing values must not compare equal to policy 0 or run ID 1.
     for name, expected, label in (
         ("run_id", expected_run_id, "run IDs"),
-        ("simulation_summary_schema_version", 14, "schema versions"),
+        ("simulation_summary_schema_version", 15, "schema versions"),
         ("policy_option", 0, "policy options"),
     ):
         values = frame.get(name)
@@ -92,12 +92,12 @@ class NativePlotColumns:
 def _full_schema() -> tuple[tuple[str, ...], frozenset[str]]:
     """Load the canonical header and its reviewed column families once."""
     header = (_MAPPING.parents[1] / "inputs/full-output-header.csv").read_bytes()
-    if hashlib.sha256(header).hexdigest() != "9fdc967ed3f9eda792f1db219cc9743c277e4b372a8fa07fc75854366615662a":
-        raise NativeInputError("Unexpected schema-14 CSV header")
+    if hashlib.sha256(header).hexdigest() != "b11bd2acaf198e0358165cf9619e5ff464e6713066a6930b7b1d463034c33f8a":
+        raise NativeInputError("Unexpected schema-15 CSV header")
     names = tuple(header.decode("utf-8").rstrip("\n").split(","))
     table = _MAPPING.read_bytes()
-    if hashlib.sha256(table).hexdigest() != "3cf0cc33a5b9038de0b5de68bdc2bf009357541352ab2917657ba134b54c2337":
-        raise NativeInputError("Unexpected schema-14 field definitions")
+    if hashlib.sha256(table).hexdigest() != "0efd1483707d7778ab39a8805414bf31726ad224dff02adae14351d073c533e0":
+        raise NativeInputError("Unexpected schema-15 field definitions")
     seen = set()
     unavailable = set()
     for row in csv.DictReader(table.decode("utf-8").splitlines(), delimiter="\t"):
@@ -109,12 +109,12 @@ def _full_schema() -> tuple[tuple[str, ...], frozenset[str]]:
             for offset in range(int(row["width"])):
                 index = base + offset * int(row["step"])
                 if index in seen or not 0 <= index < len(names):
-                    raise NativeInputError(f"Invalid schema-14 field position {index}")
+                    raise NativeInputError(f"Invalid schema-15 field position {index}")
                 seen.add(index)
                 if row["status_class"] == "compatibility-zero":
                     unavailable.add(names[index])
     if len(seen) != len(names) or len(names) != _SCHEMA_COLUMNS or len(unavailable) != 4_285:
-        raise NativeInputError("Incomplete schema-14 field definitions")
+        raise NativeInputError("Incomplete schema-15 field definitions")
     return names, frozenset(unavailable)
 
 
@@ -266,7 +266,7 @@ def native_plot_columns(path: Path, fingerprint: dict, columns: list[str]) -> Na
     native = _verified_columns(path, fingerprint, columns, verified)
     logger.warning(
         "AMR leaves %s compatibility fields unmeasured. Plots exclude those fields, "
-        "including polypharmacy, carriage duration, infection resolution and drug scores. "
+        "including historical drug-count bins, carriage duration, infection resolution and drug scores. "
         "Affected panels or charts may be unavailable.",
         f"{len(native.unavailable):,}",
     )
@@ -314,7 +314,7 @@ def _verified_columns(
 
     header, unavailable = _full_schema()
     if tuple(columns) != header:
-        raise NativeInputError("Native plot CSV header differs from the ordered schema-14 mapping")
+        raise NativeInputError("Native plot CSV header differs from the ordered schema-15 mapping")
     with path.open(encoding="utf-8", newline="") as stream:
         reader = csv.reader(stream)
         next(reader, None)
@@ -324,6 +324,6 @@ def _verified_columns(
         row_run_id = int(first[3])
     except (IndexError, ValueError) as error:
         raise NativeInputError("Native plot CSV has an invalid run ID") from error
-    if len(first) != len(header) or first[1] != "14" or row_run_id != run_id:
+    if len(first) != len(header) or first[1] != "15" or row_run_id != run_id:
         raise NativeInputError("Native plot CSV has an unexpected schema version or run ID")
     return NativePlotColumns(run_id, digest, unavailable)

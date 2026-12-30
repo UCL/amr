@@ -9,6 +9,30 @@ import re
 
 
 SOURCES = {
+    "aware25": (
+        "WHO AWaRe classification (2025)",
+        "https://www.who.int/publications/i/item/B09489",
+    ),
+    "awareList": (
+        "WHO Antibiotics Portal · group by formulation",
+        "https://aware.essentialmeds.org/list",
+    ),
+    "glassFig9": (
+        "WHO GLASS 2022 · Figure 9, subgroup shares across 60 reporting areas",
+        "https://iris.who.int/bitstream/handle/10665/381094/9789240108127-eng.pdf#page=23",
+    ),
+    "overlap": (
+        "Outpatient prescription, DDD and therapy-day measures (2019)",
+        "https://academic.oup.com/ofid/article/6/Supplement_2/S62/5604687",
+    ),
+    "ecdcPPS": (
+        "ECDC · acute hospital point prevalence survey 2022–2023",
+        "https://www.ecdc.europa.eu/sites/default/files/documents/healthcare-associated-point-prevalence-survey-acute-care-hospitals-2022-2023.pdf#page=70",
+    ),
+    "globalPPS": (
+        "Versporten et al. · Global PPS in 53 countries",
+        "https://pubmed.ncbi.nlm.nih.gov/29681513/",
+    ),
     "gbd19": (
         "Ikuta et al. · GBD 2019, 33 bacterial pathogens",
         "https://pubmed.ncbi.nlm.nih.gov/36423648/",
@@ -359,7 +383,7 @@ GROUPS = (
     ),
     (
         "1", "Review evidence",
-        "Newer mortality and antibiotic volume evidence is under review. The model uses a fixed scaling population.",
+        "Newer mortality evidence is under review. The model uses a fixed scaling population.",
         "gbd23 klein ddd glass who26",
     ),
     (
@@ -388,9 +412,19 @@ GROUPS = (
         "vb klein18 browne esac glassuse aware atc feder",
     ),
     (
-        "3 9", "Review evidence",
-        "Interpret drug volume, exposure days and people separately.",
-        "klein ddd glass who26",
+        "1 3 9", "Antibiotic exposure",
+        "Sales volume, days of therapy and treated people have different units. The 100–170 million user and 12–21 drug-day ranges are illustrative model assumptions.",
+        "klein ddd glass overlap",
+    ),
+    (
+        "3", "Drug class comparisons",
+        "Country medians and interquartile ranges are shares of DDDs. The Access comparison uses reported consumption. Model shares count current drug-days.",
+        "glassFig9 aware25 awareList who26",
+    ),
+    (
+        "1 3 9", "Review evidence",
+        "Inpatient studies provide context for hospital use. They do not supply targets for all treated people.",
+        "ecdcPPS globalPPS",
     ),
     (
         "4", "Organism mortality",

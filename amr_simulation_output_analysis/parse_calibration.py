@@ -29,9 +29,9 @@ import numpy as np
 import pandas as pd
 
 if __package__:
-    from . import episode_pathways
+    from . import antibiotic_use, episode_pathways
 else:
-    import episode_pathways
+    import antibiotic_use, episode_pathways
 
 # ---------------------------------------------------------------------------
 # Encoding correction
@@ -113,6 +113,8 @@ _SECTION_PATTERNS: list[tuple[str, str]] = [
     ("Block Scores",                              "block_scores"),
     ("Largest Contributors",                      "largest_contributors"),
     ("Drug Class Share (",                        "drug_class_share_window"),  # archived snapshots
+    ("Drug Class Shares 2022-2025",             "drug_class_share"),
+    (antibiotic_use.TITLE,                        "antibiotic_use"),
     ("Drug Class Share History",                  "drug_class_share"),
     ("Overall Infection Resistance",              "overall_resistance_header"),
     ("Microbiome Resistance",                     "microbiome_resistance"),
@@ -487,11 +489,13 @@ def parse_file(path: Union[str, Path]) -> dict:
         "resistance_per_bacteria":    ["Bacteria"],
         "resistance_per_drug":        ["Drug"],
         # Archived snapshots also tabulate the whole calibration window.
-        # drug_class_share holds the target-year table for every snapshot.
+        # Current snapshots use the full 2022–2025 window.
         "drug_class_share_window":    ["Class"],
     }
 
     parsed: dict = {"meta": meta}
+    if "antibiotic_use" in sec:
+        parsed["antibiotic_use"] = antibiotic_use.parse_counts(sec["antibiotic_use"][1:])
     if "pathway_counts" in sec:
         parsed["episode_pathways"] = episode_pathways.parse_counts(sec["pathway_counts"])
     for section_key, id_cols in _id_cols.items():
@@ -534,7 +538,7 @@ def parse_file(path: Union[str, Path]) -> dict:
 def validate_scoped_death_identity(meta: dict) -> None:
     """Check the evidence named in either supported death report format."""
     schema = meta.get("scoped_death_schema")
-    native = schema == "V3 Full schema 14"
+    native = schema == "V3 Full schema 15"
     if not native and schema != "amr.v3-scoped-infection-deaths.v1":
         raise ValueError(f"Unsupported scoped infection-death schema: {schema}")
     bindings = {
@@ -809,6 +813,10 @@ def aggregate(parsed_list: list[dict]) -> dict:
 
     # Keep exact counts and denominators per run. Percentages cannot be
     # recovered from the already rounded organism comparison table.
+    if any("antibiotic_use" in item for item in parsed_list):
+        if not all("antibiotic_use" in item for item in parsed_list):
+            raise ValueError("Cannot mix annual and 2022–2025 antibiotic reports")
+        agg["antibiotic_use"] = [item["antibiotic_use"] for item in parsed_list]
     if any("episode_pathways" in item for item in parsed_list):
         agg["episode_pathways"] = [item.get("episode_pathways") for item in parsed_list]
     for section, key_cols in _df_key_cols.items():

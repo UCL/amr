@@ -25,7 +25,7 @@ if __name__ == "__main__" and not __package__:
 import numpy as np
 import pandas as pd
 
-from . import bloodstream, bone_joint, cdi, episode_pathways, sti_treatment
+from . import antibiotic_use, bloodstream, bone_joint, cdi, episode_pathways, sti_treatment
 from .config import PlotConfig
 from .report_inputs import MANIFEST_SHA256, TOPICAL_ONLY_DRUGS, ReportInputError, ReportInputs, load_report_inputs
 from .data_loader import DataCache, get_csv_columns
@@ -1135,13 +1135,15 @@ def _gather_calibration_context(
     drug_class_df = _calculate_drug_class_table(
         year_df, targets.drug_class_targets, scale_factor, references=targets.references
     )
-    drug_class_history_df = _calculate_drug_class_history_table(
-        df,
-        df["calendar_year"],
-        targets.drug_class_targets,
-        simulation_start_year=config.start_year,
-        references=targets.references,
-    )
+    classes = (targets.drug_class_targets or {}).get("classes", [])
+    consumption = antibiotic_use.observations(year_df, classes)
+    if consumption is not None:
+        drug_class_history_df = antibiotic_use.class_table(consumption, classes)
+    else:
+        drug_class_history_df = _calculate_drug_class_history_table(
+            df, df["calendar_year"], targets.drug_class_targets,
+            simulation_start_year=config.start_year, references=targets.references,
+        )
     from .regional_overlap import take_regional_report
 
     regional_resistance_df = take_regional_report(
@@ -1221,6 +1223,7 @@ def _gather_calibration_context(
         "microbiome_df": microbiome_df,
         "drug_class_df": drug_class_df,
         "drug_class_history_df": drug_class_history_df,
+        "antibiotic_use": consumption,
         "resistance_df": resistance_df,
         "resistance_targets": resistance_targets,
         "regional_resistance_df": regional_resistance_df,
@@ -1848,7 +1851,8 @@ def _build_headline_table(
             continue
 
         sim_value = aggregations.get(key)
-        target_value = item.get("target")
+        # The frozen v2 user estimate is historical. Sales measure volume.
+        target_value = None if key == "people_on_antibiotics_millions" else item.get("target")
         delta = _format_delta(sim_value, target_value if isinstance(target_value, (int, float)) else None)
 
         rows.append({
@@ -3898,7 +3902,7 @@ def _calculate_calibration_score(
             continue
         key = str(metric.get("key") or "").strip()
         label = str(metric.get("label") or key).strip()
-        if not key or label not in headline_row_lookup:
+        if not key or key == "people_on_antibiotics_millions" or label not in headline_row_lookup:
             continue
         row = headline_row_lookup[label]
         simulation = _coerce_float(row.get("Simulation"))
@@ -3955,37 +3959,8 @@ def _calculate_calibration_score(
 
     add_block("headline", _weighted_mean(headline_values), headline_target_count)
 
-    drug_usage_config = config.get("drug_usage") if isinstance(config.get("drug_usage"), dict) else {}
-    drug_usage_values: List[Tuple[Optional[float], float]] = []
-    drug_usage_target_count = 0
-    share_col = f"Share {targets.target_year} (%)"
-    target_col = f"Target {targets.target_year} (%)"
-    drug_tolerance = _coerce_float(drug_usage_config.get("absolute_tolerance_pp")) or 3.0
-    if not drug_class_history_df.empty and share_col in drug_class_history_df.columns and target_col in drug_class_history_df.columns:
-        for _, row in drug_class_history_df.iterrows():
-            simulation = _coerce_float(row.get(share_col))
-            target = _coerce_float(row.get(target_col))
-            label = str(row.get("Class") or "").strip()
-            if simulation is None or target is None or not label:
-                continue
-            # Frozen J04AB share predates explicit TB consumption. Its
-            # old value stays visible for audit but cannot define a fit.
-            if label == "Rifamycins (J04AB)":
-                continue
-            distance = _capped_distance(simulation - target, drug_tolerance, cap)
-            if distance is None:
-                continue
-            drug_usage_values.append((distance, 1.0))
-            drug_usage_target_count += 1
-            contributors.append({
-                "Block": CALIBRATION_SCORE_BLOCK_LABELS["drug_usage"],
-                "Target": label,
-                "Distance": distance,
-                "Detail": f"|Δ|={abs(simulation - target):.2f} pp, scale={drug_tolerance:.2f} pp",
-            })
-
-    add_block("drug_usage", _weighted_mean(drug_usage_values), drug_usage_target_count)
-
+    # Stage 5A(iv): historical shares compare unlike units. Keep the
+    # table argument for archived callers, without scoring annual or pooled shares.
     resistance_config = config.get("resistance") if isinstance(config.get("resistance"), dict) else {}
     resistance_weights = (
         resistance_config.get("component_weights")
@@ -4279,6 +4254,8 @@ def _write_calibration_score_summary(
     if isinstance(block_df, pd.DataFrame) and not block_df.empty:
         display_df = block_df.copy()
         display_df["Targets"] = display_df["Targets"].astype("Int64")
+        handle.write("The diagnostic score excludes daily antibiotic users and class shares. "
+                     "Weights are relative to the sum of available block weights.\n")
         handle.write("\nBlock Scores\n")
         handle.write(
             display_df.to_string(
@@ -4813,7 +4790,7 @@ def generate_calibration_summary(
                 headline_display.loc[incidence_mask, "Metric"] + " (3)"
             )
             handle.write("Headline Metrics\n")
-            handle.write(headline_display.to_string(index=False, float_format=lambda x: f"{x:,.2f}"))
+            handle.write(headline_display.to_string(index=False, float_format=lambda x: f"{x:,.2f}", na_rep="---"))
             handle.write("\n\n")
         else:
             handle.write("Headline Metrics\n(no metrics configured)\n\n")
@@ -5064,11 +5041,14 @@ def generate_calibration_summary(
                     "\u0394 2025",
                     drug_history_display["Share 2025 (%)"] - drug_history_display["Target 2025 (%)"],
                 )
-            handle.write("Drug Class Share History (simulation drug-day % vs. target %) (8)\n")
+            if context.get("antibiotic_use") is not None:
+                handle.write("Drug Class Shares 2022-2025 (all current drug-days, %) (8)\n")
+            else:
+                handle.write("Drug Class Share History (simulation drug-day % vs. target %) (8)\n")
             handle.write(
                 drug_history_display.to_string(
                     index=False,
-                    float_format=lambda x: f"{x:,.2f}",
+                    float_format=lambda x: f"{x:.6f}",
                     na_rep="---",
                 )
             )
@@ -5280,21 +5260,9 @@ def generate_calibration_summary(
             "    estimate of deaths attributable to antimicrobial resistance.\n"
         )
         handle.write(
-            "\n(2) Antibiotic use target: 100 million people on antibiotics on an average day.\n"
-            "    This target was revised downward because Klein et al. (2018, PNAS 115:E3463-E3470)\n"
-            "    is fundamentally a consumption paper reporting DDDs from sales data, not a direct\n"
-            "    count of unique people on treatment on an average day. Treating DDD totals as daily\n"
-            "    users tends to overstate person-prevalence because prescribed daily doses vary by\n"
-            "    drug and syndrome, some regimens exceed 1 DDD/day, and sales volumes include leakage\n"
-            "    from wastage, stock buffering, and non-human channels. Browne et al. (2021, Lancet\n"
-            "    Planetary Health 5:e893-e904) estimated 14.3 DDDs per 1,000 inhabitants per day\n"
-            "    globally in 2018 (95% uncertainty interval 13.2-15.6), which implies roughly 117\n"
-            "    million DDD-equivalents/day at a world population of 8.2 billion. WHO describes\n"
-            "    DDDs per 1,000 inhabitants per day as only a rough proxy for people treated; unique\n"
-            "    daily users should sit below that DDD total in a person-based model. The\n"
-            "    revised 100 million target therefore treats antibiotic prevalence as a pragmatic\n"
-            "    person-day calibration benchmark rather than a literal transcription of DDD-based\n"
-            "    consumption. It is not a published unique-user estimate.\n"
+            "\n(2) Current users count each person once each day, including external treatment.\n"
+            "    The 100 million point reference and its score gate have been retired.\n"
+            "    Sales in DDD depend on dose, age, combinations and coverage. See Stage 5A(iv).\n"
         )
         handle.write(
             "\n(3) Bacterial infection incidence target: 20% of the world population per year,\n"
@@ -5362,24 +5330,9 @@ def generate_calibration_summary(
             "    includes background deaths and shows the cause breakdown.\n"
         )
         handle.write(
-            "\n(8) Drug class share targets are derived from multiple surveillance sources.\n"
-            "    The 100 million daily users and class shares are provisional historical references.\n"
-            "    The frozen rifamycin target excludes the new TB exposure from its rationale and\n"
-            "    is omitted from scoring. The coverage scenarios below do not alter the full totals.\n"
-            "    Shares use all 61 eligible antibiotics. Nalidixic acid contributes to the quinolone\n"
-            "    group (J01M) and the total drug-days. Each concurrent drug counts separately.\n"
-            "    The model's 17-drug reserve group is separate from the WHO AWaRe categories.\n"
-            "    ECDC ESAC-Net (European Surveillance of Antimicrobial Consumption, annual reports,\n"
-            "    esac-net.europa.eu) provides class-level DDD/1000/day breakdowns for 30 EU/EEA\n"
-            "    countries. Klein et al. (2018, PNAS 115:E3463-E3470) provided global class-level\n"
-            "    consumption from IQVIA pharmaceutical sales data across 76 countries. WHO AWaRe\n"
-            "    classification reports (2019-2023) confirm Access-group antibiotics (penicillins,\n"
-            "    beta-lactam combinations, older cephalosporins, sulfonamides, nitrofurans,\n"
-            "    tetracyclines) account for ~60% of global consumption, Watch-group drugs\n"
-            "    (fluoroquinolones, macrolides, 3G cephalosporins) ~30%, and Reserve drugs <1%.\n"
-            "    Van Boeckel et al. (2014, Lancet Infect Dis 14:742-750) provided additional\n"
-            "    global class breakdowns. Historical targets (2000, 1975, 1950) are interpolated\n"
-            "    from class introduction dates and early adoption curves.\n"
+            "\n(8) Class shares count current drug-days, including H. pylori and TB. The WHO\n"
+            "    comparisons use a separate denominator excluding rifampicin. Historical class\n"
+            "    shares and daily user counts carry no weight in the current score.\n"
         )
         handle.write(
             "\n(9) Microbiome resistance simulation output (not calibrated). The simulation\n"
@@ -5428,6 +5381,8 @@ def generate_calibration_summary(
         organisms = _ordered_bacteria_slugs_from_columns(df)
         bloodstream.write_summary(handle, df, organisms)
         episode_pathways.write_summary(handle, df, organisms, targets.world_population)
+        if context.get("antibiotic_use") is not None:
+            antibiotic_use.write_summary(handle, context["antibiotic_use"], targets.world_population)
 
     return output_path
 

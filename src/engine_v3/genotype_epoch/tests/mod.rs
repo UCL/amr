@@ -1916,6 +1916,10 @@ const DAILY_SCALAR_ORDER: [DailyScalar; DailyScalar::COUNT] = [
     DailyScalar::DeathsBackgroundInHospitalWithActiveInfection,
     DailyScalar::DeathsInfectionInHospital,
     DailyScalar::DeathsWithSeriousUnderlyingIllness,
+    DailyScalar::InpatientAntibioticUsers,
+    DailyScalar::InpatientAntibioticDrugDays,
+    DailyScalar::InpatientMultipleAntibioticUsers,
+    DailyScalar::AntibioticCourseStarts,
 ];
 
 /// Exhaustive per-bacteria count order for the normalized committed
