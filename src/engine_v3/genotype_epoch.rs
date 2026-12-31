@@ -19725,24 +19725,37 @@ impl GenotypeShard {
                         .schema6_targeted_starts
                         .get(&person)
                         .is_some_and(|mask| mask & (1u64 << bacteria_idx) != 0);
-                    let mut current_targeted_drug_mask = 0u64;
+                    // Use activity already applied before clearance. A same-day
+                    // clearance closes the episode but keeps this observation.
+                    // Identification and a genuine targeted start remain required
+                    // by the tracker. Only the intersection matters here.
+                    let effective = if observe_treatment {
+                        infection.output_effective_drug_mask(infection_idx)
+                    } else {
+                        0
+                    };
+                    let effective_targeted = effective != 0
+                        && treatments.records_for_person(person).any(|exposure| {
+                            exposure.is_current()
+                                && exposure.context == TreatmentUseContext::Targeted
+                                && effective & (1u64 << exposure.drug as usize) != 0
+                        });
+                    #[cfg(any(test, debug_assertions))]
                     if observe_treatment {
+                        let mut current_targeted = 0u64;
                         for exposure in treatments.records_for_person(person) {
-                            if !exposure.is_current()
-                                || exposure.context != TreatmentUseContext::Targeted
+                            if exposure.is_current()
+                                && exposure.context == TreatmentUseContext::Targeted
                             {
-                                continue;
+                                current_targeted |= 1u64 << exposure.drug as usize;
                             }
-                            current_targeted_drug_mask |= 1u64 << exposure.drug as usize;
                         }
+                        assert_eq!(
+                            effective_targeted,
+                            infection.output_effective_drug_mask(infection_idx) & current_targeted
+                                != 0
+                        );
                     }
-                    // As in the sepsis observer, credit activity applied before
-                    // clearance. The tracker still requires ID and a genuine
-                    // targeted start, and closes the episode exactly once.
-                    let effective_targeted = observe_treatment
-                        && infection.output_effective_drug_mask(infection_idx)
-                            & current_targeted_drug_mask
-                            != 0;
                     outputs.observe_diagnostic(
                         clinical_output_day,
                         clinical_origin_retained,
