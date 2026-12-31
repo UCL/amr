@@ -35,7 +35,7 @@ import numpy as np
 if __name__ == "__main__":
     matplotlib.use("Agg")
 
-from amr_simulation_output_analysis import wide_csv, worker_lifetime
+from amr_simulation_output_analysis import cache_provenance, wide_csv, worker_lifetime
 from amr_simulation_output_analysis.config import PlotConfig
 
 
@@ -76,7 +76,7 @@ def check_png(png):
 
 def png_pool(resources, workers):
     """Reuse the CPU and scratch allowances of already exited renderers."""
-    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="png-check")
+    pool = cache_provenance.CheckedPool(ThreadPoolExecutor(workers, thread_name_prefix="png-check"))
     # Join before the stack closes any anonymous files, including on interrupt
     # or partial submission. Only the parent may publish the checked bytes.
     resources.callback(pool.shutdown, cancel_futures=True)

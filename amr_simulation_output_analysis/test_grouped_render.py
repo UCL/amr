@@ -40,7 +40,7 @@ class GroupedRenderTests(unittest.TestCase):
 
     def test_requires_default_request_and_budget_after_other_workers(self):
         def eligible(config):
-            return render._eligible(self.frame, config, self.run, self.size)
+            return render._drawing_plan(self.frame, config, self.run, self.size)
 
         self.assertFalse(eligible(self.config))
         self.pending_details()
@@ -51,14 +51,16 @@ class GroupedRenderTests(unittest.TestCase):
             patch.object(wide_csv, "available_memory", return_value=90 * 1024**3) as memory,
         ):
             self.assertTrue(eligible(self.config))
-            self.assertTrue(render._eligible(self.frame, self.config, "718047_repeat_3", self.size))
-            self.assertFalse(render._eligible(self.frame, self.config, "718047_repeat_0", self.size))
+            self.assertTrue(render._drawing_plan(self.frame, self.config, "718047_repeat_3", self.size))
+            self.assertFalse(render._drawing_plan(self.frame, self.config, "718047_repeat_0", self.size))
             for overrides in (dict(dpi=72), dict(plot_style="classic"), dict(figure_format="svg"),
                               dict(smoothing_window_days=7), dict(policies_to_plot=[2]),
                               dict(create_grouped_figure_5=False), dict(show_plots=True)):
                 with self.subTest(overrides=overrides):
                     self.assertFalse(eligible(replace(self.config, **overrides)))
             cpu.return_value = 15
+            self.assertEqual(eligible(self.config), render._groups(4))
+            cpu.return_value = 12
             self.assertFalse(eligible(self.config))
             cpu.return_value = 20
             for allowance in (48 * 1024**3, None):
@@ -69,6 +71,40 @@ class GroupedRenderTests(unittest.TestCase):
             self.assertTrue(eligible(self.config))
             self.frame = self.frame.iloc[:-1]
             self.assertFalse(eligible(self.config))
+
+    def test_partial_budget_fits_only_complete_ordered_plans(self):
+        self.pending_details()
+        gib = 1024**3
+        for slots in range(7):
+            with (
+                self.subTest(slots=slots),
+                patch.object(render.detail_render, "drawing_budget", return_value=(30, (7 + 3 * slots) * gib)),
+            ):
+                plan = render._groups(render._capacity(len(self.frame)))
+                if slots < 2:
+                    self.assertEqual(plan, ())
+                    continue
+                self.assertEqual(len(plan), min(slots, 5))
+                self.assertEqual([i for group in plan for i in group], list(range(2, 12)))
+                lengths = list(map(len, plan))
+                self.assertLessEqual(max(lengths) - min(lengths), 1)
+                self.assertTrue(render._admitted(len(self.frame), len(plan)))
+                self.assertFalse(render._admitted(len(self.frame), len(plan) + 1))
+
+    def test_arrow_allocation_cannot_consume_a_planned_slot(self):
+        self.pending_details()
+        gib = 1024**3
+        with patch.object(render.detail_render, "drawing_budget") as budget:
+            budget.return_value = (41, 19 * gib + 1)
+            self.assertEqual(render._capacity(35040, staging=True), 3)
+            budget.return_value = (41, 18 * gib + 1)
+            self.assertTrue(render._admitted(35040, 3))
+            self.assertFalse(render._admitted(35040, 4))
+
+    def test_invalid_plan_rejected_before_reading_any_channel(self):
+        for plan in [(), ((2, 3),), ((3, 2), tuple(range(4, 12))), ((2, 2), tuple(range(4, 12)))]:
+            with self.subTest(plan=plan), self.assertRaisesRegex(ValueError, "drawing plan"):
+                list(render._records(dict.fromkeys(plan)))
 
     def test_grouped_admission_charges_arrow_staging_and_both_live_cohorts(self):
         gib = 1024**3
@@ -87,7 +123,7 @@ class GroupedRenderTests(unittest.TestCase):
                     with self.subTest(detail=detail, cpu=cpu_delta, memory=byte_delta):
                         cpu.return_value = 1 + 6 + detail + 5 + cpu_delta
                         memory.return_value = (4 * total + 2) // 3 + byte_delta
-                        self.assertEqual(render._admitted(rows), cpu_delta == byte_delta == 0)
+                        self.assertEqual(render._admitted(rows, 5), cpu_delta == byte_delta == 0)
 
     @unittest.skipUnless(hasattr(os, "memfd_create"), "Linux anonymous files required")
     def test_resource_loss_after_arrow_or_partial_launch_reaps_before_serial_retry(self):
@@ -130,7 +166,7 @@ class GroupedRenderTests(unittest.TestCase):
             patch.object(render.detail_render, "check_png") as check,
             self.assertRaisesRegex(RuntimeError, "Grouped PNG budget changed"),
         ):
-            render._images({}, 35040)
+            render._images(dict.fromkeys(render._groups(5)), 35040)
         self.assertNotIn(b"second", [call.args[0] for call in check.call_args_list])
 
     def test_new_fields_cannot_silently_disappear_from_a_worker(self):
@@ -161,7 +197,7 @@ class GroupedRenderTests(unittest.TestCase):
             raise OSError("spawn")
 
         with (
-            patch.object(render, "_eligible", return_value=True),
+            patch.object(render, "_drawing_plan", return_value=render._groups(5)),
             patch.object(render, "_start", side_effect=launch),
             patch.object(grouped, "_draw") as draw,
         ):
@@ -177,7 +213,7 @@ class GroupedRenderTests(unittest.TestCase):
             child.poll.return_value = status
             with (
                 self.subTest(status=status),
-                patch.object(render, "_eligible", return_value=True),
+                patch.object(render, "_drawing_plan", return_value=render._groups(5)),
                 patch.object(render, "_start", return_value=({child}, {})),
                 patch.object(grouped, "_draw", side_effect=self.record_draw),
             ):
@@ -194,7 +230,7 @@ class GroupedRenderTests(unittest.TestCase):
         for error in (ValueError, KeyboardInterrupt):
             with (
                 self.subTest(error=error),
-                patch.object(render, "_eligible", return_value=True),
+                patch.object(render, "_drawing_plan", return_value=render._groups(5)),
                 patch.object(render, "_start", return_value=(set(), {})),
                 patch.object(render, "_images", return_value=[(2, b"png", "", "")]),
                 patch.object(grouped, "_draw", side_effect=[None, error]),
@@ -248,7 +284,7 @@ class GroupedRenderTests(unittest.TestCase):
             image.verify()
 
         staged = {}
-        for pair in render._PAIRS:
+        for pair in render._groups(5):
             output = staged[pair] = io.BytesIO()
             for number in pair:
                 data = broken if number == 11 else good
@@ -257,7 +293,7 @@ class GroupedRenderTests(unittest.TestCase):
         for jobs, styles in ((staged, ["a", "a"]), ({}, ["a", "b"])):
             self.drawn = []
             with (
-                patch.object(render, "_eligible", return_value=True),
+                patch.object(render, "_drawing_plan", return_value=render._groups(5)),
                 patch.object(render, "_start", return_value=(set(), jobs)),
                 patch.object(render, "_admitted", return_value=True),
                 patch.object(render.detail_render, "_style_identity", side_effect=styles),
@@ -270,7 +306,7 @@ class GroupedRenderTests(unittest.TestCase):
     def test_parent_output_errors_are_not_retried(self):
         self.drawn = []
         with (
-            patch.object(render, "_eligible", return_value=True),
+            patch.object(render, "_drawing_plan", return_value=render._groups(5)),
             patch.object(render, "_start", return_value=(set(), {})),
             patch.object(render, "_images", return_value=[(2, b"png", "", "")]),
             patch.object(grouped, "_draw", side_effect=self.record_draw),
@@ -398,23 +434,28 @@ class GroupedRenderTests(unittest.TestCase):
         original = self.frame.copy(deep=True)
         serial = replace(self.config, output_dir=self.root / "serial")
         serial.output_dir.mkdir()
-        expected, actual = io.StringIO(), io.StringIO()
+        expected = io.StringIO()
         with plt.rc_context(), patch.object(grouped, "get_resistance_benchmark_table", return_value=None):
             plt.rcdefaults()
             plt.style.use("seaborn-v0_8")
             with redirect_stdout(expected):
                 grouped._draw(self.frame, serial, self.run, self.size, plt.savefig)
-            with (
-                redirect_stdout(actual),
-                patch.object(render, "_eligible", return_value=True),
-                patch.object(render, "_admitted", return_value=True),
-                patch.object(render, "_publish", wraps=render._publish) as publish,
-            ):
-                self.assertTrue(self.prepare())
-                publish.assert_called_once()
-
-        self.assertEqual(expected.getvalue(), actual.getvalue())
-        self.assertEqual(len(list(self.root.glob("*.png"))), 12)
-        for path in serial.output_dir.glob("*.png"):
-            self.assertTrue(path.read_bytes() == (self.root / path.name).read_bytes(), path.name)
+            for workers in (2, 4, 5):
+                directory = self.root / str(workers)
+                directory.mkdir()
+                self.config = replace(self.config, output_dir=directory)
+                actual = io.StringIO()
+                with (
+                    self.subTest(workers=workers),
+                    redirect_stdout(actual),
+                    patch.object(render, "_drawing_plan", return_value=render._groups(workers)),
+                    patch.object(render, "_admitted", return_value=True),
+                    patch.object(render, "_publish", wraps=render._publish) as publish,
+                ):
+                    self.assertTrue(self.prepare())
+                    publish.assert_called_once()
+                    self.assertEqual(expected.getvalue(), actual.getvalue())
+                    self.assertEqual(len(list(directory.glob("*.png"))), 12)
+                    for path in serial.output_dir.glob("*.png"):
+                        self.assertTrue(path.read_bytes() == (directory / path.name).read_bytes(), path.name)
         pd.testing.assert_frame_equal(self.frame, original, check_exact=True)
