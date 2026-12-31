@@ -10,6 +10,57 @@ from . import make_paper_tables as reports
 
 
 class ChartCoverageTests(unittest.TestCase):
+    def test_complete_chart_roster_and_pixels_are_checked_before_handoff(self):
+        from io import BytesIO
+        from types import SimpleNamespace
+        import json
+        from PIL import Image
+        from . import batch_reports
+        from .config import PlotConfig
+        from .plotting import grouped_plots
+
+        image = BytesIO()
+        Image.new("RGB", (10, 10), "navy").save(image, format="PNG")
+        png = image.getvalue()
+        with TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            root = home / "plots"
+            root.mkdir()
+            config = PlotConfig()
+            config.output_dir = root
+            config.simulation_run_id = "000042"
+            run = SimpleNamespace(staging=home, plots=root, threads=2)
+            groups = grouped_plots.selected_grouped_paths(config, "000042")
+            self.assertEqual(len(groups), 12)
+            for path in groups:
+                path.write_bytes(png)
+
+            (home / "other-details").write_text("{}")
+            (home / "charts").write_text("[]")
+            flag = "incidence_of_infection"
+            row = dict(status="unavailable", relative_paths=[], reason="No observations")
+            record = home / "chart-details"
+            record.write_text(json.dumps({flag: row}))
+            self.assertEqual(batch_reports._checked_plots(run, config)[1][flag], row)
+
+            chart = root / flag / "sample_incidence_by_region.png"
+            chart.parent.mkdir()
+            chart.write_bytes(png)
+            (home / "charts").write_text(json.dumps([["incidence", "sample", {}, 1]]))
+            row.update(status="rendered", relative_paths=[chart.relative_to(root).as_posix()], reason=None)
+            record.write_text(json.dumps({flag: row}))
+            self.assertEqual(batch_reports._checked_plots(run, config)[1][flag], row)
+            for path in (chart, sorted(groups)[0]):
+                for data in (None, b"", png[:-1], png[:32], b"bad" + png[-12:]):
+                    with self.subTest(path=path, length=None if data is None else len(data)):
+                        if data is None:
+                            path.unlink()
+                        else:
+                            path.write_bytes(data)
+                        with self.assertRaises((OSError, ValueError, SyntaxError)):
+                            batch_reports._checked_plots(run, config)
+                        path.write_bytes(png)
+
     def test_independent_families_keep_empty_reasons_and_partial_coverage(self):
         from .config import PlotConfig
         from . import node_analysis_protocol as node

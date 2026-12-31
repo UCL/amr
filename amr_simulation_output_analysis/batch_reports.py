@@ -12,6 +12,7 @@ Full and regional tables (full, regional), a read concurrency hint (threads)
 and verify(path, fingerprint) for native custody. No job or machine settings
 are read here.
 """
+from contextlib import ExitStack
 from pathlib import Path
 import hashlib
 import json
@@ -204,12 +205,16 @@ def _other_details(view, config):
     _write(view.root / "other-details", rows)
 
 
+# Start the longer figures first. The same plan is checked at handoff.
+_GROUPS = ((12,), (1,), (3,), (8, 4), (10, 11), (2, 6, 7), (5, 9))
+
+
 def render(run, index, count):
     """Assign complete figures or independent inputs to each supplied process."""
     config = _config(run)
     view = Inputs(run)
     grouped_plots.plt.style.use("seaborn-v0_8")
-    groups = ((12,), (1,), (3,), (8, 4), (10, 11), (2, 6, 7), (5, 9))
+    groups = _GROUPS
     if index == 0:
         config.output_dir = run.snapshot.parent
         with node.native_csv_verifier(run.verify):
@@ -232,22 +237,59 @@ def render(run, index, count):
         for number in numbers:
             grouped_plots._draw(
                 frame, grouped_render._only(config, number), config.simulation_run_id, (16, 10),
-                grouped_plots.plt.savefig, before_last=(lambda: None) if number == 12 else None,
+                grouped_plots.plt.savefig, native_reductions=True,
                 benchmark=view.benchmark,
             )
     else:
         _draw_details(view, config, index - 4 - len(groups), count - 4 - len(groups))
 
 
+def _checked_plots(run, config):
+    """Reconcile the whole drawing plan before moving the first file."""
+    grouped = grouped_plots.selected_grouped_paths(config, config.simulation_run_id)
+    assigned = [grouped_plots._grouped_figure_path(i, config, config.simulation_run_id)
+                for numbers in _GROUPS for i in numbers]
+    if len(assigned) != len(grouped) or set(assigned) != grouped:
+        raise ValueError("Grouped drawing plan differs from the selection")
+
+    charts = json.loads((run.staging / "charts").read_bytes())
+    planned = [run.plots / detail.chart_path(detail.detail_render.Chart(kind, name, settings, ()), config)
+               for kind, name, settings, _ in charts]
+    families = json.loads((run.staging / "chart-details").read_bytes())
+    declared = [run.plots / path for row in families.values() for path in row["relative_paths"]]
+    if len(set(planned)) != len(planned) or sorted(planned) != sorted(declared):
+        raise ValueError("Detail files differ from the drawing plan")
+
+    other = json.loads((run.staging / "other-details").read_bytes())
+    expected = grouped | set(planned)
+    for rows in (families, other):
+        for row in rows.values():
+            images = {run.plots / p for p in row["relative_paths"] if p.endswith(".png")}
+            if bool(images) != (row["status"] == "rendered"):
+                raise ValueError("Detail availability differs from its images")
+            expected.update(images)
+    actual = set(run.plots.rglob("*.png"))
+    if actual != expected or any(p.resolve(strict=True) != p for p in actual):
+        raise ValueError("Standard charts differ from the selected files")
+    # All writers have exited. Reuse their slots for bounded PNG decoding.
+    with ExitStack() as stack:
+        pool = detail.detail_render.png_pool(stack, min(run.threads, len(expected)))
+        tasks = [pool.submit(detail.detail_render.check_chart, image) for image in expected]
+        for task in tasks:
+            task.result()
+    return other, families
+
+
 def finish(run):
     """Only the owning process publishes the ordinary analysis manifest."""
     config = _config(run)
+    completed = _checked_plots(run, config)
     config.output_dir = run.outputs
     paths = node.NodePaths.from_cli(str(run.full.path), run.outputs, run.cache, run.source)
 
     def plots(_):
-        for name in ("other-details", "chart-details"):
-            detail.record_detail_results(json.loads((run.staging / name).read_bytes()))
+        for rows in completed:
+            detail.record_detail_results(rows)
         for path in run.plots.iterdir():
             path.rename(run.outputs / path.name)
 

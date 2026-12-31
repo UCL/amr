@@ -64,6 +64,9 @@ def check_png(png):
     """Check chunk integrity and decode the pixels before publication."""
     from PIL import Image
 
+    # Pillow can decode the final pixels even if the IEND checksum was lost.
+    if not png.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
+        raise ValueError("Missing PNG end marker")
     with Image.open(io.BytesIO(png), formats=["PNG"]) as image:
         # Limit decoded RGBA data to 128 MiB, even for highly compressed input.
         if image.width * image.height > 32 * 1024**2:
@@ -72,6 +75,13 @@ def check_png(png):
     # verify() consumes the stream and checks CRCs without inflating IDAT.
     with Image.open(io.BytesIO(png), formats=["PNG"]) as image:
         image.load()
+
+
+def check_chart(path):
+    """Verify a completed worker image before it leaves private staging."""
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= _MAX_PNG:
+        raise ValueError("Missing or invalid chart file")
+    check_png(path.read_bytes())
 
 
 def png_pool(resources, workers):

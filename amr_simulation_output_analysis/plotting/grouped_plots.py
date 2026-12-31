@@ -34,6 +34,13 @@ def _grouped_figure_path(fig_number: int, config: PlotConfig, run_identifier: Op
     extension = extension if extension.startswith('.') else f".{extension}"
     return config.output_dir / f"grouped_figure_{fig_number}{suffix}{extension}"
 
+
+def selected_grouped_paths(config, run_identifier):
+    """Return the paths selected for this output directory and policy."""
+    return {_grouped_figure_path(number, config, run_identifier) for number in range(1, 13)
+            if getattr(config, f"create_grouped_figure_{number}")}
+
+
 def create_grouped_plots(df, config=None, run_identifier: Optional[str] = None):
     """
     Create grouped plots for a single run. With multiple policies, stacked
@@ -132,6 +139,11 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
         handled = render_independent_figures(df, config, run_identifier, size)
     if not handled:
         _draw(df, config, run_identifier, size, plt.savefig, policy_rows)
+    from ..node_analysis_protocol import verified_plot_source
+    if verified_plot_source.get() is not None:
+        from .detail_render import check_chart
+        for path in selected_grouped_paths(config, run_identifier):
+            check_chart(path)
     print("[OK] Grouped plots (1-12) creation completed")
 
 
@@ -215,7 +227,7 @@ def _native_pair_percentages(df, entries, windows=None):
     return volume, safe_divide(total, samples)
 
 
-def _draw(df, config, run_identifier, size, savefig, policy_rows=(), *, before_last=None, benchmark=None):
+def _draw(df, config, run_identifier, size, savefig, policy_rows=(), *, before_last=None, benchmark=None, native_reductions=False):
     FIG_W, FIG_H = size
     SMOOTHING_WINDOW_DAYS = getattr(config, 'smoothing_window_days', 1095)
     PLOT_DPI = config.dpi
@@ -2051,7 +2063,7 @@ def _draw(df, config, run_identifier, size, savefig, policy_rows=(), *, before_l
                     })
 
             if pair_entries:
-                native = before_last is not None and not policy_rows
+                native = native_reductions and not policy_rows
                 daily = _native_pair_percentages(df, pair_entries) if native else None
                 if daily is not None:
                     vol_weighted_pct, unweighted_pct = daily

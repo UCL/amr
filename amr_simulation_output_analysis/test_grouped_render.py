@@ -182,7 +182,7 @@ class GroupedRenderTests(unittest.TestCase):
     def prepare(self):
         return render.render_independent_figures(self.frame, self.config, self.run, self.size)
 
-    def record_draw(self, frame, config, run_id, size, savefig, *, before_last=None):
+    def record_draw(self, frame, config, run_id, size, savefig, *, before_last=None, native_reductions=False):
         if before_last:
             before_last()
         self.drawn.extend(i for i in range(1, 13) if getattr(config, f"create_grouped_figure_{i}"))
@@ -376,7 +376,7 @@ class GroupedRenderTests(unittest.TestCase):
         ):
             grouped._draw(frame, config, self.run, self.size, capture)
             grouped._draw(frame, config, self.run, self.size, capture,
-                          before_last=lambda: events.append("publish"))
+                          before_last=lambda: events.append("publish"), native_reductions=True)
         self.assertEqual(events, ["lookup", ("daily", 258), "publish", "lookup", ("rolling", 3)])
         for expected, actual in zip(*panels, strict=True):
             np.testing.assert_array_equal(expected, actual)

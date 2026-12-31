@@ -258,7 +258,7 @@ def render_independent_figures(frame, config, run_id, size):
 
         try:
             grouped_plots._draw(frame, _only(config, 12), run_id, size, grouped_plots.plt.savefig,
-                                before_last=finish_middle)
+                                before_last=finish_middle, native_reductions=True)
         except Exception:
             # Preserve preceding outputs if a reduction failed. Never replay
             # a parent save or intercept cancellation during either stage.
