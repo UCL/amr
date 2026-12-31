@@ -527,6 +527,7 @@ def _save_figure(
     status: str | None = None,
     revised_estimates: bool = False,
     headline_topics: set[str] | None = None,
+    comparison_layout: tuple | None = None,
 ) -> None:
     """Keep explanations and tables for every status. Export only actual charts."""
     fig_dir = out_dir / FIGURES_DIRNAME
@@ -538,8 +539,12 @@ def _save_figure(
         png_path = fig_dir / f"{stem}.png"
         svg_path = fig_dir / f"{stem}.svg"
         try:
-            fig.savefig(png_path, dpi=150, bbox_inches="tight")
-            fig.savefig(svg_path, bbox_inches="tight")
+            if comparison_layout is not None:
+                exporter, layout = comparison_layout
+                exporter.save(fig, png_path, svg_path, layout)
+            else:
+                fig.savefig(png_path, dpi=150, bbox_inches="tight")
+                fig.savefig(svg_path, bbox_inches="tight")
         finally:
             plt.close(fig)
         print(f"  Saved: {png_path}")
@@ -923,12 +928,40 @@ def _filter_simulation_csvs_with_columns(
 _shared_csv = ContextVar("shared_csv", default=None)
 
 
+def daily_report_window():
+    """Advertise the minimum complete baseline for the optional execution API."""
+    year = load_report_inputs().targets["target_year"]
+    stems = {figure["stem"] for figure in _F2_SETTING_FIGURES.values()}
+    exports = [name for name in _REPORTS if _report_stem(name) in stems]
+    return {"min_days": (year + 1 - _F1_SIM_EPOCH_YEAR) * 365, "graphics": exports}
+
+
+def _daily_table(path):
+    # Single-file scripts and older installations keep the ordinary CSV path.
+    try:
+        if __package__:
+            from . import daily_report_inputs
+        else:
+            import daily_report_inputs
+    except ImportError:
+        return None
+    return daily_report_inputs.current(path)
+
+
 def _read_shared(csv_path: Path, columns: list[str] | dict[str, object], read: Callable, *, mode: str):
     """Apply `read` to the report's narrow copy of the CSV, or to the CSV itself.
 
     The copy is used only when it is sure to give the same result. SharedCsvColumns.read
     explains the modes. `read` may run twice, so it must not change anything else.
     """
+    table = _daily_table(csv_path)
+    if table is not None and mode in ("literal", "typed"):
+        if __package__:
+            from .daily_report_inputs import read_columns
+        else:
+            from daily_report_inputs import read_columns
+        if all(name in table.columns for name in columns):
+            return read_columns(table, columns, read)
     shared = _shared_csv.get()
     result = None if shared is None else shared.read(csv_path, columns, read, mode=mode)
     return read(csv_path) if result is None else result
@@ -939,6 +972,14 @@ def _read_csv_selected(csv_path: Path, usecols: list[str] | set[str]) -> pd.Data
     available = _simulation_csv_columns(csv_path)
     if available is not None:
         selected = [column for column in selected if column in available]
+    table = _daily_table(csv_path)
+    inferred = getattr(table, "inferred_frame", None)
+    if selected and callable(inferred):
+        try:
+            return inferred(selected)
+        except ValueError:
+            # Unusual numeric spellings still use the general parser below.
+            pass
     try:
         return pd.read_csv(csv_path, usecols=selected, engine="pyarrow")
     except Exception:
@@ -2470,11 +2511,31 @@ def _render_resistance_panel(
     if missing:
         page_notes.append(f"No resistance data were available for {escape(', '.join(missing))}.")
     extra = f"<p><a href='{csv_path.name}'>Class comparisons and run counts (CSV)</a></p>"
+    comparison_layout = None
+    try:
+        if __package__:
+            from . import daily_report_inputs
+        else:
+            import daily_report_inputs
+    except ImportError:
+        pass
+    else:
+        exporter = daily_report_inputs.export.get()
+        if exporter is not None:
+            layout = dict(
+                stem=stem, title=title, description=description, caption=caption,
+                organisms=organisms, slots=slots, version=matplotlib.__version__,
+                size=fig.get_size_inches().tolist(), dpi=150, bbox="tight",
+                positions=[list(map(float, panel.get_position().bounds)) for panel in panels],
+                table=hashlib.sha256(csv_path.read_bytes()).hexdigest(),
+            )
+            comparison_layout = exporter, layout
     _save_figure(
         fig, out_dir, stem, title, escape(description),
         [*page_notes, *(_F2_REVIEW_NOTES if reviewed else _F2_COMPARISON_NOTES)],
         extra_html=extra,
         status="partial" if missing or not shown["n_runs"].any() else None,
+        comparison_layout=comparison_layout,
     )
 
 
@@ -2625,6 +2686,13 @@ def _f2_file_identity(info: os.stat_result) -> tuple[int, ...]:
 
 def _f2_setting_window(path: Path, identity: tuple[int, ...], first: int, stop: int):
     """Scan in file order so the first invalid row or read failure is authoritative."""
+    table = _daily_table(path)
+    if table is not None:
+        if __package__:
+            from .daily_report_inputs import window
+        else:
+            from daily_report_inputs import window
+        return window(table, first, stop)
     if path.suffix.lower() != ".csv":
         return None
     with path.open("rb", buffering=1024**2) as source:
@@ -2774,6 +2842,26 @@ def _f2_setting_batches(
             ], axis=1)
 
 
+def _daily_count_totals(
+    window: pd.DataFrame, wanted: list[str], identity_width: int, denominators: np.ndarray,
+) -> list[int] | None:
+    """Reduce one typed batch, leaving exceptional values to the literal validator.
+
+    The projection puts all infected counts first. Each remaining column has
+    a designated infected column in the same row. The bound is per batch
+    because Python integers accumulate the totals across batches.
+    """
+    if window.columns.tolist() != wanted or window.empty:
+        return None
+    counts = window.iloc[:, identity_width:].to_numpy(copy=False)
+    if counts.dtype != np.int64 or counts.min() < 0 or counts.max() > np.iinfo(np.int64).max // len(counts):
+        return None
+    positives = counts[:, counts.shape[1] - len(denominators):]
+    if np.any(positives > counts[:, denominators]):
+        return None
+    return counts.sum(axis=0, dtype=np.int64).tolist()
+
+
 def _f2_setting_person_days(
     csv_path: Path, setting: str, pairs: set[tuple[str, str]],
 ) -> tuple[dict[str, int], dict[tuple[str, str], int]]:
@@ -2827,6 +2915,23 @@ def _f2_setting_person_days(
     run_ids: set[str] = set()
     infected_days = dict.fromkeys(infected_columns, 0)
     positive_days = dict.fromkeys(positive_columns, 0)
+    slots = {name: i for i, name in enumerate(infected_columns)}
+    denominators = np.array([slots[bacterium] for bacterium, _ in positive_columns], dtype=np.intp)
+    table = _daily_table(path)
+    if table is not None and 0 <= first < stop <= table.days:
+        count_names = wanted[len(identity):]
+        try:
+            counts = table.frame(count_names, start=first, stop=stop)
+        except ValueError:
+            counts = None
+        if counts is not None:
+            totals = _daily_count_totals(counts, count_names, 0, denominators)
+            if totals is not None:
+                split = len(infected_columns)
+                return (
+                    dict(zip(infected_columns, totals[:split], strict=True)),
+                    dict(zip(positive_columns, totals[split:], strict=True)),
+                )
     batch = max(1, _F2_SETTING_BATCH_CELLS // len(wanted))
     if path.suffix.lower() == ".csv":
         offsets = index[1] if index is not None else None
@@ -2854,6 +2959,14 @@ def _f2_setting_person_days(
                 raise ValueError("schema 17 is required on each selected day")
             days.extend(step[selected].tolist())
             run_ids.update(window["run_id"])
+            totals = _daily_count_totals(window, wanted, len(identity), denominators)
+            if totals is not None:
+                split = len(infected_columns)
+                for bacterium, total in zip(infected_columns, totals[:split], strict=True):
+                    infected_days[bacterium] += total
+                for key, total in zip(positive_columns, totals[split:], strict=True):
+                    positive_days[key] += total
+                continue
             infected = {
                 bacterium: _f2_setting_exact_counts(window[name])
                 for bacterium, name in infected_columns.items()
@@ -8998,6 +9111,25 @@ def _sf4_run_totals(csv_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray 
     dtypes.update({name: str for name in ("policy_option", "run_id", *vectors) if name in header})
     if any(f"{name}.1" in header for name in dtypes):
         raise ValueError("duplicate input columns")
+    table = _daily_table(csv_path)
+    if table is not None and _SF4_DAYS[-1] < table.days:
+        first, stop = _SF4_DAYS[0], _SF4_DAYS[-1] + 1
+        try:
+            values = table.frame(exact_columns, workers=3)
+            selected = table.frame(vectors, start=first, stop=stop)
+        except ValueError:
+            pass
+        else:
+            if all(t == np.int64 for t in values.dtypes):
+                counts = [_sf4_counts(selected, name) for name in vectors]
+                mechanisms = values.iloc[first:stop].to_numpy()
+                if mechanisms.min() < 0 or max(v.max() for v in [mechanisms, *counts]) > _SF4_MAX_DAILY_COUNT:
+                    raise ValueError("a daily count is negative or too large to total exactly")
+                active = counts[0].sum(axis=0)
+                totals = mechanisms.sum(axis=0).reshape(len(active), -1)
+                if (totals > active[:, None]).any():
+                    raise ValueError("a mechanism has more infection-days than its bacterium")
+                return active, totals, counts[1].sum(axis=0) if len(vectors) == 2 else None
     return _read_shared(
         csv_path, dtypes, lambda path: _sf4_total_days(path, dtypes, vectors, exact_columns), mode="typed",
     )

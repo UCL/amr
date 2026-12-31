@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+import numpy as np
 import pandas as pd
 
 from . import make_paper_tables as paper
@@ -221,6 +222,35 @@ class Figure2SettingTests(unittest.TestCase):
                     self.assertIn(reason, html)
 
 
+class SettingImageTests(unittest.TestCase):
+    def test_equal_tables_keep_each_settings_own_raster_and_vector(self):
+        """Settings can have identical observations and still need different captions."""
+        data = pd.DataFrame([dict(
+            Bacteria=ECOLI, Class=PENICILLINS, sim=0., lo=None, hi=None, target=32., n_runs=1,
+            paired_drugs="Ampicillin", simulation_only=0., simulation_runs=1,
+        )])
+        reference = {}
+        with TemporaryDirectory() as folder:
+            for i, order in enumerate((("hospital", "community"), ("community", "hospital"))):
+                root = Path(folder) / str(i)
+                for setting in order:
+                    figure = paper._F2_SETTING_FIGURES[setting]
+                    paper._render_resistance_panel(
+                        data, root, stem=figure["stem"], title=figure["title"],
+                        description=figure["label"] + " " + setting, organisms=[ECOLI],
+                    )
+                files = root / "Figures"
+                tables = [(files / f"{STEMS[name]}_comparisons.csv").read_bytes() for name in order]
+                self.assertEqual(tables[0], tables[1])
+                for setting in order:
+                    stem = STEMS[setting]
+                    png = (files / f"{stem}.png").read_bytes()
+                    self.assertEqual(png, reference.setdefault(setting, png))
+                    caption = paper._F2_SETTING_FIGURES[setting]["label"] + " " + setting
+                    self.assertIn(caption, (files / f"{stem}.svg").read_text(encoding="utf-8"))
+        self.assertNotEqual(reference["hospital"], reference["community"])
+
+
 class SettingWindowTests(unittest.TestCase):
     keys = {("escherichia_coli", "amoxicillin")}
 
@@ -242,6 +272,27 @@ class SettingWindowTests(unittest.TestCase):
 
     def read(self, setting="hospital"):
         return paper._f2_setting_person_days(self.path, setting, self.keys)
+
+    def test_typed_totals_validate_each_day_and_choose_the_matching_denominator(self):
+        columns = ["identity", "a", "b", "b_drug_1", "a_drug_1", "b_drug_2"]
+        days = pd.DataFrame([["x", 1, 6, 4, 1, 2], ["y", 4, 2, 2, 3, 2]], columns=columns)
+        slots = np.array([1, 0, 1])
+        self.assertEqual(paper._daily_count_totals(days, columns, 1, slots), [5, 8, 6, 4, 4])
+        # A positive count exceeding one day's denominator can still fit the pooled total.
+        days.loc[0, "a_drug_1"] = 2
+        self.assertIsNone(paper._daily_count_totals(days, columns, 1, slots))
+
+    def test_typed_tallies_use_python_integers_across_batches(self):
+        # Each 64-row subtotal fits int64. The four-year total does not.
+        positive = 10**17
+        self.save([row.replace(str(2**63), str(positive)).replace(str(2**62), str(positive)) for row in self.rows])
+        with (
+            mock.patch.object(paper, "_F2_SETTING_BATCH_CELLS", 6 * 64),
+            mock.patch.object(paper, "_f2_setting_exact_counts", side_effect=AssertionError("literal path")),
+        ):
+            infected, resistant = self.read()
+        self.assertEqual(list(infected.values()), [positive * len(WINDOW)])
+        self.assertEqual(list(resistant.values()), [positive * len(WINDOW)])
 
     def test_native_count_tokens_match_the_literal_reader_at_the_unsigned_boundary(self):
         for dtype in (object, str):
