@@ -1,5 +1,6 @@
 """Figures 2A and 2B use each run's own daily care-setting counts."""
 
+from io import BytesIO
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -261,18 +262,57 @@ class SettingWindowTests(unittest.TestCase):
 
     def test_one_index_for_both_settings_keeps_exact_counts_and_reloads_changed_files(self):
         self.save(self.rows + ["0,17,0,123456,0,0,0,0", f"{FIRST_DAY},17,2,123456,0,0,0,0"])
-        cache = paper._f2_setting_window.cache_info
-        start = cache()
-        with mock.patch.object(pd, "read_csv", side_effect=AssertionError("full scan")):
+        with (
+            mock.patch.object(paper, "_f2_setting_window", wraps=paper._f2_setting_window) as scan,
+            paper._stable_report_sources([(self.path, None)]),
+            mock.patch.object(pd, "read_csv", side_effect=AssertionError("full scan")),
+        ):
             self.assertEqual(self.read(), ({"escherichia_coli": len(WINDOW) * 2**63},
                                            {next(iter(self.keys)): len(WINDOW) * 2**62}))
             self.assertEqual(self.read("community"), ({"escherichia_coli": len(WINDOW) * 9},
                                                       {next(iter(self.keys)): len(WINDOW)}))
-        self.assertEqual(cache().misses - start.misses, 1)
-        self.assertEqual(cache().hits - start.hits, 1)
+        scan.assert_called_once()
         self.save(self.rows[:-1])
         with self.assertRaisesRegex(ValueError, "each day"):
             self.read()
+
+    def test_an_unchanged_stamp_cannot_reuse_the_previous_reports_window(self):
+        with mock.patch.object(paper, "_f2_file_identity", return_value=(0,) * 5):
+            self.save([*self.rows, self.rows[0].replace(",17,0,", ",17,1,")])
+            with paper._stable_report_sources([(self.path, None)]):
+                self.read()
+            self.save([*self.rows, self.rows[0]])
+            with paper._stable_report_sources([(self.path, None)]), self.assertRaisesRegex(ValueError, "each day"):
+                self.read()
+            self.assertIsNone(paper._daily_index.get())
+
+    def test_first_duplicate_precedes_a_later_bad_row(self):
+        self.save([self.rows[0], self.rows[0], "invalid,row"])
+        with self.assertRaisesRegex(ValueError, "each day"):
+            self.read()
+
+    def test_daily_read_failure_or_interruption_is_never_retried(self):
+        self.save(self.rows)
+        for error in (OSError, RuntimeError, MemoryError, KeyboardInterrupt, SystemExit):
+            with (
+                self.subTest(error=error),
+                self.path.open("rb") as source,
+                mock.patch.object(Path, "open", return_value=source),
+                mock.patch.object(source, "readline", side_effect=[(self.header + "\n").encode(), error("stopped")]),
+                paper._stable_report_sources([(self.path, None)]),
+                self.assertRaisesRegex(error, "stopped"),
+            ):
+                self.read()
+            self.assertIsNone(paper._daily_index.get())
+
+    def test_wide_quoted_rows_are_projected_before_batching(self):
+        header = ("day", *(f"unused{i}" for i in range(4096)), "total")
+        data = (",".join(header) + '\r\n"7",' + '"a,b",' * 4096 + '"001"\r\n8,2\r\n"open')
+        rows = paper._f2_setting_records(BytesIO(data.encode()), header, [len(header) - 1, 0])
+        self.assertEqual(next(rows), ("001", "7"))
+        # The short record must fail before the unterminated quote after it.
+        with self.assertRaisesRegex(ValueError, "row width"):
+            next(rows)
 
     def test_invalid_rows_at_the_end_cannot_be_hidden_by_a_complete_window(self):
         first, last = self.rows[0], self.rows[-1]
@@ -294,9 +334,7 @@ class SettingWindowTests(unittest.TestCase):
 
     def test_duplicate_columns_are_rejected_and_quoted_rows_use_the_original_reader(self):
         self.save([line.replace(",9,1", ',"9",1') for line in self.rows])
-        with mock.patch.object(pd, "read_csv", wraps=pd.read_csv) as reader:
-            self.assertEqual(self.read("community")[1], {next(iter(self.keys)): len(WINDOW)})
-            reader.assert_called()
+        self.assertEqual(self.read("community")[1], {next(iter(self.keys)): len(WINDOW)})
         self.header += "," + next(iter(self.values))
         self.save([line + ",0" for line in self.rows])
         with self.assertRaisesRegex(ValueError, "duplicate"):
@@ -325,6 +363,71 @@ class SettingWindowTests(unittest.TestCase):
         with mock.patch.object(paper, "_f2_setting_batches", changed):
             with self.assertRaisesRegex(ValueError, "source changed"):
                 self.read()
+
+    def test_a_negative_integer_count_is_not_accepted_as_unsigned(self):
+        with self.assertRaisesRegex(ValueError, "invalid count"):
+            paper._f2_setting_exact_counts(pd.Series([2, -1], dtype="int64", name="daily"))
+
+    def test_mixed_blocks_preserve_exact_totals_through_the_unsigned_limit(self):
+        infected = [str(10**18 - 1), "000000000000000007", "120", "9"]
+        positive = [str(10**18 - 2), "7", "0", "09"]
+        cells = [
+            [day, 17, 0, 123456, infected[day % 4], positive[day % 4], 9, 1] for day in WINDOW
+        ]
+
+        def check():
+            self.save([",".join(map(str, row)) for row in cells])
+            # The totals pass 64 bits, so add them as Python integers here too.
+            totals = [sum(int(row[column]) for row in cells) for column in (4, 5)]
+            self.assertEqual(self.read(), (
+                {"escherichia_coli": totals[0]}, {next(iter(self.keys)): totals[1]},
+            ))
+
+        check()
+        cells[700][4] = 2**64 - 1
+        with mock.patch.object(paper, "_F2_SETTING_BATCH_CELLS", 600):
+            check()
+        cells[700][4] = 2**64
+        with self.assertRaisesRegex(ValueError, "out-of-range"):
+            check()
+
+    def test_indexed_counts_never_retry_a_transient_bad_row(self):
+        row = b"1,17,0,99,3,2\n"
+        for bad, reason in ((row[:-1], "source changed"), (row[:-1] + b",", "source changed"),
+                            (row.replace(b",3,", b",33"), "row width"), (row.replace(b",2", b",x"), "invalid count")):
+            self.save(self.rows)
+            stamp = paper._f2_file_identity(self.path.stat())
+            header = ("day", "schema", "policy", "id", "x", "y")
+            with self.subTest(reason=reason), self.path.open("rb") as source:
+                with (
+                    mock.patch.object(Path, "open", return_value=source),
+                    mock.patch.object(source, "read", side_effect=[bad, row]) as read,
+                    self.assertRaisesRegex(ValueError, reason),
+                ):
+                    chunk, = paper._f2_setting_batches(self.path, stamp, header, [(0, len(row))], header, 1, 4)
+                    paper._f2_setting_exact_counts(chunk["y"])
+                read.assert_called_once_with(len(row))
+
+    def test_rows_edited_behind_the_same_metadata_are_read_again_and_checked(self):
+        self.save(self.rows)
+        content = self.path.read_bytes()
+        edits = {
+            b",9,x\n": "invalid count", b",,,1\n": "row width", b",991\n": "row width",
+            b"\n9,1\n": "row width", b",9,1,": "source changed", b",8,\xe9\n": "ascii",
+        }
+        # Within one report the window is shared, but every selected cell
+        # must still be read and checked again by each consumer.
+        with (
+            mock.patch.object(paper, "_f2_file_identity", return_value=(0,) * 5),
+            paper._stable_report_sources([(self.path, None)]),
+        ):
+            self.assertEqual(self.read("community")[0], {"escherichia_coli": 9 * len(WINDOW)})
+            self.path.write_bytes(content[:-5] + b",8,1\n")
+            self.assertEqual(self.read("community")[0], {"escherichia_coli": 9 * len(WINDOW) - 1})
+            for edit, reason in edits.items():
+                with self.subTest(edit=edit), self.assertRaisesRegex(ValueError, reason):
+                    self.path.write_bytes(content[:-5] + edit)
+                    self.read("community")
 
 
 if __name__ == "__main__":

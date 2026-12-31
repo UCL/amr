@@ -59,6 +59,7 @@ import hashlib
 from html import escape
 import inspect
 import io
+from itertools import batched
 import json
 import math
 from operator import itemgetter
@@ -858,13 +859,37 @@ def _discover_simulation_csvs_with_scale(
 
 
 _CSV_HEADER_CACHE: dict[Path, tuple[str, ...] | None] = {}
+_daily_index = ContextVar("daily_index", default=None)
+# The fast header path is optional. A new native schema still uses pandas.
+_NATIVE_HEADER_SHA256 = "67b9f5e245889c72f50963ff6b4921b89564b2f111cfab2987512ccb70384760"
+
+
+def _read_header(path: Path) -> tuple[str, ...]:
+    """Keep pandas tokenization without building 64,879 empty Series."""
+    if _daily_index.get() is not None and path.suffix.lower() == ".csv":
+        with path.open("rb") as stream:
+            header = stream.readline(8 * 1024**2)
+            if hashlib.sha256(header).hexdigest() == _NATIVE_HEADER_SHA256:
+                names: list[str] = []
+
+                def record(name: str) -> bool:
+                    names.append(name)
+                    return False
+
+                stream.seek(0)
+                pd.read_csv(stream, nrows=0, usecols=record)
+                # Callback order is not contractual. Only accept a complete,
+                # exact match with the native header on this same handle.
+                if names == header[:-1].decode("ascii").split(","):
+                    return tuple(names)
+    return tuple(pd.read_csv(path, nrows=0).columns)
 
 
 def _simulation_csv_column_names(csv_path: Path) -> tuple[str, ...] | None:
     resolved = csv_path.resolve()
     if resolved not in _CSV_HEADER_CACHE:
         try:
-            _CSV_HEADER_CACHE[resolved] = tuple(pd.read_csv(csv_path, nrows=0).columns)
+            _CSV_HEADER_CACHE[resolved] = _read_header(csv_path)
         except (FileNotFoundError, pd.errors.EmptyDataError, OSError, ValueError):
             _CSV_HEADER_CACHE[resolved] = None
     return _CSV_HEADER_CACHE[resolved]
@@ -2542,6 +2567,10 @@ _F2_SETTING_BATCH_CELLS = 500_000
 
 def _f2_setting_exact_counts(tokens: pd.Series) -> list[int]:
     """Parse unsigned daily counts as Python integers, which neither round nor wrap."""
+    if tokens.dtype == np.int64:
+        if (tokens < 0).any():
+            raise ValueError(f"missing or invalid count in {tokens.name}")
+        return tokens.tolist()
     if tokens.dtype == object:
         # Native rows already contain Python strings. Match the same ASCII digits,
         # including leading zeros, without building a regex mask for each drug.
@@ -2565,12 +2594,11 @@ def _f2_file_identity(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-@lru_cache(maxsize=4)
 def _f2_setting_window(path: Path, identity: tuple[int, ...], first: int, stop: int):
-    """Index complete baseline records once for both settings of an unchanged native file."""
+    """Scan in file order so the first invalid row or read failure is authoritative."""
     if path.suffix.lower() != ".csv":
         return None
-    with path.open("rb") as source:
+    with path.open("rb", buffering=1024**2) as source:
         if _f2_file_identity(os.fstat(source.fileno())) != identity:
             raise ValueError("source changed before reading daily counts")
         line = source.readline(8 * 1024**2)
@@ -2614,56 +2642,107 @@ def _f2_setting_window(path: Path, identity: tuple[int, ...], first: int, stop: 
     return header, tuple(offsets)
 
 
-def _f2_setting_records(source, header, offsets, limit):
-    if offsets is None:
-        # Project only after checking the original width. Reading through usecols
-        # could hide extra cells, and the C parser truncates tokens at NUL.
-        try:
-            records = csv.reader((line.decode("utf-8") for line in source), strict=True)
-            labels = next(records, [])
-            if labels:
-                labels[0] = labels[0].removeprefix("\ufeff")
-            if tuple(labels) != header:
-                raise ValueError("duplicate input columns or changed header")
-            for fields in records:
-                if len(fields) != len(header):
-                    raise ValueError("inconsistent daily CSV row width")
-                yield fields
-        except csv.Error as exc:
-            raise ValueError("malformed daily CSV") from exc
-        return
+def _f2_setting_records(source, header, positions):
+    """Validate the entire CSV record, then retain only the requested cells."""
+    take = itemgetter(*positions)
+    try:
+        records = csv.reader((line.decode("utf-8") for line in source), strict=True)
+        labels = next(records, [])
+        if labels:
+            labels[0] = labels[0].removeprefix("\ufeff")
+        if tuple(labels) != header:
+            raise ValueError("duplicate input columns or changed header")
+        for fields in records:
+            # Projecting earlier could hide malformed or extra unselected cells.
+            if len(fields) != len(header):
+                raise ValueError("inconsistent daily CSV row width")
+            yield take(fields)
+    except csv.Error as exc:
+        raise ValueError("malformed daily CSV") from exc
 
-    for start, size in offsets:
-        source.seek(start)
-        line = source.read(size)
-        if len(line) != size or not line.endswith(b"\n"):
-            raise ValueError("source changed while reading daily counts")
-        fields = line[:-1].decode("ascii").split(",", limit)
-        if len(fields) < limit:
+
+def _f2_block_counts(raw, starts, stops):
+    """Convert one block of ordinary 1–18 digit counts without overflow."""
+    lengths = stops - starts
+    if lengths.min() < 1 or lengths.max() > 18:
+        return None
+    values = np.zeros(lengths.shape, dtype=np.int64)
+    for place in range(lengths.max()):
+        inside = lengths > place
+        digits = raw[starts + np.where(inside, place, 0)] - 48
+        if digits.max() > 9:
+            return None
+        values = np.where(inside, 10 * values + digits, values)
+    return values
+
+
+def _f2_tokens(block, starts, stops):
+    return [[block[a:b].decode("ascii") for a, b in zip(left, right)]
+            for left, right in zip(starts.tolist(), stops.tolist())]
+
+
+def _f2_setting_typed(source, offsets, selected: np.ndarray, texts: int, width: int):
+    """Read each indexed row once. Preserve unusual tokens for exact validation."""
+    strings, counts = [], []
+    for part in batched(offsets, 8):
+        rows = []
+        for start, size in part:
+            source.seek(start)
+            line = source.read(size)
+            if len(line) != size or not line.endswith(b"\n"):
+                raise ValueError("source changed while reading daily counts")
+            if not line.isascii():
+                raise ValueError("expected ascii data in indexed daily counts")
+            rows.append(line)
+
+        block = b"".join(rows)
+        raw = np.frombuffer(block, dtype=np.uint8)
+        ends = np.flatnonzero((raw == 44) | (raw == 10))
+        if (len(ends) != len(rows) * width or block.count(b"\n") != len(rows)
+                or not (raw[ends[width - 1::width]] == 10).all()):
             raise ValueError("inconsistent daily CSV row width")
-        yield fields
+        cells = np.arange(len(rows))[:, None] * width + selected
+        starts = np.where(cells > 0, ends[cells - 1] + 1, 0)
+        stops = ends[cells]
+
+        strings.extend(_f2_tokens(block, starts[:, :texts], stops[:, :texts]))
+        starts, stops = starts[:, texts:], stops[:, texts:]
+        values = _f2_block_counts(raw, starts, stops)
+        if values is None:
+            # The downstream validator owns error ordering and the unsigned
+            # 64-bit boundary. It must see these exact bytes, never a reread.
+            values = np.asarray(_f2_tokens(block, starts, stops), dtype=object)
+        counts.append(values)
+    if any(chunk.dtype == object for chunk in counts):
+        # Mixed batches must still be all decimal strings or original tokens.
+        counts = [chunk if chunk.dtype == object else chunk.astype(str).astype(object) for chunk in counts]
+    return strings, np.concatenate(counts)
 
 
-def _f2_setting_batches(path: Path, stamp: tuple[int, ...], header, offsets, wanted: list[str], batch: int):
-    """Keep literal tokens and file order while bounding the rows and columns in memory."""
+def _f2_setting_batches(
+    path: Path, stamp: tuple[int, ...], header, offsets, wanted: list[str], batch: int, texts: int,
+):
+    """Keep literal tokens and file order while bounding the rows and columns in memory.
+
+    The first `texts` columns are text. In native rows, ordinary counts in the others are int64.
+    """
     positions = {name: i for i, name in enumerate(header)}
     selected = [positions[name] for name in wanted]
-    take = itemgetter(*selected)
-    limit = max(selected) + 1
-    # The native index already checked plain ASCII without quoting. Keep the split
-    # strings themselves instead of converting millions to pandas strings and back.
-    dtype = object if offsets is not None else str
     with path.open("rb") as source:
         if _f2_file_identity(os.fstat(source.fileno())) != stamp:
             raise ValueError("source changed before reading daily counts")
-        rows = []
-        for fields in _f2_setting_records(source, header, offsets, limit):
-            rows.append(take(fields))
-            if len(rows) == batch:
-                yield pd.DataFrame(rows, columns=wanted, dtype=dtype)
-                rows = []
-        if rows:
-            yield pd.DataFrame(rows, columns=wanted, dtype=dtype)
+        if offsets is None:
+            for rows in batched(_f2_setting_records(source, header, selected), batch):
+                yield pd.DataFrame(rows, columns=wanted, dtype=str)
+            return
+
+        indices = np.array(selected)
+        for part in batched(offsets, batch):
+            strings, counts = _f2_setting_typed(source, part, indices, texts, len(header))
+            yield pd.concat([
+                pd.DataFrame(strings, columns=wanted[:texts], dtype=object),
+                pd.DataFrame(counts, columns=wanted[texts:]),
+            ], axis=1)
 
 
 def _f2_setting_person_days(
@@ -2678,7 +2757,7 @@ def _f2_setting_person_days(
     stop = (2026 - _F1_SIM_EPOCH_YEAR) * 365
     path = csv_path.resolve()
     stamp = _f2_file_identity(path.stat())
-    index = _f2_setting_window(path, stamp, first, stop)
+    index = (_daily_index.get() or _f2_setting_window)(path, stamp, first, stop)
     header = index[0] if index is not None else _simulation_csv_column_names(csv_path)
     if header is None:
         raise ValueError("cannot read the CSV header")
@@ -2722,7 +2801,9 @@ def _f2_setting_person_days(
     batch = max(1, _F2_SETTING_BATCH_CELLS // len(wanted))
     if path.suffix.lower() == ".csv":
         offsets = index[1] if index is not None else None
-        batches = closing(_f2_setting_batches(path, stamp, header, offsets, wanted, batch))
+        batches = closing(
+            _f2_setting_batches(path, stamp, header, offsets, wanted, batch, len(identity))
+        )
     else:
         batches = pd.read_csv(
             csv_path, usecols=wanted, dtype=str, na_filter=False, engine="python", chunksize=batch,
@@ -11262,7 +11343,7 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
     stop = (2026 - _F1_SIM_EPOCH_YEAR) * 365
     path = csv_path.resolve()
     stamp = _f2_file_identity(path.stat())
-    index = _f2_setting_window(path, stamp, first, stop)
+    index = (_daily_index.get() or _f2_setting_window)(path, stamp, first, stop)
     header, offsets = index if index is not None else (_simulation_csv_column_names(path), None)
     acquisitions = "infection_acquisition_events_by_bacteria"
     fields = ["simulation_summary_schema_version", "run_id", "time_step", "policy_option",
@@ -11275,7 +11356,8 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
     # Share Figure 2's index of daily rows, including its row-width and source checks.
     rows = {}
     run_ids = set()
-    with closing(_f2_setting_batches(path, stamp, header, offsets, fields, 1460)) as batches:
+    texts = len(fields) - len(_CFR_COLUMNS)
+    with closing(_f2_setting_batches(path, stamp, header, offsets, fields, 1460, texts)) as batches:
         for batch in batches:
             policy = batch["policy_option"]
             if not policy.str.fullmatch(r"[0-9]+(?:\.[0-9]+)?", na=False).all():
@@ -11706,10 +11788,18 @@ def _stable_report_sources(
         resolved = path.resolve()
         _CSV_HEADER_CACHE.pop(resolved, None)
         _FIGURE_15_ROWS_CACHE.pop(resolved, None)
-    yield
-    for path, original in identities.items():
-        if _f2_file_identity(path.stat()) != original:
-            raise ValueError(f"Source changed while rendering {path.name}")
+    # Equal size and timestamps are not proof of identical content across
+    # reports. Keep the four recent indexes local to this invocation.
+    index = lru_cache(maxsize=4)(_f2_setting_window)
+    token = _daily_index.set(index)
+    try:
+        yield
+        for path, original in identities.items():
+            if _f2_file_identity(path.stat()) != original:
+                raise ValueError(f"Source changed while rendering {path.name}")
+    finally:
+        _daily_index.reset(token)
+        index.cache_clear()
 
 
 @contextmanager
@@ -12121,7 +12211,10 @@ def _render_report(
                 plt.close("all")
                 for path in saved_files() - earlier:
                     path.unlink()
-                message = f"{type(error).__name__}: {error}"
+                if isinstance(error, MemoryError):
+                    message = "Not enough memory to render this page. Free memory and retry the report."
+                else:
+                    message = f"{type(error).__name__}: {error}"
                 errors.append(f"{label}: {message}")
                 body = _html_head(label, status="error") + _back_link()
                 body += f"<h1>{label}</h1>\n<p class='note'>{escape(message)}</p>\n</body></html>"
