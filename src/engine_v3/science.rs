@@ -116,6 +116,10 @@ pub struct V3ScientificProgram {
     // Reporting-only derivative of this program's immutable lookup and scale.
     // It is shared by readers and excluded from the compiled input identity.
     stored_microbiome_numerators: std::sync::OnceLock<Box<[u16]>>,
+    // Reporting identity only. Readers share the immutable program through Arc.
+    // Any future copy with editable lookup data must start with a fresh key
+    // and empty numerator cache. Neither participates in the input identity.
+    microbiome_report_key: std::sync::Arc<()>,
     region_travel_multiplier_q20: AlignedColumn<u32>,
     region_cessation_multiplier_q20: AlignedColumn<u32>,
     region_mortality_log_odds_q20: AlignedColumn<i32>,
@@ -1107,6 +1111,7 @@ impl V3ScientificProgram {
             microbiome_resistance_offset_by_pair,
             microbiome_resistance_values,
             stored_microbiome_numerators: std::sync::OnceLock::new(),
+            microbiome_report_key: std::sync::Arc::new(()),
             region_travel_multiplier_q20,
             region_cessation_multiplier_q20,
             region_mortality_log_odds_q20,
@@ -1629,6 +1634,10 @@ impl V3ScientificProgram {
         )
     }
 
+    pub(crate) fn microbiome_report_key(&self) -> &std::sync::Arc<()> {
+        &self.microbiome_report_key
+    }
+
     pub(crate) fn stored_microbiome_numerators(&self) -> &[u16] {
         self.stored_microbiome_numerators.get_or_init(|| {
             self.microbiome_resistance_values
@@ -2130,6 +2139,135 @@ fn hash_i32(values: &[i32]) -> u64 {
 mod tests {
     use super::*;
     use crate::config::VaccinationParameters;
+
+    // A synthetic reporting lane. Keep every selector, offset and input parameter
+    // identical. Only the value behind one nonzero compact code matters here.
+    fn reporting_lane(value: f64) -> (V3ScientificProgram, usize, u64) {
+        let mut program = V3ScientificProgram::from_default_store();
+        assert!(program.stored_microbiome_numerators.get().is_none());
+        let (selectors, offsets, _) = program.canonical_microbiome_resistance_lookup();
+        let pair = selectors.iter().position(|&bits| bits != 0).unwrap();
+        let mask = 1u64 << selectors[pair].trailing_zeros();
+        let index = offsets[pair] as usize + 1;
+        let values = program.microbiome_resistance_values.as_mut_slice();
+        values.fill(0.0);
+        values[index] = value;
+        (program, pair, mask)
+    }
+
+    fn check_reporting_lane(interned: f64, supplied: f64) {
+        use crate::engine_v3::genotype::{
+            current_v1_resistance_numerator, CanonicalMicrobiomeGenotypeTable,
+            ResistanceGenotypeSummary,
+        };
+
+        let (owner, pair, mask) = reporting_lane(interned);
+        let (reader, other_pair, other_mask) = reporting_lane(supplied);
+        assert_eq!((pair, mask), (other_pair, other_mask));
+        let scale = owner.max_resistance_level();
+        assert_eq!(scale.to_bits(), reader.max_resistance_level().to_bits());
+        let threshold = owner.microbiome_majority_threshold() / scale;
+        let b = pair / owner.drug_count();
+        let mut table = CanonicalMicrobiomeGenotypeTable::new(&owner);
+        table.activate_mask(&owner, b, mask);
+        table.activate_mask(&owner, b, mask);
+        let mut summary = ResistanceGenotypeSummary::new_with_detail(
+            owner.bacteria_count(),
+            owner.drug_count(),
+            true,
+        );
+        for (program, value) in [(&owner, interned), (&reader, supplied), (&owner, interned)] {
+            table.collect_stored_summary_into(program, &mut summary);
+            let q = u64::from(current_v1_resistance_numerator(value * scale));
+            assert_eq!(
+                summary.sum_by_pair[pair].to_bits(),
+                (2.0 * value * scale).to_bits()
+            );
+            assert_eq!(summary.sum_q_by_pair[pair], 2 * q);
+            assert_eq!(summary.positive_by_pair[pair], 2 * u64::from(q != 0));
+            assert_eq!(
+                summary.positive_records_by_bacteria[b],
+                2 * u64::from(q != 0)
+            );
+            assert_eq!(
+                summary.majority_records_by_bacteria[b],
+                2 * u64::from(value >= threshold)
+            );
+        }
+    }
+
+    #[test]
+    fn report_flags_without_detail_clear_majority_for_both_readers() {
+        use crate::engine_v3::genotype::{
+            CanonicalMicrobiomeGenotypeTable, ResistanceGenotypeSummary,
+        };
+        let (owner, pair, mask) = reporting_lane(1.0);
+        let (reader, _, _) = reporting_lane(0.25);
+        let b = pair / owner.drug_count();
+        let mut table = CanonicalMicrobiomeGenotypeTable::new(&owner);
+        table.activate_mask(&owner, b, mask);
+        let mut summary =
+            ResistanceGenotypeSummary::new(owner.bacteria_count(), owner.drug_count());
+        for program in [&owner, &reader, &owner] {
+            summary.majority_records_by_bacteria.fill(u64::MAX);
+            table.collect_stored_summary_into(program, &mut summary);
+            assert_eq!(summary.positive_records_by_bacteria[b], 1);
+            assert!(summary
+                .majority_records_by_bacteria
+                .iter()
+                .all(|&count| count == 0));
+        }
+    }
+
+    #[test]
+    fn equal_scale_lookup_recounts_stored_positives() {
+        // Both values are positive, but the second rounds to zero.
+        check_reporting_lane(1.0, f64::EPSILON);
+    }
+
+    #[test]
+    fn equal_scale_lookup_recounts_majority() {
+        // Both store as nonzero. Only the supplied value reaches the threshold.
+        check_reporting_lane(0.25, 1.0);
+    }
+
+    #[test]
+    fn equal_scale_lookup_recounts_after_profile_changes() {
+        use crate::engine_v3::genotype::CanonicalMicrobiomeGenotypeTable;
+
+        let (owner, pair, mask) = reporting_lane(f64::EPSILON);
+        let (reader, _, _) = reporting_lane(1.0);
+        let b = pair / owner.drug_count();
+        let mut table = CanonicalMicrobiomeGenotypeTable::new(&owner);
+        let id = table.activate_mask(&owner, b, mask);
+        table.activate_mask(&owner, b, mask);
+        for count in [2, 1, 0] {
+            assert_eq!(
+                table.stored_resistant_record_counts(&reader).nth(b),
+                Some(count)
+            );
+            assert_eq!(table.stored_resistant_record_counts(&owner).nth(b), Some(0));
+            if count != 0 {
+                table.deactivate(&owner, b, id);
+            }
+        }
+    }
+
+    #[test]
+    fn foreign_intern_does_not_leave_flags_valid_for_the_owner() {
+        use crate::engine_v3::genotype::CanonicalMicrobiomeGenotypeTable;
+
+        let (owner, pair, mask) = reporting_lane(1.0);
+        let (writer, _, _) = reporting_lane(f64::EPSILON);
+        let b = pair / owner.drug_count();
+        let mut table = CanonicalMicrobiomeGenotypeTable::new(&owner);
+        table.activate_mask(&writer, b, mask);
+        assert_eq!(table.stored_resistant_record_counts(&owner).nth(b), Some(1));
+        assert_eq!(
+            table.stored_resistant_record_counts(&writer).nth(b),
+            Some(0)
+        );
+    }
 
     #[test]
     fn death_model_scope_mask_excludes_exactly_the_two_v1_names() {

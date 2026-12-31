@@ -1,6 +1,7 @@
 use crate::engine_v3::science::{compress_selected_bits, V3ScientificProgram};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
 
@@ -1941,6 +1942,11 @@ struct CanonicalMicrobiomeBacteria {
     // slot is reused. Counts and all observations stay outside this index.
     coded_drugs: Vec<u64>,
     resistant_by_profile: Vec<bool>,
+    // Whether any drug is positive on the stored u16 grid, and whether any
+    // reaches the majority threshold. Both follow from the interned values, so
+    // the daily capture sums counts by flag instead of testing rows again.
+    stored_positive_by_profile: Vec<bool>,
+    majority_by_profile: Vec<bool>,
     counts: Vec<u64>,
     occupied: Vec<bool>,
     free_ids: Vec<GenotypeProfileId>,
@@ -1962,6 +1968,8 @@ impl CanonicalMicrobiomeBacteria {
             compact_profiles: Vec::new(),
             coded_drugs: Vec::new(),
             resistant_by_profile: Vec::new(),
+            stored_positive_by_profile: Vec::new(),
+            majority_by_profile: Vec::new(),
             counts: Vec::new(),
             occupied: Vec::new(),
             free_ids: Vec::new(),
@@ -1993,11 +2001,26 @@ impl CanonicalMicrobiomeBacteria {
             .sum()
     }
 
+    /// Current records whose profile is flagged. Reads no resistance row.
+    fn count_flagged_records(&self, flags: &[bool]) -> u64 {
+        assert_eq!(
+            flags.len(),
+            self.counts.len(),
+            "profile flag count mismatch"
+        );
+        self.counts
+            .iter()
+            .zip(flags)
+            .map(|(&count, &flagged)| u64::from(flagged) * count)
+            .sum()
+    }
+
     fn intern_profile(
         &mut self,
         program: &V3ScientificProgram,
         bacteria_idx: usize,
         mask: u64,
+        flag_owner: &mut Option<Arc<()>>,
     ) -> GenotypeProfileId {
         let drug_count = program.drug_count();
         assert!(drug_count <= u64::BITS as usize);
@@ -2008,8 +2031,6 @@ impl CanonicalMicrobiomeBacteria {
             mask,
             &mut compact_profile[..drug_count],
         );
-        let resistant = (0..drug_count)
-            .any(|drug| program.canonical_microbiome_resistance(bacteria_idx, drug, mask) > 0.0);
         let hash = canonical_microbiome_compact_profile_hash(
             program,
             bacteria_idx,
@@ -2029,6 +2050,26 @@ impl CanonicalMicrobiomeBacteria {
             }
         }
 
+        // Only a new or recycled slot writes flags. Once another program
+        // supplies one, a table-wide owner cannot certify all slots.
+        if flag_owner
+            .as_ref()
+            .is_some_and(|owner| !Arc::ptr_eq(owner, program.microbiome_report_key()))
+        {
+            *flag_owner = None;
+        }
+        let scale = program.max_resistance_level();
+        let majority_threshold = normalized_majority_threshold(program);
+        let mut resistant = false;
+        let mut stored_positive = false;
+        let mut majority = false;
+        for drug in 0..drug_count {
+            let value = program.canonical_microbiome_resistance(bacteria_idx, drug, mask);
+            resistant |= value > 0.0;
+            stored_positive |= current_v1_resistance_numerator(value * scale) != 0;
+            majority |= value > 0.0 && value >= majority_threshold;
+        }
+
         let id = if let Some(id) = self.free_ids.pop() {
             let id_idx = id.as_usize();
             self.representative_masks[id_idx] = mask;
@@ -2037,6 +2078,8 @@ impl CanonicalMicrobiomeBacteria {
                 .copy_from_slice(&compact_profile[..drug_count]);
             self.coded_drugs[id_idx] = coded_drugs;
             self.resistant_by_profile[id_idx] = resistant;
+            self.stored_positive_by_profile[id_idx] = stored_positive;
+            self.majority_by_profile[id_idx] = majority;
             self.counts[id_idx] = 0;
             self.occupied[id_idx] = true;
             debug_assert!(self.canonical_masks_by_id[id_idx].is_empty());
@@ -2053,6 +2096,8 @@ impl CanonicalMicrobiomeBacteria {
                 .extend_from_slice(&compact_profile[..drug_count]);
             self.coded_drugs.push(coded_drugs);
             self.resistant_by_profile.push(resistant);
+            self.stored_positive_by_profile.push(stored_positive);
+            self.majority_by_profile.push(majority);
             self.counts.push(0);
             self.occupied.push(true);
             self.canonical_masks_by_id.push(InlineBucket::Empty);
@@ -2067,6 +2112,7 @@ impl CanonicalMicrobiomeBacteria {
         program: &V3ScientificProgram,
         bacteria_idx: usize,
         mask: u64,
+        flag_owner: &mut Option<Arc<()>>,
     ) -> GenotypeProfileId {
         let simple_slot = simple_canonical_mask_slot(mask);
         if let Some(slot) = simple_slot {
@@ -2082,7 +2128,7 @@ impl CanonicalMicrobiomeBacteria {
             return id;
         }
 
-        let id = self.intern_profile(program, bacteria_idx, mask);
+        let id = self.intern_profile(program, bacteria_idx, mask, flag_owner);
         self.canonical_by_mask.insert(mask, id);
         if let Some(slot) = simple_slot {
             self.canonical_simple_by_mask[slot] = id;
@@ -2246,10 +2292,22 @@ impl CanonicalMicrobiomeBacteria {
     }
 }
 
+/// Majority threshold on the normalized scale of the resistance lookup.
+fn normalized_majority_threshold(program: &V3ScientificProgram) -> f64 {
+    let scale = program.max_resistance_level();
+    if scale <= f64::EPSILON {
+        f64::INFINITY
+    } else {
+        program.microbiome_majority_threshold() / scale
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct CanonicalMicrobiomeGenotypeTable {
     drug_count: usize,
     profile_scale: f64,
+    // Keep the allocation alive even if its program is moved or dropped.
+    flag_owner: Option<Arc<()>>,
     majority_threshold_normalized: f64,
     compact_summary_avx512: bool,
     bacteria: Vec<CanonicalMicrobiomeBacteria>,
@@ -2260,16 +2318,11 @@ impl CanonicalMicrobiomeGenotypeTable {
         let recompute_summary = std::env::var("AMR_V3_GENOTYPE_RECOMPUTE_SUMMARY")
             .map(|value| !matches!(value.as_str(), "" | "0" | "false" | "off"))
             .unwrap_or(true);
-        let profile_scale = program.max_resistance_level();
-        let majority_threshold = program.microbiome_majority_threshold();
         let mut table = Self {
             drug_count: program.drug_count(),
-            profile_scale,
-            majority_threshold_normalized: if profile_scale <= f64::EPSILON {
-                f64::INFINITY
-            } else {
-                majority_threshold / profile_scale
-            },
+            profile_scale: program.max_resistance_level(),
+            flag_owner: Some(Arc::clone(program.microbiome_report_key())),
+            majority_threshold_normalized: normalized_majority_threshold(program),
             compact_summary_avx512: genotype_profile_summary_avx512_available()
                 && std::env::var("AMR_V3_GENOTYPE_COMPACT_SUMMARY_SCALAR")
                     .map(|value| matches!(value.as_str(), "" | "0" | "false" | "off"))
@@ -2442,6 +2495,12 @@ impl CanonicalMicrobiomeGenotypeTable {
             .map(|bacteria| bacteria.resistant_records)
     }
 
+    fn can_reuse_record_flags(&self, program: &V3ScientificProgram) -> bool {
+        self.flag_owner
+            .as_ref()
+            .is_some_and(|owner| Arc::ptr_eq(owner, program.microbiome_report_key()))
+    }
+
     /// Reporting-only stored-grid projection. Native profiles and flags are
     /// untouched; profile multiplicities avoid a second person traversal.
     pub(crate) fn collect_stored_summary_into(
@@ -2461,8 +2520,11 @@ impl CanonicalMicrobiomeGenotypeTable {
                     .all(|b| !b.maintain_incremental_summary))
         {
             if let Some(q) = self.stored_numerators(program) {
-                let (_, offsets, values) = program.canonical_microbiome_resistance_lookup();
-                self.collect_sparse_stored_into(summary, offsets, values, q);
+                if self.can_reuse_record_flags(program) {
+                    self.collect_sparse_stored_into::<true>(program, summary, q);
+                } else {
+                    self.collect_sparse_stored_into::<false>(program, summary, q);
+                }
                 return;
             }
         }
@@ -2480,13 +2542,13 @@ impl CanonicalMicrobiomeGenotypeTable {
         }
     }
 
-    fn collect_sparse_stored_into(
+    fn collect_sparse_stored_into<const USE_FLAGS: bool>(
         &self,
+        program: &V3ScientificProgram,
         summary: &mut ResistanceGenotypeSummary,
-        offsets: &[u32],
-        values: &[f64],
         numerators: &[u16],
     ) {
+        let (_, offsets, values) = program.canonical_microbiome_resistance_lookup();
         let detail = summary.collects_detail();
         let width = self.drug_count;
         assert_eq!(summary.sum_by_pair.len(), self.bacteria.len() * width);
@@ -2511,7 +2573,7 @@ impl CanonicalMicrobiomeGenotypeTable {
             assert_eq!(
                 profiles.count_positive_records(offsets, |index| values[index] > 0.0),
                 profiles.resistant_records,
-                "v3 resistant microbiome stock diverged from profile reduction"
+                "resistant microbiome stock diverged from profile reduction"
             );
             let sums = &mut summary.sum_by_pair[range.clone()];
             let stored = &mut summary.sum_q_by_pair[range.clone()];
@@ -2537,11 +2599,44 @@ impl CanonicalMicrobiomeGenotypeTable {
                     sums[drug] += value * count as f64;
                     stored[drug] += q * count;
                     positives[drug] += u64::from(q != 0) * count;
-                    positive |= q != 0;
-                    majority |= value > 0.0 && value >= self.majority_threshold_normalized;
+                    // A foreign lookup uses the same single pass as the uncached report.
+                    if !USE_FLAGS {
+                        positive |= q != 0;
+                        majority |=
+                            detail && value > 0.0 && value >= self.majority_threshold_normalized;
+                    }
                 }
-                positive_records += u64::from(positive) * count;
-                majority_records += u64::from(majority) * count;
+                if !USE_FLAGS {
+                    positive_records += u64::from(positive) * count;
+                    majority_records += u64::from(majority) * count;
+                }
+            }
+
+            if USE_FLAGS {
+                positive_records =
+                    profiles.count_flagged_records(&profiles.stored_positive_by_profile);
+                if detail {
+                    majority_records =
+                        profiles.count_flagged_records(&profiles.majority_by_profile);
+                }
+                #[cfg(any(test, debug_assertions))]
+                {
+                    assert_eq!(
+                        profiles.count_positive_records(offsets, |index| numerators[index] != 0),
+                        positive_records,
+                        "stored-positive microbiome flags diverged from profile reduction"
+                    );
+                    if detail {
+                        assert_eq!(
+                            profiles.count_positive_records(offsets, |index| {
+                                values[index] > 0.0
+                                    && values[index] >= self.majority_threshold_normalized
+                            }),
+                            majority_records,
+                            "majority microbiome flags diverged from profile reduction"
+                        );
+                    }
+                }
             }
             if self.profile_scale != 1.0 {
                 for sum in sums {
@@ -2595,13 +2690,34 @@ impl CanonicalMicrobiomeGenotypeTable {
         program: &'a V3ScientificProgram,
     ) -> impl ExactSizeIterator<Item = u64> + 'a {
         let (_, offsets, values) = program.canonical_microbiome_resistance_lookup();
-        let numerators = self.stored_numerators(program);
+        let use_flags = self.can_reuse_record_flags(program);
+        let numerators = if use_flags {
+            None
+        } else {
+            self.stored_numerators(program)
+        };
         self.bacteria
             .iter()
             .enumerate()
             .map(move |(idx, bacteria)| {
                 let start = idx * self.drug_count;
                 let offsets = &offsets[start..start + self.drug_count];
+                let recount = || {
+                    bacteria.count_positive_records(offsets, |index| {
+                        current_v1_resistance_numerator(values[index] * self.profile_scale) != 0
+                    })
+                };
+                if use_flags {
+                    let records =
+                        bacteria.count_flagged_records(&bacteria.stored_positive_by_profile);
+                    #[cfg(any(test, debug_assertions))]
+                    assert_eq!(
+                        recount(),
+                        records,
+                        "stored-positive microbiome flags diverged from profile reduction"
+                    );
+                    return records;
+                }
                 if let Some(q) = numerators {
                     // A stored positive requires at least one nonzero compact
                     // code. Zero scale cannot produce a positive numerator.
@@ -2623,9 +2739,7 @@ impl CanonicalMicrobiomeGenotypeTable {
                     }
                     records
                 } else {
-                    bacteria.count_positive_records(offsets, |index| {
-                        current_v1_resistance_numerator(values[index] * self.profile_scale) != 0
-                    })
+                    recount()
                 }
             })
     }
@@ -2697,7 +2811,12 @@ impl CanonicalMicrobiomeGenotypeTable {
     ) -> GenotypeProfileId {
         assert_eq!(self.bacteria.len(), program.bacteria_count());
         assert_eq!(self.drug_count, program.drug_count());
-        self.bacteria[bacteria_idx].intern_canonical_mask(program, bacteria_idx, mask)
+        self.bacteria[bacteria_idx].intern_canonical_mask(
+            program,
+            bacteria_idx,
+            mask,
+            &mut self.flag_owner,
+        )
     }
 }
 
@@ -4556,7 +4675,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "v3 resistant microbiome stock diverged from profile reduction")]
+    #[should_panic(expected = "resistant microbiome stock diverged from profile reduction")]
     fn sparse_stored_snapshot_detects_corrupt_native_stock() {
         let program = V3ScientificProgram::from_default_store();
         let mut table = CanonicalMicrobiomeGenotypeTable::new(&program);
@@ -4567,6 +4686,64 @@ mod tests {
         );
         table.bacteria[0].resistant_records = 1;
         table.collect_stored_summary_into(&program, &mut summary);
+    }
+
+    #[test]
+    #[should_panic(expected = "resistant microbiome stock diverged from profile reduction")]
+    fn sparse_stored_snapshot_checks_native_stock_with_a_foreign_reader() {
+        let owner = V3ScientificProgram::from_default_store();
+        let reader = V3ScientificProgram::from_default_store();
+        let mut table = CanonicalMicrobiomeGenotypeTable::new(&owner);
+        assert!(!table.can_reuse_record_flags(&reader));
+        let mut summary = ResistanceGenotypeSummary::new_with_detail(
+            owner.bacteria_count(),
+            owner.drug_count(),
+            true,
+        );
+        table.bacteria[0].resistant_records = 1;
+        table.collect_stored_summary_into(&reader, &mut summary);
+    }
+
+    #[test]
+    #[should_panic(expected = "profile flag count mismatch")]
+    fn report_flags_reject_truncated_columns() {
+        let owner = V3ScientificProgram::from_default_store();
+        let table = CanonicalMicrobiomeGenotypeTable::new(&owner);
+        table.bacteria[0].count_flagged_records(&[]);
+    }
+
+    #[test]
+    fn report_flags_direct_slot_insertion_revokes_owner() {
+        let owner = V3ScientificProgram::from_default_store();
+        let writer = V3ScientificProgram::from_default_store();
+        let mut table = CanonicalMicrobiomeGenotypeTable::new(&owner);
+        let b = (0..owner.bacteria_count())
+            .find(|&b| {
+                (0..owner.drug_count())
+                    .any(|d| owner.canonical_microbiome_resistance(b, d, u64::MAX) > 0.0)
+            })
+            .unwrap();
+        let count = table.bacteria[b].counts.len();
+        table.bacteria[b].intern_profile(&writer, b, u64::MAX, &mut table.flag_owner);
+        assert_eq!(table.bacteria[b].counts.len(), count + 1);
+        assert!(!table.can_reuse_record_flags(&owner));
+        assert!(!table.can_reuse_record_flags(&writer));
+    }
+
+    #[test]
+    fn record_flags_follow_the_program_across_moves_but_not_recompilation() {
+        let program = V3ScientificProgram::from_default_store();
+        let table = CanonicalMicrobiomeGenotypeTable::new(&program);
+        let shared = Arc::new(program);
+        let alias = Arc::clone(&shared);
+        drop(shared);
+        assert!(table.can_reuse_record_flags(&alias));
+        drop(alias);
+
+        let replay = V3ScientificProgram::from_default_store();
+        assert!(!table.can_reuse_record_flags(&replay));
+        let fresh = CanonicalMicrobiomeGenotypeTable::new(&replay);
+        assert!(fresh.can_reuse_record_flags(&replay));
     }
 
     #[test]
@@ -4621,6 +4798,70 @@ mod tests {
                 table.deactivate(&program, b, id);
             }
             assert!(table.reclaim_inactive_profiles(&program) > 0);
+        }
+    }
+
+    #[test]
+    fn interned_record_flags_separate_resistant_profiles_in_one_table() {
+        // Single mechanisms span weak and strong resistance. At full scale
+        // they split on the majority threshold. At one grid step, a value below
+        // one half is stored as zero, so they split on stored positivity.
+        for scale in [1.0, 1.0 / f64::from(u16::MAX)] {
+            let mut map = crate::config::PARAMETERS.clone();
+            map.insert("max_resistance_level".to_owned(), scale);
+            let store = crate::config::parameter_store_from_map_for_test(&map);
+            let program = V3ScientificProgram::from_parameter_store(&store);
+            let (bacteria, width) = (program.bacteria_count(), program.drug_count());
+            let threshold = program.microbiome_majority_threshold() / scale;
+            let mut table = CanonicalMicrobiomeGenotypeTable::new(&program);
+            // The second round reuses reclaimed IDs for different masks.
+            for _ in 0..2 {
+                let mut positive = vec![0u64; bacteria];
+                let mut majority = vec![0u64; bacteria];
+                let mut split = [false; 2];
+                let mut active = Vec::new();
+                for b in 0..bacteria {
+                    for mechanism in 0..program.mechanism_count() {
+                        let mask = 1u64 << mechanism;
+                        let row = (0..width)
+                            .map(|drug| program.canonical_microbiome_resistance(b, drug, mask))
+                            .collect::<Vec<_>>();
+                        let is_positive = row
+                            .iter()
+                            .any(|&v| current_v1_resistance_numerator(v * scale) != 0);
+                        let is_majority = row.iter().any(|&v| v > 0.0 && v >= threshold);
+                        if row.iter().any(|&v| v > 0.0) {
+                            let flag = if scale == 1.0 {
+                                is_majority
+                            } else {
+                                is_positive
+                            };
+                            split[usize::from(flag)] = true;
+                        }
+                        let records = 1 + mechanism as u64 % 3;
+                        positive[b] += u64::from(is_positive) * records;
+                        majority[b] += u64::from(is_majority) * records;
+                        for _ in 0..records {
+                            active.push((b, table.activate_mask(&program, b, mask)));
+                        }
+                    }
+                }
+                assert_eq!(
+                    split, [true; 2],
+                    "fixture needs both kinds of resistant profile"
+                );
+
+                let mut summary = ResistanceGenotypeSummary::new_with_detail(bacteria, width, true);
+                table.collect_stored_summary_into(&program, &mut summary);
+                assert_eq!(summary.positive_records_by_bacteria, positive);
+                assert_eq!(summary.majority_records_by_bacteria, majority);
+                assert!(table.stored_resistant_record_counts(&program).eq(positive));
+
+                for (b, id) in active {
+                    table.deactivate(&program, b, id);
+                }
+                assert!(table.reclaim_inactive_profiles(&program) > 0);
+            }
         }
     }
 
