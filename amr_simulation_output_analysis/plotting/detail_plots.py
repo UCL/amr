@@ -624,6 +624,31 @@ def capture_detail_results():
         _detail_capture.reset(token)
 
 
+def record_detail_results(rows: dict) -> None:
+    """Merge disjoint, completed chart families into the current node observation."""
+    capture = _detail_capture.get()
+    if capture is None or capture.results.keys() & rows.keys():
+        raise ValueError("Detail results require a unique active selection")
+    capture.results.update(rows)
+
+
+def _record_chart_files(config, flags, paths):
+    capture = _detail_capture.get()
+    if capture is None:
+        return
+    # A CSV sidecar alone is not a chart. Keep its path for download.
+    extensions = {".png", f".{config.figure_format.lower()}"}
+    rendered = any(Path(path).suffix.lower() in extensions for path in paths)
+    reason = None if rendered else (
+        capture.skip_reason or "The renderer finished without writing a nonempty chart file."
+    )
+    for flag in flags:
+        capture.results[flag] = {
+            "status": "rendered" if rendered else "unavailable",
+            "reason": reason, "relative_paths": paths,
+        }
+
+
 def _skip_detail(reason: str) -> None:
     logger.warning("%s", reason)
     capture = _detail_capture.get()
@@ -691,17 +716,7 @@ def create_detail_plots(data: pd.DataFrame, config: PlotConfig) -> None:
             after = _plot_snapshot(root)
             paths = sorted(path for path in after if before.get(path) != after[path])
             before = after
-            # A CSV sidecar alone is not a chart. Keep its path for download.
-            extensions = {".png", f".{config.figure_format.lower()}"}
-            rendered = any(Path(path).suffix.lower() in extensions for path in paths)
-            reason = None if rendered else (
-                capture.skip_reason or "The renderer finished without writing a nonempty chart file."
-            )
-            for flag in flags:
-                capture.results[flag] = {
-                    "status": "rendered" if rendered else "unavailable",
-                    "reason": reason, "relative_paths": paths,
-                }
+            _record_chart_files(config, flags, paths)
     logger.info("Detail plot workflow finished.")
 
 
@@ -1398,13 +1413,51 @@ def _draw_chart(chart, output):
         raise ValueError(f"Unknown chart type {chart.kind!r}")
 
 
-def preview_detail_charts(frame, config):
-    """Prepare only large independent families. Handlers own skips and errors."""
+_INCIDENCE = "incidence_of_infection"
+_MICROBIOME = "microbiome_resistance_microbiome_vs_infection"
+
+
+def chart_path(chart, config) -> Path:
+    """Keep the ordinary and independently rendered chart filenames identical."""
+    if chart.kind == "incidence":
+        flag = _INCIDENCE
+        filename = f"{chart.name}_incidence_by_region.png"
+    elif chart.kind == "microbiome":
+        flag = _MICROBIOME
+        stub = chart.name.replace(" ", "_").replace("/", "_").replace(".", "_")
+        filename = f"{stub}_microbiome_vs_infection_resistance.{config.figure_format}"
+    else:
+        raise ValueError("Unknown detail family")
+    if Path(filename).name != filename:
+        raise ValueError("Invalid detail chart filename")
+    return Path(flag) / filename
+
+
+def _chart_families(frame, config, *, preview):
     df = single_policy_plot_rows(frame)
     if config.incidence_of_infection:
-        yield from _incidence_charts(df, config, preview=True)
+        yield _INCIDENCE, _incidence_charts(df, config, preview=preview)
     if config.microbiome_resistance_microbiome_vs_infection:
-        yield from _microbiome_charts(df, config, preview=True)
+        yield _MICROBIOME, _microbiome_charts(df, config, preview=preview)
+
+
+def preview_detail_charts(frame, config):
+    """Prepare only large independent families. Handlers own skips and errors."""
+    for _, charts in _chart_families(frame, config, preview=True):
+        yield from charts
+
+
+def prepare_detail_charts(frame, config, enqueue):
+    """Record skips as well as queued outputs. The node verifies every output on disk."""
+    with capture_detail_results() as rows:
+        for flag, charts in _chart_families(frame, config, preview=False):
+            _detail_capture.get().skip_reason = None
+            paths = []
+            for chart in charts:
+                paths.append(chart_path(chart, config).as_posix())
+                enqueue(chart)
+            _record_chart_files(config, [flag], sorted(paths))
+        return rows
 
 
 def _incidence_charts(df, config, *, preview=False):
@@ -1514,7 +1567,7 @@ def create_incidence_of_infection_plots(df: pd.DataFrame, config: PlotConfig) ->
     out_dir.mkdir(parents=True, exist_ok=True)
     plots_created = 0
     for chart in _incidence_charts(df, config):
-        fname = out_dir / f"{chart.name}_incidence_by_region.png"
+        fname = config.output_dir / chart_path(chart, config)
         if not detail_render.publish(chart, fname):
             _draw_chart(chart, fname)
         print(f"  [OK] {fname} saved.")
@@ -4519,8 +4572,7 @@ def create_microbiome_resistance_microbiome_vs_infection_plots(df: pd.DataFrame,
 
     plots_created = 0
     for chart in _microbiome_charts(df, config):
-        file_stub = chart.name.replace(' ', '_').replace('/', '_').replace('.', '_')
-        output_path = output_dir / f"{file_stub}_microbiome_vs_infection_resistance.{config.figure_format}"
+        output_path = config.output_dir / chart_path(chart, config)
         if not detail_render.publish(chart, output_path):
             _draw_chart(chart, output_path)
         plots_created += 1

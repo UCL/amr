@@ -727,6 +727,7 @@ def _load_regional_resistance_sidecar(
     *,
     chunk_size: int = REGIONAL_CHUNK_ROWS,
     regional_workers: int = 1,
+    window_reader=None,
 ) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
     if simulation_csv_path is None:
         return None, "Unavailable: compatible Full artifact path is unknown"
@@ -790,7 +791,8 @@ def _load_regional_resistance_sidecar(
             layout, selected_steps, use_columns, chunk_size, regional_workers,
         )
     if retained_chunks is None:
-        retained_chunks, peak_chunk_rows = _read_regional_projection(
+        read_projection = window_reader or _read_regional_projection
+        retained_chunks, peak_chunk_rows = read_projection(
             sidecar_path, layout, selected_steps, use_columns, chunk_size,
             infected_columns, positive_limits, sum_limits,
         )
@@ -1007,13 +1009,14 @@ def _gather_calibration_context(
     *,
     resistance_only: bool = False,
     expected_run_id: int | None = None,
+    inputs=None,
 ) -> Optional[Dict[str, object]]:
     """Collect shared calibration tables for reuse across outputs."""
 
     config = config or PlotConfig()
     targets = CalibrationTargets.load(REPO_ROOT)
 
-    data_cache = DataCache()
+    data_cache = inputs if inputs is not None else DataCache()
     # Use column subsetting - calibration only needs grouped plot columns
     df = data_cache.get_simulation_data(
         csv_file=config.simulation_csv,
@@ -1130,6 +1133,8 @@ def _gather_calibration_context(
     # Figure 12 only needs the global benchmark. Loading regional and
     # mortality files here would repeat the full summary's input validation
     # and table generation, even on a plots-only request.
+    if inputs is not None:
+        inputs.publish_benchmark(resistance_df)
     if resistance_only:
         return {
             "targets": targets,
@@ -1155,7 +1160,8 @@ def _gather_calibration_context(
         )
     from .regional_overlap import take_regional_report
 
-    regional_resistance_df = take_regional_report(
+    regional_report = inputs.regional_report if inputs is not None else take_regional_report
+    regional_resistance_df = regional_report(
         simulation_csv_path, loaded_source, df, year_df["time_step"],
         resistance_targets, resistance_average_targets,
     )
@@ -4439,11 +4445,12 @@ def _calculate_age_region_death_rate_table(
 
 
 def generate_calibration_summary(
-    config: Optional[PlotConfig] = None, *, expected_run_id: int | None = None,
+    config: Optional[PlotConfig] = None, *, expected_run_id: int | None = None, inputs=None,
 ) -> Optional[Path]:
     """Generate calibration summary file and return its path."""
 
-    context = _gather_calibration_context(config, expected_run_id=expected_run_id)
+    options = {} if inputs is None else {"inputs": inputs}
+    context = _gather_calibration_context(config, expected_run_id=expected_run_id, **options)
     if context is None:
         print("[WARNING] No simulation data available for calibration summary.")
         return None

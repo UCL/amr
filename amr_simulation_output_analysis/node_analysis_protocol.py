@@ -226,6 +226,20 @@ def _digest_and_lengths(stream, record=None):
     return digest.hexdigest(), tuple(lengths) if lengths and previous == offset else None
 
 
+# A runner that owns authenticated descriptors may supply a job-local
+# verifier. Standalone calls and files outside that view hash their own bytes.
+_csv_verifier = ContextVar("native_csv_verifier", default=None)
+
+
+@contextmanager
+def native_csv_verifier(verify):
+    token = _csv_verifier.set(verify)
+    try:
+        yield
+    finally:
+        _csv_verifier.reset(token)
+
+
 @dataclass
 class NativeDigests:
     """One verification pass shared by the standalone and runner entry points."""
@@ -258,6 +272,11 @@ class NativeDigests:
             return
 
     def digest(self, path, fingerprint):
+        verify = _csv_verifier.get()
+        if verify is not None:
+            result = verify(path, fingerprint)
+            if result is not None:
+                return result
         from . import wide_csv
 
         if self.regional is not None and path == self.regional[0]:

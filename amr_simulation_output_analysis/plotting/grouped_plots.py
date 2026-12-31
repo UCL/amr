@@ -215,7 +215,7 @@ def _native_pair_percentages(df, entries, windows=None):
     return volume, safe_divide(total, samples)
 
 
-def _draw(df, config, run_identifier, size, savefig, policy_rows=(), *, before_last=None):
+def _draw(df, config, run_identifier, size, savefig, policy_rows=(), *, before_last=None, benchmark=None):
     FIG_W, FIG_H = size
     SMOOTHING_WINDOW_DAYS = getattr(config, 'smoothing_window_days', 1095)
     PLOT_DPI = config.dpi
@@ -2086,7 +2086,7 @@ def _draw(df, config, run_identifier, size, savefig, policy_rows=(), *, before_l
                 # Use the snapshot's eligible pairs. The chart still has its own
                 # trailing window, unlike the fixed years in the snapshot.
                 calibration_pair_entries = []
-                resistance_benchmark = get_resistance_benchmark_table(config)
+                resistance_benchmark = (benchmark or get_resistance_benchmark_table)(config)
                 if resistance_benchmark is not None:
                     resistance_table = resistance_benchmark.get('data')
                     if isinstance(resistance_table, pd.DataFrame) and not resistance_table.empty:
