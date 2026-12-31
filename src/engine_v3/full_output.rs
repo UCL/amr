@@ -2267,8 +2267,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     const EPOCH: u64 = 365;
+    // Schema 17 adds the diagnostic contact column. These three early rows
+    // precede the complete reporting window, so each ends with 0;0.
     const NATIVE_COVERAGE_GOLDEN_SHA256: &str =
-        "c12b9fa059910305f997f4921b07df3684372409d6631295ded2fb34ee9c49f2";
+        "59311b188335d503d49baafb15e1f52806e954914d938715dffd04fe5f54e6cd";
 
     #[test]
     fn current_header_preserves_legacy_order_and_exact_collection_positions() {
@@ -2905,7 +2907,7 @@ mod tests {
                 .expect("write bounded Full-output acceptance artifact");
         }
         assert_eq!(write_attestation.sha256, NATIVE_COVERAGE_GOLDEN_SHA256);
-        assert_eq!(compatible.len(), 5_753_718);
+        assert_eq!(compatible.len(), 5_753_756);
     }
 
     #[test]
@@ -3050,7 +3052,7 @@ mod tests {
         let ranges = mapping_ranges();
         let start = |id: &str| ranges.get(id).expect("mapped record").0;
         assert_eq!(values.get(start("B01")), Some("365"));
-        assert_eq!(values.get(start("B02")), Some("16"));
+        assert_eq!(values.get(start("B02")), Some("17"));
         assert_eq!(values.get(start("B03")), Some("0"));
         assert_eq!(values.get(start("B04")), Some("42"));
         assert_eq!(values.get(start("B05")), Some("1.000"));
@@ -3398,6 +3400,7 @@ mod tests {
             .chain(std::iter::once("0;0".to_owned()))
             .chain(std::iter::once("0;0".to_owned()))
             .chain(CARE_FIELDS.map(|field| daily.scalar(field).to_string()))
+            .chain(std::iter::once("0;0".to_owned())) // diagnostic_contact_window
             .collect::<Vec<_>>();
         let ending = format!(",{},{}\n", cells[3..].join(","), outcomes.join(","));
         assert!(output.ends_with(ending.as_bytes()));
@@ -3407,6 +3410,35 @@ mod tests {
             assert!(write(&cells).is_err());
             cells[index] = previous;
         }
+    }
+
+    #[test]
+    fn full_row_writes_diagnostic_contacts_in_site_order() {
+        let fixture = FixtureLogs::asymmetric(1);
+        let identity = V3FullOutputIdentity::baseline(42).unwrap();
+        let artifact = V3FullOutputArtifact::new(identity, fixture.sources()).unwrap();
+        let (spill, _) = artifact.fixture_regional_source().unwrap();
+        let mut buffers = RowBuffers::new();
+        buffers.regional = String::from_utf8(spill)
+            .unwrap()
+            .lines()
+            .nth(1)
+            .unwrap()
+            .to_owned();
+
+        // Isolate the encoder from the calendar gate in DailySummaryLog.
+        // Distinct attendance counts expose any reordering of the ten sites.
+        let mut contacts = [0u64; 10 * 9];
+        for (site, counts) in contacts.chunks_exact_mut(9).enumerate() {
+            counts.copy_from_slice(&[4 + site as u64, 3, 3, 1, 1, 0, 0, 1, 1]);
+        }
+        let mut episodes = super::super::genotype_epoch::pathways::Summary::default();
+        episodes.1.copy_from_slice(&contacts);
+        let mut row = artifact.row(0).unwrap();
+        row.daily.pathways = Some(&episodes);
+        buffers.encode(identity, row, Ok(())).unwrap();
+        let (_, last) = buffers.encoder.line.trim_end().rsplit_once(',').unwrap();
+        assert_eq!(last, contacts.map(|n| n.to_string()).join(";"));
     }
 
     #[test]

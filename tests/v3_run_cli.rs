@@ -2,6 +2,7 @@
 #![cfg(all(feature = "engine-v3", not(feature = "v3-b17-mode-observer")))]
 
 use amr_project::config::{committed_run_settings, SeedSetting};
+use amr_project::engine_v3::CURRENT_V1_FULL_SCHEMA_VERSION;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
@@ -114,6 +115,7 @@ fn aliased_outputs_are_rejected_before_starting_the_model() {
         }
         assert!(records.next().is_none(), "unexpected extra CSV record");
     };
+    let full_schema = CURRENT_V1_FULL_SCHEMA_VERSION.to_string();
     check(
         &dir,
         [
@@ -123,8 +125,8 @@ fn aliased_outputs_are_rejected_before_starting_the_model() {
                 "policy_option",
                 "run_id",
             ],
-            ["0", "7", "0", "314159"],
-            ["1", "7", "0", "314159"],
+            ["0", &full_schema, "0", "314159"],
+            ["1", &full_schema, "0", "314159"],
         ],
     );
     check(

@@ -5252,6 +5252,7 @@ mod tests {
         blood.0[1] = 6;
         let mut episodes = pathways::Summary::default();
         episodes.0[0] = 7;
+        episodes.1[0] = 3;
         cd.0[1] = 5;
         worker.0[0][0] = 3;
         for day in sti::FIRST..sti::END - 1 {
@@ -5267,7 +5268,9 @@ mod tests {
         assert!(log.row(0).unwrap().sti.is_none());
         assert!(log.row(0).unwrap().bloodstream.is_none());
         assert!(log.row(0).unwrap().pathways.is_none());
-        assert_eq!(log.row(log.len() - 1).unwrap().pathways.unwrap().0[0], 14);
+        let totals = log.row(log.len() - 1).unwrap().pathways.unwrap();
+        assert_eq!(totals.0[0], 14);
+        assert_eq!(totals.1[0], 6);
         assert_eq!(
             log.row(log.len() - 1).unwrap().bloodstream.unwrap().0[1],
             12
@@ -5277,47 +5280,58 @@ mod tests {
         assert_eq!(log.row(log.len() - 1).unwrap().sti.unwrap().0[0][0], 6);
     }
 
+    fn row_block(next: &mut usize, width: usize) -> std::ops::Range<usize> {
+        let start = *next;
+        *next += width;
+        start..*next
+    }
+
+    // Independent row widths for 42 bacteria, ten syndromes and six regions.
+    // The six care scalars cover inpatient use, course starts and admissions.
+    const SYNDROME_START: usize = (45 + 6) + 21 * 42;
+    const DEATH_START: usize = SYNDROME_START + 10;
+    const ACQUISITION_START: usize = DEATH_START + 42 * 6 + 6 * 4 + 6 * 4 * 5 + 2 * 10 * 6;
+
     #[test]
     fn contextual_death_output_layout_and_exchange_memory_are_exact() {
         let layout = DailySummaryLayout::new(42);
-        let syndrome_start = layout
-            .syndrome_range(DailySyndromeCount::InfectionAcquisitionPeople)
-            .start;
-        assert_eq!(syndrome_start, 927);
-        assert_eq!(layout.contextual_death_start(), 937);
-        assert_eq!(layout.bacteria_region_deaths_range(), 937..1_189);
-        assert_eq!(layout.region_cause_deaths_range(), 1_189..1_213);
-        assert_eq!(layout.region_age_cause_deaths_range(), 1_213..1_333);
         assert_eq!(
-            layout.syndrome_region_deaths_range(DailySyndromeDeathCause::Sepsis),
-            1_333..1_393
+            layout.syndrome_range(DailySyndromeCount::InfectionAcquisitionPeople),
+            SYNDROME_START..DEATH_START
+        );
+        let mut next = DEATH_START;
+        assert_eq!(layout.contextual_death_start(), DEATH_START);
+        assert_eq!(
+            layout.bacteria_region_deaths_range(),
+            row_block(&mut next, 42 * 6)
         );
         assert_eq!(
-            layout.syndrome_region_deaths_range(DailySyndromeDeathCause::InfectionNonSepsis),
-            1_393..1_453
-        );
-        assert_eq!(layout.acquisition_context_start(), 1_453);
-        assert_eq!(layout.contextual_death_start() - syndrome_start, 10);
-        const PRE_K3_040_SEMANTIC_CELLS: usize = 665;
-        const PRE_K3_040_SLOT_STRIDE: usize = 672;
-        const K3_040_SLOT_STRIDE: usize = 1_272;
-        const NEWER_PREFIX_CELLS: usize = 12 + 4 * 42 + 8; // including Stage 3C
-        assert_eq!(
-            (layout.acquisition_context_start() - NEWER_PREFIX_CELLS - PRE_K3_040_SEMANTIC_CELLS)
-                * std::mem::size_of::<u64>(),
-            4_800,
-            "S07/S08/S57/S90/S91/S93/S94 frame/global/retained semantic row delta"
+            layout.region_cause_deaths_range(),
+            row_block(&mut next, 6 * 4)
         );
         assert_eq!(
-            (K3_040_SLOT_STRIDE - PRE_K3_040_SLOT_STRIDE) * std::mem::size_of::<u64>(),
-            4_800,
-            "S07/S08/S57/S90/S91/S93/S94 padded worker-slot delta"
+            layout.region_age_cause_deaths_range(),
+            row_block(&mut next, 6 * 4 * 5)
         );
-        assert_eq!(
-            (layout.acquisition_context_start() - NEWER_PREFIX_CELLS)
-                .next_multiple_of(CACHE_LINE_WORDS),
-            K3_040_SLOT_STRIDE
-        );
+        for cause in [
+            DailySyndromeDeathCause::Sepsis,
+            DailySyndromeDeathCause::InfectionNonSepsis,
+        ] {
+            assert_eq!(
+                layout.syndrome_region_deaths_range(cause),
+                row_block(&mut next, 10 * 6)
+            );
+        }
+        assert_eq!(next, ACQUISITION_START);
+        assert_eq!(layout.acquisition_context_start(), next);
+
+        // Include both per-bacterium death counts by acquisition setting.
+        let hospital = layout.bacteria_range(DailyBacteriaCount::DeathsHospitalAcquired);
+        let community = layout.bacteria_range(DailyBacteriaCount::DeathsCommunityAcquired);
+        assert_eq!(hospital.end, community.start);
+        let contextual = layout.contextual_death_start()..layout.acquisition_context_start();
+        let death_cells = hospital.len() + community.len() + contextual.len();
+        assert_eq!(death_cells * std::mem::size_of::<u64>(), 4_800);
         assert!(std::panic::catch_unwind(|| {
             layout.region_cause_death_index(V1_OUTPUT_REGION_COUNT, DailyDeathCause::Background)
         })
@@ -5330,51 +5344,48 @@ mod tests {
             )
         })
         .is_err());
-
-        let people = 3_328usize;
-        let person_words = people.div_ceil(u64::BITS as usize);
-        assert_eq!(person_words, 52);
-        let frame = WorkerDailySummary::new(layout, people, u64::MAX >> (64 - 42));
-        assert_eq!(
-            frame.counts.len(),
-            layout.count_len() + 3 * person_words,
-            "worker allocation includes current-drug and two B09 person bitsets"
-        );
-        assert_eq!(frame.counts.len(), 2_727);
-        assert_eq!(frame.s82_scratch_resident_bytes(), 0);
-        let exchange = DailySummaryExchange::new(
-            3, layout, false, false, false, false, false, false, 62, false, false,
-        );
-        assert_eq!(exchange.slot_stride, 2_576);
-        assert_eq!(exchange.slot_counts.len(), 3 * 2_576);
-        assert_eq!(exchange.global_counts.len(), 2_571);
     }
 
     #[test]
     fn acquisition_context_output_layout_and_memory_are_exact() {
+        use DailyAcquisitionBacteriaCount::*;
         let layout = DailySummaryLayout::new(42);
-        assert_eq!(layout.acquisition_context_start(), 1_453);
-        assert_eq!(layout.acquisition_scalar_range(), 1_453..1_456);
+        let mut next = ACQUISITION_START;
+        assert_eq!(layout.acquisition_context_start(), ACQUISITION_START);
+        assert_eq!(layout.acquisition_scalar_range(), row_block(&mut next, 3));
+        for field in [
+            PreexistingCarrierEvents,
+            PreexistingNonCarrierEvents,
+            AnyResistancePreexistingCarrierEvents,
+            AnyResistancePreexistingNonCarrierEvents,
+            CarrierAtAcquisitionEvents,
+            NonCarrierAtAcquisitionEvents,
+            Under5Events,
+            Over65Events,
+            AnyResistanceHospitalEvents,
+            AnyResistanceCommunityEvents,
+        ] {
+            assert_eq!(
+                layout.acquisition_bacteria_range(field),
+                row_block(&mut next, 42)
+            );
+        }
         assert_eq!(
-            layout.acquisition_bacteria_range(
-                DailyAcquisitionBacteriaCount::PreexistingCarrierEvents
-            ),
-            1_456..1_498
+            layout.acquisition_home_region_range(),
+            row_block(&mut next, 42 * 6)
         );
         assert_eq!(
-            layout.acquisition_bacteria_range(
-                DailyAcquisitionBacteriaCount::AnyResistanceCommunityEvents
-            ),
-            1_834..1_876
+            layout.acquisition_hospital_region_range(),
+            row_block(&mut next, 42 * 6)
         );
-        assert_eq!(layout.acquisition_home_region_range(), 1_876..2_128);
-        assert_eq!(layout.acquisition_hospital_region_range(), 2_128..2_380);
-        assert_eq!(layout.clinical_episode_range(), 2_380..2_413);
-        assert_eq!(layout.trailing_window_range(), 2_413..2_419);
-        assert_eq!(layout.case_fatality_range(), 2_419..2_511);
-        assert_eq!(layout.count_len(), 2_571);
+        assert_eq!(layout.clinical_episode_range(), row_block(&mut next, 33));
+        assert_eq!(layout.trailing_window_range(), row_block(&mut next, 6));
+        assert_eq!(layout.case_fatality_range(), row_block(&mut next, 92));
+        assert_eq!(layout.external_range(), row_block(&mut next, 50));
+        assert_eq!(layout.syndrome_event_range(), row_block(&mut next, 10));
+        assert_eq!(layout.count_len(), next);
         assert_eq!(
-            (layout.acquisition_hospital_region_range().end - layout.acquisition_context_start())
+            (layout.acquisition_hospital_region_range().end - ACQUISITION_START)
                 * std::mem::size_of::<u64>(),
             7_416,
             "927 internal u64 cells represent 763 external columns"
@@ -5384,11 +5395,10 @@ mod tests {
             264,
             "B20-B22 add exactly 33 scalar cells to each semantic row"
         );
-        assert_eq!(layout.count_len().next_multiple_of(CACHE_LINE_WORDS), 2_576);
         assert_eq!(
             DailyTrailingWindowCount::COUNT * std::mem::size_of::<u64>(),
             48,
-            "B19/B24 fill the six existing tail-pad cells"
+            "B19/B24 retain six counts per row"
         );
         assert_eq!(
             std::mem::size_of::<DailyTrailingWindow>(),
@@ -5401,14 +5411,20 @@ mod tests {
         let people = 3_328usize;
         let person_words = people.div_ceil(u64::BITS as usize);
         let frame = WorkerDailySummary::new(layout, people, u64::MAX >> (64 - 42));
-        assert_eq!(frame.counts.len(), 2_571 + 3 * person_words);
+        assert_eq!(
+            frame.counts.len(),
+            next + 3 * person_words,
+            "worker storage includes current-drug and two duration bitsets"
+        );
         assert_eq!(frame.s82_scratch_resident_bytes(), 0);
         let exchange = DailySummaryExchange::new(
             3, layout, false, false, false, false, false, false, 62, false, false,
         );
-        assert_eq!(exchange.slot_stride, 2_576);
-        assert_eq!(exchange.slot_counts.len(), 3 * 2_576);
-        assert_eq!(exchange.global_counts.len(), 2_571);
+        // Pad worker slots to 64 bytes. The shared row has no padding.
+        let stride = next.next_multiple_of(8);
+        assert_eq!(exchange.slot_stride, stride);
+        assert_eq!(exchange.slot_counts.len(), 3 * stride);
+        assert_eq!(exchange.global_counts.len(), next);
 
         let mut log = DailySummaryLog::new(layout);
         log.push(7, &vec![0; layout.count_len()]);
