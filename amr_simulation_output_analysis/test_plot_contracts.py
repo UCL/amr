@@ -94,7 +94,7 @@ class PlotContractTests(unittest.TestCase):
             "total_currently_infected": [80, 20, 80, 30, 80, 10],
             "currently_taking_drug_count": [40, 6, 40, 9, 40, 3],
             "syndrome_1_infected": 1, "north_america_population": [800, 100] * 3,
-            "people_on_1_drug": [40, 3] * 3, "people_on_2_drugs": 0, "people_on_3plus_drugs": 0,
+            "taking_two_drugs_count": [8, 2, 8, 2, 8, 1],
         })
         original = frame.copy()
         panels = {}
@@ -121,11 +121,22 @@ class PlotContractTests(unittest.TestCase):
         np.testing.assert_allclose(first[3].lines[0].get_ydata(), [10, 15, 14])
         np.testing.assert_allclose(second[1].lines[0].get_ydata(), [8, 8, 8])
         np.testing.assert_allclose(second[3].lines[0].get_ydata(), [10, 10, 10])
-        for policy, population, treated in ((0, 100, 3), (2, 800, 40)):
-            for figure, expected in ((8, population), (9, treated)):
-                axis = panels[f"policy_{policy}/grouped_figure_{figure}.png"][1]
-                boundary = axis.collections[0].get_paths()[0].vertices
-                self.assertEqual(boundary[:, 1].max(), expected)
+        # Figure 9 stacks single users and multiple users. The upper edges
+        # are the centred means of single users and all users respectively.
+        for policy, population, single_users, all_users in (
+            (0, 100, [3, 13 / 3, 5.5], [4.5, 6, 7.5]),
+            (2, 800, [32, 32, 32], [40, 40, 40]),
+        ):
+            region = panels[f"policy_{policy}/grouped_figure_8.png"][1]
+            boundary = region.collections[0].get_paths()[0].vertices
+            self.assertEqual(boundary[:, 1].max(), population)
+            drugs = panels[f"policy_{policy}/grouped_figure_9.png"][1]
+            lower = [0, 0, 0]
+            for layer, upper in zip(drugs.collections, (single_users, all_users), strict=True):
+                x, y = layer.get_paths()[0].vertices.T
+                np.testing.assert_allclose([y[x == year].min() for year in (1, 2, 3)], lower)
+                np.testing.assert_allclose([y[x == year].max() for year in (1, 2, 3)], upper)
+                lower = upper
         pd.testing.assert_frame_equal(frame, original)
         self.assertEqual(config.output_dir, self.output)
 

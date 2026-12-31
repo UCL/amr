@@ -36,8 +36,10 @@ class BloodstreamTests(unittest.TestCase):
         return frame
 
     def test_reporting_uses_episode_counts_and_both_denominators(self):
-        self.assertEqual(self.header[-12:-1], [*blood.EVENT_COLUMNS, blood.COLUMN])
-        self.assertTrue(set(self.header[-12:-1]).issubset(get_required_columns(self.header)))
+        cohort = [*blood.EVENT_COLUMNS, blood.COLUMN]
+        start = self.header.index(blood.EVENT_COLUMNS[0])
+        self.assertEqual(self.header[start:start + len(cohort)], cohort)
+        self.assertTrue(set(cohort).issubset(get_required_columns(self.header)))
         frame = self.frame()
         frame["syndrome_1_infection_acquisition_people_count"] = 1
         table = _calculate_syndrome_incidence_table(frame, 4)

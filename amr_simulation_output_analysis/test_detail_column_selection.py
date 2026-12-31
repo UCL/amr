@@ -5,6 +5,7 @@ reads an observed family that its own selector entry now loads; the
 compatibility-zero (contract-zero) families are never loaded in their place.
 """
 
+import csv
 import re
 import unittest
 from pathlib import Path
@@ -118,7 +119,26 @@ def profile_flags(profile):
 
 class DetailColumnSelectionTests(unittest.TestCase):
     def test_combined_patterns_match_individual_families_in_release_order(self):
-        columns, _ = _full_schema()
+        columns, placeholders = _full_schema()
+        # These calibration groups are added separately from the pattern lists.
+        # Use their mapped positions, independently of the selector's regexes.
+        mapping = Path(__file__).resolve().parents[1] / "docs/v1_current_v3_full_field_mapping.tsv"
+        groups = {"EXTERNAL", "STI", "BJI", "CDI", "BSI", "EPI", "AMU", "ADM"}
+        seen = set()
+        calibration = set()
+        with mapping.open(encoding="utf-8", newline="") as source:
+            for row in csv.DictReader(source, delimiter="\t"):
+                group = row["record_id"].partition("_")[0]
+                if group not in groups:
+                    continue
+                seen.add(group)
+                for block in range(int(row["blocks"])):
+                    start = int(row["first_index"]) + block * int(row["block_stride"])
+                    for offset in range(int(row["width"])):
+                        calibration.add(columns[start + offset * int(row["step"])])
+        self.assertEqual(seen, groups)
+        self.assertTrue(calibration.isdisjoint(placeholders))
+        required = column_selector.CORE_COLUMNS | calibration
         for profile in ("default", "all"):
             with self.subTest(profile=profile):
                 flags = profile_flags(profile)
@@ -130,9 +150,10 @@ class DetailColumnSelectionTests(unittest.TestCase):
                 families = [re.compile(expr) for expr in expressions]
                 expected = [
                     name for name in columns
-                    if name in column_selector.CORE_COLUMNS or any(p.match(name) for p in families)
+                    if name in required or any(p.match(name) for p in families)
                 ]
                 actual = get_required_columns(list(columns), enabled_detail_plots=flags)
+                self.assertLessEqual(calibration, set(actual))
                 self.assertEqual(actual, expected)
 
     def test_no_optional_families_selects_only_core_names(self):
