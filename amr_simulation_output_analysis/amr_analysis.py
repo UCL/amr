@@ -30,7 +30,7 @@ from amr_simulation_output_analysis.calibration_summary import (
 )
 from amr_simulation_output_analysis.config import STANDALONE_DETAIL_PLOTS
 from amr_simulation_output_analysis.data_loader import batch_frames
-from amr_simulation_output_analysis.node_analysis_protocol import NodePaths, run_node_analysis
+from amr_simulation_output_analysis.node_analysis_protocol import NodePaths, csv_rechecks, run_node_analysis
 from amr_simulation_output_analysis.plot_provenance import NativeInputError, standalone_plot_source
 from amr_simulation_output_analysis.regional_overlap import regional_overlap
 from amr_simulation_output_analysis.plotting.detail_plots import (
@@ -113,7 +113,7 @@ def main(argv=()):
         # persistent path, even if their detail choices happen to match.
         automatic = (selection["profile"] == "default" and not requested
                      and selection["grouped"] and selection["summary"])
-        with batch_frames(runner_cache=paths.cache if automatic else None):
+        with batch_frames(runner_cache=paths.cache if automatic else None), csv_rechecks(selection["summary"]):
             return run_node_analysis(
                 paths, PROJECT_ROOT, config, create_all_plots, generate_calibration_summary,
                 selection=selection, unavailable_summary=CalibrationWindowNotReached,
@@ -135,7 +135,7 @@ def main(argv=()):
     except (OSError, ValueError, TypeError) as error:
         parser.error(str(error))
 
-    with batch_frames(), regional_overlap():
+    with batch_frames(), regional_overlap(), csv_rechecks():
         return _standalone_reports(config, options["simulation_csv"], legacy_v1)
 
 

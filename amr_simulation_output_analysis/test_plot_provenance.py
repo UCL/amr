@@ -289,6 +289,26 @@ class PlotProvenanceTests(unittest.TestCase):
             self.assertEqual(reads.call_count, 2)
             self.assertEqual(preprocess.call_count, 2)
 
+    def test_retention_respects_the_whole_active_regional_charge(self):
+        self.write_fixture(runs=(17,) * 2048)
+        gib = 1024**3
+        flags = profile_flags("default")
+        for budget, reserved, expected in ((64, 32, True), (64, 40, False), (40, 4, False)):
+            self.cache.clear_cache()
+            with (
+                self.subTest(memory=budget, charge=reserved),
+                patch.object(wide_csv, "serial_reload") as reload,
+                patch.object(data_loader.wide_csv, "available_cpus", return_value=8),
+                patch.object(data_loader.wide_csv, "available_memory", return_value=budget * gib),
+                patch.object(data_loader, "_frame_bytes", return_value=4 * gib),
+                patch.object(data_loader, "_write_parquet_cache"),
+                data_loader.batch_frames(),
+                provenance.standalone_plot_source(self.csv),
+            ):
+                reload.get.return_value = wide_csv.ReadReservation(1, reserved * gib, lambda: None)
+                raw = self.cache.get_simulation_data(self.csv, enabled_detail_plots=flags)
+                self.assertEqual(data_loader.retained_batch_frame(raw), expected)
+
     def test_batch_cache_keeps_serial_policy_on_low_memory_or_unverified_sources(self):
         self.write_fixture(runs=(17,) * 2048)
         for cpus, memory, verified in (
@@ -715,6 +735,151 @@ class PlotProvenanceTests(unittest.TestCase):
         companion, data = self.declare_regional_companion()
         companion.write_bytes(data)
         return companion
+
+    def enable_csv_rechecks(self):
+        if not hasattr(os, "pread"):
+            self.skipTest("Independent positional reads required")
+        companion = self.enable_digest_overlap()
+        self.enterContext(patch.object(protocol, "_readers", return_value=3))
+        self.enterContext(patch.object(protocol, "_RANGE", 1024**2 - 3))
+        self.enterContext(protocol.csv_rechecks())
+        # Exercise exact boundaries and partial final ranges on both routes.
+        for path, kind, size in ((self.csv, "full", 3 * 1024**2),
+                                 (companion, "regional_resistance", 2 * 1024**2 + 31)):
+            data = (b"x" * 1023 + b"\n") * (size // 1024) + b"y" * (size % 1024)
+            path.write_bytes(data)
+            self.record["outputs"][kind].update(bytes=size, sha256=hashlib.sha256(data).hexdigest())
+        self.manifest.write_text(json.dumps(self.record))
+        return companion
+
+    def test_recheck_reads_every_range_with_identical_digests_and_lengths(self):
+        companion = self.enable_csv_rechecks()
+        with patch.object(os, "pread", wraps=os.pread) as reads:
+            with provenance.standalone_plot_source(self.csv):
+                first = protocol.verified_plot_source.get()
+                reads.assert_not_called()
+            # The standalone route also checks the companion at the end of plotting.
+            self.assertEqual(reads.call_count, 3)
+            second = provenance._standalone_source(self.csv, {})
+            self.assertEqual(sum(call.args[1] for call in reads.call_args_list),
+                             self.csv.stat().st_size + 2 * companion.stat().st_size)
+        self.assertEqual(first, second)
+        self.assertEqual(len(second.row_lengths), 3072)
+        self.assertEqual(first.row_lengths, second.row_lengths)
+        with protocol.csv_rechecks():
+            self.assertIsNone(protocol._recheck(self.csv))
+
+    def test_recheck_rejects_hidden_edits_and_size_changes_on_both_inputs(self):
+        companion = self.enable_csv_rechecks()
+        provenance._standalone_source(self.csv, {})
+        with patch.object(protocol, "assert_source_unchanged"):
+            for path in (self.csv, companion):
+                data = path.read_bytes()
+                for index in (0, protocol._RANGE - 1, protocol._RANGE, len(data) - 1):
+                    with self.subTest(path=path, index=index):
+                        path.write_bytes(data[:index] + b"!" + data[index + 1:])
+                        with self.assertRaises(SourceChangedError):
+                            protocol._recheck(path)
+                for edited in (data[:-1], data + b"!"):
+                    path.write_bytes(edited)
+                    with self.assertRaises(SourceChangedError):
+                        protocol._recheck(path)
+
+    def test_recheck_never_retries_a_failed_read_or_a_missing_range(self):
+        self.enable_csv_rechecks()
+        provenance._standalone_source(self.csv, {})
+        for failure in (b"", OSError("read failure"), RuntimeError("reader stopped")):
+            with (
+                self.subTest(failure=failure),
+                patch.object(os, "pread", side_effect=[failure] * 3),
+                patch.object(protocol, "_digest_and_lengths", side_effect=AssertionError("silent retry")),
+                self.assertRaises((OSError, RuntimeError)),
+            ):
+                provenance._standalone_source(self.csv, {})
+
+    def test_memory_failure_during_a_range_check_explains_which_input_failed(self):
+        self.enable_csv_rechecks()
+        provenance._standalone_source(self.csv, {})
+        with (
+            patch.object(os, "pread", side_effect=MemoryError),
+            self.assertRaisesRegex(MemoryError, r"Not enough memory to recheck simulation_summary.*retry"),
+        ):
+            protocol._recheck(self.csv)
+
+    def test_recheck_falls_back_before_any_read_on_partial_worker_start(self):
+        self.enable_csv_rechecks()
+        source = provenance._standalone_source(self.csv, {})
+        submit = protocol.ThreadPoolExecutor.submit
+
+        def unavailable(pool, task, first, *args, **kwargs):
+            if first == 1:
+                raise RuntimeError("cannot start thread")
+            return submit(pool, task, first, *args, **kwargs)
+
+        with (
+            patch.object(protocol.ThreadPoolExecutor, "submit", unavailable),
+            patch.object(os, "pread", side_effect=AssertionError("unexpected read")),
+            patch.object(protocol, "_digest_and_lengths", wraps=protocol._digest_and_lengths) as ordinary,
+        ):
+            self.assertEqual(provenance._standalone_source(self.csv, {}), source)
+            ordinary.assert_called_once()
+
+    def test_recheck_joins_all_readers_before_closing_a_failed_stream(self):
+        self.enable_csv_rechecks()
+        provenance._standalone_source(self.csv, {})
+        stream = self.csv.open("rb")
+        closed = []
+
+        class ObserveShutdown(protocol.ThreadPoolExecutor):
+            def shutdown(self, *args, **kwargs):
+                super().shutdown(*args, **kwargs)
+                closed.append(stream.closed)
+
+        with (
+            stream,
+            patch.object(Path, "open", return_value=stream),
+            patch.object(protocol, "ThreadPoolExecutor", ObserveShutdown),
+            patch.object(os, "pread", side_effect=OSError("failed range")),
+            self.assertRaisesRegex(OSError, "failed range"),
+        ):
+            protocol._recheck(self.csv)
+        self.assertEqual(closed, [False])
+        self.assertTrue(stream.closed)
+
+    def test_recheck_does_not_authorize_another_manifest(self):
+        self.enable_csv_rechecks()
+        provenance._standalone_source(self.csv, {})
+        self.record["outputs"]["full"]["sha256"] = "f" * 64
+        self.manifest.write_text(json.dumps(self.record))
+        with self.assertRaises(provenance.NativeInputError):
+            provenance._standalone_source(self.csv, {})
+
+    def test_companion_verification_failure_blocks_the_cli_snapshot(self):
+        companion = self.enable_digest_overlap()
+        for error in (OSError, RuntimeError, MemoryError):
+            output = StringIO()
+            with (
+                self.subTest(error=error),
+                patch.object(protocol, "_readers", return_value=2),
+                patch.object(amr_analysis, "create_all_plots") as plots,
+                patch.object(amr_analysis, "generate_calibration_summary") as summary,
+                patch.object(os, "pread", side_effect=error),
+                redirect_stdout(output),
+            ):
+                self.assertEqual(amr_analysis.main(["--simulation-csv", str(self.csv), "--output-dir", str(self.root)]), 1)
+                plots.assert_called_once()
+                summary.assert_not_called()
+                self.assertIn(companion.name, output.getvalue())
+                self.assertIn("retry", output.getvalue())
+
+    def test_recheck_respects_current_resource_limits(self):
+        for cpus, memory in ((7, 1024**3), (12, 256 * 1024**2), (12, None)):
+            with (
+                self.subTest(cpus=cpus, memory=memory),
+                patch.object(wide_csv, "available_cpus", return_value=cpus),
+                patch.object(wide_csv, "available_memory", return_value=memory),
+            ):
+                self.assertEqual(protocol._readers(512 * 1024**2), 0)
 
     def test_limited_capacity_keeps_serial_digest_checks(self):
         companion = self.enable_digest_overlap()

@@ -288,7 +288,14 @@ class _BatchFrames:
                 or not 2048 <= len(frame) <= 65536 or wide_csv.available_cpus() < 4):
             return False
         raw_bytes = _frame_bytes(frame)
-        needed = 32 * 1024**3 + 5 * raw_bytes
+        # Once the regional plan has started its charge includes the exact
+        # input sizes, tokenizer, scratch and window. Reserve five more
+        # frame-equivalents through conversion. Drawing follows conversion
+        # and admits its workers separately from fresh memory samples.
+        floor = 32 * 1024**3
+        regional = wide_csv.serial_reload.get()
+        reserve = floor if regional is None else regional.memory * 3 // 4
+        needed = max(floor, reserve + 5 * raw_bytes)
         if needed > (wide_csv.available_memory() or 0) * 3 // 4:
             return False
         if frame.columns.tolist() != context["options"]["selected_columns"]:

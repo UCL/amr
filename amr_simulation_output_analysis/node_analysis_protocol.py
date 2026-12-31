@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, as_completed, wait
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -66,7 +66,9 @@ def _file_blocks(stream, stop: Event | None = None):
             if os.fstat(stream.fileno()).st_size != size:
                 raise SourceChangedError(f"Source size changed while hashing: {stream.name}")
             return
-        count = min(block_size, remaining)
+        # Neither reader may step over an intermediate verification boundary,
+        # even if its read size changes independently of the recheck range.
+        count = min(block_size, remaining, _RANGE - (size - remaining) % _RANGE)
         block = stream.read(count)
         if len(block) != count:
             raise SourceChangedError(f"Short read while hashing: {stream.name}")
@@ -75,21 +77,140 @@ def _file_blocks(stream, stop: Event | None = None):
     raise CancelledError
 
 
-def _digest(path: Path, *, stop: Event | None = None) -> str:
+# Capture the running SHA-256 at the start of each range on the first
+# verified pass. A later check reads every byte again. Independent readers
+# reproduce the next prefix digest, ending at the manifest's whole-file SHA.
+_RANGE = 8 * 1024**2
+_first_pass = ContextVar("report_csv_checks", default=None)
+
+
+@contextmanager
+def csv_rechecks(enabled=True):
+    """Share checks only within one reporting command, never between jobs."""
+    token = _first_pass.set({} if enabled else None)
+    try:
+        yield
+    finally:
+        _first_pass.reset(token)
+
+
+def _readers(size):
+    from . import wide_csv
+
+    if not hasattr(os, "pread") or not 128 * 1024**2 <= size <= 64 * 1024**3:
+        return 0
+    cpus = wide_csv.available_cpus()
+    if cpus < 8 or (wide_csv.available_memory() or 0) < 512 * 1024**2:
+        return 0
+    return min(12, cpus)
+
+
+@dataclass
+class _CsvCheck:
+    fingerprint: dict
+    digest: str
+    prefixes: list = field(default_factory=list, repr=False)
+    lengths: tuple[int, ...] | None = None
+
+    def verify(self, path, workers):
+        """Return False only if no reread started. Read failures must propagate."""
+        _regular_file(path)
+        assert_source_unchanged(path, self.fingerprint)
+        size = self.fingerprint["st_size"]
+        ready, stop = Event(), Event()
+        reading = False
+
+        def check(first):
+            ready.wait()
+            if not reading:
+                return
+            for index in range(first, len(self.prefixes), workers):
+                if stop.is_set():
+                    return
+                offset = index * _RANGE
+                length = min(_RANGE, size - offset)
+                data = os.pread(stream.fileno(), length, offset)
+                if len(data) != length:
+                    raise SourceChangedError(f"Short read while rechecking: {path.name}")
+                digest = self.prefixes[index].copy()
+                digest.update(data)
+                del data
+                expected = (self.prefixes[index + 1].hexdigest()
+                            if index + 1 < len(self.prefixes) else self.digest)
+                if digest.hexdigest() != expected:
+                    raise SourceChangedError(f"Source changed while rechecking: {path.name}")
+
+        try:
+            pool = ThreadPoolExecutor(max_workers=workers)
+        except (RuntimeError, MemoryError, OSError):
+            return False
+        with path.open("rb") as stream, pool:
+            if os.fstat(stream.fileno()).st_size != size or len(self.prefixes) != (size + _RANGE - 1) // _RANGE:
+                raise SourceChangedError(f"Source size changed while rechecking: {path.name}")
+            try:
+                tasks = [pool.submit(check, i) for i in range(workers)]
+                reading = True
+            except (RuntimeError, MemoryError, OSError):
+                return False
+            finally:
+                ready.set()
+            try:
+                for task in as_completed(tasks):
+                    task.result()
+            finally:
+                stop.set()
+            if os.fstat(stream.fileno()).st_size != size:
+                raise SourceChangedError(f"Source size changed while rechecking: {path.name}")
+        assert_source_unchanged(path, self.fingerprint)
+        return True
+
+
+def _record(info, descriptor):
+    if _first_pass.get() is not None and _readers(info["st_size"]):
+        return _CsvCheck(info.copy(), descriptor.get("sha256"))
+
+
+def _recheck(path):
+    saved = (_first_pass.get() or {}).get(path)
+    if saved is not None:
+        workers = _readers(saved.fingerprint["st_size"])
+        if workers:
+            try:
+                if saved.verify(path, workers):
+                    return saved
+            except MemoryError as error:
+                raise MemoryError(
+                    f"Not enough memory to recheck {path.name}. Free memory and retry the analysis."
+                ) from error
+
+
+def _remember(path, record, digest):
+    if record is not None and record.digest == digest:
+        _first_pass.get()[path] = record
+    return digest
+
+
+def _digest(path: Path, *, stop: Event | None = None, record=None) -> str:
     _regular_file(path)
     with path.open("rb") as stream:
         digest = hashlib.sha256()
+        offset = 0
         for block in _file_blocks(stream, stop):
+            if record is not None and offset % _RANGE == 0:
+                record.prefixes.append(digest.copy())
             digest.update(block)
+            offset += len(block)
         return digest.hexdigest()
 
 
-def _digest_and_lengths(stream):
+def _digest_and_lengths(stream, record=None):
     """Collect LF record boundaries only from bytes fed to SHA-256."""
     digest = hashlib.sha256()
     lengths = []
     offset = previous = 0
     for block in _file_blocks(stream):
+        if record is not None and offset % _RANGE == 0:
+            record.prefixes.append(digest.copy())
         digest.update(block)
         if lengths is not None:
             position = 0
@@ -112,7 +233,7 @@ class NativeDigests:
     full: Path
     outputs: dict
     row_lengths: tuple[int, ...] | None = None
-    regional: tuple[Path, dict, Future] | None = None
+    regional: tuple[Path, dict, Future, _CsvCheck | None] | None = None
 
     def _start_regional(self, stack):
         descriptor = self.outputs.get("regional_resistance")
@@ -128,7 +249,9 @@ class NativeDigests:
                 pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
                 # Always signal cancellation before joining the reader.
                 stack.callback(stop.set)
-                self.regional = path, before, pool.submit(_digest, path, stop=stop)
+                record = _record(before, descriptor)
+                options = {"record": record} if record else {}
+                self.regional = path, before, pool.submit(_digest, path, stop=stop, **options), record
         except (OSError, ValueError, RuntimeError, MemoryError):
             # A missing/invalid optional file or unavailable thread leaves
             # its normal serial checker responsible for the diagnostic.
@@ -138,10 +261,15 @@ class NativeDigests:
         from . import wide_csv
 
         if self.regional is not None and path == self.regional[0]:
-            _, before, result = self.regional
+            _, before, result, record = self.regional
             _regular_file(path)
             assert_source_unchanged(path, before)
-            return result.result()
+            return _remember(path, record, result.result())
+        previous = _recheck(path)
+        if previous is not None:
+            if path == self.full:
+                self.row_lengths = previous.lengths
+            return previous.digest
         if (path != self.full or fingerprint["st_size"] < wide_csv._MIN_BYTES
                 or not hasattr(os, "memfd_create") or wide_csv.available_cpus() < 2
                 or (wide_csv.available_memory() or 0) < 512 * 1024**2):
@@ -149,7 +277,10 @@ class NativeDigests:
         _regular_file(path)
         with path.open("rb") as stream, ExitStack() as stack:
             self._start_regional(stack)
-            digest, self.row_lengths = _digest_and_lengths(stream)
+            record = _record(fingerprint, self.outputs["full"])
+            digest, self.row_lengths = _digest_and_lengths(stream, record)
+            if record is not None:
+                record.lengths = self.row_lengths
             # Cancel immediately on a bad Full file. The caller owns
             # the diagnostic and rechecks the source after the join.
             full = self.outputs["full"]
@@ -157,7 +288,7 @@ class NativeDigests:
                     and full.get("sha256") == digest):
                 assert_source_unchanged(path, fingerprint)
                 wait((self.regional[2],))
-        return digest
+        return _remember(path, record, digest)
 
 
 def _json_object(data: bytes) -> dict:

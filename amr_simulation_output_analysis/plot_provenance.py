@@ -188,14 +188,22 @@ def activity_input_identity(csv_path: Path | None) -> str | None:
     return source.resolved_identity_sha256 if source is not None else None
 
 
+def _verification_failure(path: Path, error: Exception) -> str:
+    if isinstance(error, MemoryError):
+        return f"Not enough memory to verify {path.name}. Free memory and retry the analysis."
+    return f"Cannot verify {path.name}: {str(error) or type(error).__name__}. Check the input files and retry."
+
+
 @contextmanager
 def standalone_plot_source(path: Path, *, legacy_v1: bool = False):
     """Verify before the large CSV load and check the same files again before summarizing."""
     files = {}
     try:
         source = _standalone_source(path.resolve(), files)
-    except (OSError, ValueError, RecursionError) as error:
-        raise NativeInputError(f"Cannot verify {path.name}: {error}") from error
+    except (NativeInputError, SourceChangedError):
+        raise
+    except Exception as error:
+        raise NativeInputError(_verification_failure(path, error)) from error
     if source is None:
         yield
         return
@@ -215,23 +223,28 @@ def standalone_plot_source(path: Path, *, legacy_v1: bool = False):
     finally:
         protocol.verified_plot_source.reset(token)
         for file, expected in files.items():
-            if expected is None:
-                if file.exists():
-                    raise NativeInputError(f"Unexpected companion appeared during plotting: {file.name}")
-                continue
-            # A same-size overwrite can share the original filesystem timestamp.
-            # Recheck even when the regional report started during plotting.
-            digest = expected.get("sha256")
-            metadata = {key: value for key, value in expected.items() if key != "sha256"}
-            assert_source_unchanged(file, metadata)
-            if digest is not None:
-                try:
-                    unchanged = protocol._digest(file) == digest
-                except OSError as error:
-                    raise SourceChangedError(f"Cannot read {file.name} before summarizing") from error
-                if not unchanged:
-                    raise SourceChangedError(f"Source changed while plotting: {file.name}")
-                assert_source_unchanged(file, metadata)
+            try:
+                _check_plot_input(file, expected)
+            except (NativeInputError, SourceChangedError):
+                raise
+            except Exception as error:
+                raise SourceChangedError(_verification_failure(file, error)) from error
+
+
+def _check_plot_input(file: Path, expected: dict | None) -> None:
+    """Complete all source checks before the CLI can start its snapshot."""
+    if expected is None:
+        if file.exists():
+            raise NativeInputError(f"Unexpected companion appeared during plotting: {file.name}")
+        return
+    metadata = {k: v for k, v in expected.items() if k != "sha256"}
+    assert_source_unchanged(file, metadata)
+    if "sha256" in expected:
+        # Same-size edits can share a filesystem timestamp.
+        previous = protocol._recheck(file)
+        if (previous.digest if previous else protocol._digest(file)) != expected["sha256"]:
+            raise SourceChangedError(f"Source changed while plotting: {file.name}")
+        assert_source_unchanged(file, metadata)
 
 
 def unavailable_plot_fields(
