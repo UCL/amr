@@ -25,7 +25,12 @@ from amr_simulation_output_analysis.plotting import detail_plots
 from amr_simulation_output_analysis.plotting.detail_plots import enabled_detail_plot_names
 
 
-PAIRED_PLATFORM_CONSUMER_SHA256 = "37a2cb8f93e584a214231ebb15ba44b656061a4817d30a9ef14108bdb85b3214"
+# Exercise both reviewed consumers during a coordinated upgrade. Only
+# their exact bytes may be loaded by these opt-in interoperability tests.
+PAIRED_PLATFORM_CONSUMER_DIGESTS = frozenset({
+    "37a2cb8f93e584a214231ebb15ba44b656061a4817d30a9ef14108bdb85b3214",
+    "02097392ce135b8dbe55db2a41c2098e12efb223022c0b6fefe3244445fa7949",
+})
 PAIRED_PLATFORM_CONSUMER_PATH = os.environ.get("AMR_NODE_TEST_PAIRED_PLATFORM_CONSUMER")
 PAIRED_INTAKE_SHA256 = "718a587e8d765ab7cd90165006d7d110df114d8ea47e29e4be3c1c093f86cca7"
 PAIRED_CATALOG_SHA256 = "806bc7c279620c42c8da09cb574c375e2ad39a37ff15ffb5ebb280ad59efea40"
@@ -424,10 +429,10 @@ class NodeAnalysisProtocolTests(NodeAnalysisCLIFixture):
         self.assertEqual({row["id"] for row in status["workflows"]}, {"grouped", "detail", "summary"})
         self.assertTrue(all(row["status"] == "rendered" for row in status["workflows"]))
 
-    def assert_adapter_accepts_fixture_status(self, consumer_path, consumer_sha256):
+    def assert_adapter_accepts_fixture_status(self, consumer_path):
         path = Path(consumer_path)
         adapter_bytes = path.read_bytes()
-        self.assertEqual(_sha(adapter_bytes), consumer_sha256)
+        self.assertIn(_sha(adapter_bytes), PAIRED_PLATFORM_CONSUMER_DIGESTS)
         adapter = {"__name__": "amr_node_fixture_adapter", "__file__": str(path)}
         exec(compile(adapter_bytes, str(path), "exec"), adapter)
 
@@ -446,17 +451,13 @@ class NodeAnalysisProtocolTests(NodeAnalysisCLIFixture):
 
     @unittest.skipUnless(PAIRED_PLATFORM_CONSUMER_PATH, "The paired hash-bound adapter is required")
     def test_real_adapter_accepts_fixture_status_and_declares_its_artifacts(self):
-        self.assert_adapter_accepts_fixture_status(
-            PAIRED_PLATFORM_CONSUMER_PATH, PAIRED_PLATFORM_CONSUMER_SHA256,
-        )
+        self.assert_adapter_accepts_fixture_status(PAIRED_PLATFORM_CONSUMER_PATH)
 
     @unittest.skipUnless(PAIRED_PLATFORM_CONSUMER_PATH, "The paired hash-bound adapter is required")
     def test_paired_adapter_accepts_helper_free_default_and_declares_its_artifacts(self):
         self.compute.unlink()
         self.argv = self.select_request(detail=[])
-        self.assert_adapter_accepts_fixture_status(
-            PAIRED_PLATFORM_CONSUMER_PATH, PAIRED_PLATFORM_CONSUMER_SHA256,
-        )
+        self.assert_adapter_accepts_fixture_status(PAIRED_PLATFORM_CONSUMER_PATH)
 
     def test_all_profile_and_switches_set_existing_plot_controls(self):
         argv = self.select_request(
@@ -1017,7 +1018,7 @@ class PinnedDefaultPlanTests(NodeAnalysisFixture):
         catalog_path = pack / "adapter/contracts/amr-analysis-workflow-catalog-v1.json"
         freeze_path = pack / "runtime/locks/amr-analysis-py3135.freeze.txt"
         adapter_bytes = adapter_path.read_bytes()
-        self.assertEqual(_sha(adapter_bytes), PAIRED_PLATFORM_CONSUMER_SHA256)
+        self.assertIn(_sha(adapter_bytes), PAIRED_PLATFORM_CONSUMER_DIGESTS)
         self.assertEqual(_sha(intake_path.read_bytes()), PAIRED_INTAKE_SHA256)
         self.assertEqual(_sha(catalog_path.read_bytes()), PAIRED_CATALOG_SHA256)
         freeze_bytes = freeze_path.read_bytes()
