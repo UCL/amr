@@ -110,13 +110,18 @@ def _points(ax, values, y, color, symbol, label):
     ax.scatter(mid, y, s=23, color=color, marker=symbol, label=label, zorder=3)
 
 
+def historical_genitalium_rows(register):
+    """Identify the original incidence bounds that Figure 13 widens for display."""
+    return (register.target_family.eq("infection_incidence")
+            & register.target_key.eq("mycoplasma genitalium")
+            & register.source_id.eq("canonical_target_note_source_unresolved")
+            & register.central_value.eq(.004)
+            & register.plausible_lower.eq(.002) & register.plausible_upper.eq(.008))
+
+
 def incidence_display_register(register):
     """Widen only the historical M. genitalium range for display, never for scoring."""
-    selected = (register.target_family.eq("infection_incidence")
-                & register.target_key.eq("mycoplasma genitalium")
-                & register.source_id.eq("canonical_target_note_source_unresolved")
-                & register.central_value.eq(.004)
-                & register.plausible_lower.eq(.002) & register.plausible_upper.eq(.008))
+    selected = historical_genitalium_rows(register)
     if not selected.any():
         return register
     table = register.copy()

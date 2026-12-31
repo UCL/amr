@@ -483,7 +483,7 @@ SOURCES = {
 
 # A study cited for a possible future comparison must never be presented
 # as the origin of a plotted value. T2 is Supplementary Table S2.
-GROUPS = (
+_REVISED_ESTIMATES = (
     (
         "1", "Incidence scale",
         "The all-organism range draws on the same evidence as Figure 13. Count it once when judging fit.",
@@ -520,6 +520,9 @@ GROUPS = (
         "Illness and transmission settings inform the ordering of the assumptions. These sources do not estimate the global percentage acquired in hospital.",
         "ferg whosti mgEvidence lri ints uti utip gbdints gas lister chol pert",
     ),
+)
+
+GROUPS = _REVISED_ESTIMATES + (
     (
         "1", "Headline mortality",
         "The historical count measures deaths associated with 33 bacteria. The model assigns a cause to each death.",
@@ -746,13 +749,18 @@ def source_links(keys: str) -> str:
     return " · ".join(links)
 
 
-def source_notes(stem: str, *, table: bool = False) -> list[str]:
+def source_notes(stem: str, *, table: bool = False, revised: bool = True) -> list[str]:
     """Group direct references and prospective evidence separately."""
     page = "T2" if table else _page(stem)
     notes = []
     review = []
-    for pages, topic, description, keys in GROUPS:
+    for group in GROUPS:
+        pages, topic, description, keys = group
         if page not in pages.split():
+            continue
+        # Clinical context still applies when the plotted estimates come
+        # from a supplied file or the figure has no matched comparison.
+        if not revised and (group in _REVISED_ESTIMATES or (page in {"4", "13"} and topic != "Review evidence")):
             continue
         text = escape(description) + " " + source_links(keys)
         if topic == "Review evidence":

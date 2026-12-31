@@ -519,6 +519,7 @@ def _save_figure(
     extra_html: str = "",
     *,
     status: str | None = None,
+    revised_estimates: bool = False,
 ) -> None:
     """Keep explanations and tables for every status. Export only actual charts."""
     fig_dir = out_dir / FIGURES_DIRNAME
@@ -562,7 +563,7 @@ def _save_figure(
         if not stem.startswith("Figure_2"):
             reference = (agg or {}).get("meta", {}).get("summary_reference_set")
             if not stem.startswith("Figure_1__") or reference == "amr.v3.summary.v2":
-                notes.extend(source_notes(stem))
+                notes.extend(source_notes(stem, revised=revised_estimates))
     body += _html_footnotes(notes)
     body += "</body></html>"
     html_path = fig_dir / f"{stem}.html"
@@ -614,17 +615,9 @@ _DRUG_CLASS_TARGET_SOURCE_NOTES = [
     "available ATC grouping.",
 ]
 
-_MORTALITY_TARGET_SOURCE_NOTES = [
-    "The comparisons use GBD 2023 where the organism and outcome can be aligned. Other rows retain "
-    "earlier estimates or use proxies. The register gives the source and reason for each revision.",
-    "The simulation counts deaths from sepsis, other infection or drug toxicity against each "
-    "active bacterium. Rows overlap. An STI may be present when another infection causes death. "
-    "The STI summary also includes background deaths and reports the cause separately.",
-]
-
 _CARRIAGE_TARGET_SOURCE_NOTES = [
     "The carriage references mix survey estimates, assumptions and design constraints. "
-    "The model description and range register give their scope and limitations.",
+    "The model description and standalone reference register give their scope and limitations.",
     "Carriage values are percentages of the world population carrying the organism "
     "asymptomatically in the modelled microbiome/carriage compartment.",
 ]
@@ -3545,6 +3538,7 @@ def make_figure_1_calibration_headline_metrics(
     has_values = False
     has_simulation = False
     show_sepsis_note = False
+    revised_incidence = False
     for ax, (_, row) in zip(axes[0], hm.iterrows()):
         simulation = row.get(sim_col)
         sim_p = _paper_interval(simulation)
@@ -3561,6 +3555,7 @@ def make_figure_1_calibration_headline_metrics(
             if "deaths" in row[metric_col]:
                 reference = hospital_use.Reference(7.7, 5.7, 10.2)
             if "Acquisition days" in row[metric_col]:
+                revised_incidence = True
                 estimate = reviewed_targets.HEADLINE["annual_infection_incidence_percent"]
                 reference = hospital_use.Reference(estimate.point, estimate.low, estimate.high)
                 tgt_p = reference
@@ -3633,10 +3628,10 @@ def make_figure_1_calibration_headline_metrics(
             _HEADLINE_TARGET_SOURCE_NOTES + ([
                 "The provisional 35 acquisition days per 100 person-years (15–65) summarises the scale "
                 "of the Figure 13 estimates. The comparisons share evidence."
-            ] if reviewed_targets.enabled(agg) else []) if agg.get("meta", {}).get("summary_reference_set")
+            ] if revised_incidence else []) if agg.get("meta", {}).get("summary_reference_set")
             else ["The input snapshots do not identify a verified reference set."]
         ),
-        agg=agg,
+        agg=agg, revised_estimates=revised_incidence,
         extra_html=(_paper_caption(title) if has_values else "") + _hospital_comparisons_html(agg)
         + (_use_summary_html(exposure) if exposure else ""),
         status=None if has_simulation else ("partial" if has_values else "no-values"),
@@ -3692,6 +3687,8 @@ def make_figure_3_calibration_drug_class_share(
     # Drop ATC codes from the labels but keep qualifiers such as (5G).
     labels = [re.sub(r"\s*\(J[0-9A-Z]+\)\s*$", "", str(value)) for value in plot_df[class_col]]
     if exposure:
+        has_ranges = "_tgt_lo" in plot_df and plot_df["_tgt_lo"].notna().any()
+        revised = has_ranges and reviewed_targets.enabled(agg)
         fig = _paper_paired_bars(
             plot_df, labels, "Share of all antibiotic drug-days (%)", n,
             bar_height=.36, label_style="normal", shade_labels=_CLASS_SHADES, label_simulation=True,
@@ -3700,16 +3697,20 @@ def make_figure_3_calibration_drug_class_share(
             "The plot includes all indications, including H. pylori and TB. "
             + ("The revised rifamycin estimate allows for TB treatment. We rescale the remaining "
                "shares proportionally so the 28 estimates still sum to 100%."
-               if reviewed_targets.enabled(agg) else "Check the rifamycin reference for coverage of TB treatment."),
-            "Grey bars show review-informed estimates. Grey whiskers show plausible ranges based on judgement. "
+               if revised else "Check the rifamycin reference for coverage of TB treatment."),
             "These comparisons are unscored. " + _PAPER_SHORT_BAR_NOTE,
             *_consumption_notes(exposure),
         ]
+        if has_ranges:
+            notes.append("Grey whiskers show the supplied ranges for matching drug classes."
+                         if agg.get("custom_target_ranges") else
+                         "Grey bars show review-informed estimates. Grey whiskers show plausible ranges based on judgement.")
         _save_figure(
             fig, out_dir, stem, title,
             "The model counts one drug-day for each antibiotic taken on each day. "
             + _paper_run_note(n, True),
-            notes, agg=agg, extra_html=_paper_caption(title) + _use_summary_html(exposure),
+            notes, agg=agg, revised_estimates=revised,
+            extra_html=_paper_caption(title) + _use_summary_html(exposure),
         )
         return
     fig = _paper_paired_bars(
@@ -3793,27 +3794,47 @@ def make_figure_4_calibration_infection_deaths(
         shade_labels=_DEATH_SHADES,
     )
     has_simulation = bm["_sim_med"].notna().any()
-    _save_figure(
-        fig, out_dir, stem, title,
-        f"Values cover {_paper_window(agg)}. {_paper_run_note(n, has_simulation)} {_PAPER_SHORT_BAR_NOTE}",
-        [
-            "Deaths are scaled to the global population using the run-specific population scale factor "
-            "and annualised to yearly equivalents.",
-            "H. pylori and MDR-TB are excluded. Other bacteria appear if either value is available. "
-            "Rows are ordered by reference estimate where available, otherwise by simulation.",
-            ("The invasive non-typhoidal Salmonella comparison uses deaths due to invasive disease "
-             "with a wider range for comparison with associated deaths. The group A streptococcal "
-             "comparison aims to exclude chronic rheumatic consequences. These are approximate comparisons."
-             if reviewed_targets.enabled(agg) else
-             "Check the non-typhoidal Salmonella reference for inclusion of non-invasive disease."),
-        ] + ([
+    ranged = set()
+    if "_tgt_lo" in bm:
+        ranged = set(bm.loc[bm["_tgt_lo"].notna(), bact_col].map(normalize_target_key))
+    revised = reviewed_targets.enabled(agg) and bool(ranged.intersection(reviewed_targets.DEATHS))
+    notes = [
+        "Deaths are scaled to the global population using the run-specific population scale factor "
+        "and annualised to yearly equivalents.",
+        "H. pylori and MDR-TB are excluded. Other bacteria appear if either value is available. "
+        "Rows are ordered by reference estimate where available, otherwise by simulation.",
+        "The simulation counts deaths from sepsis, other infection or drug toxicity against each "
+        "active bacterium. Rows overlap. An STI may be present when another infection causes death. "
+        "The STI summary also includes background deaths and reports the cause separately.",
+    ]
+    if revised:
+        notes.extend([
+            "The comparisons use GBD 2023 where the organism and outcome can be aligned. Other rows retain "
+            "earlier estimates or use proxies. The standalone reference register explains each revision.",
             "For published estimates (dark grey), whiskers show published uncertainty intervals. "
             "For derived estimates (medium grey) and provisional modelling assumptions (light grey), "
             "they show review-informed plausible ranges. Some source categories cover more organisms "
-            "than the modelled group. The ranges do not change the calibration score."
-        ] if "_tgt_lo" in bm else ([_PAPER_POINT_TARGET_NOTE] if tgt_col else []))
-        + _MORTALITY_TARGET_SOURCE_NOTES,
-        agg=agg,
+            "than the modelled group. The ranges do not change the calibration score.",
+        ])
+        if "invasive non-typhoidal salmonella spp." in ranged:
+            notes.append("The invasive non-typhoidal Salmonella estimate uses deaths due to invasive "
+                         "disease with a wider range for comparison with associated deaths.")
+        if "streptococcus pyogenes" in ranged:
+            notes.append("The group A streptococcal comparison aims to exclude chronic rheumatic consequences.")
+    elif ranged:
+        origin = "supplied ranges" if agg.get("custom_target_ranges") else "the model’s reference ranges"
+        notes.append(f"Grey bars show estimates from the calibration snapshot. Whiskers show {origin} "
+                     "for matching rows. The standalone register distinguishes published uncertainty "
+                     "intervals from plausible ranges based on judgement.")
+        if "invasive non-typhoidal salmonella spp." in ranged:
+            notes.append("The historical non-typhoidal Salmonella mortality estimate includes non-invasive "
+                         "disease. Check the scope of the comparison with invasive infections.")
+    elif bm["_tgt_med"].notna().any():
+        notes.append(_PAPER_POINT_TARGET_NOTE)
+    _save_figure(
+        fig, out_dir, stem, title,
+        f"Values cover {_paper_window(agg)}. {_paper_run_note(n, has_simulation)} {_PAPER_SHORT_BAR_NOTE}",
+        notes, agg=agg, revised_estimates=revised,
         status=None if has_simulation else "partial",
         extra_html=_paper_caption(title),
     )
@@ -10423,7 +10444,8 @@ def make_figure_16_clinical_pathways(agg: dict, out_dir: Path, *, runs=None):
             "The urinary group includes upper and lower infections. Enteric studies may cover only foodborne illness.",
             "Admission during an infection can be an ordinary entry or follow a drug placement decision. "
             "These counts describe infection episodes, not the number of unique hospital entries.",
-        ], agg=agg, extra_html=_admission_checks_html(cohorts) + _hospital_comparisons_html(agg)
+        ], agg=agg, revised_estimates=reviewed_targets.enabled(agg),
+        extra_html=_admission_checks_html(cohorts) + _hospital_comparisons_html(agg)
         + "<h2>Clinical percentages by syndrome</h2>" + _html_table(sites)
         + "<h2>Clinical percentages by organism</h2>" + _html_table(organisms)
         + "<details><summary>Organism and site combinations with acquisitions</summary>"
@@ -10453,45 +10475,63 @@ def make_figure_13_active_infection_incidence(
             register = reviewed_targets.display_register(register)
         references = pathway_figures.incidence_references(register)
         fig, table = pathway_figures.figure13(cohorts, references)
+        plotted = references.keys() & {cohorts[0].organisms[i] for i in cohorts[0].active}
+        revised = reviewed_targets.enabled(agg) and any(
+            slug.replace("_", " ") in reviewed_targets.INCIDENCE for slug in plotted
+        )
         notes = [
             "Each acquisition counts once. Squares show the subset of episodes with symptoms "
             "at any time during follow-up. The scale is linear through 0.01 and logarithmic above it. "
             "Zero is a measured count.",
         ]
-        if references:
-            notes.extend([
-                "Grey diamonds show review-informed estimates per 100 person-years. Whiskers show "
-                "plausible ranges. Pale diamonds indicate provisional modelling assumptions. Some "
+        if plotted:
+            notes.append(
+                "Grey diamonds show reference estimates per 100 person-years. Whiskers show the bounds "
+                "for each comparison. Pale diamonds indicate provisional modelling assumptions. Some "
                 "sources cover symptomatic illness, invasive disease or specific ages, whereas the "
-                "model counts acquisitions including asymptomatic infections.",
-                ("The all-site E. coli assumption allows for diarrhoea, urinary illness and other sites. "
-                 "For several less common organisms, incidence was inferred from mortality using a very "
-                 "uncertain fatality assumption. These are linked comparisons with Figure 4. "
-                 "See the reference register for individual assumptions."
-                 if "escherichia_coli" in references else
-                 "The historical E. coli estimate covers enterotoxigenic diarrhoea only."),
-            ])
-        if "mycoplasma_genitalium" in references:
+                "model counts acquisitions including asymptomatic infections."
+            )
+            if revised:
+                notes.append("The default estimates for some less common organisms use mortality and an "
+                             "uncertain case fatality assumption. These comparisons share evidence with Figure 4. "
+                             "The standalone reference register explains individual assumptions.")
+                if "escherichia_coli" in plotted:
+                    notes.append("The all-site E. coli assumption allows for diarrhoea, urinary illness and other sites.")
+            elif agg.get("custom_target_ranges"):
+                notes.append("The standalone register gives the type and bounds of each displayed range. "
+                             "Organisms without a matching estimate have no diamond.")
+        if register is not None and "escherichia_coli" not in plotted:
+            incidence = register.loc[register.target_family.eq("infection_incidence"), "target_key"]
+            if incidence.map(normalize_target_key).eq("escherichia coli").any():
+                notes.append("Figure 13 omits E. coli estimates from supplied files, regardless of scope. "
+                             "The historical estimate covered enterotoxigenic diarrhoea alone. "
+                             "The default estimate covers all infection sites.")
+        if "mycoplasma_genitalium" in plotted and (
+            revised or pathway_figures.historical_genitalium_rows(register).any()
+        ):
             point, low, high, _ = references["mycoplasma_genitalium"]
             notes.append(
-                f"<strong>M. genitalium.</strong> The assumed all-age incidence is {point:g} per 100 "
-                f"person-years (plausible range {low:g}–{high:g}). The historical point has no verified "
-                "global incidence source. The wide bounds reflect judgement about the evidence gap. "
+                f"<strong>M. genitalium.</strong> The historical assumption of {point:g} acquisitions per "
+                f"100 person-years has no verified global source. To reflect this uncertainty, the figure "
+                f"and standalone register show one tenth to ten times that value ({low:g}–{high:g}). "
                 "This comparison is excluded from scoring."
             )
+            if not revised:
+                notes.append("The available studies cover selected populations. " + source_links("mgEvidence mgIncidence"))
         notes.extend([
             _episode_run_note(cohorts),
             "<strong>Clinical comparisons.</strong> The rates below compare modelled illness in "
             "2022–2025 per 100 person-years with review-informed estimates for 2021 per 100 people "
             f"using a population of {pathway_figures.POPULATION_2021:,}. Parentheses after an estimate "
-            "give the 95% source interval where available. These comparisons share some of the evidence "
-            "used for the plotted estimates and carry no additional score.",
+            "give the 95% source interval where available. These comparisons carry no additional score."
+            + (" Some draw on the same evidence as the plotted estimates." if revised else ""),
             *pathway_figures.clinical_notes(cohorts),
             source_links("world ferg uti typhoid invasive"),
         ])
         _save_figure(fig, out_dir, _SF7_STEM, _SF7_TITLE,
                      "Incidence per 100 person-years, by acquisition cohort and clinical presentation.",
-                     notes, agg=agg, extra_html="<h2>All active organisms</h2>" + _html_table(table))
+                     notes, agg=agg, revised_estimates=revised,
+                     extra_html="<h2>All active organisms</h2>" + _html_table(table))
         return {"generated": "real data", "bacteria_included": len(table), "n_runs": len(cohorts)}
     notes: list[str] = []
     tables: list[dict[str, tuple[float, float, float] | None]] = []
@@ -11722,6 +11762,9 @@ def make_index(agg: dict, out_dir: Path) -> None:
         )
     else:
         body += "<p>These snapshots do not identify a reference set. Check the original run records before comparing results.</p>\n"
+    if agg.get("custom_target_ranges"):
+        body += ("<p>The figures use supplied ranges for matching estimates. "
+                 "These ranges do not change the calibration scores in the snapshots.</p>\n")
     if (out_dir / RANGE_PAGE).is_file():
         body += (
             f"<p><a href='{RANGE_PAGE.as_posix()}'>Reference estimates and ranges in the register</a> "

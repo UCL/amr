@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -144,6 +145,74 @@ class EpisodePathwayTests(unittest.TestCase):
         invalid["unit"] = "percent"
         with self.assertRaisesRegex(ValueError, "unit"):
             charts.incidence_references(invalid)
+
+    def test_reference_notes_follow_the_displayed_mortality_and_incidence_estimates(self):
+        reference = paper.validate_paper_reports()["reference"]
+        cohort = ep.from_window(self.frame(), self.organisms, 8200000000)
+        ranges = paper.load_reference_ranges(paper.load_report_inputs())
+        mortality = pd.DataFrame({
+            "Bacteria": ["Acinetobacter baumannii", "Escherichia coli"],
+            "Simulation deaths": [.1, .2], "Target deaths": [.452, np.nan],
+        })
+        agg = {"episode_pathways": cohort, "bacteria_mortality": mortality,
+               "meta": {"summary_reference_set": reference["id"],
+                        "reference_manifest_sha256": reference["manifest_sha256"]}}
+        altered = ranges.copy()
+        incidence_rows = altered.target_family.eq("infection_incidence")
+        mg = incidence_rows & altered.target_key.eq("mycoplasma genitalium")
+        altered.loc[mg, ["plausible_lower", "plausible_upper"]] = [.001, .006]
+        ecoli = incidence_rows & altered.target_key.eq("escherichia coli")
+        altered.loc[ecoli, ["central_value", "plausible_lower", "plausible_upper"]] = [.10, .06, .18]
+        altered.loc[ecoli, "source_id"] = "alternative_all_site_estimate"
+        for mode, register in (("default", ranges), ("historical", ranges),
+                               ("altered", altered), ("unmatched", ranges.iloc[:0])):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                out = Path(folder)
+                agg["custom_target_ranges"] = mode != "default"
+                agg["calibration_target_ranges"] = register
+                with patch("matplotlib.figure.Figure.savefig"):
+                    paper.make_figure_4_calibration_infection_deaths(agg, out)
+                    paper.make_figure_13_active_infection_incidence(agg, out)
+                paper.make_index(agg, out)
+                deaths, incidence = (
+                    next((out / "Figures").glob(f"Figure_{n}__*.html")).read_text(encoding="utf-8")
+                    for n in (4, 13)
+                )
+                index = (out / "index.html").read_text(encoding="utf-8")
+                self.assertEqual("supplied ranges" in index, mode != "default")
+                self.assertIn("Clinical comparisons", incidence)
+                self.assertEqual("Updated mortality comparisons" in deaths, mode == "default")
+                self.assertEqual("all-site E. coli" in incidence, mode == "default")
+                self.assertEqual("Incidence estimates and plausible ranges" in incidence, mode == "default")
+                self.assertEqual("The comparisons use GBD 2023" in deaths, mode == "default")
+                if mode == "unmatched":
+                    self.assertNotIn("Grey diamonds", incidence)
+                    self.assertIn("No ranges were supplied", deaths)
+                    continue
+                row = incidence.split("<td>Mycoplasma genitalium</td>")[1].split("</tr>")[0]
+                self.assertIn("0.1–0.6" if mode == "altered" else "0.04–4", row)
+                self.assertEqual("one tenth to ten times" in incidence, mode != "altered")
+                self.assertEqual("excluded from scoring" in incidence, mode != "altered")
+                ecoli_row = incidence.split("<td>Escherichia coli</td>")[1].split("</tr>")[0]
+                if mode == "default":
+                    self.assertIn("4–25", ecoli_row)
+                else:
+                    self.assertIn("No matched estimate", ecoli_row)
+                    self.assertIn("regardless of scope", incidence)
+                    self.assertIn("supplied ranges", deaths)
+
+    def test_unchanged_mortality_reference_does_not_imply_a_user_override(self):
+        reference = paper.validate_paper_reports()["reference"]
+        agg = {"meta": {"summary_reference_set": reference["id"]},
+               "bacteria_mortality": pd.DataFrame({
+                   "Bacteria": ["Shigella spp."], "Target deaths": [.113], "Simulation deaths": [.1],
+               })}
+        with tempfile.TemporaryDirectory() as folder, patch("matplotlib.figure.Figure.savefig"):
+            paper.make_figure_4_calibration_infection_deaths(agg, Path(folder))
+            page = next((Path(folder) / "Figures").glob("Figure_4__*.html")).read_text(encoding="utf-8")
+            self.assertIn("reference ranges", page)
+            self.assertNotIn("supplied ranges", page)
+            self.assertNotIn("Updated mortality comparisons", page)
 
     def test_figure16_hospital_acquisition_is_independent_of_symptoms_and_admission(self):
         cohort = ep.from_window(self.frame(), self.organisms, 8200000000)
