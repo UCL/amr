@@ -152,6 +152,21 @@ class PaperCommandTests(unittest.TestCase):
                 self.assertEqual('content="no-values"' in page, not available)
 
 
+    def test_review_link_requires_the_target_in_figure_one(self):
+        ref = paper.validate_paper_reports()["reference"]
+        meta = {"summary_reference_set": ref["id"], "reference_manifest_sha256": ref["manifest_sha256"]}
+        path = "Figures/Figure_1__calibration_headline_metrics.html"
+        page = self.out / path
+        for status in ("unavailable", "error", None):
+            with self.subTest(status=status):
+                review = "" if status else "<div id='paper-calibration'>Review</div>"
+                page.write_text(paper._html_head("Headline", status=status) + review, encoding="utf-8")
+                with redirect_stdout(StringIO()):
+                    paper.make_index({"meta": meta}, self.out)
+                index = (self.out / "index.html").read_text(encoding="utf-8")
+                self.assertIn(f"href='{path}'", index)
+                self.assertEqual("#paper-calibration" in index, bool(review))
+
     def test_index_ignores_words_in_legitimate_page_titles_and_notes(self):
         page = self.root / "figure.html"
         page.write_text(paper._html_head("Planned versus actual") + "Unavailable in some regions.")

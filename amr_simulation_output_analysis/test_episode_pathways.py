@@ -192,7 +192,9 @@ class EpisodePathwayTests(unittest.TestCase):
                 row = incidence.split("<td>Mycoplasma genitalium</td>")[1].split("</tr>")[0]
                 self.assertIn("0.1–0.6" if mode == "altered" else "0.04–4", row)
                 self.assertEqual("one tenth to ten times" in incidence, mode != "altered")
-                self.assertEqual("excluded from scoring" in incidence, mode != "altered")
+                self.assertEqual("excluded from scoring in the historical diagnostic" in incidence,
+                                 mode != "altered")
+                self.assertEqual("contributes to the Paper 1 incidence score" in incidence, mode == "default")
                 ecoli_row = incidence.split("<td>Escherichia coli</td>")[1].split("</tr>")[0]
                 if mode == "default":
                     self.assertIn("4–25", ecoli_row)

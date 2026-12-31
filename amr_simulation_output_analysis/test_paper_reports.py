@@ -241,6 +241,7 @@ class WorkerPaperTests(unittest.TestCase):
             older = page.read_text(encoding="utf-8")
             self.assertIn("no embedded Paper 1 review", older)
             self.assertNotIn("paper-calibration", older)
+            self.assertNotIn("Clinical review thresholds", older)
 
             checks = ReviewTable("Checks", ("Status", "Screen", "Finding"),
                                  [("Hold", "Deaths", "<test> & text")], "Review each finding.")
@@ -248,6 +249,13 @@ class WorkerPaperTests(unittest.TestCase):
             run["paper_review"] = ([checks, pairs], "Method <1>")
             self.assertEqual(self.render(name, run), (None, []))
         body = page.read_text(encoding="utf-8").split("<body>", 1)[1]
+        self.assertIn("Clinical review thresholds", body)
+        for page_text in (older, body):
+            self.assertNotIn("135 million", page_text)
+            self.assertNotIn("exposure table", page_text)
+            self.assertNotIn("Incidence scale", page_text)
+            self.assertNotIn("grey sepsis bar", page_text)
+            self.assertNotIn("Headline mortality", page_text)
         self.assertIn("<h2>Paper 1 calibration · Checks · Resistance</h2>", body)
         self.assertIn("<p>Review each finding.</p>\n<table>", body)
         self.assertIn("<th>Screen</th><th>Finding</th><th>Status</th>", body)
@@ -258,6 +266,27 @@ class WorkerPaperTests(unittest.TestCase):
         self.assertNotIn("<style>", body)
         self.assertNotIn("paper-calibration", body)
         self.assertNotIn("class='sheet'", body)
+
+    def test_sparse_headline_cites_the_point_shown_with_and_without_supplied_ranges(self):
+        name = paper._REPORT_KEYS["1"]
+        page = self.out / (paper._REPORTS[name]["stem"] + ".html")
+        for custom in (False, True):
+            for metric, point, source in (
+                ("Infection deaths", 7.7, "Headline mortality"),
+                ("People on antibiotics", 100, "historical daily-user proxy"),
+                ("Incidence of bacterial infection", 20, "Incidence and sepsis" if custom else "Incidence scale"),
+            ):
+                with self.subTest(metric=metric, custom=custom), patch("matplotlib.figure.Figure.savefig"):
+                    run = {"meta": {"summary_reference_set": self.reference[0]}, "custom_target_ranges": custom,
+                           "headline_metrics": pd.DataFrame({"Metric": [metric], "Simulation": [4], "Target": [point]})}
+                    self.assertEqual(self.render(name, run), (None, []))
+                    html = page.read_text(encoding="utf-8")
+                    self.assertIn(source, html)
+                    self.assertEqual("daily average" in html, point == 100)
+                    self.assertEqual("20 acquisition days" in html, point == 20 and custom)
+                    self.assertEqual("35 acquisition days" in html, point == 20 and not custom)
+                    self.assertNotIn("135 million", html)
+                    self.assertNotIn("exposure table", html)
 
     def test_table_is_the_same_as_standalone(self):
         self.assertEqual(self.render("make_t1", {}), (None, []))

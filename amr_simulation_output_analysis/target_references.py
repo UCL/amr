@@ -1,4 +1,4 @@
-"""Sources for the V3 paper pages and section 12.1 of the V3 manual.
+"""Sources for the AMR paper pages and section 12.1 of the manual.
 
 Bibliographic metadata only. The numerical inputs and eligibility still come
 from the run's verified reference set. No network access at report time.
@@ -756,7 +756,8 @@ def source_links(keys: str) -> str:
     return " · ".join(links)
 
 
-def source_notes(stem: str, *, table: bool = False, revised: bool = True) -> list[str]:
+def source_notes(stem: str, *, table: bool = False, revised: bool = True,
+                 headline_topics: set[str] | None = None) -> list[str]:
     """Group direct references and prospective evidence separately."""
     page = "T2" if table else _page(stem)
     notes = []
@@ -767,7 +768,10 @@ def source_notes(stem: str, *, table: bool = False, revised: bool = True) -> lis
             continue
         # Clinical context still applies when the plotted estimates come
         # from a supplied file or the figure has no matched comparison.
-        if not revised and (group in _REVISED_ESTIMATES or (page in {"4", "13"} and topic != "Review evidence")):
+        if page == "1" and headline_topics is not None:
+            if topic not in headline_topics:
+                continue
+        elif not revised and (group in _REVISED_ESTIMATES or (page in {"4", "13"} and topic != "Review evidence")):
             continue
         text = escape(description) + " " + source_links(keys)
         if topic == "Review evidence":

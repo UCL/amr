@@ -526,6 +526,7 @@ def _save_figure(
     *,
     status: str | None = None,
     revised_estimates: bool = False,
+    headline_topics: set[str] | None = None,
 ) -> None:
     """Keep explanations and tables for every status. Export only actual charts."""
     fig_dir = out_dir / FIGURES_DIRNAME
@@ -569,7 +570,7 @@ def _save_figure(
         if not stem.startswith("Figure_2"):
             reference = (agg or {}).get("meta", {}).get("summary_reference_set")
             if not stem.startswith("Figure_1__") or reference == "amr.v3.summary.v2":
-                notes.extend(source_notes(stem, revised=revised_estimates))
+                notes.extend(source_notes(stem, revised=revised_estimates, headline_topics=headline_topics))
     body += _html_footnotes(notes)
     body += "</body></html>"
     html_path = fig_dir / f"{stem}.html"
@@ -591,21 +592,18 @@ def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-_HEADLINE_TARGET_SOURCE_NOTES = [
-    "The published GBD 2019 estimate covers deaths associated with 33 bacterial pathogens "
-    "(7.7 million, 95% uncertainty interval 5.7–10.2 million). Organism coverage "
-    "differs from the model, which excludes deaths involving only H. pylori or MDR-TB.",
-    "Antibiotic users count once per day across all indications. The grey bar at 135 million "
-    "marks the midpoint of the illustrative 100–170 million range for dosing and concurrent use. "
-    "This comparison is a provisional measure of exposure. "
-    "Klein et al. (2024) estimated sales of 17 DDD per 1,000 inhabitants per day in 2023. "
-    "This is a volume measure. See the exposure table for a comparison excluding rifampicin.",
-    "Acquisition incidence counts a person once on each day with one or more new infections. "
-    "Figure 13 counts all new episodes by organism, including episodes acquired on the same day.",
-    "The bacterial sepsis estimate of 70 million cases per year (plausible range "
-    "50–100 million) is a model assumption informed by the GBD 2021 Global Sepsis "
-    "Collaborators (2025). Their published estimate covers all causes.",
-]
+_HEADLINE_TARGET_SOURCE_NOTES = {
+    "Headline mortality": (
+        "The published GBD 2019 estimate covers deaths associated with 33 bacterial pathogens "
+        "(7.7 million, 95% uncertainty interval 5.7–10.2 million). Organism coverage "
+        "differs from the model, which excludes deaths involving only H. pylori or MDR-TB."
+    ),
+    "Incidence scale": (
+        "The provisional 35 acquisition days per 100 person-years (15–65) summarises the scale "
+        "of the Figure 13 estimates. This headline carries no weight in the Paper 1 score."
+    ),
+}
+
 
 _RESISTANCE_TARGET_SOURCE_NOTES = [
     "The grey bars use the review-informed resistance estimates supplied in the calibration "
@@ -3599,8 +3597,15 @@ def make_figure_1_calibration_headline_metrics(
 
     has_values = False
     has_simulation = False
+    topics = set()
+    if exposure:
+        topics.add("Antibiotic exposure")
+    if agg.get("hospital_use"):
+        topics.update(("Hospital utilisation", "Inpatient antimicrobial use"))
+    acquisition_days = False
+    historical_incidence = False
+    daily_users = False
     show_sepsis_note = False
-    revised_incidence = False
     for ax, (_, row) in zip(axes[0], hm.iterrows()):
         simulation = row.get(sim_col)
         sim_p = _paper_interval(simulation)
@@ -3613,11 +3618,15 @@ def make_figure_1_calibration_headline_metrics(
                 tgt_p = (tgt_first, tgt_first, tgt_first)
 
         reference = None
+        # Supplying ranges disables the revised estimates but can leave
+        # historical points in the snapshot visible on the chart.
+        if "deaths" in row[metric_col] and tgt_p and tgt_p[0] == 7.7:
+            topics.add("Headline mortality")
         if paper_estimates_enabled(agg) and tgt_p:
             if "deaths" in row[metric_col]:
                 reference = hospital_use.Reference(7.7, 5.7, 10.2)
             if "Acquisition days" in row[metric_col]:
-                revised_incidence = True
+                topics.add("Incidence scale")
                 estimate = HEADLINE["annual_infection_incidence_percent"]
                 reference = hospital_use.Reference(estimate.point, estimate.low, estimate.high)
                 tgt_p = reference
@@ -3625,10 +3634,21 @@ def make_figure_1_calibration_headline_metrics(
                 and tgt_p[0] == hospital_use.SEPSIS_MILLIONS.point):
             reference = hospital_use.SEPSIS_MILLIONS
             show_sepsis_note = True
-        if exposure and "antibiotics" in row[metric_col]:
-            lo, hi = antibiotic_use.DAILY_MILLIONS
-            reference = hospital_use.Reference((lo + hi) / 2, lo, hi)
-            tgt_p = reference
+            topics.update(("Clinical definitions", "Incidence and sepsis"))
+        if "Acquisition days" in row[metric_col] and (sim_p or tgt_p):
+            acquisition_days = True
+            if tgt_p and tgt_p[0] == 20:
+                historical_incidence = True
+                topics.add("Incidence and sepsis")
+        if "antibiotics" in row[metric_col]:
+            if exposure:
+                lo, hi = antibiotic_use.DAILY_MILLIONS
+                reference = hospital_use.Reference((lo + hi) / 2, lo, hi)
+                tgt_p = reference
+            if exposure or (tgt_p and tgt_p[0] == 100):
+                topics.add("Users and drug volume")
+            if sim_p or tgt_p:
+                daily_users = True
         vals, labels, colors = [], [], []
         if sim_p:
             has_simulation = True
@@ -3682,27 +3702,49 @@ def make_figure_1_calibration_headline_metrics(
     if paper_estimates_enabled(agg) and runs and len(runs) == 1:
         saved = runs[0].get("paper_review")
         if saved:
+            if any(tuple(table.headers) == ("Status", "Screen", "Finding") for table in saved[0]):
+                topics.add("Clinical review thresholds")
             assessment = _review_html(*saved, embedded=True, worker=worker)
         else:
             anchor = "" if worker else " id='paper-calibration'"
             assessment = (f"<p class='note'{anchor}>This snapshot has no embedded "
                           "Paper 1 review tables. The standalone review can score earlier runs.</p>")
+    notes = []
+    if show_sepsis_note:
+        notes.append(
+            "The grey sepsis bar represents a provisional modelling assumption of 70 million "
+            "bacterial sepsis episodes per year. The whisker shows the plausible range of 50–100 million. "
+            "The GBD 2021 study that informed this assumption covers all causes of sepsis. "
+            "Overlapping infections count once per person. A recurrence requires two consecutive "
+            "clear days to count as a new episode."
+        )
+    if daily_users:
+        notes.append("Antibiotic users are a daily average in millions of people.")
+    if agg.get("meta", {}).get("summary_reference_set") == "amr.v3.summary.v2":
+        if daily_users and exposure:
+            notes.append(
+                "Each person counts once per day across all indications. The grey bar at 135 million "
+                "marks the midpoint of the illustrative 100–170 million range for dosing and concurrent use. "
+                "This comparison is a provisional measure of exposure. "
+                "Klein et al. (2024) estimated sales of 17 DDD per 1,000 inhabitants per day in 2023. "
+                "This is a volume measure. See the exposure table for a comparison excluding rifampicin."
+            )
+        if historical_incidence:
+            notes.append("The historical comparison of 20 acquisition days per 100 person-years "
+                         "is derived from organism estimates.")
+        if "Headline mortality" in topics and (acquisition_days or show_sepsis_note):
+            topics.add("Review evidence")
+        if acquisition_days:
+            notes.append("Acquisition incidence counts a person once on each day with one or more new "
+                         "infections. Figure 13 counts each episode by organism, including same-day acquisitions.")
+        notes.extend(text for topic, text in _HEADLINE_TARGET_SOURCE_NOTES.items() if topic in topics)
+    else:
+        notes.append("The input snapshots do not identify a verified reference set.")
     _save_figure(
         fig, out_dir, stem, title,
-        f"Values cover {_paper_window(agg)}. Antibiotic users are a daily average. {_paper_run_note(n, has_simulation)}"
+        f"Values cover {_paper_window(agg)}. {_paper_run_note(n, has_simulation)}"
         if has_values else "The requested headline metrics contain no numeric observations.",
-        (["The grey sepsis bar represents a provisional modelling assumption of 70 million "
-          "bacterial sepsis episodes per year. The whisker shows the review-informed plausible "
-          "range of 50–100 million. "
-          "Overlapping infections count once per person. A recurrence requires two consecutive "
-          "clear days to count as a new episode."] if show_sepsis_note else []) + (
-            _HEADLINE_TARGET_SOURCE_NOTES + ([
-                "The provisional 35 acquisition days per 100 person-years (15–65) summarises the scale "
-                "of the Figure 13 estimates. The comparisons share evidence."
-            ] if revised_incidence else []) if agg.get("meta", {}).get("summary_reference_set")
-            else ["The input snapshots do not identify a verified reference set."]
-        ),
-        agg=agg, revised_estimates=revised_incidence,
+        notes, agg=agg, headline_topics=topics,
         extra_html=(_paper_caption(title) if has_values else "") + assessment + _hospital_comparisons_html(agg)
         + (_use_summary_html(exposure) if exposure else ""),
         status=None if has_simulation else ("partial" if has_values else "no-values"),
@@ -11853,7 +11895,8 @@ def make_index(agg: dict, out_dir: Path) -> None:
                  "These ranges do not change the calibration scores in the snapshots.</p>\n")
     if paper_estimates_enabled(agg) and n == 1:
         page = _report_stem("make_figure_1_calibration_headline_metrics") + ".html"
-        if (out_dir / FIGURES_DIRNAME / page).is_file():
+        headline = out_dir / FIGURES_DIRNAME / page
+        if headline.is_file() and "id='paper-calibration'" in headline.read_text(encoding="utf-8"):
             body += f"<p><a href='{FIGURES_DIRNAME}/{page}#paper-calibration'>Paper 1 calibration review in Figure 1</a></p>"
     if (out_dir / RANGE_PAGE).is_file():
         body += (
