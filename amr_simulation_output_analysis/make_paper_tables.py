@@ -85,12 +85,12 @@ import numpy as np
 import pandas as pd
 
 try:
-    from . import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures
+    from . import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures, reviewed_targets
     from .target_references import source_notes, source_links
     from .report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
     from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges, normalize_target_key
 except ImportError:  # Allows direct script execution from this folder.
-    import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures
+    import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures, reviewed_targets
     from target_references import source_notes, source_links
     from report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
     from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges, normalize_target_key
@@ -594,8 +594,7 @@ _HEADLINE_TARGET_SOURCE_NOTES = [
     "Klein et al. (2024) estimated sales of 17 DDD per 1,000 inhabitants per day in 2023. "
     "This is a volume measure. See the exposure table for a comparison excluding rifampicin.",
     "Acquisition incidence counts a person once on each day with one or more new infections. "
-    "The provisional assumption is 20 acquisition days per 100 person-years (plausible range 15–30), "
-    "informed by WHO FERG estimates for selected organisms (Majowicz et al., 2026).",
+    "Figure 13 counts all new episodes by organism, including episodes acquired on the same day.",
     "The bacterial sepsis estimate of 70 million cases per year (plausible range "
     "50–100 million) is a model assumption informed by the GBD 2021 Global Sepsis "
     "Collaborators (2025). Their published estimate covers all causes.",
@@ -616,8 +615,8 @@ _DRUG_CLASS_TARGET_SOURCE_NOTES = [
 ]
 
 _MORTALITY_TARGET_SOURCE_NOTES = [
-    "The mortality comparisons use published GBD 2019 estimates for 33 pathogens where definitions "
-    "align. Other rows use documented allocations, proxies or review estimates.",
+    "The comparisons use GBD 2023 where the organism and outcome can be aligned. Other rows retain "
+    "earlier estimates or use proxies. The register gives the source and reason for each revision.",
     "The simulation counts deaths from sepsis, other infection or drug toxicity against each "
     "active bacterium. Rows overlap. An STI may be present when another infection causes death. "
     "The STI summary also includes background deaths and reports the cause separately.",
@@ -3385,6 +3384,14 @@ def _display_ranges(frame, name, agg, family):
     recorded = frame["_tgt_med"].notna() & centre.notna()
     if not np.allclose(frame.loc[recorded, "_tgt_med"], centre[recorded], rtol=0, atol=.000051):
         raise ValueError(f"Snapshot and display register disagree for {family}")
+    # Check the recorded snapshot against its own frozen register before
+    # substituting any newer paper estimates. Never change the score inputs.
+    if reviewed_targets.enabled(agg):
+        reviewed = reviewed_targets.display_register(register)
+        rows = reviewed.loc[reviewed.target_family.eq(family)]
+        matched = rows.set_index(rows.target_key.map(normalize_target_key)).reindex(labels)
+        matched.index = frame.index
+        centre = matched.central_value
     result = frame.copy()
     if classes:
         # Daily exposure snapshots deliberately omit the old scoring targets.
@@ -3528,7 +3535,7 @@ def make_figure_1_calibration_headline_metrics(
         lo = re.sub(r'\s*\(\d+\)\s*$', '', str(raw).strip()).lower()
         if 'infection deaths'    in lo: return 'Infection\ndeaths (M/yr)'
         if 'antibiotics'         in lo: return 'People on\nantibiotics (M)'
-        if 'incidence'           in lo: return 'Infection\nincidence (%/yr)'
+        if 'incidence'           in lo: return 'Acquisition days\nper 100 person-years'
         if 'sepsis'              in lo: return 'Sepsis\nepisodes (M/yr)'
         return re.sub(r'\s*\(\d+\)\s*$', '', str(raw).strip())
 
@@ -3550,6 +3557,13 @@ def make_figure_1_calibration_headline_metrics(
                 tgt_p = (tgt_first, tgt_first, tgt_first)
 
         reference = None
+        if reviewed_targets.enabled(agg) and tgt_p:
+            if "deaths" in row[metric_col]:
+                reference = hospital_use.Reference(7.7, 5.7, 10.2)
+            if "Acquisition days" in row[metric_col]:
+                estimate = reviewed_targets.HEADLINE["annual_infection_incidence_percent"]
+                reference = hospital_use.Reference(estimate.point, estimate.low, estimate.high)
+                tgt_p = reference
         if ("Sepsis" in row[metric_col] and tgt_p
                 and tgt_p[0] == hospital_use.SEPSIS_MILLIONS.point):
             reference = hospital_use.SEPSIS_MILLIONS
@@ -3616,7 +3630,10 @@ def make_figure_1_calibration_headline_metrics(
           "range of 50–100 million. "
           "Overlapping infections count once per person. A recurrence requires two consecutive "
           "clear days to count as a new episode."] if show_sepsis_note else []) + (
-            _HEADLINE_TARGET_SOURCE_NOTES if agg.get("meta", {}).get("summary_reference_set")
+            _HEADLINE_TARGET_SOURCE_NOTES + ([
+                "The provisional 35 acquisition days per 100 person-years (15–65) summarises the scale "
+                "of the Figure 13 estimates. The comparisons share evidence."
+            ] if reviewed_targets.enabled(agg) else []) if agg.get("meta", {}).get("summary_reference_set")
             else ["The input snapshots do not identify a verified reference set."]
         ),
         agg=agg,
@@ -3681,7 +3698,9 @@ def make_figure_3_calibration_drug_class_share(
         )
         notes = [
             "The plot includes all indications, including H. pylori and TB. "
-            "The rifamycin estimate predates the current representation of TB treatment and is particularly uncertain.",
+            + ("The revised rifamycin estimate allows for TB treatment. We rescale the remaining "
+               "shares proportionally so the 28 estimates still sum to 100%."
+               if reviewed_targets.enabled(agg) else "Check the rifamycin reference for coverage of TB treatment."),
             "Grey bars show review-informed estimates. Grey whiskers show plausible ranges based on judgement. "
             "These comparisons are unscored. " + _PAPER_SHORT_BAR_NOTE,
             *_consumption_notes(exposure),
@@ -3782,8 +3801,11 @@ def make_figure_4_calibration_infection_deaths(
             "and annualised to yearly equivalents.",
             "H. pylori and MDR-TB are excluded. Other bacteria appear if either value is available. "
             "Rows are ordered by reference estimate where available, otherwise by simulation.",
-            "The published non-typhoidal Salmonella estimate covers a broader category than the "
-            "invasive infections represented in the model. Retain this row for context and set it aside when assessing fit.",
+            ("The invasive non-typhoidal Salmonella comparison uses deaths due to invasive disease "
+             "with a wider range for comparison with associated deaths. The group A streptococcal "
+             "comparison aims to exclude chronic rheumatic consequences. These are approximate comparisons."
+             if reviewed_targets.enabled(agg) else
+             "Check the non-typhoidal Salmonella reference for inclusion of non-invasive disease."),
         ] + ([
             "For published estimates (dark grey), whiskers show published uncertainty intervals. "
             "For derived estimates (medium grey) and provisional modelling assumptions (light grey), "
@@ -10372,14 +10394,20 @@ def make_figure_16_clinical_pathways(agg: dict, out_dir: Path, *, runs=None):
     if not cohorts:
         _save_figure(None, out_dir, stem, title, _F16_MESSAGE, [], status="unavailable")
         return
-    fig, organisms, sites, pairs = pathway_figures.clinical_pathways(cohorts, title=title)
+    fig, organisms, sites, pairs = pathway_figures.clinical_pathways(
+        cohorts, title=title,
+        hospital_estimates=reviewed_targets.HOSPITAL if reviewed_targets.enabled(agg) else None,
+    )
     _save_figure(
         fig, out_dir, stem, title,
         "Outcomes by primary site and organism. Percentages use the eligible episodes in each column.",
         [
             "Hospital acquired is the percentage of all new infection episodes acquired while the person "
             "was in hospital, including episodes without symptoms. Hospital status is recorded at acquisition. "
-            "A later admission cannot change that classification.",
+            "A later admission cannot change that classification. Healthcare-associated infections may begin "
+            "outside hospital. Surveillance often assigns onset from the specimen date after a minimum stay."
+            + (" Grey whiskers in the right panel show broad judgement ranges."
+               if reviewed_targets.enabled(agg) else ""),
             "Symptoms also use all acquisitions. Admitted uses symptomatic episodes acquired outside "
             "hospital. The remaining columns use all symptomatic episodes.",
             "Care is a clinical consultation including inpatient assessment. Treatment is an antibiotic "
@@ -10420,7 +10448,10 @@ def make_figure_13_active_infection_incidence(
     """
     cohorts = pathway_figures.cohorts(agg, runs)
     if cohorts:
-        references = pathway_figures.incidence_references(_reference_ranges(agg))
+        register = _reference_ranges(agg)
+        if register is not None and reviewed_targets.enabled(agg):
+            register = reviewed_targets.display_register(register)
+        references = pathway_figures.incidence_references(register)
         fig, table = pathway_figures.figure13(cohorts, references)
         notes = [
             "Each acquisition counts once. Squares show the subset of episodes with symptoms "
@@ -10433,8 +10464,12 @@ def make_figure_13_active_infection_incidence(
                 "plausible ranges. Pale diamonds indicate provisional modelling assumptions. Some "
                 "sources cover symptomatic illness, invasive disease or specific ages, whereas the "
                 "model counts acquisitions including asymptomatic infections.",
-                "The historical E. coli estimate covers enterotoxigenic diarrhoea only. It cannot "
-                "represent all sites. The simulated E. coli rates cover all sites.",
+                ("The all-site E. coli assumption allows for diarrhoea, urinary illness and other sites. "
+                 "For several less common organisms, incidence was inferred from mortality using a very "
+                 "uncertain fatality assumption. These are linked comparisons with Figure 4. "
+                 "See the reference register for individual assumptions."
+                 if "escherichia_coli" in references else
+                 "The historical E. coli estimate covers enterotoxigenic diarrhoea only."),
             ])
         if "mycoplasma_genitalium" in references:
             point, low, high, _ = references["mycoplasma_genitalium"]
@@ -11727,7 +11762,7 @@ def _display_register(ranges: pd.DataFrame) -> pd.DataFrame:
     })
     return display.rename(columns={
         "target_set_version": "Version", "target_family": "Measure group",
-        "target_key": "Key", "target_label": "Measure", "target_year": "Reference year",
+        "target_key": "Key", "target_label": "Measure", "target_year": "Model comparison year",
         "central_value": "Reference estimate", "plausible_lower": "Lower",
         "plausible_upper": "Upper", "unit": "Unit", "interval_kind": "Type of range",
         "provenance_class": "Basis of estimate", "source_id": "Source ID",
@@ -11750,10 +11785,14 @@ def make_calibration_target_range_registry(agg: dict, out_dir: Path) -> None:
         "A plausible range has no specified statistical coverage.</p>"
         "<p class='note'>These bounds do not enter calibration scores or acceptance gates. "
         "Estimates not listed remain point-only in this register. The historical entries can differ from the reference values "
-        "used in the figures. For example, the daily user comparison in Figure 1 uses a sensitivity range "
-        "and Figure 2 uses separate class-level ranges. The figure notes give the applicable definitions. "
+        "used in the figures. Figure 2 uses separate class-level ranges. The figure notes give the applicable definitions. "
         "Variation across simulation runs is reported separately.</p>\n"
     )
+    if reviewed_targets.enabled(agg):
+        ranges = reviewed_targets.display_register(ranges)
+        body += ("<p>Stage 5B paper estimates. Incidence is stored as episodes per person-year. "
+                 "Multiply by 100 for Figure 13. Hospital acquisition is a percentage of all new episodes. "
+                 "Source links and clinical definitions accompany each figure.</p>")
     body += _html_table(_display_register(ranges))
     body += "</body></html>"
     _save(out_dir / RANGE_PAGE, body)
@@ -11969,6 +12008,7 @@ def main(input_args: list[str]) -> None:
     )
     agg = aggregate(runs)
     if args.target_ranges is not None:
+        agg["custom_target_ranges"] = True
         target_year = int(float(agg["meta"]["target_year"]))
         expected_points = load_expected_points(_resolve_project_path(args.point_targets))
         agg["calibration_target_ranges"] = load_target_ranges(

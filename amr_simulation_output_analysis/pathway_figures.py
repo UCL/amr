@@ -97,6 +97,8 @@ def _rate_axes(ax, names):
     for y in range(0, len(names), 2):
         ax.axhspan(y-.48, y+.48, color="#f0f5f6", zorder=-2)
     ax.set_xticks([0,.005,.01,.1,1,10], ["0","0.005","0.01","0.1","1","10"])
+    if ax.get_xlim()[1] > 20:
+        ax.set_xticks([0, .005, .01, .1, 1, 10, 25], ["0", "0.005", "0.01", "0.1", "1", "10", "25"])
     ax.set_xlim(left=-.0006, right=max(11,ax.get_xlim()[1]))
     ax.set_xlabel("Episodes per 100 person-years", fontsize=9)
 
@@ -139,7 +141,7 @@ def incidence_references(register):
     references = {}
     for r in selected.itertuples(index=False):
         slug = r.target_key.strip().lower().replace(" ", "_")
-        if slug == "escherichia_coli":
+        if slug == "escherichia_coli" and r.target_set_version != "paper-5B":
             # The historical estimate covers ETEC diarrhoea alone.
             continue
         if slug in references:
@@ -222,7 +224,8 @@ def clinical_notes(cohorts):
         "<strong>Gastrointestinal illness.</strong> For symptomatic episodes the Shigella rate was "
         f"{values['sgi']}. For C. jejuni it was {values['cgi']}. The Campylobacter estimate "
         "covers several species. For diarrhoeal E. coli the rate was "
-        f"{values['egi']}. The four diarrhoeal groups have no joint uncertainty interval. "
+        f"{values['egi']}. For the four diarrhoeal groups together we use 2–12 per 100 "
+        "as a broad judgement range. The study gives no joint uncertainty interval. "
         "This estimate applies only to gastrointestinal illness.",
         "<strong>Urinary infections.</strong> Across all organisms the symptomatic rate was "
         f"{values['uti']}. The reference covers all causes.",
@@ -285,7 +288,28 @@ def _clinical_checks(axis, cohorts):
     axis.legend(loc="lower center", bbox_to_anchor=(.5, 1.01), ncol=3, frameon=False, fontsize=9)
 
 
-def clinical_pathways(cohorts, *, title):
+def _hospital_ranges(axis, values, estimates):
+    """Align the same all-episode percentages with their own heatmap rows."""
+    axis.set(xlim=(-3, 103), ylim=(len(values) - .5, -.5),
+             xticks=[0, 25, 50, 75, 100], yticks=[])
+    axis.set_title("Acquired in hospital (%)", fontsize=10, color=NAVY, pad=21)
+    axis.tick_params(axis="x", labelsize=8, length=0)
+    axis.xaxis.tick_top()
+    axis.grid(axis="x", alpha=.20)
+    axis.set_axisbelow(True)
+    for i, (obs, est) in enumerate(zip(values, estimates)):
+        if i % 2 == 0:
+            axis.axhspan(i - .5, i + .5, color="#f0f5f6", zorder=-2)
+        if est is not None:
+            axis.hlines(i + .12, est.low, est.high, color="#9da4a9", lw=2)
+            axis.plot(est.point, i + .12, "D", color="#686f74", ms=4)
+        if np.isfinite(obs):
+            axis.plot(obs, i - .12, "o", color="#8c284c", ms=4)
+    for spine in axis.spines.values():
+        spine.set_visible(False)
+
+
+def clinical_pathways(cohorts, *, title, hospital_estimates=None):
     cube, years = _stack(cohorts)
     totals = cube.sum(axis=2)
     first=cohorts[0]
@@ -298,8 +322,13 @@ def clinical_pathways(cohorts, *, title):
         valid=values[:,i,j]
         if np.isfinite(valid).any():
             matrix[i,j]=np.nanmedian(valid)
-    fig = plt.figure(figsize=(12.4, 19.5))
-    ax = fig.add_axes([.345, .305, .635, .63])
+    fig = plt.figure(figsize=(15.6 if hospital_estimates else 12.4, 19.5))
+    ax = fig.add_axes([.275, .305, .50, .63] if hospital_estimates else [.345, .305, .635, .63])
+    if hospital_estimates:
+        estimates = [hospital_estimates.get(first.organisms[b].replace("_", " ")) for b in order]
+        _hospital_ranges(fig.add_axes([.795, .305, .186, .63]), matrix[:, 0], estimates)
+        fig.text(.835, .959, "● Simulation", ha="center", fontsize=8.5, color="#8c284c")
+        fig.text(.928, .959, "◆ Estimate and range", ha="center", fontsize=8.5, color="#555d62")
     fig.suptitle(title,
                  y=.985,fontsize=15,fontweight="bold",color=NAVY)
     fig.text(.5,.958,"Numbers in brackets are acquisition counts (median across runs). Outcomes overlap.",
@@ -341,6 +370,9 @@ def clinical_pathways(cohorts, *, title):
         row["Still open"]=_span(count(x,"open"))
         return row
     orgs=pd.DataFrame([record(labels[i],totals[:,b]) for i,b in enumerate(order)])
+    if hospital_estimates:
+        orgs["Hospital acquisition estimate (%)"] = [
+            f"{r.point:g} ({r.low:g}–{r.high:g})" if r else "—" for r in estimates]
     sites=pd.DataFrame([record(site,cube[:,:,i].sum(axis=1)) for i,site in enumerate(SITES)])
     pairs=pd.DataFrame([record(f"{labels[i]} · {s}",cube[:,b,j])
                         for i,b in enumerate(order) for j,s in enumerate(SITES) if cube[:,b,j,0].any()])

@@ -30,6 +30,7 @@ from .calibration_target_ranges import load_reference_ranges
 from .config import PlotConfig
 from .report_inputs import MANIFEST_SHA256, TOPICAL_ONLY_DRUGS, ReportInputError, ReportInputs, load_report_inputs
 from .data_loader import DataCache, get_csv_columns
+from . import reviewed_targets
 from .plot_provenance import check_snapshot_rows, standalone_run_id
 from .bacterium_region_deaths import (
     DEATH_ASSOCIATION_DESCRIPTION,
@@ -1544,53 +1545,8 @@ def _is_infection_death_excluded_bacteria(name: object) -> bool:
     return _slugify_bacteria_value(clean_name) in INFECTION_DEATH_EXCLUDED_BACTERIA_SLUGS
 
 
-# Expert-informed placeholders for the percentage of infections acquired in
-# hospital. The inline notes give qualitative rationale, not row-level sources.
-# Keys match the canonicalized slug form (lower-case, spaces, no underscores).
-_HA_PCT_TARGETS: Dict[str, float] = {
-    "acinetobacter baumannii":                   65.0,  # ESKAPE; ICU/VAP ~60-80%
-    "bacteroides fragilis":                       30.0,  # post-surgical intra-abdominal ~20-40%
-    "bordetella pertussis":                        5.0,  # occasionally nosocomial in neonates
-    "burkholderia cepacia complex":               65.0,  # CF centres / CGD ~50-80%
-    "campylobacter jejuni":                        2.0,  # foodborne; very rare HA
-    "chlamydia trachomatis":                       1.0,  # STI; negligible HA
-    "citrobacter spp.":                           45.0,  # opportunistic; device-associated ~40-55%
-    "clostridioides difficile":                   50.0,  # classic HAI ~40-60%
-    "enterobacter cloacae":                       45.0,  # nosocomial ~40-55%
-    "enterobacter spp.":                          45.0,
-    "enterococcus faecalis":                      30.0,  # UTI/wound HA ~20-40%
-    "enterococcus faecium":                       50.0,  # VRE; BSI/UTI ~40-60%
-    "escherichia coli":                           15.0,  # CAUTI/BSI ~10-20%
-    "haemophilus influenzae":                     10.0,  # mainly community; HA neonates/elderly
-    "helicobacter pylori":                        10.0,  # endoscopy-related seeding possible
-    "invasive non-typhoidal salmonella spp.":     10.0,
-    "klebsiella pneumoniae":                      40.0,  # HAI ~30-50%
-    "legionella pneumophila":                     20.0,  # hospital water systems ~15-30%
-    "listeria monocytogenes":                     10.0,  # foodborne; HA in immunocompromised
-    "mdr mycobacterium tuberculosis":              8.0,
-    "moraxella catarrhalis":                      10.0,
-    "morganella spp.":                            40.0,  # UTI/wound HA ~30-50%
-    "mycoplasma genitalium":                       1.0,  # STI
-    "mycoplasma pneumoniae":                       8.0,  # community; HA in elderly/outbreaks
-    "neisseria gonorrhoeae":                       1.0,  # STI
-    "neisseria meningitidis":                     20.0,  # HA in infants/elderly ~15-25%
-    "proteus spp.":                               30.0,  # catheter-associated ~25-35%
-    "providencia stuartii":                       65.0,  # long-term-care catheter ~60-75%
-    "pseudomonas aeruginosa":                     45.0,  # VAP/wound HA ~35-55%
-    "salmonella enterica serovar paratyphi a":     3.0,
-    "salmonella enterica serovar typhi":           3.0,
-    "serratia spp.":                              50.0,  # ICU/NICU ~40-60%
-    "shigella spp.":                               2.0,  # foodborne/waterborne
-    "staphylococcus aureus":                      25.0,  # MRSA/SSTI HA ~20-30%
-    "staphylococcus epidermidis":                 75.0,  # device/implant ~70-85%
-    "stenotrophomonas maltophilia":               70.0,  # ventilated/immunocompromised ~60-80%
-    "streptococcus agalactiae":                   30.0,  # neonatal/obstetric HA ~20-35%
-    "streptococcus pneumoniae":                   10.0,  # mostly community; HA in elderly
-    "streptococcus pyogenes":                     10.0,
-    "treponema pallidum":                          1.0,  # STI
-    "vibrio cholerae":                             2.0,  # waterborne
-    "yersinia enterocolitica":                     3.0,
-}
+# Display only. Use the same all-acquisition estimates as Figure 16.
+_HA_PCT_TARGETS = {key: estimate.point for key, estimate in reviewed_targets.HOSPITAL.items()}
 
 # ── Expert-informed target: hospital any-R% ÷ community any-R% ───────────────
 # Values represent the expected ratio of "% newly infected with any resistance"
@@ -5306,6 +5262,9 @@ def generate_calibration_summary(
             "    match the beginning of each day. See the carriage review for coverage.\n"
         )
         handle.write(
+            "\n    Hospital acquisition uses Stage 5B estimates. Figure 16 shows the ranges.\n"
+            "    Headline, class, incidence and mortality scoring inputs remain historical.\n"
+            "    Use Figures 1, 3, 4 and 13 for the revised paper comparisons.\n"
             "\n(7) Mortality estimates by bacterium use the GBD 2019 33-pathogen central\n"
             "    estimates and published 95% uncertainty intervals where definitions align.\n"
             "    Broader GBD categories are allocated or used as proxies where model\n"

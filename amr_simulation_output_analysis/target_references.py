@@ -9,6 +9,34 @@ import re
 
 
 SOURCES = {
+    "pathogens23": (
+        "GBD 2023 · associated deaths, Figures 2 and 3",
+        "https://doi.org/10.1016/S1473-3099(26)00583-9",
+    ),
+    "tbNotify": (
+        "WHO · 2023 TB notifications",
+        "https://www.who.int/teams/global-tuberculosis-programme/tb-reports/global-tuberculosis-report-2024/tb-diagnosis-and-treatment/2-1-case-notifications",
+    ),
+    "tbDuration": (
+        "WHO · tuberculosis treatment and care",
+        "https://iris.who.int/bitstream/handle/10665/380799/9789240107243-eng.pdf#page=18",
+    ),
+    "acCDC": (
+        "CDC · carbapenem-resistant Acinetobacter, US hospitals",
+        "https://arpsp.cdc.gov/artr/acinetobacter",
+    ),
+    "acIsrael": (
+        "Israel · national A. baumannii bloodstream infection study",
+        "https://pubmed.ncbi.nlm.nih.gov/37764022/",
+    ),
+    "ausBSI": (
+        "Australian Enterococcal Sepsis Outcome Program · 2020, Table 2",
+        "https://agargroup.org.au/wp-content/uploads/2022/09/AESOP-2020-Final-V1.0-for-web.pdf#page=12",
+    ),
+    "haiReview": (
+        "Hospital-associated resistant infections · surveys in 99 countries",
+        "https://doi.org/10.1371/journal.pmed.1004178",
+    ),
     "globalInpatient": (
         "GBD · inpatient utilisation through 2016",
         "https://pmc.ncbi.nlm.nih.gov/articles/PMC6323358/",
@@ -457,6 +485,42 @@ SOURCES = {
 # as the origin of a plotted value. T2 is Supplementary Table S2.
 GROUPS = (
     (
+        "1", "Incidence scale",
+        "The all-organism range draws on the same evidence as Figure 13. Count it once when judging fit.",
+        "ferg gas uti",
+    ),
+    (
+        "3", "Rifamycin share",
+        "About 8.2 million TB notifications in 2023 and approximately six months of exposure suggest four million users per day. "
+        "The illustrative share allows for incomplete treatment, different regimens, other uses and uncertain total drug-days.",
+        "tbNotify tbDuration klein",
+    ),
+    (
+        "4", "Updated mortality comparisons",
+        "GBD 2023 estimates associated deaths across pathogens. The separate enteric analysis estimates deaths due to infection. "
+        "It gives 76,700 for invasive non-typhoidal Salmonella and 82,800 for both enteric fevers together. "
+        "Broader ranges allow for differences in attribution. Pertussis estimates also differ by definition.",
+        "pathogens23 gbdints pert",
+    ),
+    (
+        "13", "All-site infection estimates",
+        "The estimates include episodes without ordinary symptoms. Several uncommon organisms have only an indirect "
+        "estimate based on mortality and assumed case fatality. Do not count such comparisons twice.",
+        "pathogens23 lister ausBSI guh cdi24",
+    ),
+    (
+        "16", "Where infection began",
+        "Reference ranges are judgements for all acquisitions. The US reported 37% hospital onset among hospitalised "
+        "carbapenem-resistant Acinetobacter cases. Around two thirds of Israeli A. baumannii bloodstream infections "
+        "started in hospital. Species, selection, specimens, onset rules and exposure after discharge differ.",
+        "acCDC acIsrael UKbsi ausBSI haiReview cdi24",
+    ),
+    (
+        "16", "Other sites and settings",
+        "Illness and transmission settings inform the ordering of the assumptions. These sources do not estimate the global percentage acquired in hospital.",
+        "ferg whosti mgEvidence lri ints uti utip gbdints gas lister chol pert",
+    ),
+    (
         "1", "Headline mortality",
         "The historical count measures deaths associated with 33 bacteria. The model assigns a cause to each death.",
         "gbd19 gbd19full",
@@ -468,12 +532,12 @@ GROUPS = (
     ),
     (
         "1", "Incidence and sepsis",
-        "The overall incidence and bacterial sepsis references are model judgements. The sources cover selected diarrhoeal illnesses and sepsis of all causes respectively.",
+        "Overall incidence and bacterial sepsis are judgements. The sepsis study covers all causes.",
         "ferg2 sepsis ranges",
     ),
     (
         "1", "Review evidence",
-        "Newer mortality evidence is under review. The model uses a fixed scaling population.",
+        "The new study includes chronic sequelae. The headline retains the earlier bacterial comparison.",
         "gbd23 klein ddd glass who26",
     ),
     (
@@ -628,7 +692,7 @@ GROUPS = (
     ),
     (
         "13", "Incidence estimates and plausible ranges",
-        "The plot uses the historical incidence register with the exceptions described above. The clinical comparisons in the footnotes use the source-year population. They share evidence with the plot.",
+        "The plot combines the historical incidence register with the Stage 5B revisions. The clinical comparisons in the footnotes use the source-year population. They share evidence with the plot.",
         "ranges ferg2 gram gbd19 havelaar rowley stiold chol pertold",
     ),
     (
