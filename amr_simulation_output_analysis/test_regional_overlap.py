@@ -375,6 +375,29 @@ class RegionalOverlapTests(unittest.TestCase):
             child.wait.assert_called_once_with()
             child.stdout.close.assert_called_once_with()
 
+    @unittest.skipUnless(hasattr(os, "pread"), "Independent positional reads required")
+    def test_reread_charges_only_the_live_validator(self):
+        mib = 1024**2
+        with (
+            self.active() as invocation,
+            patch.object(overlap.wide_csv, "available_cpus", return_value=8) as cpus,
+            patch.object(overlap.wide_csv, "available_memory", return_value=8192 * mib) as memory,
+        ):
+            invocation.plan = self.plan()
+            reserved = overlap._validation_budget(invocation.plan, 8, 8192 * mib, 1024 * mib)
+            child = invocation.child = Mock()
+            child.poll.return_value = None
+            self.assertEqual(protocol._readers(512 * mib), 0)
+            # Three slots remain with the validator even if quota changes.
+            cpus.return_value = 11
+            memory.return_value = reserved + 512 * mib
+            self.assertEqual(protocol._readers(512 * mib), 8)
+            memory.return_value -= 1
+            self.assertEqual(protocol._readers(512 * mib), 0)
+            child.poll.return_value = child.wait.return_value = child.returncode = 0
+            self.assertEqual(protocol._readers(512 * mib), 11)
+            child.communicate.assert_not_called()
+
     def test_early_child_cancellation_does_not_become_serial_fallback(self):
         child = Mock()
         child.poll.return_value = child.wait.return_value = -signal.SIGTERM

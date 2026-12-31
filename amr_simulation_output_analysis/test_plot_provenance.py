@@ -16,7 +16,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 import amr_simulation_output_analysis as analysis
-from . import amr_analysis, cache_provenance, calibration_summary, data_loader, wide_csv
+from . import amr_analysis, cache_provenance, calibration_summary, data_loader, regional_overlap, wide_csv
 from . import node_analysis_protocol as protocol, plot_provenance as provenance
 from .cache_provenance import SourceChangedError, source_fingerprint
 from .test_detail_column_selection import profile_flags
@@ -883,9 +883,15 @@ class PlotProvenanceTests(unittest.TestCase):
 
     def test_limited_capacity_keeps_serial_digest_checks(self):
         companion = self.enable_digest_overlap()
-        for cpus, memory in ((1, 1024**3), (2, None), (2, 256 * 1024**2)):
+        gib = 1024**3
+        for cpus, memory, reserved in (
+            (1, gib, (0, 0)), (2, None, (0, 0)), (2, 256 * 1024**2, (0, 0)),
+            # The Full hash may run again before the summary joins the validator.
+            (4, 2 * gib, (3, gib)), (8, gib, (3, gib)),
+        ):
             with (
-                self.subTest(cpus=cpus, memory=memory),
+                self.subTest(cpus=cpus, memory=memory, reserved=reserved),
+                patch.object(regional_overlap, "active_reservation", return_value=reserved),
                 patch.object(wide_csv, "available_cpus", return_value=cpus),
                 patch.object(wide_csv, "available_memory", return_value=memory),
                 patch.object(protocol, "_digest", wraps=protocol._digest) as digest,

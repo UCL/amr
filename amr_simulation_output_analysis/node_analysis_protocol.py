@@ -94,15 +94,25 @@ def csv_rechecks(enabled=True):
         _first_pass.reset(token)
 
 
-def _readers(size):
+def _digest_cpus(minimum):
+    """Leave the live validator its admitted slots and memory on each pass."""
     from . import wide_csv
+    from .regional_overlap import active_reservation
 
+    reserved_cpus, reserved_bytes = active_reservation()
+    cpus = wide_csv.available_cpus() - reserved_cpus
+    if cpus < minimum or (wide_csv.available_memory() or 0) - reserved_bytes < 512 * 1024**2:
+        return 0
+    return cpus
+
+
+def _readers(size):
+    # Limit parallel rereads to large CSVs with at least 16 ranges. The
+    # upper bound keeps at most 8192 prefix states per file. Twelve readers
+    # hold up to 96 MiB of range data within the 512 MiB admission floor.
     if not hasattr(os, "pread") or not 128 * 1024**2 <= size <= 64 * 1024**3:
         return 0
-    cpus = wide_csv.available_cpus()
-    if cpus < 8 or (wide_csv.available_memory() or 0) < 512 * 1024**2:
-        return 0
-    return min(12, cpus)
+    return min(12, _digest_cpus(8))
 
 
 @dataclass
@@ -290,8 +300,7 @@ class NativeDigests:
                 self.row_lengths = previous.lengths
             return previous.digest
         if (path != self.full or fingerprint["st_size"] < wide_csv._MIN_BYTES
-                or not hasattr(os, "memfd_create") or wide_csv.available_cpus() < 2
-                or (wide_csv.available_memory() or 0) < 512 * 1024**2):
+                or not hasattr(os, "memfd_create") or not _digest_cpus(2)):
             return _digest(path)
         _regular_file(path)
         with path.open("rb") as stream, ExitStack() as stack:
