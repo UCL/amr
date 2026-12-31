@@ -1034,21 +1034,8 @@ fn genotype_epoch_runtime_uses_owner_shards_and_bounded_profiles() {
     assert!(s01_counts.iter().sum::<u64>() <= report.infection_records as u64);
     let microbiome_presence = final_summary.by_bacteria(DailyBacteriaCount::MicrobiomePresence);
     assert!(microbiome_presence.iter().sum::<u64>() <= report.carriage_records as u64);
-    // S17 follows the named microbiome-compartment policy. Exclude
-    // H. pylori presence while retaining Treponema and E. cloacae.
-    let h_pylori = BACTERIA_LIST
-        .iter()
-        .position(|&bacteria| bacteria == "helicobacter_pylori")
-        .unwrap();
-    let treponema = BACTERIA_LIST
-        .iter()
-        .position(|&bacteria| bacteria == "treponema_pallidum")
-        .unwrap();
-    assert_eq!(microbiome_presence[h_pylori], 0);
-    assert!(
-        microbiome_presence[treponema] > 0,
-        "treponema carriage must remain visible in the presence surface"
-    );
+    let eligible = route_test_bacteria_idx("enterobacter_cloacae");
+    assert!(microbiome_presence[eligible] > 0);
     let mut expected_resistant_microbiome = vec![0u64; BACTERIA_LIST.len()];
     for worker in &report.workers {
         for (expected, &count) in expected_resistant_microbiome.iter_mut().zip(
@@ -1061,10 +1048,14 @@ fn genotype_epoch_runtime_uses_owner_shards_and_bounded_profiles() {
             *expected += count;
         }
     }
-    assert_eq!(
-        expected_resistant_microbiome[h_pylori], 0,
-        "the engine must never create H. pylori carriage"
-    );
+    for name in sti::NAMES.into_iter().chain(["helicobacter_pylori"]) {
+        let bacteria = route_test_bacteria_idx(name);
+        assert_eq!(microbiome_presence[bacteria], 0, "{name} carriage");
+        assert_eq!(
+            expected_resistant_microbiome[bacteria], 0,
+            "{name} resistant carriage"
+        );
+    }
     assert_eq!(
         final_summary.by_bacteria(DailyBacteriaCount::MicrobiomeResistantPresence),
         expected_resistant_microbiome,

@@ -634,6 +634,23 @@ fn acquisition_scratch_projection(shard: &GenotypeShard) -> AcquisitionScratchPr
     }
 }
 
+fn prepare_immune_replacement(shard: &mut GenotypeShard, bacteria: usize, record: usize) {
+    // Above the resolution level, first immune control retains the episode.
+    // Hold a positive burden at the boundary so the first event retires it.
+    let resolution =
+        course::Episode::resolution_level(shard.clinical_program.onset_threshold(bacteria));
+    assert!(resolution > INFECTION_EPS);
+    let infection = &mut shard.infections[bacteria];
+    assert!(infection.course_centre.is_some());
+    assert!(!infection.course[record].immune_controlled);
+    assert_eq!(infection.antibiotic_effect[record], 0.0);
+    infection.level[record] = resolution;
+    infection.baseline_change[record] = 0.0;
+    infection.clearance_base_log_odds[record] = f64::INFINITY;
+    shard.immune_clearance = true;
+    shard.steady_state_clearance_replacement = true;
+}
+
 #[test]
 fn steady_state_replacement_progression_rejects_out_of_horizon_before_any_mutation() {
     let delay = normalized_post_infection_evaluation_days(
@@ -676,9 +693,7 @@ fn steady_state_replacement_progression_rejects_out_of_horizon_before_any_mutati
             .find_bacteria(person, bacteria)
             .expect("one canonical owner")
             .record as usize;
-        shard.infections[bacteria].clearance_base_log_odds[record] = f64::INFINITY;
-        shard.immune_clearance = true;
-        shard.steady_state_clearance_replacement = true;
+        prepare_immune_replacement(&mut shard, bacteria, record);
         // Production observes the calibration/genotype stock before the
         // day's progression rules. The setup infection is fixture state,
         // not a late substitute for this pre-route boundary.
@@ -770,6 +785,7 @@ fn steady_state_replacement_progression_rejects_out_of_horizon_before_any_mutati
     );
     assert_eq!(retry.clearance_candidates, twin_report.clearance_candidates);
     assert_eq!(retry.clearance_candidates, 1);
+    assert_eq!(retry.immune_clearance_events, 1);
     assert_eq!(
         retry.immune_clearance_events,
         twin_report.immune_clearance_events
@@ -925,17 +941,12 @@ fn day_zero_replacement_infection_supersedes_the_fresh_event_at_the_production_w
         .post_infection_evaluations
         .scheduled_start_day_and_generation(person, bacteria)
         .expect("the fresh day-zero infection is scheduled");
-    // Drive the production steady-state replacement writer on the same
-    // day-zero: an infinite clearance log-odds makes the clearance
-    // certain without altering the threshold class.
     let record = shard
         .person_infections
         .find_bacteria(person, bacteria)
         .expect("one canonical owner")
         .record as usize;
-    shard.infections[bacteria].clearance_base_log_odds[record] = f64::INFINITY;
-    shard.immune_clearance = true;
-    shard.steady_state_clearance_replacement = true;
+    prepare_immune_replacement(&mut shard, bacteria, record);
     let report = shard.progress_infections(0, 0xC1EA_2A11);
     assert_eq!(report.clearance_candidates, 1);
     assert_eq!(report.immune_clearance_events, 1);

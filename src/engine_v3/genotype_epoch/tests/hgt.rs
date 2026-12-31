@@ -1388,9 +1388,6 @@ fn hgt_ordinal_filter_matches_resolving_every_correction_ordinal() {
             if person % 2 == 0 {
                 insert_route_test_microbiome(&mut shard, &program, person, recipient, 0);
             }
-            if person % 3 == 0 {
-                shard.treatments.start(person, 0, 0, 1.0);
-            }
         }
         reseed_hgt_index(&mut shard);
         let index = shard.hgt_donor_index.as_mut().expect("index");
@@ -1414,12 +1411,20 @@ fn hgt_ordinal_filter_matches_resolving_every_correction_ordinal() {
             }
             if person % 3 == 0 {
                 let pressured = (person / 3 + phase) % 2 == 0;
-                shard
-                    .treatments
-                    .start(person, 0, 0, if pressured { 1.0 } else { 0.25 });
+                // Refreshing a current drug leaves the exposure level unchanged.
+                if phase > 0 {
+                    shard.treatments.stop(person, 0).unwrap();
+                }
+                let level = if pressured { 1.0 } else { 0.25 };
+                assert_eq!(
+                    shard.treatments.start(person, 0, 0, level),
+                    TreatmentStartOutcome::Started
+                );
             }
         }
         shard.treatments.rebuild_activity_snapshot();
+        assert_eq!(shard.hgt_antibiotic_pressure(0), phase % 2 == 0);
+        assert_eq!(shard.hgt_antibiotic_pressure(9), phase % 2 != 0);
     };
     let projections = |shard: &GenotypeShard| {
         let index = shard.hgt_donor_index.as_ref().expect("index");
@@ -1450,9 +1455,12 @@ fn hgt_ordinal_filter_matches_resolving_every_correction_ordinal() {
         "the frontier selector, and only it, drives the filter past its break-even"
     );
 
-    // Any treatment change after the rebuild leaves the activity snapshot
-    // stale, and with it the phase resolves every ordinal by select.
-    filtered.treatments.start(0, 0, 0, 1.0);
+    // Treat a previously untreated donor after the rebuild. With a stale
+    // snapshot the phase must resolve every ordinal by select.
+    assert_eq!(
+        filtered.treatments.start(1, 0, 0, 1.0),
+        TreatmentStartOutcome::Started
+    );
     assert!(!filtered.treatments.activity_snapshot_is_current());
     assert_hgt_ordinal_decisions(&mut filtered, donor, mechanism, false);
 }

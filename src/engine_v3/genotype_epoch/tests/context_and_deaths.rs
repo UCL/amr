@@ -31,36 +31,43 @@ fn microbiome_compartment_policy_excludes_stis_and_h_pylori_by_name() {
 
 #[test]
 fn microbiome_envelope_probability_is_zero_without_compartment() {
-    // The official acquisition gate (13e99a3 `rules/mod.rs:5511`,
-    // `5597`) makes carriage acquisition impossible for a bacterium with
-    // no compartment while eligible controls keep nonzero envelopes; the
-    // gate sits before the infinite-disruption saturation so no path can
-    // create H. pylori carriage.
     let acquisition = AcquisitionProgram::from_default_store();
-    let h_pylori = route_test_bacteria_idx("helicobacter_pylori");
-    let e_cloacae = route_test_bacteria_idx("enterobacter_cloacae");
-    let treponema = route_test_bacteria_idx("treponema_pallidum");
+    let eligible = route_test_bacteria_idx("enterobacter_cloacae");
     for context in [
         AcquisitionPersonContext::new(0, 0, false),
         AcquisitionPersonContext::new(2, 3, true),
     ] {
-        for bound in [0.0f64, 1.0, f64::INFINITY] {
-            assert_eq!(
-                acquisition.microbiome_envelope_probability(h_pylori, context, bound),
-                0.0,
-                "H. pylori carriage acquisition must be impossible"
-            );
+        for name in sti::NAMES.into_iter().chain(["helicobacter_pylori"]) {
+            let bacteria = route_test_bacteria_idx(name);
+            // The four STIs can still establish infections. Their zero
+            // carriage probability cannot come from disabling the organism.
+            if name != "helicobacter_pylori" {
+                assert!(
+                    acquisition.infection_envelope_probability(bacteria, context) > 0.0,
+                    "{name}"
+                );
+            }
+            for bound in [0.0, 1.0, f64::INFINITY] {
+                assert_eq!(
+                    acquisition.microbiome_envelope_probability(bacteria, context, bound),
+                    0.0,
+                    "{name} has no carriage compartment"
+                );
+            }
         }
-        assert_eq!(
-            acquisition.microbiome_envelope_probability(e_cloacae, context, f64::INFINITY),
-            1.0,
-            "an eligible control must keep its saturated envelope"
-        );
-        assert_eq!(
-            acquisition.microbiome_envelope_probability(treponema, context, f64::INFINITY),
-            0.0,
-            "syphilis uses only the established infection record"
-        );
+        // Disruption adds at most three log-odds units to carriage.
+        // On day zero (1930) sanitation is at its maximum and E. cloacae
+        // has no era adjustment. One vaccination state reaches the bound.
+        let envelope =
+            |bound| acquisition.microbiome_envelope_probability(eligible, context, bound);
+        let upper = envelope(f64::INFINITY);
+        let exact = [false, true].map(|vaccinated| {
+            acquisition.microbiome_probability(eligible, context, vaccinated, f64::INFINITY, 0)
+        });
+        assert!(0.0 < envelope(0.0) && envelope(0.0) < envelope(1.0));
+        assert!(envelope(1.0) < upper && upper < 1.0);
+        assert!(exact.iter().all(|&p| p > 0.0 && p <= upper));
+        assert_eq!(upper, exact[0].max(exact[1]));
     }
 }
 
