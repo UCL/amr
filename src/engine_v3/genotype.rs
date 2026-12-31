@@ -2542,13 +2542,13 @@ impl CanonicalMicrobiomeGenotypeTable {
         }
     }
 
-    fn collect_sparse_stored_into<const USE_FLAGS: bool>(
+    fn collect_sparse_stored_into<const SAME_LOOKUP: bool>(
         &self,
         program: &V3ScientificProgram,
         summary: &mut ResistanceGenotypeSummary,
         numerators: &[u16],
     ) {
-        let (_, offsets, values) = program.canonical_microbiome_resistance_lookup();
+        let (selectors, offsets, values) = program.canonical_microbiome_resistance_lookup();
         let detail = summary.collects_detail();
         let width = self.drug_count;
         assert_eq!(summary.sum_by_pair.len(), self.bacteria.len() * width);
@@ -2593,26 +2593,46 @@ impl CanonicalMicrobiomeGenotypeTable {
                 while drugs != 0 {
                     let drug = drugs.trailing_zeros() as usize;
                     drugs &= drugs - 1;
-                    let index = offsets[drug] as usize + usize::from(compact[drug]);
+                    // The native extractor reconstructs the compact lane
+                    // from the original mask. Its selector must be the one
+                    // used at insertion. A foreign reader uses stored codes.
+                    let code = if SAME_LOOKUP
+                        && cfg!(all(feature = "native-c-kernels", target_arch = "x86_64"))
+                    {
+                        let code = compress_selected_bits(
+                            profiles.representative_masks[profile],
+                            selectors[start + drug],
+                        );
+                        #[cfg(any(test, debug_assertions))]
+                        assert_eq!(
+                            code,
+                            usize::from(compact[drug]),
+                            "report code differs from stored lane"
+                        );
+                        code
+                    } else {
+                        usize::from(compact[drug])
+                    };
+                    let index = offsets[drug] as usize + code;
                     let value = values[index];
                     let q = u64::from(numerators[index]);
                     sums[drug] += value * count as f64;
                     stored[drug] += q * count;
                     positives[drug] += u64::from(q != 0) * count;
                     // A foreign lookup uses the same single pass as the uncached report.
-                    if !USE_FLAGS {
+                    if !SAME_LOOKUP {
                         positive |= q != 0;
                         majority |=
                             detail && value > 0.0 && value >= self.majority_threshold_normalized;
                     }
                 }
-                if !USE_FLAGS {
+                if !SAME_LOOKUP {
                     positive_records += u64::from(positive) * count;
                     majority_records += u64::from(majority) * count;
                 }
             }
 
-            if USE_FLAGS {
+            if SAME_LOOKUP {
                 positive_records =
                     profiles.count_flagged_records(&profiles.stored_positive_by_profile);
                 if detail {
@@ -4799,6 +4819,64 @@ mod tests {
             }
             assert!(table.reclaim_inactive_profiles(&program) > 0);
         }
+    }
+
+    #[test]
+    fn projected_report_codes_match_the_stored_rows() {
+        let program = V3ScientificProgram::from_default_store();
+        let mut table = CanonicalMicrobiomeGenotypeTable::new(&program);
+        let (bacteria, width) = (program.bacteria_count(), program.drug_count());
+        for b in 0..bacteria {
+            for i in 0..32u64 {
+                table.activate_mask(&program, b, mix_u64((b as u64) << 32 | i));
+            }
+        }
+        assert!(table.can_reuse_record_flags(&program));
+        let mut projected = ResistanceGenotypeSummary::new_with_detail(bacteria, width, true);
+        let mut stored = ResistanceGenotypeSummary::new_with_detail(bacteria, width, true);
+        table.collect_stored_summary_into(&program, &mut projected);
+        table.collect_sparse_stored_into::<false>(
+            &program,
+            &mut stored,
+            program.stored_microbiome_numerators(),
+        );
+        assert_eq!(projected.sum_q_by_pair, stored.sum_q_by_pair);
+        assert_eq!(projected.positive_by_pair, stored.positive_by_pair);
+        assert_eq!(
+            projected.positive_records_by_bacteria,
+            stored.positive_records_by_bacteria
+        );
+        assert_eq!(
+            projected.majority_records_by_bacteria,
+            stored.majority_records_by_bacteria
+        );
+        for (a, b) in projected.sum_by_pair.iter().zip(&stored.sum_by_pair) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+    }
+
+    #[cfg(all(feature = "native-c-kernels", target_arch = "x86_64"))]
+    #[test]
+    #[should_panic(expected = "report code differs from stored lane")]
+    fn report_selector_checks_native_extraction_against_the_stored_lane() {
+        let program = V3ScientificProgram::from_default_store();
+        let mut table = CanonicalMicrobiomeGenotypeTable::new(&program);
+        let b = (0..program.bacteria_count())
+            .find(|&b| {
+                (0..program.drug_count())
+                    .any(|d| program.canonical_microbiome_resistance(b, d, u64::MAX) > 0.0)
+            })
+            .unwrap();
+        let id = table.activate_mask(&program, b, u64::MAX);
+        // The compact row is correct. A damaged representative must
+        // therefore trip the independent native extraction check.
+        table.bacteria[b].representative_masks[id.as_usize()] = 0;
+        let mut summary = ResistanceGenotypeSummary::new_with_detail(
+            program.bacteria_count(),
+            program.drug_count(),
+            true,
+        );
+        table.collect_stored_summary_into(&program, &mut summary);
     }
 
     #[test]

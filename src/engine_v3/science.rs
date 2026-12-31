@@ -2220,6 +2220,32 @@ mod tests {
     }
 
     #[test]
+    fn report_selector_from_another_program_does_not_reinterpret_a_stored_code() {
+        use crate::engine_v3::genotype::{
+            CanonicalMicrobiomeGenotypeTable, ResistanceGenotypeSummary,
+        };
+        let (owner, pair, mask) = reporting_lane(1.0);
+        let (mut reader, _, _) = reporting_lane(0.25);
+        // Use another selector in the synthetic lane. Its first nonzero
+        // code still addresses the same slot in the supplied lookup.
+        reader.microbiome_resistance_selector_by_pair.as_mut_slice()[pair] = mask.rotate_left(1);
+        let b = pair / owner.drug_count();
+        let mut table = CanonicalMicrobiomeGenotypeTable::new(&owner);
+        table.activate_mask(&owner, b, mask);
+        let mut summary = ResistanceGenotypeSummary::new_with_detail(
+            owner.bacteria_count(),
+            owner.drug_count(),
+            true,
+        );
+        table.collect_stored_summary_into(&reader, &mut summary);
+        assert_eq!(
+            summary.sum_by_pair[pair].to_bits(),
+            (0.25 * owner.max_resistance_level()).to_bits()
+        );
+        assert_eq!(summary.positive_records_by_bacteria[b], 1);
+    }
+
+    #[test]
     fn equal_scale_lookup_recounts_stored_positives() {
         // Both values are positive, but the second rounds to zero.
         check_reporting_lane(1.0, f64::EPSILON);
