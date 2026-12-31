@@ -227,6 +227,38 @@ class WorkerPaperTests(unittest.TestCase):
                 name, run, [run], self.full, self.report, self.out, reference or self.reference,
             )
 
+    def test_worker_headline_keeps_review_text_without_standalone_styles_or_anchor(self):
+        from .parse_calibration import ReviewTable
+
+        name = paper._REPORT_KEYS["1"]
+        page = self.out / (paper._REPORTS[name]["stem"] + ".html")
+        run = {
+            "meta": {"summary_reference_set": self.reference[0]},
+            "headline_metrics": pd.DataFrame({"Metric": ["Infection deaths"], "Simulation": [6.5]}),
+        }
+        with patch("matplotlib.figure.Figure.savefig"):
+            self.assertEqual(self.render(name, run), (None, []))
+            older = page.read_text(encoding="utf-8")
+            self.assertIn("no embedded Paper 1 review", older)
+            self.assertNotIn("paper-calibration", older)
+
+            checks = ReviewTable("Checks", ("Status", "Screen", "Finding"),
+                                 [("Hold", "Deaths", "<test> & text")], "Review each finding.")
+            pairs = ReviewTable("Resistance", ("Comparison", "Range"), [("A", "Low")], fold=True)
+            run["paper_review"] = ([checks, pairs], "Method <1>")
+            self.assertEqual(self.render(name, run), (None, []))
+        body = page.read_text(encoding="utf-8").split("<body>", 1)[1]
+        self.assertIn("<h2>Paper 1 calibration · Checks · Resistance</h2>", body)
+        self.assertIn("<p>Review each finding.</p>\n<table>", body)
+        self.assertIn("<th>Screen</th><th>Finding</th><th>Status</th>", body)
+        self.assertIn("<td>Deaths</td><td>&lt;test&gt; &amp; text</td><td>Hold</td>", body)
+        self.assertIn("<details><summary>Resistance</summary>", body)
+        self.assertIn("<tr><td>A</td><td>Low</td></tr>", body)
+        self.assertIn("<p>Method &lt;1&gt;</p>", body)
+        self.assertNotIn("<style>", body)
+        self.assertNotIn("paper-calibration", body)
+        self.assertNotIn("class='sheet'", body)
+
     def test_table_is_the_same_as_standalone(self):
         self.assertEqual(self.render("make_t1", {}), (None, []))
         standalone = self.out / "standalone"

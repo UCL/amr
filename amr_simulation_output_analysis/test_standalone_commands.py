@@ -184,7 +184,7 @@ class PaperCommandTests(unittest.TestCase):
         undeclared = "Figure_4__calibration_infection_deaths_by_bacteria"
         complete = "Figure_5__calibration_carriage_prevalence_by_bacteria"
 
-        def fail_after_saving_a_chart(agg, out):
+        def fail_after_saving_a_chart(agg, out, *, runs, worker=False):
             (figures / f"{failed}.png").write_bytes(b"unfinished chart")
             raise KeyError("<missing> column")
 

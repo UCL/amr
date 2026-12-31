@@ -3510,35 +3510,47 @@ _REVIEW_STYLE = """
 """
 
 
-def _review_html(sections, method, *, embedded=False):
-    pieces = [f"<style>{_REVIEW_STYLE}</style><div class='p1review' id='paper-calibration'>"]
+def _review_html(sections, method, *, embedded=False, worker=False):
+    # The downloadable index scrolls wide tables directly inside a section.
+    # The standalone index links into a styled, collapsible review instead.
+    pieces = []
+    if not worker:
+        pieces.append(f"<style>{_REVIEW_STYLE}</style><div class='p1review' id='paper-calibration'>")
     if embedded:
-        pieces.append("<details><summary>Paper 1 calibration · " + escape(sections[0].title)
-                      + (" · " + escape(sections[1].title) if len(sections) > 1 else "") + "</summary>")
+        heading = "Paper 1 calibration · " + " · ".join(escape(t.title) for t in sections[:2])
+        pieces.append(f"<h2>{heading}</h2>" if worker else f"<details><summary>{heading}</summary>")
     for table in sections:
         title = escape(table.title)
         pieces.append(f"<details><summary>{title}</summary>" if table.fold else f"<h2>{title}</h2>")
         pieces.append(f"<p>{escape(table.note)}</p>")
         if table.rows:
-            pieces.append("<div class='sheet'><table><thead><tr>" +
-                          "".join(f"<th>{escape(c)}</th>" for c in table.headers) + "</tr></thead><tbody>")
+            # Only the first two columns wrap in a downloaded page.
+            columns = range(len(table.headers))
+            if worker and tuple(table.headers) == ("Status", "Screen", "Finding"):
+                columns = (1, 2, 0)
+            sheet = "" if worker else "<div class='sheet'>"
+            pieces.append(sheet + "<table><thead><tr>" +
+                          "".join(f"<th>{escape(table.headers[i])}</th>" for i in columns) + "</tr></thead><tbody>")
             for row in table.rows:
                 style = row[0].lower() if row[0] in _REVIEW_STATUSES else ""
-                pieces.append(f"<tr class='{style}'>" + "".join(f"<td>{escape(str(x))}</td>" for x in row) + "</tr>")
-            pieces.append("</tbody></table></div>")
+                start = "<tr>" if worker else f"<tr class='{style}'>"
+                pieces.append(start + "".join(f"<td>{escape(str(row[i]))}</td>" for i in columns) + "</tr>")
+            pieces.append("</tbody></table>" if worker else "</tbody></table></div>")
         else:
             pieces.append("<p>None.</p>")
         if table.fold:
             pieces.append("</details>")
-    pieces.append(f"<p class='method'>{escape(method)}</p>")
-    if embedded:
-        pieces.append("</details>")
-    pieces.append("</div>")
+    method_tag = "<p>" if worker else "<p class='method'>"
+    pieces.append(f"{method_tag}{escape(method)}</p>")
+    if not worker:
+        if embedded:
+            pieces.append("</details>")
+        pieces.append("</div>")
     return "\n".join(pieces)
 
 
 def make_figure_1_calibration_headline_metrics(
-    agg: dict, out_dir: Path, *, require_simulation: bool = False, runs=None,
+    agg: dict, out_dir: Path, *, require_simulation: bool = False, runs=None, worker=False,
 ) -> str | None:
     """
     Figure 1: 4-panel grouped bar chart for headline calibration metrics
@@ -3670,9 +3682,10 @@ def make_figure_1_calibration_headline_metrics(
     if paper_estimates_enabled(agg) and runs and len(runs) == 1:
         saved = runs[0].get("paper_review")
         if saved:
-            assessment = _review_html(*saved, embedded=True)
+            assessment = _review_html(*saved, embedded=True, worker=worker)
         else:
-            assessment = ("<p class='note' id='paper-calibration'>This snapshot has no embedded "
+            anchor = "" if worker else " id='paper-calibration'"
+            assessment = (f"<p class='note'{anchor}>This snapshot has no embedded "
                           "Paper 1 review tables. The standalone review can score earlier runs.</p>")
     _save_figure(
         fig, out_dir, stem, title,
@@ -12203,7 +12216,7 @@ def _paper_calls(
             make_supplementary_table_s2_resistance_benchmarks, runs, out, agg=agg, kind="table",
         ),
         "make_figure_1_calibration_headline_metrics": _PaperCall(
-            make_figure_1_calibration_headline_metrics, agg, out, runs=runs, **calibration,
+            make_figure_1_calibration_headline_metrics, agg, out, runs=runs, worker=worker, **calibration,
         ),
         "make_figure_2i": _PaperCall(make_figure_2_paper_parts, agg, out, part="2i", **resistance),
         "make_figure_2ii": _PaperCall(make_figure_2_paper_parts, agg, out, part="2ii", **resistance),
