@@ -1,11 +1,13 @@
 # AMR simulation
 
-The AMR model follows simulated people through infection, treatment, resistance and
-death. It covers 40 bacterial infection categories, 62 antibiotics, 46 resistance
-mechanisms and six regions. H. pylori eradication and treatment for drug-sensitive
-and resistant TB contribute antibiotic exposure separately. The files retain
-42 organism positions for compatibility. The historical baseline (policy 0) starts in 1930 and runs
-for up to 35,040 days through 2025.
+The AMR model follows simulated people through infection, treatment, resistance
+and death. It covers 40 bacterial infection categories, 61 prescribable
+antibiotics, 46 resistance mechanisms and six regions. H. pylori eradication
+and treatment for drug-sensitive and resistant TB contribute antibiotic
+exposure separately. The files retain 42 organism positions and 62 antibiotic
+positions for compatibility. The topical-only retapamulin position is inactive.
+The historical baseline (policy 0) starts in 1930 and runs for up to 35,040
+days through 2025.
 
 **Research use only.** The AMR model has never been scientifically calibrated.
 The analysis compares a run with reference values. It does not fit
@@ -228,9 +230,10 @@ The command does not change the archived reports in the checkout's `paper_tables
 
 Paper figures have their own numbers, separate from the grouped plots. The
 [report guide](docs/V3_REPORTS.md#paper-tables-and-figures) lists them and explains
-their limits. It also covers the optional antibiotic exposure page and the display-only
-ranges included with verified snapshots. These pages compare a run with review-informed reference estimates. They do not show
-that the model is calibrated.
+their limits. It explains the optional exposure page and how the
+[reference ranges](docs/V3_REPORTS.md#review-informed-reference-estimates-and-ranges)
+relate to the Paper 1 score. These comparisons do not establish that the
+model is calibrated.
 
 ### Reference exports
 
@@ -271,7 +274,9 @@ standard relative output directory `.`. Inspect the destination in the
 preview before starting. Compare the new data file hashes with the original
 manifest. Metadata such as elapsed time can vary.
 
-### Optional V3 infection journeys
+<a id="optional-v3-infection-journeys"></a>
+
+### Optional infection journeys
 
 A local simulation can record a random sample of newly acquired infections
 for clinical review. **Logging is off by default.** Enabling it adds a separate
