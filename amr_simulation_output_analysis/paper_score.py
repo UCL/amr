@@ -26,6 +26,17 @@ else:
 
 VERSION = "paper-5B-v1"
 REFERENCE = Path(__file__).resolve().parents[1] / "data/v3/paper_calibration_reference.json"
+# Commit the measurement layout alongside a revised scoring definition.
+# A new run or new estimates with the same definition keep this digest.
+REFERENCE_LAYOUT_SHA256 = "bfdc2d2bb3988c5ee5aa357267aefa869e6f03b6267f70c4e8bdce11be7ca78b"
+
+
+def reference_layout(data):
+    """Fingerprint a complete reference's score definition and measurement names."""
+    fields = [data["version"], data["signature"], sorted(data["values"])]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
 RES, USE, MORT, INC, CLIN, CARR = (
     "Resistance", "Antibiotic use", "Infection mortality", "Infection incidence",
     "Severity and hospitalisation", "Carriage",

@@ -29,6 +29,17 @@ def cohort_with_cases(n, seeded):
 
 
 class PaperScoreTests(unittest.TestCase):
+    def test_comparison_layout_is_independent_of_the_observed_estimates(self):
+        reference = json.loads(sc.REFERENCE.read_text(encoding="utf-8"))
+        self.assertEqual(reference["version"], sc.VERSION)
+        self.assertEqual(sc.reference_layout(reference), sc.REFERENCE_LAYOUT_SHA256)
+        first = next(iter(reference["values"]))
+        reference["values"][first] += 1
+        reference["run_id"] = "000002"
+        self.assertEqual(sc.reference_layout(reference), sc.REFERENCE_LAYOUT_SHA256)
+        reference["values"]["different"] = reference["values"].pop(first)
+        self.assertNotEqual(sc.reference_layout(reference), sc.REFERENCE_LAYOUT_SHA256)
+
     def test_snapshot_transports_review_as_data_without_rerunning_scoring(self):
         meta = {"run_id": "035147"}
         sections = [
@@ -148,6 +159,23 @@ class PaperScoreTests(unittest.TestCase):
             tables = report.automatic({})
         self.assertIn("private-marker", diagnostics.output[0])
         self.assertNotIn("private-marker", report.text_report(tables))
+
+    def test_missing_comparator_keeps_score_and_avoids_private_paths(self):
+        with TemporaryDirectory() as directory:
+            missing = Path(directory) / "private" / "missing.json"
+            score = object()
+            with (
+                patch.object(sc, "REFERENCE", missing),
+                patch.object(sc, "calculate", return_value=score),
+                patch.object(report, "tables", return_value=[]) as render,
+            ):
+                report.evaluate({})
+            self.assertIs(render.call_args.args[1], score)
+            self.assertIsNone(render.call_args.args[2])
+            note = render.call_args.kwargs["comparison_note"]
+            self.assertIn("Comparison unavailable", note)
+            self.assertIn("paper_calibration_reference.json", note)
+            self.assertNotIn(directory, note)
 
     def test_reports_show_no_rank_on_incomplete_snapshot(self):
         tables = report.automatic({"meta":{"run_id":"001"}})
