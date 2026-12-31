@@ -260,6 +260,17 @@ class SettingWindowTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "missing or invalid count in daily"):
                         counts_for(str(2**64), invalid)
 
+    def test_windows_path_and_handle_use_the_same_creation_timestamp(self):
+        fields = dict(st_dev=1, st_ino=2, st_size=3, st_mtime_ns=4, st_birthtime_ns=5)
+        path = mock.Mock(**fields, st_ctime_ns=5)
+        handle = mock.Mock(**fields, st_ctime_ns=9)
+        with mock.patch.object(paper.os, "name", "nt"):
+            self.assertEqual(paper._f2_file_identity(path), paper._f2_file_identity(handle))
+            handle.st_mtime_ns += 1
+            self.assertNotEqual(paper._f2_file_identity(path), paper._f2_file_identity(handle))
+        with mock.patch.object(paper.os, "name", "posix"):
+            self.assertEqual(paper._f2_file_identity(handle)[-1], 9)
+
     def test_one_index_for_both_settings_keeps_exact_counts_and_reloads_changed_files(self):
         self.save(self.rows + ["0,17,0,123456,0,0,0,0", f"{FIRST_DAY},17,2,123456,0,0,0,0"])
         with (

@@ -111,6 +111,42 @@ class PaperMainFigureTests(unittest.TestCase):
         )
         return path
 
+    def test_current_antibiotic_panels_and_organism_death_uncertainty(self):
+        counts = dict.fromkeys(paper.antibiotic_use.DRUGS, 0)
+        counts["rifampicin"] = 20
+        counts["amoxicillin"] = 80
+        agg = {
+            "antibiotic_use": [counts],
+            "calibration_target_ranges": paper.load_reference_ranges(paper.load_report_inputs()),
+            "headline_metrics": pd.DataFrame({
+                "Metric": ["People on antibiotics"], "Simulation": [82], "Target": [np.nan],
+            }),
+            "drug_class_share": pd.DataFrame({
+                "Class": ["Quinolones (J01M)", "Penicillins (J01C)"],
+                "Share 2022-2025 (%)": [0, 80],
+            }),
+        }
+        with patch.object(paper, "_use_summary_html", return_value=""):
+            one = self.render(paper.make_figure_1_calibration_headline_metrics, agg, self.root)
+            three = self.render(paper.make_figure_3_calibration_drug_class_share, agg, self.root)
+        ax = one["figure"].axes[0]
+        self.assertEqual([b.get_height() for b in ax.patches], [82, 135])
+        np.testing.assert_allclose(ax.collections[0].get_segments()[0][:, 1], [100, 170])
+        self.assertEqual(len(three["figure"].axes), 1)
+        np.testing.assert_allclose(bar_widths(three)[-2:], [9.950249, 17.910448])
+        self.assertIn("model 100.00%, WHO 17.9%", three["text"])
+        self.assertIn("Access 100.00%", three["text"])
+        self.assertNotIn("<br>", three["text"])
+        agg["bacteria_mortality"] = pd.DataFrame({
+            "Bacteria": ["acinetobacter baumannii", "bacteroides fragilis"],
+            "Deaths target (millions)": [.452, .03],
+            "Deaths simulation (millions)": [.1, .02],
+        })
+        four = self.render(paper.make_figure_4_calibration_infection_deaths, agg, self.root)
+        ax = four["figure"].axes[0]
+        np.testing.assert_allclose(ax.collections[0].get_segments()[1][:, 0], [.269, .693])
+        self.assertNotEqual(ax.patches[-1].get_facecolor(), ax.patches[-2].get_facecolor())
+
     def test_paired_bars_use_published_style_and_name_missing_values(self):
         shares = pd.DataFrame({
             "Class": ["Penicillins (J01C)", "Anti-MRSA Cephalosporins (5G)"],

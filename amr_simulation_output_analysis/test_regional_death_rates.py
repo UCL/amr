@@ -100,8 +100,10 @@ class RegionalDeathRateTests(unittest.TestCase):
                 if status == "partial":
                     svg = "".join(ElementTree.parse(directory / f"{STEM}.svg").getroot().itertext())
                     self.assertIn("partial results", svg)
-                    self.assertIn("Africa (n=1)", svg)
-                    self.assertIn("n = number of contributing simulation runs", svg)
+                    self.assertIn("Africa", svg)
+                    self.assertNotIn("(n=", svg)
+                    self.assertNotIn("number of contributing simulation runs", svg)
+                    self.assertNotIn("Runs included", page)
                     self.assertIn("Asia has no person-time", page)
                 else:
                     self.assertIn("No usable regional infection death rates", page)

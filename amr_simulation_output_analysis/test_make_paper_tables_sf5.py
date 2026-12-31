@@ -122,7 +122,8 @@ class StandaloneS5Tests(unittest.TestCase):
                 for day in range(diagnostic.FIRST_DAY, diagnostic.LAST_DAY + 1)]
         rows[-1][diagnostic.COLUMN] = ";".join(map(str, [10, 8, 6, 2, 1, 2, 3, 3, 1] + [0] * 81))
         page = self.render(self.csv(*rows))
-        self.assertIn("Information available at the first targeted start", page)
+        self.assertIn("<h2>Information available at the first targeted start</h2>", page)
+        self.assertNotIn("<h3>", page)
         self.assertIn("https://pubmed.ncbi.nlm.nih.gov/30135230/", page)
         self.assertIn("After (%)", page)
         self.assertNotIn("partial results", page)

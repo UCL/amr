@@ -19,6 +19,18 @@ def snapshot(*observations):
 
 
 class Figure2ReferencesTests(unittest.TestCase):
+    def test_context_uses_individual_drugs_and_skips_unmeasured_pairs(self):
+        runs = [snapshot(
+            row("ceftriaxone", v, 18, "Cephalosporins 3G", bacterium="Escherichia coli"),
+            row("ceftazidime", 90, 10, "Cephalosporins 3G", bacterium="Escherichia coli"),
+            row("ciprofloxacin", 0, 40, "Quinolones (J01M)", days=0, bacterium="Shigella spp."),
+        ) for v in (10, 20)]
+        notes = paper._f2_class_comparisons(runs, "mean_ci").attrs["surveillance_notes"]
+        self.assertEqual(list(notes), ["2ii"])
+        self.assertIn("WHO 43.5%, model 15.00%", notes["2ii"])
+        self.assertNotIn("Shigella", notes["2ii"])
+        self.assertNotIn("<br>", notes["2ii"])
+
     def test_all_eligible_drugs_match_config_including_the_boundary(self):
         cfg = tomllib.loads((ROOT / "inputs/amr-config.toml").read_text(encoding="utf8"))
         targets = cs.CalibrationTargets.load(ROOT)

@@ -85,9 +85,10 @@ class Figure6TrendTests(unittest.TestCase):
             paths.append(self.write(folder, [day(2024, counts), day(2025, counts)]))
         call = self.saved(paper.make_figure_6b_resistance_trend_by_bacterium, *paths)
         figure, note = call.args[0], call.args[4]
-        axes = figure.axes[0]
-        (line,) = axes.lines
-        self.assertEqual(line.get_label(), "1. Escherichia coli")
+        self.assertEqual(len(figure.axes), 3)
+        axes = figure.axes[1]
+        line = axes.lines[0]
+        self.assertEqual(line.get_label(), "Escherichia coli")
         np.testing.assert_allclose(line.get_ydata(), [42, 42])
         band = axes.collections[0].get_paths()[0].vertices[:, 1]
         # The standard error is 2 and the critical value for two runs is 12.706.
@@ -95,6 +96,21 @@ class Figure6TrendTests(unittest.TestCase):
         self.assertIn("across 2 simulation runs", note)
         self.assertEqual(figure.get_suptitle(), "")
         self.assertIsNone(call.kwargs["status"])
+
+    def test_every_active_bacterium_keeps_its_figure_two_group_without_final_year_data(self):
+        counts = {slug: (10, 4, 1, 2) for slug in SLUGS}
+        early = day(2024, counts)
+        del counts[ECOLI]
+        path = self.write("all", [early, day(2025, counts)])
+        result = self.saved(paper.make_figure_6b_resistance_trend_by_bacterium, path)
+        axes = result.args[0].axes
+        self.assertEqual([len(ax.lines) for ax in axes], [9, 16, 15])
+        key = paper._f2_slugify_bacteria_value
+        for ax, (_, _, group) in zip(axes, paper._F2_PAPER_PARTS.values(), strict=True):
+            self.assertEqual([key(line.get_label().replace("P. stuartii", "Providencia stuartii"))
+                              for line in ax.lines], [key(name) for name in group])
+        np.testing.assert_allclose(axes[1].lines[0].get_ydata(), [30, np.nan])
+        self.assertNotIn("highest", result.args[4])
 
     def test_archived_names_and_other_policies_do_not_change_the_baseline(self):
         counts = {ECOLI: (8, 4, 1, 1), SAUREUS: (5, 1, 0, 2)}
@@ -150,9 +166,9 @@ class Figure6TrendTests(unittest.TestCase):
         later = self.write("later", [day(2024, both), day(2025, both)])
         earlier = self.write("earlier", [day(2022, both), day(2023, {SAUREUS: both[SAUREUS]})])
         call = self.saved(paper.make_figure_6b_resistance_trend_by_bacterium, later, earlier)
-        axes = call.args[0].axes[0]
-        self.assertEqual([line.get_label() for line in axes.lines],
-                         ["1. Escherichia coli", "2. Staphylococcus aureus"])
+        first, axes, third = call.args[0].axes
+        self.assertEqual(axes.lines[0].get_label(), "Escherichia coli")
+        self.assertEqual(first.lines[0].get_label(), "Staphylococcus aureus")
         np.testing.assert_allclose(axes.lines[0].get_ydata(), [30, np.nan, 30, 30])
         # Only one run covers each year, so no year has a confidence interval.
         self.assertEqual(len(axes.collections), 0)

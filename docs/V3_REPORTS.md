@@ -267,6 +267,12 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   use medians with the 5th to 95th percentiles. Both describe variation between
   runs. They do not cover uncertainty in parameters, reference values or model
   structure. A report on one run shows no such range.
+- **Figure 1** shows the illustrative midpoint of 135 million daily antibiotic
+  users with the 100–170 million sensitivity range. It remains unscored.
+- **Figure 4** uses the registered uncertainty bounds for published mortality
+  estimates and plausibility bounds for derived estimates and placeholders.
+  Lighter grey indicates less direct evidence. Outcomes without a suitable
+  target remain descriptive.
 - **Figure 5** divides closing carriage counts by the corresponding living
   population, summed over the observation window. Grey ranges are judgements.
   The [V3 description](../model_description/v3/MODEL_DESCRIPTION.md#carriage-and-resistant-carriage-in-figure-5-and-supplementary-figure-s2)
@@ -280,11 +286,13 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
 - **Figure 3** counts current drug-days across the 61 prescribable antibiotics.
   A person on two drugs for one day contributes two drug-days. Nalidixic acid
   counts towards both quinolones (J01M) and the denominator. The report
-  now pools 2022–2025 before taking percentages. The WHO subplot compares
-  five aligned ATC groups with country median DDD shares and interquartile
-  ranges. The AWaRe panel is independent of the internal reserve classification.
-  Both secondary panels exclude rifampicin. These descriptive comparisons
-  replace the single-year target bars. The physical vectors retain 62 slots.
+  pools 2022–2025 before taking percentages. Grey bars and whiskers show
+  historical best guesses and their display ranges. The rifamycin reference
+  predates the current external TB component. The footnotes compare five
+  matched ATC groups with country median DDD shares and interquartile ranges
+  and report AWaRe shares separately. Both comparisons exclude rifampicin.
+  AWaRe is independent of the model reserve classification. The physical
+  vectors retain 62 slots.
   V3 excludes the topical-only retapamulin slot from exposure totals and
   from infection, carriage and regional resistance comparisons. Fusidic
   acid represents systemic exposure. The frozen resistance reference still
@@ -298,7 +306,9 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   judgement ranges are ±20 percentage points for complete coverage and ±30
   for partial coverage (lighter grey), clipped to 0–100%. They have no role
   in scoring. The footnotes explain why tested isolates differ from all
-  infection-days. The CSV records contributors to each bar and the bounds.
+  infection-days. They compare selected WHO GLASS 2023 estimates with the
+  corresponding individual drug and bacterium across model infection-days.
+  The CSV records contributors to each bar and the bounds.
   N/A means simulation data are missing. No grey bar means no usable reference.
   Use a fresh calibration snapshot for nalidixic acid. The simulation CSV
   layout has not changed.
@@ -306,7 +316,10 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   was in hospital at the start of that day. This is not where they acquired the
   infection. These figures retain the historical all-setting benchmarks.
   The historical benchmarks are common to both settings.
-- **Figure 6 and diagnostic page 6A** need counts of new infections with
+- **Figure 6** follows all 40 active bacteria in three panels with the same
+  grouping and order as Figures 2i, 2ii and 2iii. Each annual percentage
+  uses acquisitions for that bacterium. Years with no denominator leave a gap.
+  Figure 6 and diagnostic page 6A need counts of new infections with
   resistance. The index marks them unavailable when those counts cannot be found.
 - **Diagnostic page 6C** needs counts of new infections with serious resistance
   for each bacterium. The current output counts the people who acquire such

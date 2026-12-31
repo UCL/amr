@@ -88,12 +88,12 @@ try:
     from . import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures
     from .target_references import source_notes, source_links
     from .report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
-    from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
+    from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges, normalize_target_key
 except ImportError:  # Allows direct script execution from this folder.
     import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures
     from target_references import source_notes, source_links
     from report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
-    from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges
+    from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges, normalize_target_key
 
 try:
     from .run_identity import extract_run_artifact_id, validated_run_artifact_id
@@ -363,8 +363,9 @@ def _meta_box(agg: dict) -> str:
     return "<div class='meta-box'>" + " &nbsp;|&nbsp; ".join(parts) + "</div>\n"
 
 
-def _meta_footnote(agg: dict) -> str:
-    return " · ".join(f"{key}: {escape(value)}" for key, value in _run_details(agg))
+def _meta_footnote(agg: dict, *, include_runs: bool = True) -> str:
+    return " · ".join(f"{key}: {escape(value)}" for key, value in _run_details(agg)
+                      if include_runs or key != "Runs included")
 
 
 def _back_link() -> str:
@@ -548,7 +549,7 @@ def _save_figure(
         body += extra_html
     notes = []
     if agg is not None:
-        notes.append(_meta_footnote(agg))
+        notes.append(_meta_footnote(agg, include_runs=not stem.startswith("Figure_8__")))
     if note:
         notes.append(note)
     notes.extend(footnotes)
@@ -584,8 +585,9 @@ _HEADLINE_TARGET_SOURCE_NOTES = [
     "The GBD 2019 benchmark covers deaths associated with 33 bacterial pathogens "
     "(7.7 million, 95% uncertainty interval 5.7–10.2 million). Organism coverage "
     "differs from the model, which excludes deaths involving only H. pylori or MDR-TB.",
-    "Antibiotic users count once per day across all indications. For Stage 5A(iv) the shaded "
-    "100–170 million range illustrates sensitivity to dosing and overlap. It has no score or gate. "
+    "Antibiotic users count once per day across all indications. The grey bar at 135 million "
+    "marks the midpoint of the illustrative 100–170 million range for dosing and concurrent use. "
+    "This comparison is unscored. "
     "Klein et al. (2024) estimated sales of 17 DDD per 1,000 inhabitants per day in 2023. "
     "This is a volume measure. See the exposure table for a comparison excluding rifampicin.",
     "Acquisition incidence counts a person once on each day with one or more new infections. "
@@ -1477,17 +1479,20 @@ def _load_bacteria_trend_rows(
     return rows, problems
 
 
-def _f6_bacterium_trends(rows: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Rank the bacteria, then average annual percentages with equal weight per run."""
-    top = (
-        rows[rows["year"] == _F6_TOP_SELECTION_YEAR]
-        .groupby("bacterium_slug", as_index=False)
-        .agg(percent=("percent", "mean"), events=("events", "sum"))
-        .sort_values(["percent", "events"], ascending=[False, False])
-        .head(_F6B_TOP_N_BACTERIA)
-        .reset_index(drop=True)
-    )
-    shown = rows[rows["bacterium_slug"].isin(top["bacterium_slug"])]
+def _f6_bacterium_trends(rows: pd.DataFrame, *, ranked=False) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Only the archived serious-resistance chart selects by final-year rank."""
+    top = pd.DataFrame()
+    shown = rows
+    if ranked:
+        top = (
+            rows[rows["year"] == _F6_TOP_SELECTION_YEAR]
+            .groupby("bacterium_slug", as_index=False)
+            .agg(percent=("percent", "mean"), events=("events", "sum"))
+            .sort_values(["percent", "events"], ascending=[False, False])
+            .head(_F6B_TOP_N_BACTERIA)
+            .reset_index(drop=True)
+        )
+        shown = rows[rows["bacterium_slug"].isin(top["bacterium_slug"])]
     annual: list[dict[str, object]] = []
     for (slug, year), values in shown.groupby(["bacterium_slug", "year"])["percent"]:
         mean, ci_low, ci_high = _f2_ci95(values.tolist())
@@ -1515,62 +1520,77 @@ def _f6_bacterium_trend_chart(
     year_min_data = int(annual["year"].min())
     year_max_data = int(annual["year"].max())
 
-    fig, ax = plt.subplots(figsize=(11.5, 6.2))
-    colour_cycle = plt.cm.tab20(np.linspace(0, 1, len(top)))
-    for rank, (colour, slug) in enumerate(zip(colour_cycle, top["bacterium_slug"]), start=1):
-        # Reindexing breaks the line where no run has a value for that year.
-        line = (
-            annual[annual["bacterium_slug"] == slug]
-            .set_index("year")
-            .reindex(range(year_min_data, year_max_data + 1))
-        )
-        years = line.index.to_numpy(dtype=float)
-        ax.plot(
-            years,
-            line["mean"].to_numpy(dtype=float),
-            linewidth=1.7,
-            marker="o",
-            markersize=2.4,
-            color=colour,
-            label=f"{rank}. {_figure_15_bacterium_label(slug)}",
-        )
-        if line["ci_low"].notna().any():
-            ax.fill_between(
-                years,
-                line["ci_low"].to_numpy(dtype=float),
-                line["ci_high"].to_numpy(dtype=float),
-                color=colour,
-                alpha=0.12,
-                linewidth=0,
-            )
+    if chart_title:
+        fig, ax = plt.subplots(figsize=(11.5, 6.2))
+        panels = [(ax, "", list(top["bacterium_slug"]))]
+    else:
+        fig, axes = plt.subplots(3, 1, figsize=(13, 14.5), layout="constrained")
+        panels = []
+        raw = {_f2_slugify_bacteria_value(s): s for s in _F15_KNOWN_BACTERIA_SLUGS}
+        for ax, (part, (_, group, names)) in zip(axes, _F2_PAPER_PARTS.items(), strict=True):
+            slugs = [raw[_f2_slugify_bacteria_value(name)] for name in names]
+            heading = f"{part[1:]}    {group[0].upper()}{group[1:]}"
+            panels.append((ax, heading, slugs))
 
     axis_note = None
-    if year_min_data > _F1_SIM_EPOCH_YEAR + 80:
-        margin = max(0.2, 0.04 * max(year_max_data - year_min_data, 1))
-        ax.set_xlim(year_min_data - margin, year_max_data + margin)
-        ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True, nbins=8))
+    recent = year_min_data > _F1_SIM_EPOCH_YEAR + 80
+    if recent:
         axis_note = (
-            f"The supplied simulation files contain annual data for {year_min_data}\u2013"
-            f"{year_max_data}; the x-axis is restricted to that available period."
+            f"The supplied simulation files contain annual data for {year_min_data}–{year_max_data}. "
+            "The x-axis is restricted to that available period."
         )
-    else:
-        ax.set_xlim(_F1_SIM_EPOCH_YEAR, _F1_SIM_EPOCH_YEAR + 96)
-    ax.set_ylim(0, 100)
-    ax.set_xlabel("Year", fontsize=11)
-    ax.set_ylabel(ylabel, fontsize=11)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(axis="y", linewidth=0.4, alpha=0.5)
-    ax.legend(
-        fontsize=7.5,
-        frameon=False,
-        loc="center left",
-        bbox_to_anchor=(1.01, 0.5),
-        title=f"Top {len(top)} by {_F6_TOP_SELECTION_YEAR} {metric}",
-        title_fontsize=8,
-    )
+    colours = ("#8C1D40", "#006BA4", "#008567", "#D16800", "#7056A1",
+               "#9A7414", "#007E91", "#383D45", "#BC5090")
+    for ax, heading, slugs in panels:
+        if heading:
+            ax.set_title(heading, loc="left", fontsize=12, fontweight="bold", pad=10)
+        for idx, slug in enumerate(slugs):
+            line = annual[annual["bacterium_slug"] == slug].set_index("year")
+            label = _figure_15_bacterium_label(slug)
+            if line.empty:
+                ax.plot([], [], color="#aaaaaa", linestyle="none", label=f"{label} (no data)")
+                continue
+            # Keep annual gaps visible, including missing observations in 2025.
+            line = line.reindex(range(year_min_data, year_max_data + 1))
+            years = line.index.to_numpy(dtype=float)
+            if chart_title:
+                colour = plt.cm.tab20(idx / max(len(slugs) - 1, 1))
+                label = f"{idx + 1}. {label}"
+            else:
+                colour = colours[idx % len(colours)]
+            dashed = bool(heading) and idx >= len(colours)
+            ax.plot(
+                years, line["mean"].to_numpy(dtype=float), label=label, color=colour,
+                linewidth=1.55, linestyle="--" if dashed else "-",
+                marker="s" if dashed else "o", markersize=2.3,
+            )
+            if line["ci_low"].notna().any():
+                ax.fill_between(
+                    years, line["ci_low"].to_numpy(dtype=float), line["ci_high"].to_numpy(dtype=float),
+                    color=colour, alpha=0.12, linewidth=0,
+                )
+        if recent:
+            margin = max(0.2, 0.04 * max(year_max_data - year_min_data, 1))
+            ax.set_xlim(year_min_data - margin, year_max_data + margin)
+            ax.xaxis.set_major_locator(mticker.MaxNLocator(integer=True, nbins=8))
+        else:
+            ax.set_xlim(_F1_SIM_EPOCH_YEAR, _F1_SIM_EPOCH_YEAR + 96)
+        ax.set_ylim(0, 100)
+        if heading and not recent:
+            ax.set_xticks([1930, 1940, 1960, 1980, 2000, 2025])
+        ax.set_xlabel("Year", fontsize=10)
+        ax.set_ylabel(ylabel, fontsize=10)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.set_axisbelow(True)
+        ax.grid(axis="y", linewidth=0.5, alpha=0.5)
+        ax.legend(
+            fontsize=8.6, frameon=False, loc="center left", bbox_to_anchor=(1.01, 0.5),
+            handlelength=3.5, title_fontsize=8,
+            title=f"Top {len(top)} by {_F6_TOP_SELECTION_YEAR} {metric}" if chart_title else None,
+        )
     if chart_title:
         fig.suptitle(chart_title, fontsize=11, fontweight="bold")
-    fig.tight_layout(rect=[0, 0, 0.80, 1])
+        fig.tight_layout(rect=[0, 0, 0.80, 1])
     return fig, axis_note
 
 
@@ -1611,8 +1631,8 @@ def _f6_report_bacterium_trends(
         return
 
     data = pd.concat(frames, ignore_index=True)
-    top, annual = _f6_bacterium_trends(data)
-    if top.empty:
+    top, annual = _f6_bacterium_trends(data, ranked=bool(chart_title))
+    if chart_title and top.empty:
         _save_figure(
             None, out_dir, stem, title,
             f"No per-bacterium {metric} percentages are available for {_F6_TOP_SELECTION_YEAR}.",
@@ -1627,6 +1647,7 @@ def _f6_report_bacterium_trends(
     selection = (
         f"the {len(top)} bacteria with the highest {'mean ' if n_runs > 1 else ''}percentage "
         f"of new active infections with {metric} in {_F6_TOP_SELECTION_YEAR}"
+        if chart_title else "all 40 active bacteria, grouped in the same order as Figures 2i, 2ii and 2iii"
     )
     if n_runs > 1:
         trend_summary_note = (
@@ -1667,7 +1688,7 @@ def make_figure_6b_resistance_trend_by_bacterium(
     csv_paths: list[Path],
     out_dir: Path,
 ) -> None:
-    """Figure 6: any-resistance trend for the highest-resistance bacteria in 2025."""
+    """Figure 6 covers all active bacteria in the three Figure 2 groups."""
     _f6_report_bacterium_trends(
         csv_paths,
         out_dir,
@@ -2157,7 +2178,10 @@ def _f2_class_comparisons(runs: list[dict], mode: str, *, setting=False) -> pd.D
         })
     if reviewed:
         figure2_references.annotate(rows, rb)
-    return pd.DataFrame(rows)
+    result = pd.DataFrame(rows)
+    if reviewed:
+        result.attrs["surveillance_notes"] = figure2_references.surveillance_notes(rb, summarize)
+    return result
 
 
 def _f2_slugify_value(name: object) -> str:
@@ -2499,6 +2523,9 @@ def make_figure_2_paper_parts(
     for key in [part] if part else list(_F2_PAPER_PARTS):
         stem, group, _ = _F2_PAPER_PARTS[key]
         part_notes = list(notes)
+        comparison = class_summary.attrs.get("surveillance_notes", {}).get(key)
+        if comparison:
+            part_notes.insert(0, comparison)
         if agg.get("meta", {}).get("summary_reference_set") == "amr.v3.summary.v2":
             part_notes.extend(source_notes(stem))
         if key == "2iii" and unlisted:
@@ -2591,7 +2618,10 @@ def _f2_setting_exact_counts(tokens: pd.Series) -> list[int]:
 
 
 def _f2_file_identity(info: os.stat_result) -> tuple[int, ...]:
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    # Windows Python 3.13 can return creation time via stat().st_ctime_ns
+    # but change time via fstat(). Compare the same timestamp on both paths.
+    stamp = info.st_birthtime_ns if os.name == "nt" and hasattr(info, "st_birthtime_ns") else info.st_ctime_ns
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, stamp
 
 
 def _f2_setting_window(path: Path, identity: tuple[int, ...], first: int, stop: int):
@@ -3207,6 +3237,8 @@ def _paper_paired_bars(
     *,
     bar_height: float = 0.38,
     label_style: str = "italic",
+    shade_labels: dict[str, str] | None = None,
+    label_simulation: bool = False,
 ) -> "plt.Figure":
     """Draw simulation above target for each row and label the bars too short to see.
 
@@ -3224,7 +3256,7 @@ def _paper_paired_bars(
         values = frame[f"{prefix}_med"].to_numpy(dtype=float)
         positions = y + side * bar_height
         if not np.isfinite(values).any():
-            drawn.append((values, positions, values, colour))
+            drawn.append((values, positions, values, colour, prefix))
             continue
         is_reference = reviewed and prefix == "_tgt"
         has_range = is_reference or (prefix == "_sim" and n_runs > 1)
@@ -3246,16 +3278,17 @@ def _paper_paired_bars(
             error_kw=dict(_PAPER_ERROR_STYLE, ecolor="#595959") if is_reference else dict(_PAPER_ERROR_STYLE),
         )
         upper = frame[f"{prefix}_hi"].to_numpy(dtype=float) if has_range else values
-        drawn.append((values, positions, np.fmax(values, upper), colour))
+        drawn.append((values, positions, np.fmax(values, upper), colour, prefix))
     shortest = _PAPER_SHORT_BAR_SHARE * np.ptp(ax.get_xlim())
-    for values, positions, ends, colour in drawn:
+    for values, positions, ends, colour, prefix in drawn:
         for position in positions[~np.isfinite(values)]:
-            missing = " descriptive only" if reviewed and side < 0 else " not available"
+            missing = " descriptive only" if reviewed and prefix == "_tgt" else " not available"
             ax.text(0, position, missing, va="center", fontsize=7, color="#666666")
         for value, position, end in zip(values, positions, ends):
-            if 0 <= value < shortest:
+            if 0 <= value < shortest or (label_simulation and prefix == "_sim" and np.isfinite(value)):
+                display = _paper_small_value(value) if value < shortest else f"{value:.3g}"
                 ax.text(
-                    end, position, f" {_paper_small_value(value)}",
+                    end, position, f" {display}",
                     va="center", fontsize=7, color=colour,
                 )
     ax.set_yticks(y)
@@ -3267,8 +3300,10 @@ def _paper_paired_bars(
     ax.set_xlabel(xlabel, fontsize=11)
     if reviewed:
         handles, _ = ax.get_legend_handles_labels()
+        present = set(frame.loc[frame["_tgt_med"].notna(), "_shade"])
         handles.extend(mpatches.Patch(color=shade, label=label, alpha=.85)
-                       for shade, label in _CARRIAGE_SHADES.items())
+                       for shade, label in (shade_labels or _CARRIAGE_SHADES).items()
+                       if shade in present)
         ax.legend(handles=handles, fontsize=9, frameon=False, loc="lower right")
     else:
         ax.legend(fontsize=9, frameon=False, loc="lower right")
@@ -3307,69 +3342,86 @@ def _use_summary_html(observations):
     )
 
 
-def _consumption_figure(frame, labels, runs):
-    """Keep days of therapy distinct from WHO sales volumes and country variation."""
-    fig = plt.figure(figsize=(15, 11))
-    grid = fig.add_gridspec(2, 2, width_ratios=[1.15, 1], left=.19, right=.97,
-                            bottom=.08, top=.93, hspace=.43, wspace=.61)
-    ax = fig.add_subplot(grid[:, 0])
-    y = np.arange(len(frame))
-    values = frame["_sim_med"].to_numpy(float)
-    ax.barh(y, values, color=_PAPER_SIM_COLOUR, height=.58)
-    if len(runs) > 1:
-        ax.hlines(y, frame["_sim_lo"], frame["_sim_hi"], color=_PAPER_SIM_ERROR_COLOUR)
-    for row, value, hi in zip(y, values, frame["_sim_hi"]):
-        if np.isfinite(value):
-            ax.annotate(f"{value:.3g}", (max(value, hi), row), xytext=(5, 0),
-                        textcoords="offset points", va="center", fontsize=8)
-    ax.set_yticks(y, labels, fontsize=9)
-    ax.set_xlim(0, max(1, frame["_sim_hi"].max() * 1.22))
-    ax.set_title("A    All antibiotic classes", loc="left", fontweight="bold", pad=14)
-    ax.set_xlabel("Share of all simulated antibiotic-days (%)")
+_CLASS_SHADES = {"#c5c5c5": "Best-guess target"}
+_DEATH_SHADES = {
+    "#737373": "Published estimate",
+    "#969696": "Derived estimate",
+    "#c5c5c5": "Less certain placeholder",
+}
 
-    def panel(axis, groups, title, benchmarks=False):
-        for row, (name, drugs) in enumerate(groups.items()):
-            label = name.split(" (")[0]
-            shares = [antibiotic_use.share(c, drugs) for c in runs]
-            valid = [v for v in shares if np.isfinite(v)]
-            if valid:
-                low, mid, high = np.percentile(valid, [5, 50, 95])
-                axis.hlines(row, low, high, color=_PAPER_SIM_COLOUR, lw=2)
-                axis.scatter(mid, row, color=_PAPER_SIM_COLOUR, s=45, zorder=3,
-                             label="Simulation" if row == 0 else None)
-                axis.annotate(f"{mid:.3g}", (high, row), xytext=(7, 0),
-                              textcoords="offset points", va="center", fontsize=9)
-            else:
-                axis.text(0, row, "Unavailable", va="center", fontsize=8)
-            if benchmarks:
-                med, lo, hi, _ = antibiotic_use.WHO_CLASSES[name]
-                axis.hlines(row + .24, lo, hi, lw=3, color=_PAPER_TARGET_COLOUR)
-                axis.scatter(med, row + .24, marker="D", color=_PAPER_TARGET_COLOUR,
-                             s=36, label="WHO median and IQR" if row == 0 else None)
-        axis.set_yticks(range(len(groups)), [k.split(" (")[0] for k in groups], fontsize=9)
-        axis.set_ylim(len(groups) - .45, -.55)
-        axis.set_xlim(-.7 if benchmarks else -2, max(32 if benchmarks else 100, axis.dataLim.xmax * 1.2))
-        axis.set_xlabel("Share excluding rifampicin (%)")
-        axis.set_title(title, loc="left", fontweight="bold", pad=14)
-        if benchmarks:
-            axis.legend(loc="upper center", bbox_to_anchor=(.5, -.15),
-                        ncol=2, frameon=False, fontsize=8)
 
-    panel(fig.add_subplot(grid[0, 1]),
-          {k: v[3] for k, v in antibiotic_use.WHO_CLASSES.items()},
-          "B    Selected groups and WHO consumption", True)
-    panel(fig.add_subplot(grid[1, 1]), antibiotic_use.AWARE,
-          "C    WHO AWaRe groups")
-    reference = antibiotic_use.ACCESS_REFERENCE
-    access = fig.axes[-1]
-    access.scatter(reference, .26, color=_PAPER_TARGET_COLOUR, marker="D", s=36)
-    access.annotate(f"WHO {reference}% of use", (reference, .26), xytext=(7, 0),
-                    textcoords="offset points", va="center", fontsize=8)
-    for axis in fig.axes:
-        axis.set_axisbelow(True)
-        axis.grid(axis="x", color="#e5e7eb", lw=.7)
-        axis.spines[["top", "right", "left"]].set_visible(False)
-    return fig
+def _display_ranges(frame, name, agg, family):
+    """Use the run's verified display register, respecting the snapshot precision."""
+    register = agg.get("calibration_target_ranges")
+    if register is None and agg.get("meta", {}).get("summary_reference_set") == "amr.v3.summary.v2":
+        register = load_reference_ranges(load_report_inputs())
+    if register is None:
+        return frame
+    classes = family == "drug_class_share"
+    selected = register.loc[register.target_family.eq(family)]
+    if selected.empty:
+        return frame
+    keys = selected.target_key.map(normalize_target_key)
+    if not keys.is_unique:
+        raise ValueError(f"Duplicate display ranges for {family}")
+    lookup = selected.set_index(keys)
+    labels = frame[name].map(normalize_target_key)
+    # The frozen target file predates the shorter display label for J01M.
+    if classes:
+        labels = labels.replace({"quinolones (j01m)": "quinolones/fluoroquinolones (j01m)"})
+    matched = lookup.reindex(labels)
+    matched.index = frame.index
+    if matched.unit.dropna().ne("percent" if classes else "millions").any():
+        raise ValueError(f"Unexpected units for {family}")
+    centre = matched.central_value
+    recorded = frame["_tgt_med"].notna() & centre.notna()
+    if not np.allclose(frame.loc[recorded, "_tgt_med"], centre[recorded], rtol=0, atol=.000051):
+        raise ValueError(f"Snapshot and display register disagree for {family}")
+    result = frame.copy()
+    if classes:
+        # Daily exposure snapshots deliberately omit the old scoring targets.
+        result["_tgt_med"] = centre.combine_first(frame["_tgt_med"])
+    else:
+        result.loc[recorded, "_tgt_med"] = centre[recorded]
+    for column, bound in (("_tgt_lo", matched.plausible_lower), ("_tgt_hi", matched.plausible_upper)):
+        result[column] = bound.where(result["_tgt_med"].notna())
+    dark, mid, light = _DEATH_SHADES
+    result["_shade"] = light if classes else matched.provenance_class.map({
+        "published_source_range": dark, "source_informed_transformed": mid,
+    }).fillna(light)
+    return result
+
+
+def _consumption_notes(runs):
+    """Retain the matched shares and their distinct denominators in the footnotes."""
+    def share(drugs):
+        values = [antibiotic_use.share(c, drugs) for c in runs]
+        valid = [v for v in values if np.isfinite(v)]
+        if not valid:
+            return "unavailable"
+        low, mid, high = np.percentile(valid, [5, 50, 95])
+        value = f"{mid:.2f}%" if mid >= .01 or mid == 0 else "&lt;0.01%"
+        return value if len(valid) == 1 else f"{value} ({low:.2f}–{high:.2f}%)"
+
+    comparisons = [
+        f"{escape(name)} — model {share(drugs)}, WHO {point:g}% ({low:g}–{high:g}%)."
+        for name, (point, low, high, drugs) in antibiotic_use.WHO_CLASSES.items()
+    ]
+    aware = [f"{escape(name)} {share(drugs)}" for name, drugs in antibiotic_use.AWARE.items()]
+    repeat_note = (" Model ranges in parentheses give the 5th–95th percentiles across runs."
+                   if len(runs) > 1 else "")
+    return [
+        "<strong>Matched drug groups.</strong> Both comparisons below exclude rifampicin. "
+        "Model shares use drug-days. WHO reports median shares of defined daily doses (DDDs) "
+        "and interquartile ranges across 60 reporting countries and territories in 2022. "
+        "Product coverage, doses and country weighting differ." + repeat_note
+        + " " + " ".join(comparisons),
+        "<strong>WHO AWaRe.</strong> The model shares are " + ", ".join(aware) + ". "
+        f"WHO reported {antibiotic_use.ACCESS_REFERENCE}% Access in its 2026 update. "
+        "The 70% Access goal is a policy objective. Oral fosfomycin counts as Watch. "
+        "Minocycline depends on route and furazolidone is unmapped. Both remain in the denominator. "
+        "The model's prescribing reserve rule is separate from AWaRe.",
+    ]
 
 
 def _hospital_comparisons_html(agg):
@@ -3489,25 +3541,25 @@ def make_figure_1_calibration_headline_metrics(
             if tgt_first is not None and np.isfinite(tgt_first):
                 tgt_p = (tgt_first, tgt_first, tgt_first)
 
-        sepsis_range = None
+        reference = None
         if ("Sepsis" in row[metric_col] and tgt_p
                 and tgt_p[0] == hospital_use.SEPSIS_MILLIONS.point):
-            sepsis_range = hospital_use.SEPSIS_MILLIONS
+            reference = hospital_use.SEPSIS_MILLIONS
             show_sepsis_note = True
         if exposure and "antibiotics" in row[metric_col]:
-            tgt_p = None
             lo, hi = antibiotic_use.DAILY_MILLIONS
-            ax.axhspan(lo, hi, color="#dbe7ec", zorder=0)
-            ax.text(.025, hi, f"{lo}–{hi} M", transform=ax.get_yaxis_transform(),
-                    va="bottom", fontsize=8, color="#40596b")
-            ax.set_ylim(0, max(hi, sim_p[2] if sim_p else 0) * 1.18)
+            reference = hospital_use.Reference((lo + hi) / 2, lo, hi)
+            tgt_p = reference
         vals, labels, colors = [], [], []
         if sim_p:
             has_simulation = True
             vals.append(sim_p[0]); colors.append(_PAPER_SIM_COLOUR)
             labels.append("Simulation\nmedian" if n > 1 else "Simulation")
         if tgt_p:
-            vals.append(tgt_p[0]); labels.append("Calibration\ntarget"); colors.append(_PAPER_TARGET_COLOUR)
+            vals.append(tgt_p[0])
+            labels.append("Illustrative\nmidpoint" if exposure and "antibiotics" in row[metric_col]
+                          else "Calibration\ntarget")
+            colors.append(_PAPER_TARGET_COLOUR)
         if not np.isfinite(vals).any():
             ax.text(0.5, 0.5, "Not available", ha="center", va="center",
                     transform=ax.transAxes, fontsize=9, color="#555")
@@ -3517,8 +3569,8 @@ def make_figure_1_calibration_headline_metrics(
         has_values = True
         x = np.arange(len(vals))
         ax.bar(x, vals, color=colors, width=0.55, edgecolor="none", alpha=0.85)
-        if sepsis_range:
-            point, lower, upper = sepsis_range
+        if reference:
+            point, lower, upper = reference
             ax.errorbar(x[-1], point, yerr=[[point - lower], [upper - point]],
                         fmt="none", color="#23282b", capsize=5, lw=1.5)
         if sim_p:
@@ -3532,9 +3584,9 @@ def make_figure_1_calibration_headline_metrics(
         for i, v in enumerate(vals):
             top = max(v, sim_p[2]) if sim_p and i == 0 else v
             display = f"{v:.1f}" if abs(v) >= 0.05 else _paper_small_value(v)
-            if sepsis_range and i == len(vals) - 1:
-                top = sepsis_range.upper
-                display = sepsis_range.label()
+            if reference and i == len(vals) - 1:
+                top = reference.upper
+                display = reference.label()
             ax.annotate(
                 display, (i, top),
                 xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
@@ -3607,28 +3659,29 @@ def make_figure_3_calibration_drug_class_share(
             "No numeric drug class shares are available.", [], status="no-values",
         )
         return
-    sort_col = "_tgt_med" if tgt_col else "_sim_med"
+    if exposure:
+        plot_df = _display_ranges(plot_df, class_col, agg, "drug_class_share")
+    sort_col = "_tgt_med" if tgt_col and not exposure else "_sim_med"
     plot_df = plot_df.sort_values(sort_col, ascending=True, na_position="first").reset_index(drop=True)
     # Drop ATC codes from the labels but keep qualifiers such as (5G).
     labels = [re.sub(r"\s*\(J[0-9A-Z]+\)\s*$", "", str(value)) for value in plot_df[class_col]]
     if exposure:
-        fig = _consumption_figure(plot_df, labels, exposure)
+        fig = _paper_paired_bars(
+            plot_df, labels, "Share of all antibiotic drug-days (%)", n,
+            bar_height=.36, label_style="normal", shade_labels=_CLASS_SHADES, label_simulation=True,
+        )
+        notes = [
+            "The plot includes all indications, including H. pylori and TB. "
+            "The historical rifamycin placeholder predates external TB treatment and is particularly uncertain.",
+            "Grey bars show historical best guesses. Whiskers show illustrative plausibility ranges. "
+            "These comparisons are unscored. " + _PAPER_SHORT_BAR_NOTE,
+            *_consumption_notes(exposure),
+        ]
         _save_figure(
             fig, out_dir, stem, title,
-            "A counts all current treatment, including H. pylori and TB. B and C exclude rifampicin. "
-            "Model points and bars show drug-day shares. WHO diamonds measure DDD shares. "
+            "The model counts one drug-day for each antibiotic taken on each day. "
             + _paper_run_note(n, True),
-            [
-                "Panel B uses matched ATC subgroups. The WHO lines show the middle 50% of "
-                "60 reporting countries and territories in 2022. Different doses, coverage "
-                "and country weights limit comparability. These references are unscored.",
-                "Panel C uses WHO AWaRe, independently of the model reserve rule. Oral fosfomycin "
-                "counts as Watch. Minocycline depends on route and furazolidone is unmapped. "
-                "WHO reported 57% Access use in its 2026 update. The 70% goal concerns policy.",
-                "The denominator in panels B and C includes unmapped and route-dependent drugs. "
-                "Model intervals show the 5th–95th percentiles across available runs.",
-            ],
-            agg=agg, extra_html=_paper_caption(title) + _use_summary_html(exposure),
+            notes, agg=agg, extra_html=_paper_caption(title) + _use_summary_html(exposure),
         )
         return
     fig = _paper_paired_bars(
@@ -3704,10 +3757,12 @@ def make_figure_4_calibration_infection_deaths(
             [], status="unavailable",
         )
         return
+    bm = _display_ranges(bm, bact_col, agg, "infection_deaths")
     sort_key = "_tgt_med" if bm["_tgt_med"].notna().any() else "_sim_med"
     bm = bm.sort_values(sort_key, ascending=True, na_position="first")
     fig = _paper_paired_bars(
         bm, [_paper_bacterium_label(value) for value in bm[bact_col]], "Deaths (millions per year)", n,
+        shade_labels=_DEATH_SHADES,
     )
     has_simulation = bm["_sim_med"].notna().any()
     _save_figure(
@@ -3718,7 +3773,12 @@ def make_figure_4_calibration_infection_deaths(
             "and annualised to yearly equivalents.",
             "H. pylori and MDR-TB are excluded. Other bacteria appear if either value is available. "
             "Rows are sorted by target where available, otherwise by simulation.",
-        ] + ([_PAPER_POINT_TARGET_NOTE] if tgt_col else []) + _MORTALITY_TARGET_SOURCE_NOTES,
+        ] + ([
+            "Dark grey bars carry published uncertainty ranges. Medium grey marks derived "
+            "estimates and light grey marks expert placeholders. For both, whiskers are "
+            "plausibility ranges. The ranges do not change the calibration score."
+        ] if "_tgt_lo" in bm else ([_PAPER_POINT_TARGET_NOTE] if tgt_col else []))
+        + _MORTALITY_TARGET_SOURCE_NOTES,
         agg=agg,
         status=None if has_simulation else "partial",
         extra_html=_paper_caption(title),
@@ -4004,7 +4064,6 @@ def make_figure_7_infection_death_rate_by_region(csv_paths: list[Path], out_dir:
             median="median",
             p5=lambda s: float(np.percentile(s, 5)),
             p95=lambda s: float(np.percentile(s, 95)),
-            n="count",
         )
     )
     summary = summary.sort_values("median", ascending=True).reset_index(drop=True)
@@ -4023,12 +4082,8 @@ def make_figure_7_infection_death_rate_by_region(csv_paths: list[Path], out_dir:
         error_kw={**_PAPER_ERROR_STYLE, "capsize": 3},
     )
     ax.set_yticks(y)
-    labels = [f"{label} (n={n})" for label, n in zip(summary["region_label"], summary["n"])]
-    ax.set_yticklabels(labels, fontsize=9)
-    ax.set_xlabel(
-        "Infection deaths per 100,000 person-years\nn = number of contributing simulation runs",
-        fontsize=10,
-    )
+    ax.set_yticklabels(summary["region_label"], fontsize=9)
+    ax.set_xlabel("Infection deaths per 100,000 person-years", fontsize=10)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="x", linewidth=0.4, alpha=0.5)
     _paper_mark_partial(fig, title, problems)
@@ -4039,10 +4094,9 @@ def make_figure_7_infection_death_rate_by_region(csv_paths: list[Path], out_dir:
         out_dir,
         stem,
         title,
-        "Bars show median all-age rates for baseline policy 0 in 2022–2025. "
-        "Each region label gives its number of contributing simulation runs (n). "
-        f"{'Error bars show 5th-95th percentile ranges across runs. ' if n_runs > 1 else ''}"
-        f"Runs included: {n_runs}.",
+        ("Bars show median all-age rates for baseline policy 0 in 2022–2025. "
+         "Whiskers show the 5th–95th percentiles across runs." if n_runs > 1 else
+         "Bars show all-age infection death rates for baseline policy 0 in 2022–2025."),
         [
             "Regional sepsis and non-sepsis infection deaths reconcile separately with the daily headline counts.",
             "Each rate uses 100,000 times regional infection deaths divided by person-years. "
@@ -9468,11 +9522,11 @@ def make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade(
             "This group can include infections that never qualified for the bars above.</p>"
             + _html_table(coverage)
             + "<p>Orders without an observed result include deaths and incomplete follow-up.</p>"
-            "<h3>When the first AST result arrived</h3>"
+            "<h2>When the first AST result arrived</h2>"
             "<p>Percentages use reported results for each site. Clearance here means the end "
             "of active infection, including a fall below the reporting threshold.</p>"
             + _html_table(timing)
-            + "<h3>Information available at the first targeted start</h3>"
+            + "<h2>Information available at the first targeted start</h2>"
             "<p>ID only includes pending and unrequested panels. A result later that day was "
             "unavailable at the decision. Availability alone does not establish that a result "
             "changed the prescription.</p>"

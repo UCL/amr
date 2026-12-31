@@ -24,6 +24,51 @@ NALIDIXIC = frozenset("""
 """.split())
 
 
+# WHO Global antibiotic resistance surveillance report 2025, chapter 3.
+# Global estimates for 2023. These comparators are independent of the
+# placeholders. Model values must come from the individual drug rows.
+SURVEILLANCE = {
+    "2i": (
+        ("Streptococcus pneumoniae", "ceftriaxone", "Pneumococcal bloodstream infections, ceftriaxone", 0.7),
+        ("Streptococcus pneumoniae", "trim_sulf", "Pneumococcal bloodstream infections, co-trimoxazole", 35.1),
+        ("Staphylococcus aureus", "flucloxacillin", "S. aureus bloodstream infections, methicillin resistance (model proxy, flucloxacillin)", 27.1),
+    ),
+    "2ii": (
+        ("Escherichia coli", "ceftriaxone", "E. coli bloodstream infections, ceftriaxone", 43.5),
+        ("Klebsiella pneumoniae", "ceftriaxone", "K. pneumoniae bloodstream infections, ceftriaxone", 60.4),
+        ("Shigella spp.", "ciprofloxacin", "Shigella gastrointestinal infections, ciprofloxacin", 29.7),
+    ),
+    "2iii": (
+        ("Neisseria gonorrhoeae", "ceftriaxone", "Urogenital gonorrhoea, ceftriaxone", 0.3),
+        ("Neisseria gonorrhoeae", "azithromycin", "Urogenital gonorrhoea, azithromycin", 12.6),
+        ("Neisseria gonorrhoeae", "ciprofloxacin", "Urogenital gonorrhoea, ciprofloxacin", 75.0),
+    ),
+}
+
+
+def surveillance_notes(observations, summarize):
+    """Summarise eligible, measured drug rows with the same run weights as the plot."""
+    measured = observations.dropna(subset=["sim"])
+    by_drug = measured.groupby(["Bacteria", "Drug"])["sim"]
+    notes = {}
+    for part, pairs in SURVEILLANCE.items():
+        examples = []
+        for bacterium, drug, label, reference in pairs:
+            if (bacterium, drug) not in by_drug.groups:
+                continue
+            value = summarize(by_drug.get_group((bacterium, drug)).to_numpy())
+            examples.append(f"{label} — WHO {reference:.1f}%, model {value:.2f}%.")
+        if examples:
+            notes[part] = (
+                "<strong>Selected drug comparisons.</strong> WHO GLASS estimates refer to tested "
+                "infections in 2023. The model percentages use positive any_r for each named "
+                "drug across all active infection-days in 2022–2025, pooling sites and settings. "
+                "They can differ from both the class bars and clinical AST results. "
+                + " ".join(examples)
+            )
+    return notes
+
+
 def prepare(frame, register):
     """A missing reference never removes an otherwise eligible simulated drug."""
     prevalence = register.loc[register.component.eq("resistance_prevalence_any_r_positive")]
