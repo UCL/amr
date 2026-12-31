@@ -72,7 +72,10 @@ class PaperCommandTests(unittest.TestCase):
         paper._prepare_output_dirs(output)
         paper.make_t1(output)
         table = (output / "Tables" / "T1__model_summary.html").read_text(encoding="utf-8")
-        for expected in ("1930–2025", "35,040", "1,460", "62 antibiotics", "46 resistance mechanisms",
+        # Model description, Appendix A. Retapamulin reserves one of 62 drug
+        # slots. H. pylori and TB contribute exposure outside the 40 infections.
+        for expected in ("1930–2025", "35,040", "1,460", "40 bacterial infection categories",
+                         "61 prescribable antibiotics", "46 resistance mechanisms", "H. pylori and TB",
                          "effective configuration", "population size is configurable"):
             self.assertIn(expected, table)
         for obsolete in ("1930–2035", "38,325", "100,000", "Counterfactual"):
@@ -169,7 +172,7 @@ class PaperCommandTests(unittest.TestCase):
         self.assertEqual(re.findall(r"href='(?:Tables|Figures)/(\w+?)__", index), [
             "T1", "Supplementary_Table_S2",
             *(f"Figure_{number}" for number in ("1", "2i", "2ii", "2iii", "2A", "2B", *range(3, 16))),
-            *(f"Supplementary_Figure_{number}" for number in ("S1", "S2", "S3", "S5", "S6", "S8")),
+            *(f"Supplementary_Figure_{number}" for number in ("S1", "S2", "S3", "S5", "S6", "S8", "S9")),
             "Figure_6A_old", "Figure_6C_old",
         ])
 
