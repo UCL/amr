@@ -596,7 +596,12 @@ window for every pair. The plotted mean and the summary headline can differ.
 
 ## Performance and repeat reads
 
-Default reporting reads the wide daily CSV in batches of 2,048 rows. It keeps
+The ordinary Default reader parses the wide daily CSV in batches of 2,048
+rows. The optional indexed route scans row boundaries and allocates arrays
+for the selected columns across the requested days. These full-column views
+and parallel renderers can require more memory. If the worker cannot reserve
+the additional capacity, it uses the ordinary reader. The runner records
+an eligible retry and its reason in the execution receipt. Both routes keep
 the columns required for the requested figures and summary. Only a verified
 current run with the default selection can omit the hospital sums already
 covered by the separate count columns. Custom selections that need

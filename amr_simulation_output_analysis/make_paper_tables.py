@@ -513,6 +513,10 @@ def _publish_report(staged: Path, out_dir: Path, *, explicit: bool) -> None:
         print(f"  Removed outdated output: {out_dir / relative}")
 
 
+_PNG_DPI = 150
+_FIGURE_BBOX = "tight"
+
+
 def _save_figure(
     fig: "plt.Figure | None",
     out_dir: Path,
@@ -543,8 +547,8 @@ def _save_figure(
                 exporter, layout = comparison_layout
                 exporter.save(fig, png_path, svg_path, layout)
             else:
-                fig.savefig(png_path, dpi=150, bbox_inches="tight")
-                fig.savefig(svg_path, bbox_inches="tight")
+                fig.savefig(png_path, dpi=_PNG_DPI, bbox_inches=_FIGURE_BBOX)
+                fig.savefig(svg_path, bbox_inches=_FIGURE_BBOX)
         finally:
             plt.close(fig)
         print(f"  Saved: {png_path}")
@@ -2525,7 +2529,7 @@ def _render_resistance_panel(
             layout = dict(
                 stem=stem, title=title, description=description, caption=caption,
                 organisms=organisms, slots=slots, version=matplotlib.__version__,
-                size=fig.get_size_inches().tolist(), dpi=150, bbox="tight",
+                size=fig.get_size_inches().tolist(), dpi=_PNG_DPI, bbox=_FIGURE_BBOX,
                 positions=[list(map(float, panel.get_position().bounds)) for panel in panels],
                 table=hashlib.sha256(csv_path.read_bytes()).hexdigest(),
             )

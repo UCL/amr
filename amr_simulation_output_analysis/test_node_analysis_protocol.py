@@ -29,7 +29,7 @@ from amr_simulation_output_analysis.plotting.detail_plots import enabled_detail_
 # their exact bytes may be loaded by these opt-in interoperability tests.
 PAIRED_PLATFORM_CONSUMER_DIGESTS = frozenset({
     "37a2cb8f93e584a214231ebb15ba44b656061a4817d30a9ef14108bdb85b3214",
-    "02097392ce135b8dbe55db2a41c2098e12efb223022c0b6fefe3244445fa7949",
+    "76c76808d89d0d70603e4e25dfd2568000f7222d0cd86b8ed02ddc14b48b7795",
 })
 PAIRED_PLATFORM_CONSUMER_PATH = os.environ.get("AMR_NODE_TEST_PAIRED_PLATFORM_CONSUMER")
 PAIRED_INTAKE_SHA256 = "718a587e8d765ab7cd90165006d7d110df114d8ea47e29e4be3c1c093f86cca7"
