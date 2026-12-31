@@ -1,4 +1,4 @@
-"""Bind optional Parquet caches to their source and transformation options."""
+"""Shared CSV reader limits, source identity and optional Parquet cache checks."""
 
 from __future__ import annotations
 
@@ -16,6 +16,83 @@ logger = logging.getLogger(__name__)
 # Derived caches from those reads must be rebuilt as well.
 CACHE_FORMAT_VERSION = 3
 CACHE_METADATA_KEY = b"amr_cache"
+
+
+def active_cgroups():
+    """Walk the unified hierarchy. A parent can have a tighter limit."""
+    root = Path("/sys/fs/cgroup")
+    for line in Path("/proc/self/cgroup").read_text().splitlines():
+        if line.startswith("0::/"):
+            group = root / line[4:].lstrip("/")
+            if ".." in group.parts or not group.is_dir():
+                break
+            while True:
+                yield group
+                if group == root:
+                    return
+                group = group.parent
+    raise ValueError("Cannot identify the active cgroup")
+
+
+def available_cpus() -> int:
+    """Use whole CPUs allowed by affinity, interpreter and cgroup quota."""
+    try:
+        count = min(len(os.sched_getaffinity(0)), os.process_cpu_count() or 1)
+        for group in active_cgroups():
+            path = group / "cpu.max"
+            if path.exists():
+                quota, period = path.read_text().split()
+                if quota != "max":
+                    count = min(count, int(quota) // int(period))
+        return max(count, 1)
+    except (AttributeError, OSError, ValueError, ZeroDivisionError):
+        return 1
+
+
+class CheckedPool:
+    """Keep failures observable even if submit queues work and then raises.
+
+    A failed thread start can leave the new task with an older worker and
+    the caller without its Future. Join before allowing a serial fallback.
+    Normal completions and failures still flow through the returned Futures.
+    """
+
+    def __init__(self, pool):
+        self.pool = pool
+        self._failures = []
+
+    def submit(self, work, *args):
+        def checked(*values):
+            try:
+                return work(*values)
+            except BaseException as error:
+                self._failures.append(error)
+                raise
+
+        try:
+            return self.pool.submit(checked, *args)
+        except (OSError, RuntimeError, MemoryError) as error:
+            self.pool.shutdown(wait=True)
+            if not self._failures:
+                raise
+            # The submit traceback owns the queued Future. Do not retain it
+            # as the worker exception's context when that Future also failed.
+            error.__traceback__ = None
+            for i in range(len(self._failures)):
+                if isinstance(self._failures[i], (KeyboardInterrupt, SystemExit)):
+                    raise self._failures[i]
+            raise self._failures[0]
+
+    def worker_failed(self, error):
+        """Distinguish an executed task's exception from a startup refusal."""
+        return any(error is failure for failure in self._failures)
+
+    def shutdown(self, *, cancel_futures=False):
+        try:
+            self.pool.shutdown(wait=True, cancel_futures=cancel_futures)
+        finally:
+            # A traceback can otherwise keep an entire mapped frame alive.
+            self._failures.clear()
 
 
 class SourceChangedError(RuntimeError):

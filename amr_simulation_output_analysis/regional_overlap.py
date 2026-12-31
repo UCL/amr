@@ -216,10 +216,12 @@ def active_reservation():
     return invocation.plan["workers"], invocation.plan["reserved_bytes"]
 
 
-def _reserve_during_load(path, header, batches, selected, cpus, memory):
+def _reserve_during_load(path, header, batches, selected, cpus, memory, *, verified_full=False):
     """Return the Full reader's remaining CPUs and memory after the last check."""
     invocation = _current.get()
-    remaining, memory, charge = _start_during_load(invocation, path, header, batches, selected, cpus, memory)
+    remaining, memory, charge = _start_during_load(
+        invocation, path, header, batches, selected, cpus, memory, verified_full=verified_full,
+    )
     if memory is None:
         return remaining, None
 
@@ -228,14 +230,16 @@ def _reserve_during_load(path, header, batches, selected, cpus, memory):
     available = max(0, min(memory, wide_csv.available_memory() or 0) - charge)
     if charge:
         remaining = min(remaining, wide_csv.available_cpus() - (cpus - remaining))
-    if charge and wide_csv._worker_count(remaining, available, batches, len(header), selected, "batched") < 2:
+    if charge and wide_csv.reader_plan(
+        remaining, available, batches, len(header), selected, "batched", verified_full=verified_full,
+    )[0] < 2:
         invocation.discard_early()
         # Once admission fails the original parser owns this read.
         return cpus, 0
     return remaining, available
 
 
-def _start_during_load(invocation, path, header, batches, selected, cpus, memory):
+def _start_during_load(invocation, path, header, batches, selected, cpus, memory, *, verified_full):
     """Speculate on contiguous native days, checked against all actual rows at join."""
     source = protocol.verified_plot_source.get()
     if (invocation is None or invocation.plan is not None or source is None
@@ -267,7 +271,9 @@ def _start_during_load(invocation, path, header, batches, selected, cpus, memory
             return cpus, memory, 0
         charge = _reader_charge(reserve)
         remaining = cpus - plan["workers"]
-        if wide_csv._worker_count(remaining, memory - charge, batches, len(header), selected, "batched") < 2:
+        if wide_csv.reader_plan(
+            remaining, memory - charge, batches, len(header), selected, "batched", verified_full=verified_full,
+        )[0] < 2:
             return cpus, memory, 0
         _launch(invocation, plan, readers=2)
         _LOG.info("Started regional validation alongside the Full CSV read (%d CPUs)", plan["workers"])

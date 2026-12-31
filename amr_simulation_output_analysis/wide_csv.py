@@ -30,13 +30,28 @@ import warnings
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 if __package__:
-    from . import worker_lifetime
+    from . import cache_provenance, worker_lifetime
 else:
+    import cache_provenance
     import worker_lifetime
+
+
+def _limit_address_space(limit):
+    """Bound one isolated parser before loading the numerical libraries."""
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    # Respect both limits inherited from the job. This worker only ever
+    # parses CSVs, so it can permanently drop its own hard limit too.
+    ceiling = min(value for value in (soft, hard, limit) if value != resource.RLIM_INFINITY)
+    resource.setrlimit(resource.RLIMIT_AS, (ceiling, ceiling))
+
 
 if __name__ == "__main__":
     _plan = json.load(sys.stdin)
     worker_lifetime.watch_parent(_plan[0])
+    if _plan[-1] is not None:
+        _limit_address_space(_plan[-1])
 
 import numpy as np
 from numpy.lib import format as npy_format
@@ -61,6 +76,9 @@ serial_reload = ContextVar("serial_csv_reload", default=None)
 full_read_budget = ContextVar("full_read_budget", default=None)
 _MIB = 1024 ** 2
 _MIN_BYTES = 128 * _MIB
+# Includes the interpreter, shared libraries, all tokenizer allocations
+# (even on malformed data) and conversion scratch, across successive batches.
+_PARSER_LIMIT = 3584 * _MIB
 _WORKER_IDLE_TIMEOUT = 300
 _NUMERIC = ("int64", "float64")
 # Assembled numeric arrays. The Full loader may ask for float32 storage.
@@ -78,35 +96,7 @@ _NEWLINE, _COMMA, _SPACE = b"\n, "
 _LOG = logging.getLogger(__name__)
 
 
-def _cgroups():
-    """Walk the unified hierarchy. A parent can have a tighter limit."""
-    root = Path("/sys/fs/cgroup")
-    for line in Path("/proc/self/cgroup").read_text().splitlines():
-        if line.startswith("0::/"):
-            group = root / line[4:].lstrip("/")
-            if ".." in group.parts or not group.is_dir():
-                break
-            while True:
-                yield group
-                if group == root:
-                    return
-                group = group.parent
-    raise ValueError("Cannot identify the active cgroup")
-
-
-def available_cpus() -> int:
-    """Use whole CPUs allowed by affinity, interpreter and cgroup quota."""
-    try:
-        count = min(len(os.sched_getaffinity(0)), os.process_cpu_count() or 1)
-        for group in _cgroups():
-            path = group / "cpu.max"
-            if path.exists():
-                quota, period = path.read_text().split()
-                if quota != "max":
-                    count = min(count, int(quota) // int(period))
-        return max(count, 1)
-    except (AttributeError, OSError, ValueError, ZeroDivisionError):
-        return 1
+available_cpus = cache_provenance.available_cpus
 
 
 def available_memory() -> int | None:
@@ -114,7 +104,7 @@ def available_memory() -> int | None:
     try:
         info = Path("/proc/meminfo").read_text()
         available = int(info.split("MemAvailable:", 1)[1].split()[0]) * 1024
-        for group in _cgroups():
+        for group in cache_provenance.active_cgroups():
             for name in ("memory.max", "memory.high"):
                 path = group / name
                 if path.exists():
@@ -135,7 +125,8 @@ class _Batch(NamedTuple):
     text_limit: int
 
 
-def _worker_count(cpus, memory, batches, width, selected, mode, *, verified_full=False):
+def _worker_count(cpus, memory, batches, width, selected, mode, *, verified_full=False,
+                  worker_limit=None):
     if not memory or cpus < 2 or len(batches) < 2:
         return 0
     # All result files can coexist. Include their payloads, headers and page
@@ -152,6 +143,18 @@ def _worker_count(cpus, memory, batches, width, selected, mode, *, verified_full
         # before we reject it.
         scratch = max(scratch, 16 * width * batch.rows + 4 * batch.length + 128 * cells)
     headroom = memory * 3 // 4 - files - 3 * frames
+    if worker_limit is not None:
+        # Result files can coexist with either phase. _parallel joins every
+        # child before loading its first result or allocating target arrays.
+        # Retain the original parent allowance for assembly independently.
+        # Avoid likely retries on unusually large records. This is only a
+        # prefilter. The kernel enforces the actual ceiling in each worker.
+        if (not verified_full or headroom < 0 or not _should_project(mode, width, selected)
+                or any(2 * batch.length + 8 * batch.rows * selected > worker_limit // 2
+                       for batch in batches)):
+            return 0
+        return min(cpus - 1, (len(batches) + 1) // 2,
+                   (memory * 3 // 4 - files) // worker_limit)
     per_worker = 256 * _MIB + scratch
     limit = max(0, min(cpus, len(batches), headroom // per_worker))
     if mode != "batched":
@@ -170,6 +173,17 @@ def _worker_count(cpus, memory, batches, width, selected, mode, *, verified_full
         ):
             return readers
     return min(limit, max(2, (len(batches) + 1) // 2))
+
+
+def reader_plan(cpus, memory, batches, width, selected, mode, *, verified_full):
+    """Choose one feasible pool. A bounded pool need not fit unbounded scratch."""
+    args = (cpus, memory, batches, width, selected, mode)
+    workers = _worker_count(*args, verified_full=verified_full)
+    if verified_full and sys.platform == "linux":
+        bounded = _worker_count(*args, verified_full=True, worker_limit=_PARSER_LIMIT)
+        if bounded > workers:
+            return bounded, _PARSER_LIMIT
+    return workers, None
 
 
 def _records(source, lengths):
@@ -326,7 +340,7 @@ def _project(raw, width, positions):
     return projected
 
 
-def _parse(source_fd, batch, width, positions, mode):
+def _parse(source_fd, batch, width, positions, mode, *, require_projection=False):
     start, length, count = batch.start, batch.length, batch.rows
     raw = os.pread(source_fd, length, start)
     if (len(raw) != length or not raw.endswith(b"\n") or not raw.isascii() or b'"' in raw
@@ -338,6 +352,10 @@ def _parse(source_fd, batch, width, positions, mode):
         del raw
         columns = dict(names=positions)
     else:
+        # A leading blank, for example, can require pandas to tokenize
+        # every field. Leave that higher peak to the original reader pool.
+        if require_projection:
+            raise ValueError("Cannot restrict parser to selected fields")
         stream = io.BytesIO(raw)
         if any(line.count(b",") != width - 1 for line in stream):
             raise ValueError("Inconsistent record width")
@@ -475,21 +493,23 @@ def _run(tasks, threads, admitted=None):
     from concurrent.futures import ThreadPoolExecutor
 
     futures = []
-    pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="csv-copy")
+    pool = cache_provenance.CheckedPool(ThreadPoolExecutor(threads, thread_name_prefix="csv-copy"))
     try:
         for i, task in enumerate(tasks):
             try:
                 if admitted is not None and not admitted(threads):
                     raise RuntimeError("CSV copy budget changed")
                 futures.append(pool.submit(task))
-            except RuntimeError:
+            except RuntimeError as error:
+                if pool.worker_failed(error):
+                    raise
                 # Budget loss stops new submissions. A failed thread launch
                 # may already have queued this copy for an older thread.
                 # Drain the pool before the parent writes any of these rows.
-                pool.shutdown(wait=True)
+                pool.shutdown()
                 for future in futures:
                     future.result()
-                # The queued copy may have failed unseen, so repeat it too.
+                # The last copy may or may not have run. It is safe to repeat.
                 for remaining in tasks[i:]:
                     remaining()
                 break
@@ -567,17 +587,24 @@ def _assemble(results, batches, positions, mode, downcast, threads, admitted=Non
 
 
 def _worker():
-    _, source_fd, jobs, width, positions, mode, version = _plan
+    _, source_fd, jobs, width, positions, mode, version, worker_limit = _plan
     if version != pd.__version__:
         raise ValueError("Parser version differs")
     warnings.simplefilter("error")
     for fd, entry in jobs:
         batch = _Batch(*entry)
         with os.fdopen(fd, "wb") as output:
-            _write_batch(output, _parse(source_fd, batch, width, positions, mode), batch)
+            _write_batch(output, _parse(
+                source_fd, batch, width, positions, mode, require_projection=worker_limit is not None,
+            ), batch)
 
 
-def _parallel(source, batches, width, positions, mode, workers, downcast=None, verified_full=False):
+class _CappedWorkerError(ValueError):
+    """A bounded parser exited unsuccessfully before any result was loaded."""
+
+
+def _parallel(source, batches, width, positions, mode, workers, downcast=None, verified_full=False,
+              worker_limit=None):
     reservation = serial_reload.get()
 
     def admitted(count):
@@ -589,6 +616,7 @@ def _parallel(source, batches, width, positions, mode, workers, downcast=None, v
             memory -= reservation.memory
         return _worker_count(
             cpus, memory, batches, width, len(positions), mode, verified_full=verified_full,
+            worker_limit=worker_limit,
         ) >= count
 
     env = worker_lifetime.worker_environment()
@@ -601,9 +629,11 @@ def _parallel(source, batches, width, positions, mode, workers, downcast=None, v
             jobs = [(outputs[j].fileno(), batches[j]) for j in range(i, len(batches), workers)]
             with os.fdopen(os.memfd_create("csv-plan"), "w+") as plan:
                 json.dump([os.getpid(), source.fileno(), jobs, width,
-                           positions, mode, pd.__version__], plan)
+                           positions, mode, pd.__version__, worker_limit], plan)
                 plan.seek(0)
                 if not admitted(workers):
+                    if worker_limit is not None:
+                        raise _CappedWorkerError("Bounded CSV reader budget changed")
                     raise ValueError("CSV reader budget changed")
                 child = subprocess.Popen(
                     [sys.executable, "-I", "-B", __file__], stdin=plan, stdout=subprocess.DEVNULL,
@@ -620,9 +650,14 @@ def _parallel(source, batches, width, positions, mode, workers, downcast=None, v
             return sum(os.fstat(fd).st_size for fd, _ in assignments[child])
 
         # Stop all siblings on the first failure, including partial startup.
-        worker_lifetime.wait_for_workers(
-            pending, "CSV", timeout=_WORKER_IDLE_TIMEOUT, progress=written,
-        )
+        try:
+            worker_lifetime.wait_for_workers(
+                pending, "CSV", timeout=_WORKER_IDLE_TIMEOUT, progress=written,
+            )
+        except ValueError as error:
+            if worker_limit is None:
+                raise
+            raise _CappedWorkerError(str(error)) from error
 
         # Rebuilding and concatenating batch frames moved every value twice.
         # A mapping keeps each result until its arrays are released below.
@@ -678,19 +713,36 @@ def read_projection(
             cpus = min(cpus, available_cpus())
             memory = available_memory()
             reserve = full_read_budget.get()
-            initial_cpus = cpus
+            verified_full = lengths is not None
             if mode == "batched" and reserve is not None:
-                cpus, memory = reserve(path, names, batches, len(positions), cpus, memory)
-            verified_full = lengths is not None and cpus < initial_cpus
-            workers = _worker_count(
+                cpus, memory = reserve(
+                    path, names, batches, len(positions), cpus, memory, verified_full=verified_full,
+                )
+            workers, limit = reader_plan(
                 cpus, memory, batches, len(names), len(positions), mode, verified_full=verified_full,
             )
             if workers < 2:
                 return None
-            downcast = None
-            if float32_except is not None:
-                downcast = [names[i] not in float32_except for i in positions]
-            frame = _parallel(source, batches, len(names), positions, mode, workers, downcast, verified_full)
+            downcast = None if float32_except is None else [names[i] not in float32_except for i in positions]
+            try:
+                frame = _parallel(source, batches, len(names), positions, mode, workers,
+                                  downcast, verified_full, limit)
+            except _CappedWorkerError as error:
+                # The failed readers and their result files are gone. Release
+                # the speculative validator before measuring unbounded capacity.
+                reservation = serial_reload.get()
+                if reservation is not None:
+                    reservation.discard()
+                assert_source_unchanged(path, before)
+                _LOG.info("Rechecking CSV capacity after a bounded reader failed: %s", error)
+                workers = _worker_count(
+                    available_cpus(), available_memory(), batches, len(names), len(positions),
+                    mode, verified_full=verified_full,
+                )
+                if workers < 2:
+                    return None
+                frame = _parallel(source, batches, len(names), positions, mode, workers,
+                                  downcast, verified_full)
             frame.columns = [names[i] for i in positions]
             _LOG.info("Read %d CSV batches with %d workers (%s)", len(batches), workers, mode)
             return frame

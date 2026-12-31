@@ -102,6 +102,51 @@ class WorkerBudgetTests(unittest.TestCase):
         batches[-1] = full
         self.assertEqual(readers(24 - 6, 256), 9)
 
+    def test_capped_full_pool_charges_all_files_and_the_larger_phase(self):
+        batches = [wide_csv._Batch(0, 512 * 1024**2, wide_csv.BATCH_ROWS, 0, 0)] * 18
+        gib = 1024**3
+
+        def readers(cpus, memory, *, verified=True, mode="batched", selected=16679):
+            return wide_csv._worker_count(
+                cpus, memory, batches, 64871, selected, mode,
+                verified_full=verified, worker_limit=wide_csv._PARSER_LIMIT,
+            )
+
+        self.assertEqual(readers(42, 56 * gib), 9)
+        self.assertEqual(readers(6, 56 * gib), 5)  # Parent keeps one CPU.
+        self.assertEqual(readers(42, 56 * gib, verified=False), 0)
+        self.assertEqual(readers(42, 56 * gib, mode="inferred"), 0)
+        self.assertEqual(readers(42, 56 * gib, selected=40000), 0)
+        self.assertEqual(readers(42, 22 * gib), 0)  # Parent assembly would not fit.
+        files = sum(8192 + 32 * 16679 + 8 * b.rows * 16679 for b in batches)
+        gross = ((files + 9 * wide_csv._PARSER_LIMIT) * 4 + 2) // 3
+        self.assertEqual(readers(42, gross), 9)
+        self.assertEqual(readers(42, gross - 1), 8)
+        batches[0] = batches[0]._replace(length=gib)
+        self.assertEqual(readers(42, 56 * gib), 0)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux address-space limit")
+    def test_worker_never_raises_an_inherited_limit(self):
+        import resource
+
+        for soft, hard, expected in (
+            (resource.RLIM_INFINITY, resource.RLIM_INFINITY, 90),
+            (80, 100, 80), (120, 120, 90),
+        ):
+            with patch.object(resource, "getrlimit", return_value=(soft, hard)), patch.object(
+                resource, "setrlimit"
+            ) as install:
+                wide_csv._limit_address_space(90)
+                install.assert_called_once_with(resource.RLIMIT_AS, (expected, expected))
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux address-space limit")
+    def test_bounded_plan_does_not_require_an_unbounded_pool(self):
+        batches = [wide_csv._Batch(0, 512 * 1024**2, wide_csv.BATCH_ROWS, 0, 0)] * 18
+        args = (42, 34 * 1024**3, batches, 64879, 16743, "batched")
+        self.assertLess(wide_csv._worker_count(*args), 2)
+        self.assertEqual(wide_csv.reader_plan(*args, verified_full=True), (5, wide_csv._PARSER_LIMIT))
+        self.assertLess(wide_csv.reader_plan(*args, verified_full=False)[0], 2)
+
     def test_verified_full_keeps_smaller_jobs_and_wide_selections_on_original_budget(self):
         batch = wide_csv._Batch(0, 256 * 1024**2, wide_csv.BATCH_ROWS, 0, 0)
 
@@ -133,7 +178,7 @@ class WorkerBudgetTests(unittest.TestCase):
             (parent / "memory.high").write_text("8192")
             (parent / "memory.current").write_text("7800")
             with (
-                patch.object(wide_csv, "_cgroups", return_value=(child, parent)),
+                patch.object(wide_csv.cache_provenance, "active_cgroups", return_value=(child, parent)),
                 patch.object(os, "sched_getaffinity", return_value=set(range(8))),
                 patch.object(os, "process_cpu_count", return_value=8, create=True),
             ):
@@ -402,7 +447,7 @@ class CopyLifecycleTests(unittest.TestCase):
         _reference_counts_only(self)
         self.errors, self.ran = {}, []
 
-    def fail(self, kind, key):
+    def fail_copy(self, kind, key):
         self.errors[key] = kind(key)
         raise self.errors[key]
 
@@ -455,10 +500,10 @@ class CopyLifecycleTests(unittest.TestCase):
                 failing.wait(30)  # Report the first submitted, not the first to fail
             if i < 2:
                 failing.set()
-                self.fail(ValueError, i)
+                self.fail_copy(ValueError, i)
 
         self.assertEqual(self.attempt(2, copy), (0, None))
-        self.assertEqual((self.frames[:3], self.frames[-2:]), (["attempt", "assemble", "_run"], ["copy", "fail"]))
+        self.assertEqual((self.frames[:3], self.frames[-2:]), (["attempt", "assemble", "_run"], ["copy", "fail_copy"]))
         self.assertEqual(sorted(self.errors), [0, 1])
         self.assert_released()
 
@@ -475,7 +520,7 @@ class CopyLifecycleTests(unittest.TestCase):
 
             def interrupt(future, timeout=None):
                 running.wait(30)  # Two copies are running and two are queued
-                self.fail(kind, "interrupt")
+                self.fail_copy(kind, "interrupt")
 
             def withdraw(future):
                 withdrawn.append(cancel(future))
@@ -497,11 +542,11 @@ class CopyLifecycleTests(unittest.TestCase):
 
         def copy(held, i):
             if i == 1:
-                self.fail(MemoryError, "copy")
+                self.fail_copy(MemoryError, "copy")
 
         def interrupted(pool, **options):
             shutdown(pool, **options)
-            self.fail(KeyboardInterrupt, "interrupt")
+            self.fail_copy(KeyboardInterrupt, "interrupt")
 
         with patch.object(ThreadPoolExecutor, "shutdown", interrupted):
             self.assertEqual(self.attempt(2, copy), ("interrupt", "copy"))
@@ -517,7 +562,7 @@ class CopyLifecycleTests(unittest.TestCase):
             def copy(held, i):
                 self.ran.append(i)
                 if i == fail:
-                    self.fail(ValueError, i)
+                    self.fail_copy(ValueError, i)
 
             with self.subTest(fail=fail):
                 with patch.object(threading.Thread, "start", refused):
@@ -527,7 +572,9 @@ class CopyLifecycleTests(unittest.TestCase):
 
     def test_caller_waits_for_the_pool_when_the_second_thread_cannot_start(self):
         start, shutdown, caller = threading.Thread.start, ThreadPoolExecutor.shutdown, threading.current_thread()
-        for fail, ran, outcome in ((None, [1, 2, 3], None), (0, [], (0, RuntimeError))):
+        for fail, ran, outcome in (
+            (None, [1, 2, 3], None), (0, [], (0, RuntimeError)), (1, [], (1, RuntimeError)),
+        ):
             started, joining, pooled, racing = [], threading.Event(), [], []
             self.ran.clear()
 
@@ -550,7 +597,7 @@ class CopyLifecycleTests(unittest.TestCase):
                     joining.wait(30)  # The only thread is busy when the next cannot start
                     pooled.append(i)
                     if i == fail:
-                        self.fail(ValueError, i)
+                        self.fail_copy(ValueError, i)
 
             with self.subTest(fail=fail):
                 with (
@@ -558,10 +605,8 @@ class CopyLifecycleTests(unittest.TestCase):
                     patch.object(ThreadPoolExecutor, "shutdown", join),
                 ):
                     self.assertEqual(self.attempt(2, copy), outcome)
-                # The pool also finishes the copy that submit() had queued. A
-                # failure there would go unseen, so the caller repeats it, but
-                # only once every thread has exited. After a failed copy it
-                # makes none.
+                # A failure in either copy is terminal, including the one
+                # queued without a returned Future.
                 self.assertEqual((pooled, self.ran, racing), ([0, 1], ran, []))
                 self.assert_released()
 
@@ -658,7 +703,7 @@ class WideCSVTests(unittest.TestCase):
         self.assertEqual(launch.call_count, 3)
         self.assert_exact(actual, expected)
 
-        # A callback may decline the reservation. Keep the original reader count.
+        # A declined reservation does not make verified row lengths untrusted.
         reserve.return_value = (10, 160 * 1024**3)
         with (
             patch.object(wide_csv, "available_cpus", return_value=10),
@@ -666,8 +711,95 @@ class WideCSVTests(unittest.TestCase):
             patch.object(wide_csv.subprocess, "Popen", wraps=wide_csv.subprocess.Popen) as launch,
         ):
             actual = wide_csv.read_projection(self.path, columns)
-        self.assertEqual(launch.call_count, 2)
+        self.assertEqual(launch.call_count, 3)
         self.assert_exact(actual, expected)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux address-space limit")
+    def test_capped_pool_replays_in_original_pool_only_after_a_worker_error(self):
+        self.check_capped_replay(wide_csv._PARSER_LIMIT, [3])
+        self.check_capped_replay(1024**2, [3, 2])
+
+        # A leading blank forces full tokenization for the short tail.
+        # This too must return to the original, smaller pool.
+        with self.path.open("ab") as output:
+            output.write(b" 4099,0.5,4099;0,1,2.5,NA" + b",0" * 506 + b"\n")
+        self.check_capped_replay(wide_csv._PARSER_LIMIT, [3, 2])
+
+    def check_capped_replay(self, limit, pools):
+        columns = self.columns + ["change"]
+        with pd.read_csv(self.path, usecols=columns, low_memory=False,
+                         chunksize=wide_csv.BATCH_ROWS) as reader:
+            expected = pd.concat(reader, ignore_index=True)
+        with self.path.open("rb") as stream:
+            digest, lengths = protocol._digest_and_lengths(stream)
+        identity = {**source_fingerprint(self.path), "sha256": digest}
+        verified = protocol.VerifiedPlotSource(identity, 17, None, row_lengths=lengths)
+        token = protocol.verified_plot_source.set(verified)
+        self.addCleanup(protocol.verified_plot_source.reset, token)
+        budget = wide_csv.full_read_budget.set(lambda *args, **kwargs: (4, 32 * 1024**3))
+        self.addCleanup(wide_csv.full_read_budget.reset, budget)
+
+        # Exercise the real Linux limit, failure, reaping and replay on a
+        # tiny projection. Only the planning decision is forced here.
+        def choose(*args, worker_limit=None, **kwargs):
+            return 3 if worker_limit is not None else 2
+
+        with (
+            patch.object(wide_csv, "_PARSER_LIMIT", limit),
+            patch.object(wide_csv, "_worker_count", side_effect=choose),
+            patch.object(wide_csv, "available_cpus", return_value=6),
+            patch.object(wide_csv, "available_memory", return_value=48 * 1024**3),
+            patch.object(wide_csv, "_parallel", wraps=wide_csv._parallel) as read,
+        ):
+            actual = wide_csv.read_projection(self.path, columns)
+            self.assertEqual([call.args[5] for call in read.call_args_list], pools)
+            self.assert_exact(actual, expected)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux address-space limit")
+    def test_bounded_retry_releases_validator_and_resamples_capacity(self):
+        with self.path.open("rb") as stream:
+            digest, lengths = protocol._digest_and_lengths(stream)
+        identity = {**source_fingerprint(self.path), "sha256": digest}
+        verified = protocol.VerifiedPlotSource(identity, 17, None, row_lengths=lengths)
+        token = protocol.verified_plot_source.set(verified)
+        self.addCleanup(protocol.verified_plot_source.reset, token)
+        for cancelled, remaining in ((False, 0), (False, 2), (True, 0)):
+            reservation = None
+
+            def discard():
+                wide_csv.serial_reload.reset(reservation)
+                if cancelled:
+                    raise KeyboardInterrupt
+
+            def reserve(*args, **kwargs):
+                nonlocal reservation
+                reservation = wide_csv.serial_reload.set(wide_csv.ReadReservation(1, 100, discard))
+                return 4, 32 * 1024**3
+
+            def run(*args):
+                if wide_csv.serial_reload.get() is not None:
+                    raise wide_csv._CappedWorkerError("validator active")
+                self.assertEqual(args[5], remaining)
+                return pd.DataFrame(columns=self.columns)
+
+            budget = wide_csv.full_read_budget.set(reserve)
+            try:
+                with (
+                    self.subTest(cancelled=cancelled, remaining=remaining),
+                    patch.object(wide_csv, "reader_plan", return_value=(4, wide_csv._PARSER_LIMIT)),
+                    patch.object(wide_csv, "available_cpus", side_effect=[5, 5, remaining]),
+                    patch.object(wide_csv, "_parallel", side_effect=run) as start,
+                ):
+                    if cancelled:
+                        with self.assertRaises(KeyboardInterrupt):
+                            wide_csv.read_projection(self.path, self.columns)
+                    else:
+                        actual = wide_csv.read_projection(self.path, self.columns)
+                        self.assertEqual(actual is None, not remaining)
+                    self.assertEqual(start.call_count, 2 if remaining else 1)
+                    self.assertIsNone(wide_csv.serial_reload.get())
+            finally:
+                wide_csv.full_read_budget.reset(budget)
 
     def test_workers_copy_disjoint_long_runs_through_the_final_column(self):
         names = [f"field_{i}" for i in range(512)]
