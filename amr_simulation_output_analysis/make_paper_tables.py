@@ -237,6 +237,7 @@ _COMPARISON_PAGES = {row["stem"] for row in _REPORTS.values() if row["kind"] == 
 # exact former suffixes here. A withdrawal ID cannot tell us either. Only
 # retire reserved output names, never infer them from files in the destination.
 _RETIRED_PAGES = {
+    "Figures/Supplementary_Figure_S9__clinical_pathways_by_bacterium": _FIGURE_SUFFIXES,
     "Figures/Figure_2__calibration_resistance_fit_by_bacteria_drug_class": (
         *_FIGURE_SUFFIXES, "__class_comparison.csv",
     ),
@@ -467,7 +468,9 @@ def _publish_report(staged: Path, out_dir: Path, *, explicit: bool) -> None:
     prior_ranges = out_dir / RANGE_PAGE
     if RANGE_PAGE not in pages and prior_ranges.is_file():
         with prior_ranges.open("rb") as handle:
-            if b"<title>Calibration target plausible ranges</title>" in handle.read(512):
+            prefix = handle.read(512)
+            if any(f"<title>{title}</title>".encode() in prefix for title in
+                   (_RANGE_TITLE, "Calibration target plausible ranges")):
                 pages.append(RANGE_PAGE)
 
     # Keep backups outside the staging tree so even a failed restore leaves
@@ -582,7 +585,7 @@ def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
 
 
 _HEADLINE_TARGET_SOURCE_NOTES = [
-    "The GBD 2019 benchmark covers deaths associated with 33 bacterial pathogens "
+    "The published GBD 2019 estimate covers deaths associated with 33 bacterial pathogens "
     "(7.7 million, 95% uncertainty interval 5.7–10.2 million). Organism coverage "
     "differs from the model, which excludes deaths involving only H. pylori or MDR-TB.",
     "Antibiotic users count once per day across all indications. The grey bar at 135 million "
@@ -591,15 +594,15 @@ _HEADLINE_TARGET_SOURCE_NOTES = [
     "Klein et al. (2024) estimated sales of 17 DDD per 1,000 inhabitants per day in 2023. "
     "This is a volume measure. See the exposure table for a comparison excluding rifampicin.",
     "Acquisition incidence counts a person once on each day with one or more new infections. "
-    "The reference is 20 acquisition days per 100 person-years (plausible range 15–30), "
+    "The provisional assumption is 20 acquisition days per 100 person-years (plausible range 15–30), "
     "informed by WHO FERG estimates for selected organisms (Majowicz et al., 2026).",
-    "The bacterial sepsis benchmark of 70 million cases per year (plausible range "
+    "The bacterial sepsis estimate of 70 million cases per year (plausible range "
     "50–100 million) is a model assumption informed by the GBD 2021 Global Sepsis "
     "Collaborators (2025). Their published estimate covers all causes.",
 ]
 
 _RESISTANCE_TARGET_SOURCE_NOTES = [
-    "The benchmark bars use the infection resistance benchmarks supplied in the calibration "
+    "The grey bars use the review-informed resistance estimates supplied in the calibration "
     "summaries. Those summaries do not establish the observational source for each value.",
 ]
 
@@ -613,7 +616,7 @@ _DRUG_CLASS_TARGET_SOURCE_NOTES = [
 ]
 
 _MORTALITY_TARGET_SOURCE_NOTES = [
-    "The death targets use GBD 2019 estimates for 33 pathogens where definitions "
+    "The mortality comparisons use published GBD 2019 estimates for 33 pathogens where definitions "
     "align. Other rows use documented allocations, proxies or review estimates.",
     "The simulation counts deaths from sepsis, other infection or drug toxicity against each "
     "active bacterium. Rows overlap. An STI may be present when another infection causes death. "
@@ -655,8 +658,8 @@ _T1_ROWS: list[tuple[str, str, str]] = [
      "each run for its population, duration, seed and worker count. "
      "The run manifest identifies the source revision."),
     ("Reports", "Interpretation",
-     "A calibration snapshot compares model output with reference values. "
-     "Generating a report does not establish that a run has passed calibration review."),
+     "A calibration snapshot compares simulated outcomes with review-informed reference estimates. "
+     "Assess the pattern, size and direction of differences alongside agreement with the ranges."),
 ]
 
 
@@ -1909,17 +1912,17 @@ _F2_BACTERIA_SLUG_NORMALIZATION_OVERRIDES = {
 # These explain any chart drawn from _f2_class_comparisons.
 _F2_COMPARISON_NOTES = [
     "The paired bars use the same eligible drugs within each run. A drug needs both "
-    "a simulated percentage of resistant infection-days and a calibration benchmark. "
+    "a simulated percentage of resistant infection-days and a review-informed estimate. "
     "We average the two columns separately over those drugs with equal weight per drug.",
     "N/A marks an unavailable comparison. Where no pair exists, a pale bar shows the "
     "simulation across all available drugs. Vertical labels give values below 1%. 0.00% marks "
     "a value that rounds to zero and may be slightly positive. In Figures 2A and 2B, 0% marks "
     "a simulated zero calculated from counts.",
     "Error bars describe variation between runs only. They do not cover uncertainty in "
-    "parameters, benchmarks or model structure.",
+    "parameters, reference estimates or model structure.",
     "In the CSV, n_runs counts paired runs and paired_drugs lists their union. "
     "The separate simulation_only column includes all simulated drugs, including those "
-    "without benchmarks. The simulation_runs column counts those contributing runs.",
+    "without estimates. The simulation_runs column counts those contributing runs.",
     "The comparison excludes rows flagged for negligible potency or exclusion from "
     "the prevalence score, as well as topical-only retapamulin, rifamycins and the two inactive organisms.",
     _F2_DISPLAY_NOTE,
@@ -2259,15 +2262,15 @@ def _f2_part_organisms(labels: list[str]) -> tuple[dict[str, list[str]], list[st
 
 _F2_REVIEW_NOTES = [
     "<strong>What the bars mean.</strong> Burgundy shows the percentage of active infection-days "
-    "with positive stored any_r. Grey bars are our best guesses for that same quantity. "
-    "We have no direct observations of it. No laboratory surveillance estimate has been "
-    "plotted as a direct measurement of resistance on infection-days.",
-    "<strong>How uncertain are the placeholders?</strong> Each grey bar averages the available "
-    "historical drug estimates in its class. We chose broad illustrative ranges of "
+    "with positive stored any_r. Grey bars show review-informed estimates for that same quantity. "
+    "No study directly measures this outcome. The historical files do not identify the original "
+    "source of every drug-specific estimate.",
+    "<strong>How uncertain are the estimates?</strong> Each grey bar averages the available "
+    "historical estimates for drugs in its class. We chose review-informed plausible ranges of "
     f"±{figure2_references.HALF_WIDTH['complete']} percentage points when estimates cover all eligible "
     f"members and ±{figure2_references.HALF_WIDTH['partial']} points for partial coverage (lighter grey), "
-    "limited to 0–100%. These are judgements, not statistical intervals or fitting criteria. "
-    "Even full coverage leaves substantial uncertainty about the source values.",
+    "limited to 0–100%. These are judgement-based ranges, not statistical intervals. "
+    "Coverage describes which drugs contributed. Even complete coverage can leave substantial uncertainty.",
     "<strong>Who is counted?</strong> The model includes symptomatic, asymptomatic and residual infections, "
     "including people who never seek care or receive antibiotics. Each active day counts, so longer "
     "infections contribute more. Surveillance often counts a first or deduplicated clinical isolate. "
@@ -2434,7 +2437,7 @@ def _render_resistance_panel(
     key = {
         "handles": [
             mpatches.Patch(color=_F2_COLOUR_SIM, alpha=0.85, label="Paired simulation"),
-            mpatches.Patch(color=_F2_COLOUR_TARGET, alpha=0.85, label="Calibration benchmark"),
+            mpatches.Patch(color=_F2_COLOUR_TARGET, alpha=0.85, label="Review-informed estimate"),
             mpatches.Patch(color=_F2_COLOUR_SIM_ONLY, alpha=0.85, label="Simulation only (no pair)"),
         ],
         "loc": "lower center", "ncol": 3, "fontsize": 10, "frameon": False,
@@ -2443,8 +2446,8 @@ def _render_resistance_panel(
         greys = figure2_references.GREYS
         key["handles"] = [
             mpatches.Patch(color=_F2_COLOUR_SIM, label="Simulation · infection-days"),
-            mpatches.Patch(color=greys["complete"], alpha=.85, label="Best guess · all class members"),
-            mpatches.Patch(color=greys["partial"], alpha=.85, label="Best guess · some class members"),
+            mpatches.Patch(color=greys["complete"], alpha=.85, label="Review-informed estimate · all drugs in class"),
+            mpatches.Patch(color=greys["partial"], alpha=.85, label="Review-informed estimate · some drugs in class"),
         ]
     fig.legend(**key, bbox_to_anchor=(0.5, 0))
     if from_counts:
@@ -2457,8 +2460,8 @@ def _render_resistance_panel(
     )
     if reviewed:
         caption = (
-            description + " Grey bars are judgement-based placeholders. Grey whiskers show "
-            "illustrative ranges, not measured uncertainty. N/A means no simulation estimate. "
+            description + " Grey whiskers show review-informed plausible ranges. "
+            "These ranges reflect judgement. N/A means no simulation estimate. "
             "Values below 1% are rounded."
         )
     fig.text(0.5, 0, textwrap.fill(caption, 170), ha="center", va="top", fontsize=8.5, color="#555")
@@ -2563,7 +2566,7 @@ _F2_SETTING_FIGURES: dict[str, dict[str, str]] = {
         "label": "Figure 2A",
         "stem": _report_stem("make_figure_2a_hospital_resistance_fit"),
         "title": (
-            "Figure 2A. All-setting calibration benchmarks compared with resistance among "
+            "Figure 2A. All-setting review-informed estimates compared with resistance among "
             "active-infection person-days while hospitalised, by bacterium and drug class"
         ),
         "tag": (
@@ -2575,7 +2578,7 @@ _F2_SETTING_FIGURES: dict[str, dict[str, str]] = {
         "label": "Figure 2B",
         "stem": _report_stem("make_figure_2b_community_resistance_fit"),
         "title": (
-            "Figure 2B. All-setting calibration benchmarks compared with resistance among "
+            "Figure 2B. All-setting review-informed estimates compared with resistance among "
             "active-infection person-days while in the community, by bacterium and drug class"
         ),
         "tag": (
@@ -3075,11 +3078,10 @@ def _make_figure_2_setting_resistance_fit(
         "A record counts as resistant to a drug when its stored resistance value for that drug "
         "is above zero. Values are stored in 65,535 steps, so a level that rounds to zero is "
         "not counted.",
-        "The benchmarks are the all-setting calibration benchmarks in each run's own "
-        f"calibration summary, as in Figure 2. They are not {setting}-specific, and the "
-        "summaries do not establish the observational source of each value. The comparison "
-        f"is descriptive and does not test a {setting} benchmark.",
-        "The paired bars use the same drugs for the simulation and the benchmark within each "
+        "The review-informed estimates in the calibration summary pool care settings. "
+        f"They are not {setting}-specific. Differences may reflect patient selection or "
+        "the mix of infections. Interpret these comparisons descriptively.",
+        "The paired bars use the same drugs for the simulation and reference estimate within each "
         f"run, with equal weight per drug. Both bars show the {statistic} of the run-level "
         f"values, with equal weight per run. Simulation error bars show the {interval} for "
         "classes with at least two paired runs.",
@@ -3108,7 +3110,7 @@ def _make_figure_2_setting_resistance_fit(
         title=title,
         description=(
             f"Resistance among {setting} active-infection person-days in 2022–2025 beside the "
-            "all-setting calibration benchmark, by bacterium and drug class."
+            "all-setting review-informed estimate, by bacterium and drug class."
         ),
         organisms=organisms,
         notes=tuple(notes),
@@ -3150,8 +3152,8 @@ _PAPER_ERROR_STYLE = {
     "elinewidth": 0.9, "ecolor": _PAPER_SIM_ERROR_COLOUR, "capthick": 0.9, "capsize": 2.5,
 }
 _PAPER_POINT_TARGET_NOTE = (
-    "Targets are the point values recorded in the calibration snapshots, so they have no "
-    "error bars. Target ranges are descriptive and do not affect the scores."
+    "These review-informed estimates come from the calibration snapshot. No ranges were supplied for the "
+    "plotted points. Reference ranges do not affect the scores."
 )
 
 
@@ -3199,7 +3201,7 @@ def _paper_run_label(label: str, count: float, n_runs: int) -> str:
 
 def _paper_run_note(n_runs: int, has_simulation: bool) -> str:
     if not has_simulation:
-        return "Only calibration targets are available. No run supplied a simulation value (n=0)."
+        return "Only review-informed estimates are available. No run supplied a simulation value (n=0)."
     if n_runs > 1:
         return (
             f"Simulation medians use available observations from up to {n_runs} runs. "
@@ -3249,7 +3251,7 @@ def _paper_paired_bars(
     y = np.arange(len(frame))
     series = [("_sim", 0.5, _PAPER_SIM_COLOUR, "Simulation median" if n_runs > 1 else "Simulation")]
     if frame["_tgt_med"].notna().any():
-        series.append(("_tgt", -0.5, _PAPER_TARGET_COLOUR, "Calibration target"))
+        series.append(("_tgt", -0.5, _PAPER_TARGET_COLOUR, "Review-informed estimate"))
     drawn = []
     reviewed = "_tgt_lo" in frame
     for prefix, side, colour, label in series:
@@ -3342,11 +3344,11 @@ def _use_summary_html(observations):
     )
 
 
-_CLASS_SHADES = {"#c5c5c5": "Best-guess target"}
+_CLASS_SHADES = {"#c5c5c5": "Review-informed estimate"}
 _DEATH_SHADES = {
     "#737373": "Published estimate",
     "#969696": "Derived estimate",
-    "#c5c5c5": "Less certain placeholder",
+    "#c5c5c5": "Provisional modelling assumption",
 }
 
 
@@ -3444,7 +3446,7 @@ def _hospital_comparisons_html(agg):
             "Median" if len(events) > 1 else "Simulation": (
                 hospital_use.display(np.median(valid), 3) if valid else "n/a"
             ),
-            "Reference (plausible range)": reference.label() if reference else "—",
+            "Review-informed estimate (plausible range)": reference.label() if reference else "—",
             "Runs": len(valid),
         })
     return (
@@ -3452,7 +3454,7 @@ def _hospital_comparisons_html(agg):
         "<p>Entries count once per admission, even with concurrent infections. Repeat stays count separately. "
         "Hospital days per admission approximate length of stay because some stays cross the observation boundaries. "
         "Hospital status uses the start of each day among survivors. Antibiotic use is current at day end. "
-        "Population equivalents, admissions, stay and occupancy are related checks. Ranges are judgements.</p>"
+        "These measures are related. The review-informed plausible ranges reflect judgement.</p>"
         + _html_table(pd.DataFrame(rows))
     )
 
@@ -3469,12 +3471,12 @@ def _admission_checks_html(cohorts):
             "Outcome": check.label,
             "Episodes / eligible" if len(cohorts) == 1 else "Contributing runs": denominator,
             "Median (%)" if len(cohorts) > 1 else "Simulation (%)": hospital_use.display(mid),
-            "Reference % (range)": check.reference.label(),
+            "Review-informed estimate, % (plausible range)": check.reference.label(),
         })
     return (
         "<h2>Severity and admission checks</h2>"
         "<p>GI means gastrointestinal. Severity uses symptomatic episodes, including those acquired in hospital. "
-        "Admission uses symptomatic episodes acquired outside hospital. Each range is a clinical judgement. "
+        "Admission uses symptomatic episodes acquired outside hospital. The plausible ranges reflect clinical judgement. "
         "Small denominators can produce unstable percentages.</p>" + _html_table(pd.DataFrame(rows))
     )
 
@@ -3558,7 +3560,7 @@ def make_figure_1_calibration_headline_metrics(
         if tgt_p:
             vals.append(tgt_p[0])
             labels.append("Illustrative\nmidpoint" if exposure and "antibiotics" in row[metric_col]
-                          else "Calibration\ntarget")
+                          else "Review-informed\nestimate")
             colors.append(_PAPER_TARGET_COLOUR)
         if not np.isfinite(vals).any():
             ax.text(0.5, 0.5, "Not available", ha="center", va="center",
@@ -3603,8 +3605,9 @@ def make_figure_1_calibration_headline_metrics(
         fig, out_dir, stem, title,
         f"Values cover {_paper_window(agg)}. Antibiotic users are a daily average. {_paper_run_note(n, has_simulation)}"
         if has_values else "The requested headline metrics contain no numeric observations.",
-        (["The sepsis whisker shows the provisional 50–100 million range around 70 million "
-          "bacterial sepsis episodes per year. This judgement is separate from between-run variation. "
+        (["The grey sepsis bar represents a provisional modelling assumption of 70 million "
+          "bacterial sepsis episodes per year. The whisker shows the review-informed plausible "
+          "range of 50–100 million. "
           "Overlapping infections count once per person. A recurrence requires two consecutive "
           "clear days to count as a new episode."] if show_sepsis_note else []) + (
             _HEADLINE_TARGET_SOURCE_NOTES if agg.get("meta", {}).get("summary_reference_set")
@@ -3672,8 +3675,8 @@ def make_figure_3_calibration_drug_class_share(
         )
         notes = [
             "The plot includes all indications, including H. pylori and TB. "
-            "The historical rifamycin placeholder predates external TB treatment and is particularly uncertain.",
-            "Grey bars show historical best guesses. Whiskers show illustrative plausibility ranges. "
+            "The rifamycin estimate predates the current representation of TB treatment and is particularly uncertain.",
+            "Grey bars show review-informed estimates. Grey whiskers show plausible ranges based on judgement. "
             "These comparisons are unscored. " + _PAPER_SHORT_BAR_NOTE,
             *_consumption_notes(exposure),
         ]
@@ -3689,7 +3692,7 @@ def make_figure_3_calibration_drug_class_share(
         bar_height=0.36, label_style="normal",
     )
     footnotes = [
-        "Class-level global shares are approximate calibration anchors and carry substantial uncertainty.",
+        "The review-informed estimates for global class shares are highly uncertain.",
         "Labels omit the ATC codes used in the snapshots.",
     ]
     if year:
@@ -3704,7 +3707,7 @@ def make_figure_3_calibration_drug_class_share(
     _save_figure(
         fig, out_dir, stem, title,
         "Each share divides a class's active drug-days by all modelled drug-days, including "
-        "treatment for H. pylori and TB. The historical rifamycin target predates this change "
+        "treatment for H. pylori and TB. The historical rifamycin estimate predates this change "
         "and is excluded from scoring pending review. "
         + f"{_paper_run_note(n, has_simulation)} {_PAPER_SHORT_BAR_NOTE}",
         footnotes + _DRUG_CLASS_TARGET_SOURCE_NOTES,
@@ -3753,7 +3756,7 @@ def make_figure_4_calibration_infection_deaths(
     if bm.empty:
         _save_figure(
             None, out_dir, stem, title,
-            "No numeric simulated or target death counts are available for the included bacteria.",
+            "No numeric simulated deaths or reference estimates are available for the included bacteria.",
             [], status="unavailable",
         )
         return
@@ -3772,11 +3775,14 @@ def make_figure_4_calibration_infection_deaths(
             "Deaths are scaled to the global population using the run-specific population scale factor "
             "and annualised to yearly equivalents.",
             "H. pylori and MDR-TB are excluded. Other bacteria appear if either value is available. "
-            "Rows are sorted by target where available, otherwise by simulation.",
+            "Rows are ordered by reference estimate where available, otherwise by simulation.",
+            "The published non-typhoidal Salmonella estimate covers a broader category than the "
+            "invasive infections represented in the model. Retain this row for context and set it aside when assessing fit.",
         ] + ([
-            "Dark grey bars carry published uncertainty ranges. Medium grey marks derived "
-            "estimates and light grey marks expert placeholders. For both, whiskers are "
-            "plausibility ranges. The ranges do not change the calibration score."
+            "For published estimates (dark grey), whiskers show published uncertainty intervals. "
+            "For derived estimates (medium grey) and provisional modelling assumptions (light grey), "
+            "they show review-informed plausible ranges. Some source categories cover more organisms "
+            "than the modelled group. The ranges do not change the calibration score."
         ] if "_tgt_lo" in bm else ([_PAPER_POINT_TARGET_NOTE] if tgt_col else []))
         + _MORTALITY_TARGET_SOURCE_NOTES,
         agg=agg,
@@ -3790,8 +3796,8 @@ def make_figure_4_calibration_infection_deaths(
 # ---------------------------------------------------------------------------
 
 _CARRIAGE_SHADES = {
-    "#737373": "Study-informed estimate",
-    "#c5c5c5": "Less certain placeholder",
+    "#737373": "Review-informed estimate",
+    "#c5c5c5": "Provisional modelling assumption",
 }
 
 
@@ -3819,7 +3825,7 @@ def _carriage_table(bi, name):
     table = pd.DataFrame({
         "Bacterium": bi[name].map(_paper_bacterium_label).map(escape),
         "Simulation (%)": bi["_sim_med"].map(percent),
-        "Working estimate (%)": bi["_tgt_med"].map(percent),
+        "Review-informed estimate (%)": bi["_tgt_med"].map(percent),
         "Plausible range (%)": [
             f"{percent(lo)}–{percent(hi)}" if np.isfinite(lo) else "Descriptive only"
             for lo, hi in zip(bi["_tgt_lo"], bi["_tgt_hi"])
@@ -3889,15 +3895,15 @@ def make_figure_5_calibration_carriage_prevalence(
     notes = [
         "Burgundy bars show days of carriage divided by all living person-days. A person may "
         "carry several species and may have a concurrent infection. Do not sum the bars.",
-        "Grey whiskers show broad judgement ranges for the global all-age population, not "
-        "statistical intervals. Lighter grey indicates less directly applicable evidence. "
+        "Grey whiskers show review-informed plausible ranges for the global all-age population. "
+        "These ranges reflect judgement. Lighter bars denote provisional assumptions with limited direct evidence. "
         "Legionella pneumophila is descriptive only.",
         "Published estimates differ by age, health, care setting, region, vaccination, time, "
         "body site, specimen collection, detection method and species definition. A single survey "
         "may measure transient carriage. Relative abundance and post-infection persistence do "
         "not directly measure population prevalence.",
     ] if ranges else [
-        "Targets recorded as zero are retained and labelled 0.",
+        "A reference estimate of zero is labelled 0.",
         *([_PAPER_POINT_TARGET_NOTE] if tgt_col else []),
         *_CARRIAGE_TARGET_SOURCE_NOTES,
     ]
@@ -6567,7 +6573,7 @@ def make_supplementary_figure_s8_infection_outcome_pathway(
 # Supplementary Table S2. Detailed bacterium-drug resistance benchmarks
 # ---------------------------------------------------------------------------
 
-_ST2_TITLE = "Supplementary Table S2. Detailed bacterium-drug resistance benchmarks, 2022\u20132025"
+_ST2_TITLE = "Supplementary Table S2. Review-informed resistance estimates by bacterium and drug, 2022\u20132025"
 _ST2_STEM = _report_stem("make_supplementary_table_s2_resistance_benchmarks")
 _ST2_REQUIRED_COLUMNS = [
     "Bacteria",
@@ -6858,8 +6864,8 @@ def _st2_display_table(summary: pd.DataFrame, multiple_runs: bool) -> pd.DataFra
                 lambda row: _st2_format_interval(row["inf_sim_p5"], row["inf_sim_p95"]),
                 axis=1,
             ),
-            "Infection resistance target (%)": summary["inf_target"].map(_st2_format_number),
-            "Infection resistance difference, median simulation minus target (pp)": summary[
+            "Infection resistance review-informed estimate (%)": summary["inf_target"].map(_st2_format_number),
+            "Infection resistance difference, median simulation minus reference estimate (pp)": summary[
                 "infection_resistance_delta_pp"
             ].map(_st2_format_number),
             "Absolute infection-resistance difference (pp)": summary[
@@ -6870,8 +6876,8 @@ def _st2_display_table(summary: pd.DataFrame, multiple_runs: bool) -> pd.DataFra
                 lambda row: _st2_format_interval(row["avg_sim_p5"], row["avg_sim_p95"]),
                 axis=1,
             ),
-            "Average resistant level target (%)": summary["avg_target"].map(_st2_format_number),
-            "Average resistant-level difference, median simulation minus target (pp)": summary[
+            "Average resistant level review-informed estimate (%)": summary["avg_target"].map(_st2_format_number),
+            "Average resistant-level difference, median simulation minus reference estimate (pp)": summary[
                 "avg_resistant_level_delta_pp"
             ].map(_st2_format_number),
             "Microbiome/carriage resistance simulation median (%)": summary["micro_sim_median"].map(_st2_format_number),
@@ -6892,16 +6898,16 @@ def _st2_display_table(summary: pd.DataFrame, multiple_runs: bool) -> pd.DataFra
         "Drug": summary["drug"],
         "Drug class": summary["drug_class"],
         "Infection resistance, simulation (%)": summary["inf_sim_median"].map(_st2_format_number),
-        "Infection resistance, target (%)": summary["inf_target"].map(_st2_format_number),
-        "Infection resistance difference, simulation minus target (pp)": summary[
+        "Infection resistance, review-informed estimate (%)": summary["inf_target"].map(_st2_format_number),
+        "Infection resistance difference, simulation minus reference estimate (pp)": summary[
             "infection_resistance_delta_pp"
         ].map(_st2_format_number),
         "Absolute infection-resistance difference (pp)": summary[
             "abs_infection_resistance_delta_pp"
         ].map(_st2_format_number),
         "Average resistant level, simulation (%)": summary["avg_sim_median"].map(_st2_format_number),
-        "Average resistant level, target (%)": summary["avg_target"].map(_st2_format_number),
-        "Average resistant-level difference, simulation minus target (pp)": summary[
+        "Average resistant level, review-informed estimate (%)": summary["avg_target"].map(_st2_format_number),
+        "Average resistant-level difference, simulation minus reference estimate (pp)": summary[
             "avg_resistant_level_delta_pp"
         ].map(_st2_format_number),
         "Microbiome/carriage resistance, simulation (%)": summary["micro_sim_median"].map(_st2_format_number),
@@ -6935,7 +6941,7 @@ def _st2_largest_differences_table(summary: pd.DataFrame) -> pd.DataFrame:
         "Drug": eligible["drug"],
         "Drug class": eligible["drug_class"],
         "Infection resistance simulation (%)": eligible["inf_sim_median"].map(_st2_format_number),
-        "Infection resistance target (%)": eligible["inf_target"].map(_st2_format_number),
+        "Infection resistance review-informed estimate (%)": eligible["inf_target"].map(_st2_format_number),
         "Difference (pp)": eligible["infection_resistance_delta_pp"].map(_st2_format_number),
         "Absolute difference (pp)": eligible["abs_infection_resistance_delta_pp"].map(_st2_format_number),
         "Flags": eligible["original_flags"],
@@ -6945,9 +6951,9 @@ def _st2_largest_differences_table(summary: pd.DataFrame) -> pd.DataFrame:
 def _st2_flag_legend_html() -> str:
     legend = pd.DataFrame([
         ("negligible potency", "Baseline potency was too low for the benchmark row to be meaningful."),
-        ("missing infection-resistance target", "No infection-resistance target value was encoded for the row."),
+        ("missing infection-resistance target", "No resistance estimate was available for this row."),
         ("missing infection-resistance simulation", "The simulation infection-resistance metric was not defined or calculable."),
-        ("missing average resistant-level target", "No target value was encoded for the average resistant-level metric."),
+        ("missing average resistant-level target", "No reference estimate was supplied for this average."),
         ("no resistant infections for average metric", "Average resistant level is not meaningful because no resistant infection-days were observed."),
         ("low resistant sample", "Resistant infection-days were below 50 or the original summary flagged a low sample."),
         ("low infection-days", "Infection-days were below 100."),
@@ -6955,7 +6961,7 @@ def _st2_flag_legend_html() -> str:
         ("missing microbiome denominator", "Carrier-days were missing, so microbiome/carriage resistance is not interpretable."),
         ("missing carrier-days", "Carrier-day denominator was missing."),
         ("expanded window", "The original calibration summary flagged an expanded observation window."),
-        ("target value varied across runs", "Targets differed across supplied calibration summaries; the first non-missing target is displayed."),
+        ("target value varied across runs", "Estimates differed across the supplied summaries. The first available estimate is shown."),
         ("no caveat", "No derived caveat was added."),
     ], columns=["Derived flag", "Meaning"])
     return "<h2>Flag Legend</h2>\n" + _html_table(legend)
@@ -6967,10 +6973,10 @@ def _st2_notes_html(multiple_runs: bool, missing_columns: list[str], target_inco
         "calibration_summary_*.txt is an internal diagnostic file and is not required to interpret this page.",
         "Values refer to the shared calibration window reported in the source calibration summaries.",
         "Infection resistance simulation (%) is the simulated percentage of infection-days for the bacterium-drug combination classified as resistant.",
-        "Infection resistance target (%) is the target or benchmark value used for calibration comparison where available. "
+        "Review-informed reference estimates are available for some bacterium–drug pairs. "
         "A percentage of clinical isolates does not measure the same quantity as a percentage of simulated infection-days.",
         "Average resistant level is the mean <code>any_r</code> among resistant infection-days, shown as a percentage of the model's 0\u20131 scale. "
-        "Its targets are model benchmarks, not MIC values or surveillance measurements. "
+        "The corresponding reference estimates apply to this model scale. They cannot be interpreted as MIC values. "
         "Rows with no resistant infections do not have a meaningful average resistant level.",
         "Microbiome resistance simulation (%) describes simulated resistance in the microbiome/carriage reservoir and is not clinical isolate resistance.",
         "Infection-days, resistant infection-days, and carrier-days are the denominators used for infection resistance, average resistant-level, and microbiome-resistance summaries respectively.",
@@ -6980,8 +6986,8 @@ def _st2_notes_html(multiple_runs: bool, missing_columns: list[str], target_inco
         "Missing values indicate that the metric was not defined, not targeted, or not calculable for that bacterium-drug combination. "
         "In the day-count columns a dash can also mean zero, because the source summaries write both the same way.",
         "This table is detailed calibration support. It should not be interpreted as an independent surveillance dataset.",
-        "Detailed bibliographic source attribution for each target value is not encoded in the generated calibration outputs and is therefore not shown here.",
-        "Rows excluded from the largest-differences summary because simulation or target values are missing are still retained in the full table.",
+        "The historical register does not identify a primary study for every review-informed estimate.",
+        "The full table retains rows with missing simulation values or reference estimates.",
     ]
     if multiple_runs:
         notes.append(
@@ -6996,8 +7002,8 @@ def _st2_notes_html(multiple_runs: bool, missing_columns: list[str], target_inco
         notes.append("Missing expected source columns in at least one parsed table: " + ", ".join(missing_columns) + ".")
     if target_inconsistency_count:
         notes.append(
-            f"{target_inconsistency_count} row{'s' if target_inconsistency_count != 1 else ''} had target values that varied across runs; "
-            "the first non-missing target is displayed and the row is flagged."
+            f"{target_inconsistency_count} row{'s' if target_inconsistency_count != 1 else ''} had reference estimates that varied across runs. "
+            "The first available estimate is shown and the row is flagged."
         )
     notes.extend(source_notes("", table=True))
     return _html_footnotes(notes)
@@ -7014,7 +7020,7 @@ def _st2_meta_box(agg: dict | None, stats: dict[str, object]) -> str:
         f"<strong>Bacterium-drug rows:</strong> {stats['n_rows']:,}",
         f"<strong>Bacteria:</strong> {stats['n_bacteria']:,}",
         f"<strong>Drugs:</strong> {stats['n_drugs']:,}",
-        f"<strong>Rows with infection simulation and target:</strong> {stats['n_complete_inf']:,}",
+        f"<strong>Rows with simulation and reference estimate:</strong> {stats['n_complete_inf']:,}",
         f"<strong>Negligible potency rows:</strong> {stats['n_negligible']:,}",
         f"<strong>Low resistant-sample rows:</strong> {stats['n_low_resistant_sample']:,}",
     ]
@@ -7110,7 +7116,7 @@ def make_supplementary_table_s2_resistance_benchmarks(
     body += _back_link()
     body += f"<h1>{_ST2_TITLE}</h1>\n"
     body += (
-        "<p class='subtitle'>Detailed bacterium-drug resistance benchmark rows parsed "
+        "<p class='subtitle'>Simulated resistance and review-informed estimates by bacterium and drug, drawn "
         "from the supplied calibration summaries.</p>\n"
     )
     body += _st2_meta_box(agg, stats)
@@ -7125,11 +7131,11 @@ def make_supplementary_table_s2_resistance_benchmarks(
     body += "<h2>Largest Absolute Infection-Resistance Differences</h2>\n"
     body += (
         "<p class='note'>Rows in this compact summary require both non-missing simulation and "
-        "target infection-resistance values. All rows remain included in the full table below.</p>\n"
+        "reference estimates of infection resistance. The full table below retains every row.</p>\n"
     )
     body += _html_table(largest_table)
 
-    body += "<h2>Full Detailed Resistance Benchmark Table</h2>\n"
+    body += "<h2>Resistance by bacterium and drug</h2>\n"
     body += (
         "<div style='overflow-x:auto; max-height:78vh; border:1px solid #ddd; "
         "padding:0 4px; margin-bottom:14px;'>\n"
@@ -7811,14 +7817,14 @@ def _sf2_panel_d(axis, markers):
         axis.annotate(limits, (marker.high, y - .19), xytext=(6, 0), textcoords="offset points",
                       va="center", fontsize=8, color="#444444")
         table.append({"Marker": marker.label, "Population prevalence": label,
-                      "Working estimate (range)": limits, "Runs": len(values)})
+                      "Review-informed estimate (plausible range)": limits, "Runs": len(values)})
     axis.set_yticks(range(len(carriage.MARKERS)), [m.label for m in reversed(carriage.MARKERS)], fontsize=9)
     axis.set_xlim(0, axis.dataLim.xmax * 1.22)
     axis.set_xlabel("Percentage of all living people carrying the organism with the indicated resistance effect")
     axis.set_title("D. Selected resistant carriage markers in the whole population",
                    loc="left", fontsize=10, fontweight="bold")
     axis.legend(handles=[mpatches.Patch(color=_PAPER_SIM_COLOUR, label="Simulation"),
-                         mpatches.Patch(color="#999999", label="Plausibility reference")],
+                         mpatches.Patch(color="#999999", label="Review-informed estimate")],
                 fontsize=8, loc="lower right", frameon=False)
     axis.spines[["top", "right"]].set_visible(False)
     axis.grid(axis="x", linewidth=.35, alpha=.45)
@@ -8023,7 +8029,7 @@ def make_supplementary_figure_s2_microbiome_resistance_reservoir(
             "Ceftriaxone, flucloxacillin and vancomycin resistance effects approximate ESBL-producing "
             "E. coli, MRSA and vancomycin-resistant E. faecium respectively. Positive model effects can "
             "differ from laboratory phenotypes. VRE studies can include other enterococci.",
-            "Grey whiskers are judgement ranges. Burgundy whiskers show 5th–95th percentiles across "
+            "Grey whiskers show review-informed plausible ranges. Burgundy whiskers show 5th–95th percentiles across "
             "repeated runs. Source populations differ in age, sampling, body site and healthcare contact.",
         ])
         if any(m and m["omitted"] for m in markers):
@@ -10348,18 +10354,19 @@ def _episode_run_note(cohorts):
             "A dash denotes no denominator or no supplied reference interval.")
 
 
-_S9_ID = "make_supplementary_figure_s9_clinical_pathways"
-_S9_MESSAGE = "S9 requires complete 2022–2025 episode pathway counts in the calibration snapshot."
+# Keep the original Job Runner ID when changing a report's printed number.
+_F16_ID = "make_supplementary_figure_s9_clinical_pathways"
+_F16_MESSAGE = "Figure 16 requires complete 2022–2025 episode pathway counts in the calibration snapshot."
 
 
-def make_supplementary_figure_s9_clinical_pathways(agg: dict, out_dir: Path, *, runs=None):
-    stem = _report_stem(_S9_ID)
-    title = _REPORTS[_S9_ID]["title"]
+def make_figure_16_clinical_pathways(agg: dict, out_dir: Path, *, runs=None):
+    stem = _report_stem(_F16_ID)
+    title = _REPORTS[_F16_ID]["title"]
     cohorts = pathway_figures.cohorts(agg, runs)
     if not cohorts:
-        _save_figure(None, out_dir, stem, title, _S9_MESSAGE, [], status="unavailable")
+        _save_figure(None, out_dir, stem, title, _F16_MESSAGE, [], status="unavailable")
         return
-    fig, organisms, sites, pairs = pathway_figures.supplementary(cohorts)
+    fig, organisms, sites, pairs = pathway_figures.clinical_pathways(cohorts, title=title)
     _save_figure(
         fig, out_dir, stem, title,
         "Outcomes by primary site and organism. Percentages use the eligible episodes in each column.",
@@ -10374,7 +10381,7 @@ def make_supplementary_figure_s9_clinical_pathways(agg: dict, out_dir: Path, *, 
             "illness and can appear for more than one organism. The calibration summary also counts "
             "sepsis without symptoms and separates death causes.",
             _episode_run_note(cohorts),
-            "The lower panel compares the model with broad judgement ranges, not statistical intervals. "
+            "The lower panel shows review-informed estimates and plausible ranges based on clinical judgement. "
             "The model's severe flag uses an episode-specific bacterial level threshold during symptoms. "
             "Published studies use different clinical scores, age groups, settings and follow-up times. "
             "The urinary group includes upper and lower infections. Enteric studies may cover only foodborne illness.",
@@ -10413,7 +10420,7 @@ def make_figure_13_active_infection_incidence(
             "Panel B uses symptomatic gastrointestinal episodes at site 7 and symptomatic urinary "
             "episodes at site 1 across all organisms. Typhoid and invasive Salmonella include "
             "symptoms or sepsis at any primary site. These provisional comparisons do not affect scoring.",
-            "Global 2021 references per 100 use 7,919,937,187 people. The external intervals describe "
+            "The 2021 review-informed estimates per 100 use a global population of 7,919,937,187. The intervals describe "
             "source uncertainty. The 2022–25 simulations are compared on a person-year basis. "
             + source_links("world ferg uti typhoid invasive"),
             "The Campylobacter estimate covers more species than C. jejuni. The E. coli GI point "
@@ -10542,7 +10549,7 @@ def make_figure_13_active_infection_incidence(
             else "Points show one simulation run."
         ) + axis_note,
         "Values come from Infection simulation (%) in each calibration summary. "
-        "Calibration targets are not shown.",
+        "No reference estimates are shown.",
     ]
     if runs is None:
         footnotes.append(
@@ -10740,8 +10747,8 @@ def _figure_20_summarise_rows(rows: pd.DataFrame) -> tuple[pd.DataFrame, list[st
         target_first = target_values[0] if target_values else np.nan
         if len({round(v, 8) for v in target_values if np.isfinite(v)}) > 1:
             notes.append(
-                f"Target H:C ratio varied across runs for {group['Bacterium display'].iloc[0]}; "
-                "the first non-missing target value is shown."
+                f"The reference H:C ratio varied across runs for {group['Bacterium display'].iloc[0]}. "
+                "The first available estimate is shown."
             )
 
         row: dict[str, object] = {
@@ -11037,7 +11044,7 @@ def make_figure_20_serious_r_by_hospital_community(
         "Hospital serious-R (%)": plot_summary["hospital_median"].map(_figure_20_format_percent),
         "Community serious-R (%)": plot_summary["community_median"].map(_figure_20_format_percent),
         "Sim H:C ratio": plot_summary["sim_hc_ratio_median"].map(_figure_20_format_ratio),
-        "Target H:C ratio": plot_summary["target_hc_ratio"].map(_figure_20_format_ratio),
+        "Review-informed H:C ratio": plot_summary["target_hc_ratio"].map(_figure_20_format_ratio),
     })
 
     summary_box = _figure_20_summary_box(parsed_summaries, n_runs)
@@ -11066,8 +11073,8 @@ def make_figure_20_serious_r_by_hospital_community(
     ] if stacked.any() else []
     footnotes = [
         _F20_MARKER_NOTE,
-        "The target H:C ratio is a shared, expert-informed comparison for any resistance. "
-        "It is not a separate benchmark for the marker-specific percentages.",
+        "The review-informed hospital-to-community ratio applies to any resistance. "
+        "The marker-specific percentages have no separate reference estimates.",
         "A missing hospital or community point means that the corresponding denominator was "
         "unavailable or zero in the summary.",
         *stacked_note,
@@ -11574,7 +11581,7 @@ def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict
     note = ("Each percentage uses the sum of deaths divided by the sum of new episodes "
             f"across {len(included)} included run(s). Each episode has 30 complete days of follow-up.")
     notes = [
-        "The shaded bands are broad reference ranges for resistant infections. WHO includes 30-day "
+        "The shading shows WHO mortality categories for resistant infections. These categories do not express statistical uncertainty. WHO includes 30-day "
         "and in-hospital mortality. Differences in patient mix and follow-up limit direct comparison.",
         "Resistance is classified at acquisition using the model marker in the table. "
         "A stored resistance value above 0.001 defines the resistant group (R). The remaining "
@@ -11637,7 +11644,14 @@ def make_index(agg: dict, out_dir: Path) -> None:
 
     body  = _html_head("Paper Outputs — AMR Simulation")
     body += "<h1>AMR simulation results</h1>\n"
-    body += "<p>These comparisons do not fit parameters or establish predictive accuracy.</p>\n"
+    body += (
+        "<p>We compare simulated outcomes with <strong>review-informed reference estimates</strong> "
+        "from published studies, surveillance, disease burden estimates and clinical judgement. "
+        "Some comparisons are highly uncertain. Figure notes distinguish published intervals, "
+        "review-informed plausible ranges, WHO mortality bands and variation between runs.</p>"
+        "<p>Examine the pattern, size and direction of discrepancies as well as the proportion within range. "
+        "These comparisons do not fit parameters or establish predictive accuracy.</p>\n"
+    )
     body += f"<p class='note'>Runs included: {n}</p>\n"
     meta = agg.get("meta", {})
     if meta.get("summary_reference_set"):
@@ -11650,7 +11664,7 @@ def make_index(agg: dict, out_dir: Path) -> None:
         body += "<p>These snapshots do not identify a reference set. Check the original run records before comparing results.</p>\n"
     if (out_dir / RANGE_PAGE).is_file():
         body += (
-            f"<p><a href='{RANGE_PAGE.as_posix()}'>Plausible ranges supplied for the targets</a> "
+            f"<p><a href='{RANGE_PAGE.as_posix()}'>Reference estimates and ranges in the register</a> "
             "are for display only.</p>\n"
         )
     failed = sections.count(f"<strong>{_PAGE_STATUS['error']}</strong>")
@@ -11668,22 +11682,54 @@ def make_index(agg: dict, out_dir: Path) -> None:
 # Entry point
 # ---------------------------------------------------------------------------
 
+_RANGE_TITLE = "Review-informed reference estimates and ranges"
+
+
+def _display_register(ranges: pd.DataFrame) -> pd.DataFrame:
+    """Provide plain-language labels while preserving the versioned data."""
+    display = ranges.copy()
+    display["provenance_class"] = display["provenance_class"].replace({
+        "published_source_range": "Published estimate",
+        "source_informed_transformed": "Derived estimate",
+        "expert_best_guess_placeholder": "Provisional modelling assumption",
+        "structural_design": "Model design constraint",
+    })
+    display["interval_kind"] = display["interval_kind"].replace({
+        "published_uncertainty_range": "Published uncertainty interval",
+        "derived_plausible_range": "Derived plausible range",
+        "expert_plausible_range": "Review-informed plausible range",
+        "design_constraint": "Model design constraint",
+    })
+    return display.rename(columns={
+        "target_set_version": "Version", "target_family": "Measure group",
+        "target_key": "Key", "target_label": "Measure", "target_year": "Reference year",
+        "central_value": "Reference estimate", "plausible_lower": "Lower",
+        "plausible_upper": "Upper", "unit": "Unit", "interval_kind": "Type of range",
+        "provenance_class": "Basis of estimate", "source_id": "Source ID",
+        "source_url_or_doi": "Source", "range_method": "Range method",
+        "rationale": "Rationale", "last_reviewed": "Last reviewed",
+    }).map(lambda value: escape(str(value)) if isinstance(value, str) else value)
+
+
 def make_calibration_target_range_registry(agg: dict, out_dir: Path) -> None:
     ranges = agg.get("calibration_target_ranges", pd.DataFrame())
     if not isinstance(ranges, pd.DataFrame) or ranges.empty:
         return
-    body = _html_head("Calibration target plausible ranges")
+    body = _html_head(_RANGE_TITLE)
     body += _back_link()
-    body += "<h1>Calibration target plausible ranges</h1>\n"
+    body += f"<h1>{_RANGE_TITLE}</h1>\n"
     body += (
-        "<p class='note'>Display-only table of explicitly supplied valid ranges; "
-        "these bounds do not enter calibration scores or acceptance gates. Targets "
-        "not listed remain point-only because no range was supplied. Target ranges "
-        "and simulation run-to-run uncertainty are distinct quantities. Central values "
-        "come from the supplied registry and can differ from the reference values used "
-        "elsewhere in this report.</p>\n"
+        "<p>Published estimates retain the source's uncertainty interval where available. "
+        "Derived estimates use a conversion or extrapolation. Review-informed estimates may combine "
+        "several sources with judgement. A provisional modelling assumption indicates limited direct evidence. "
+        "A plausible range has no specified statistical coverage.</p>"
+        "<p class='note'>These bounds do not enter calibration scores or acceptance gates. "
+        "Estimates not listed remain point-only in this register. The historical entries can differ from the reference values "
+        "used in the figures. For example, the daily user comparison in Figure 1 uses a sensitivity range "
+        "and Figure 2 uses separate class-level ranges. The figure notes give the applicable definitions. "
+        "Variation across simulation runs is reported separately.</p>\n"
     )
-    body += _html_table(ranges)
+    body += _html_table(_display_register(ranges))
     body += "</body></html>"
     _save(out_dir / RANGE_PAGE, body)
 
@@ -12019,6 +12065,7 @@ def _paper_calls(
             make_figure_14_infection_deaths_by_region_age, runs, out, agg=agg,
         ),
         "make_figure_15_case_fatality": _PaperCall(make_figure_15_case_fatality, csv_paths, out, agg=agg),
+        _F16_ID: _PaperCall(make_figure_16_clinical_pathways, agg, out, runs=runs),
         "make_supplementary_figure_s1_potential_activity_retained": _PaperCall(
             make_supplementary_figure_s1_potential_activity_retained, csv_paths, out, agg=agg,
             columns=[_SF1_NUMERATOR_COLUMN, _SF1_DENOMINATOR_COLUMN], allow_placeholder=not worker,
@@ -12041,7 +12088,6 @@ def _paper_calls(
             make_supplementary_figure_s8_infection_outcome_pathway, csv_paths, out, agg=agg,
             columns=_ST1_REQUIRED_VECTOR_COLUMNS,
         ),
-        _S9_ID: _PaperCall(make_supplementary_figure_s9_clinical_pathways, agg, out, runs=runs),
         "make_figure_6_resistance_trend": _PaperCall(make_figure_6_resistance_trend, csv_paths, out),
         "make_figure_6c_serious_r_trend_by_bacterium": _PaperCall(
             make_figure_6c_serious_r_trend_by_bacterium, csv_paths, out,
@@ -12133,7 +12179,7 @@ def _single_resistance_page(
             return None, [f"Simulation only ({len(rows)})"]
         if same_run is not None and any("reference_basis" in item and _paper_number(item["target"]) is not None
                                         for item in rows):
-            return None, [f"Placeholders only ({len(rows)})"]
+            return None, [f"Reference estimates only ({len(rows)})"]
         return _NO_F2_PAIR, []
     return None, [f"Matched classes ({paired})", f"Classes without a numeric pair ({len(rows) - paired})"]
 
@@ -12159,9 +12205,9 @@ def _single_page_eligibility(
         if any(carriage.rates(observations, marker) for marker in carriage.MARKERS):
             panels.append("resistant carriage in the population")
         return (None, panels) if panels else (_SF2_REQUIRED_MESSAGE, [])
-    elif name == _S9_ID:
+    elif name == _F16_ID:
         if not pathway_figures.cohorts(agg, parsed):
-            return _S9_MESSAGE, []
+            return _F16_MESSAGE, []
     elif name == "make_figure_13_active_infection_incidence":
         if pathway_figures.cohorts(agg, parsed):
             return None, []

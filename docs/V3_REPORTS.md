@@ -9,10 +9,29 @@ columns of the main CSV. If you maintain the paper reports, see
 
 ## What the comparisons mean
 
-The AMR model has never been scientifically calibrated. Each simulation uses the
-parameters from its run configuration. The reports compare the resulting
-outputs with a fixed reference set. They do not fit parameters or establish
-how accurately the model predicts observations.
+The reports compare simulated outcomes with **review-informed reference estimates**.
+These draw on published studies, surveillance, estimates of disease burden
+and clinical judgement. Some estimates are highly uncertain. In legends,
+**review-informed estimate** is the short form.
+
+Read each range according to its source. Published uncertainty intervals
+retain the meaning given by the study. Derived estimates involve a conversion
+or extrapolation. A **review-informed plausible range** expresses judgement
+about the values the underlying quantity could plausibly take. We identify
+provisional modelling assumptions where direct evidence is limited. Country
+interquartile ranges, WHO mortality bands and variation across simulation
+runs each answer different questions.
+
+For the framework paper, the principal comparisons are Figures 1–5, 13 and
+16. Inspect the size and direction of discrepancies and whether the model
+reproduces patterns across organisms, drug classes and care settings.
+A large proportion within broad ranges can conceal a poor pattern. Figures
+6–10, 14, 15, S2 and S5 support this assessment. Figures 11–12 are
+descriptive. See [the calibration approach](../model_description/v3/MODEL_DESCRIPTION.md#calibration-review-for-the-framework-paper).
+
+The report generator does not fit parameters or establish predictive accuracy.
+The existing file names, field names and score labels containing `target`
+remain stable for readers of the calibration summary and CSV files.
 
 The names `calibration_summary`, “Calibration Snapshot” and “Acceptance
 Gates” are retained for readers of earlier results. A passing check means
@@ -120,7 +139,7 @@ Summary** uses infection-days consistently. The added references support
 clinical interpretation and do not enter the calibration score.
 
 **Stage 5A(vii).** Schema 16 introduced the two admission counters. The [field definitions](v3_full_output_reporting_reference.md#hospital-admissions)
-distinguish actual person entries from the episode-level admissions in S9.
+distinguish actual person entries from the episode-level admissions in Figure 16.
 Search the snapshot for **Hospital utilisation and clinical severity**.
 This section uses the same 1,460 baseline days as the headline. It shows
 person counts, annualised rates, approximate stay, occupancy, antibiotic use
@@ -140,14 +159,14 @@ its opening counts are missing. Do not combine old and new snapshots.
 
 **Stage 5A(iv).** The current summary has an additional versioned section
 `Antibiotic use observations (5Aiv-v1)` containing the totals behind Figures
-1 and 3. The frozen v2 reference files still document the historical targets.
+1 and 3. The frozen v2 reference files still document the historical reference estimates.
 The revised consumption checks are separate and unscored. Use the same code
 revision and complete 2022–2025 window for each run in a report.
 
 **Stage 5A(ii)(b).** Use a fresh schema-17 baseline run for the complete
 clinical comparisons. Search its calibration snapshot for **Clinical pathways
-by organism and primary syndrome**. The final counts table supplies both Figure
-13 and S9 for local or Job Runner analysis. The episode vector precedes the four antibiotic and two admission counters. The scientific inputs, clinical decisions and regional CSV are unchanged.
+by organism and primary syndrome**. The final counts table supplies Figures 13 and 16
+for local and Job Runner analysis. The episode vector precedes the four antibiotic and two admission counters. The scientific inputs, clinical decisions and regional CSV are unchanged.
 
 [Stage 4C(ii)(c)](../model_description/v3/MODEL_DESCRIPTION.md#bloodstream-involvement-and-clinical-evidence) adds ten daily syndrome event counts and the [bloodstream window](v3_full_output_reporting_reference.md#bloodstream-window) to the main CSV. **Syndrome Incidence Breakdown** counts every accepted infection, including two organisms acquired by one person on the same day. The earlier person counts remain available. Search the calibration text for **Bloodstream involvement among infections** to see rates by organism, the distribution of primary sites among bloodstream cases and the proportion of infections at each site that spread. The latter two measures have different denominators.
 
@@ -159,7 +178,7 @@ by organism and primary syndrome**. The final counts table supplies both Figure
 
 [Stage 4A treatment outputs](v3_full_output_reporting_reference.md#external-treatment-and-recovery) are in the main CSV and the calibration text report. The 42 organism positions are retained. Two are reserved and excluded from clinical comparisons. The 40 active incidence references sum to 19.8364% per year. Drug shares include external treatment. Stage 5A(iv) removes daily users and drug-class shares from the diagnostic score. Scores should only be compared within the same model and reporting revision.
 
-The current definition, `amr.v3.summary.v2`, takes its targets from commit
+The current definition, `amr.v3.summary.v2`, takes its numerical references from commit
 `c437b6721039a0a21d61745ce94d68e81a767003` and compares them with current
 model output. The [reference manifest](../data/v3/v3_summary_references_v2.json)
 pins eleven reference files in `data/v3/` by size and SHA-256. Updating the
@@ -168,14 +187,14 @@ set requires a new definition, a new manifest and a review. The
 archived for reproducibility. Use the original checkout for its reports.
 Do not combine snapshots or compare scores across definitions.
 
-| Annual or daily comparison | Point | Display range |
+| Annual or daily comparison | Review-informed estimate | Range and interpretation |
 |---|---:|---:|
-| Infection deaths per year (millions) | 7.7 | 5.7–10.2 |
-| People on antibiotics on an average day (millions) | Unscored | 100–170 (sensitivity) |
-| Annual infection incidence (%) | 20 | 15–30 |
-| Bacterial sepsis episodes per year (millions) | 70 | 50–100 |
+| Infection deaths per year (millions) | 7.7 | 5.7–10.2, published 95% uncertainty interval |
+| People on antibiotics on an average day (millions) | 135, illustrative midpoint only | 100–170, sensitivity range |
+| Days with new bacterial infections per 100 person-years | 20 | 15–30, plausible range |
+| Bacterial sepsis episodes per year (millions) | 70 | 50–100, plausible range |
 
-The death benchmark covers 33 bacterial pathogens in GBD 2019. The model covers
+The death estimate covers 33 bacterial pathogens in GBD 2019. The model covers
 a different set and excludes deaths involving only H. pylori or MDR-TB from
 the headline. The organism mortality score also excludes these two rows.
 Stage 4A excludes both from infection and carriage comparisons. The sepsis point and
@@ -238,13 +257,13 @@ earlier results and do not mean that the model has been calibrated.
 | Figure 13 | Acquisition and symptomatic incidence, plus selected clinical comparisons |
 | Figure 14 | Infection deaths by region and by age group |
 | Figure 15 | All-cause 30-day case fatality by resistance group, with WHO mortality bands |
+| Figure 16 | Clinical course and outcomes of bacterial infections by bacterium |
 | Supplementary Figure S1 | Potential activity retained across available drugs |
 | Supplementary Figure S2 | Resistance carried in the microbiome |
 | Supplementary Figure S3 | Infection incidence in carriers and non-carriers |
 | Supplementary Figure S5 | Diagnostic testing and targeted treatment |
 | Supplementary Figure S6 | Number of new infections behind the percentages |
 | Supplementary Figure S8 | Infection outcomes, with a detailed table |
-| Supplementary Figure S9 | Clinical course by bacterium and syndrome, with death causes in the annual counts table |
 | Diagnostic page 6A | Overall resistance trends |
 | Diagnostic page 6C | Serious-resistance trends by bacterium (unavailable with the current output) |
 
@@ -270,9 +289,9 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
 - **Figure 1** shows the illustrative midpoint of 135 million daily antibiotic
   users with the 100–170 million sensitivity range. It remains unscored.
 - **Figure 4** uses the registered uncertainty bounds for published mortality
-  estimates and plausibility bounds for derived estimates and placeholders.
+  estimates and plausible ranges for derived estimates and provisional modelling assumptions.
   Lighter grey indicates less direct evidence. Outcomes without a suitable
-  target remain descriptive.
+  reference estimate remain descriptive.
 - **Figure 5** divides closing carriage counts by the corresponding living
   population, summed over the observation window. Grey ranges are judgements.
   The [V3 description](../model_description/v3/MODEL_DESCRIPTION.md#carriage-and-resistant-carriage-in-figure-5-and-supplementary-figure-s2)
@@ -287,7 +306,7 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   A person on two drugs for one day contributes two drug-days. Nalidixic acid
   counts towards both quinolones (J01M) and the denominator. The report
   pools 2022–2025 before taking percentages. Grey bars and whiskers show
-  historical best guesses and their display ranges. The rifamycin reference
+  review-informed estimates and their plausible ranges. The rifamycin reference
   predates the current external TB component. The footnotes compare five
   matched ATC groups with country median DDD shares and interquartile ranges
   and report AWaRe shares separately. Both comparisons exclude rifampicin.
@@ -302,8 +321,7 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
 - **Figures 2i, 2ii and 2iii** retain one pair of bars per class. Burgundy shows
   the mean across eligible drugs of the percentage of active infection-days
   with positive stored `any_r`. Baseline potency must be at least 0.15.
-  Grey shows the best guess from available historical references. The broad
-  judgement ranges are ±20 percentage points for complete coverage and ±30
+  Grey bars show review-informed estimates. The plausible ranges are ±20 percentage points for complete coverage and ±30
   for partial coverage (lighter grey), clipped to 0–100%. They have no role
   in scoring. The footnotes explain why tested isolates differ from all
   infection-days. They compare selected WHO GLASS 2023 estimates with the
@@ -335,7 +353,8 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   provisional 2021 references. The four-group E. coli estimate is for GI disease only.
   The historical acquisition comparisons and score are unchanged. Earlier snapshots
   without the cohort can show acquisitions only. Mixed coverage is rejected.
-- **Supplementary Figure S9** uses the same counts. The lower panel checks
+- **Figure 16** uses the same episode counts as Figure 13. Summaries with
+  the former Supplementary Figure S9 heading remain readable. The lower panel checks
   severe symptoms in gastrointestinal illness and first admissions during
   gastrointestinal, urinary, Campylobacter and Shigella episodes. Grey
   intervals are broad judgements. Multiple infections can share an admission.
@@ -387,7 +406,7 @@ prescribed for that bacterium. The page needs the matching daily CSV and is
 separate from Figure 12. It is saved as
 `Figures/Diagnostic__antibiotic_exposure_by_bacterium.html`.
 
-### Target ranges
+### Review-informed reference estimates and ranges
 
 For verified current snapshots, the paper command automatically publishes the
 158 ranges after checking the central values, years and units against the
@@ -553,7 +572,8 @@ Leave `schema` as it is.
   if the report becomes required again.
 
 Keep the `id` of an existing report even if its printed number changes. For
-example, the ID of Figure 8 contains `figure_7`.
+example, the ID of Figure 8 contains `figure_7` and Figure 16 retains the
+original `make_supplementary_figure_s9_clinical_pathways` ID.
 
 **Runner change needed first.** Job Runner must support these before you use them.
 

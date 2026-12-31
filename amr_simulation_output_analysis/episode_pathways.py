@@ -1,4 +1,4 @@
-"""Validated 2022–25 acquisition cohort for the summary, Figure 13 and S9."""
+"""Validated 2022–25 acquisition cohort for the summary and Figures 13 and 16."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,7 +10,9 @@ import pandas as pd
 
 COLUMN = "episode_pathway_window"
 TITLE = "Clinical pathways by organism and primary syndrome"
-COUNTS = "Episode counts for Figures 13 and S9"
+COUNTS = "Episode counts for Figures 13 and 16"
+# The underlying counts were unchanged when the clinical figure was promoted.
+LEGACY_COUNTS = "Episode counts for Figures 13 and S9"
 SITES = ("Urinary", "Skin / soft tissue", "Respiratory", "Bloodstream / systemic",
          "Intra-abdominal", "CNS", "Gastrointestinal", "Genital / pelvic", "Bone / joint", "Other")
 RESERVED = {"helicobacter_pylori", "mdr_mycobacterium_tuberculosis"}
@@ -220,7 +222,7 @@ def parse_counts(lines):
     if not lines:
         return None
     lines = [l.strip() for l in lines if l.strip()]
-    if (len(lines) != 423 or lines[0] != COUNTS or
+    if (len(lines) != 423 or lines[0] not in (COUNTS, LEGACY_COUNTS) or
             not re.fullmatch(r"2022-2025 [0-9]{1,18} [0-9]{1,15}", lines[1]) or
             lines[2].split() != ["organism", "site", *FIELDS]):
         raise ValueError("Incomplete episode pathway section")

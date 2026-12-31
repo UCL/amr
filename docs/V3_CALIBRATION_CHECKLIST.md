@@ -38,7 +38,7 @@ Use after structural development. Record the commit, resolved settings, calendar
 
 ## Diagnostic comparisons after Stage 5A(viii)
 
-- [ ] Check each S5 attendance denominator against the same primary site in S9. Compare urinary, gastrointestinal and respiratory identification and AST availability. Review admissions alongside these percentages.
+- [ ] Check each S5 attendance denominator against the same primary site in Figure 16. Compare urinary, gastrointestinal and respiratory identification and AST availability. Review admissions alongside these percentages.
 - [ ] Check first targeted starts with and without an available AST panel, time of reporting relative to clearance, and orders still without results at death or the cutoff. Use journeys to check effects on continuing prescriptions.
 - [ ] For a later diagnostic policy comparison, use the attended cohort and compare timing from a common clinical event. Check rapid testing with comparable stewardship against the bloodstream evidence listed under S5 in manual section 12.1. A delay from acquisition is different from laboratory turnaround time.
 - [ ] Review Figure 9 background prescribing alongside inpatient targeted use, and the 2024 US CDI surveillance definitions alongside recurrence in the separately planned treatment comparison.

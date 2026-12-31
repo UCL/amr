@@ -100,10 +100,10 @@ persistent STIs, [bone and joint infections](docs/v3_full_output_reporting_refer
 [clinical pathways](docs/v3_full_output_reporting_reference.md#clinical-pathways)
 and diagnostic outcomes over 2022–2025.
 The calibration summary includes hospital utilisation and outcomes by organism
-and primary site. Figure 1 includes the sepsis plausibility range. Supplementary
-Figure S9 compares observed severity and admission percentages with working ranges.
-Figure 13 compares acquisition and symptomatic incidence, with selected
-external references. Supplementary Figure S9 shows the clinical percentages.
+and primary site. Figure 1 includes the sepsis plausibility range. Figure 13
+compares acquisition and symptomatic incidence. Figure 16 shows the clinical
+course and outcomes by bacterium and compares severity and hospital admission
+with review-informed estimates and plausible ranges.
 The [calibration checklist](docs/V3_CALIBRATION_CHECKLIST.md) includes the deferred simulated comparisons. See the [field definitions](docs/v3_full_output_reporting_reference.md#sti-window). A run with the defaults also writes the regional resistance
 CSV, the TOML, effective configuration and a run manifest. Wait for a
 successful exit. Keep the files together. The directory path and Git
@@ -229,7 +229,7 @@ The command does not change the archived reports in the checkout's `paper_tables
 Paper figures have their own numbers, separate from the grouped plots. The
 [report guide](docs/V3_REPORTS.md#paper-tables-and-figures) lists them and explains
 their limits. It also covers the optional antibiotic exposure page and the display-only
-target ranges included with verified snapshots. These pages compare a run with reference values. They do not show
+ranges included with verified snapshots. These pages compare a run with review-informed reference estimates. They do not show
 that the model is calibrated.
 
 ### Reference exports

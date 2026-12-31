@@ -108,7 +108,7 @@ class Figure2SettingTests(unittest.TestCase):
                     self.assertEqual(values.loc[QUINOLONES].tolist(), [quinolones, 30, 1])
                     self.assertEqual(options["stem"], STEMS[setting])
                     self.assertEqual(options["organisms"], [ECOLI])
-                    self.assertIn("All-setting calibration benchmarks", options["title"])
+                    self.assertIn("All-setting review-informed estimates", options["title"])
                     notes = " ".join(options["notes"])
                     self.assertIn("Contributing runs: 2 of 3.", notes)
                     self.assertIn(f"not {setting}-specific", notes)

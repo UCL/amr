@@ -1,4 +1,4 @@
-"""Diagnostic outcomes among attended incident infections in the S9 window."""
+"""Diagnostic outcomes among attended incident infections in the Figure 16 window."""
 from __future__ import annotations
 
 import re

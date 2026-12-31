@@ -286,7 +286,7 @@ class Figure2ComparisonTests(unittest.TestCase):
             data = pd.read_csv(folder / f"{STEMS['2iii']}_comparisons.csv").set_index("Class")
         self.assertCountEqual(bar_labels(svg), ["0.00%", "N/A"])
         self.assertIn("same eligible drugs", html)
-        self.assertIn("Calibration benchmark", svg)
+        self.assertIn("Review-informed estimate", svg)
         self.assertNotIn("surveillance", html.lower() + svg.lower())
         self.assertEqual(data.loc["Other", "n_runs"], 0)
         self.assertTrue(data.loc["Other", ["sim", "target"]].isna().all())

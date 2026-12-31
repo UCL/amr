@@ -136,6 +136,9 @@ class PaperMainFigureTests(unittest.TestCase):
         np.testing.assert_allclose(bar_widths(three)[-2:], [9.950249, 17.910448])
         self.assertIn("model 100.00%, WHO 17.9%", three["text"])
         self.assertIn("Access 100.00%", three["text"])
+        legend = three["figure"].axes[0].get_legend()
+        self.assertIn("Review-informed estimate", [t.get_text() for t in legend.get_texts()])
+        self.assertIn("based on judgement", three["text"])
         self.assertNotIn("<br>", three["text"])
         agg["bacteria_mortality"] = pd.DataFrame({
             "Bacteria": ["acinetobacter baumannii", "bacteroides fragilis"],
@@ -281,7 +284,7 @@ class PaperMainFigureTests(unittest.TestCase):
             with self.subTest(maker=maker.__name__):
                 page = self.render(maker, agg, self.root)
                 self.assertEqual(page["status"], "partial")
-                self.assertIn("Only calibration targets", page["note"])
+                self.assertIn("Only review-informed estimates", page["note"])
                 axis = page["figure"].axes[0]
                 self.assertIn("n=0", axis.get_title() + " ".join(row_labels(axis)))
                 self.assertEqual(len(axis.patches), 1)

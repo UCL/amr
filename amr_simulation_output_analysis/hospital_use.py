@@ -1,7 +1,7 @@
 """Stage 5A(vii) hospital utilisation and episode-level plausibility checks.
 
 All reference ranges are judgements for reporting only. Person admissions
-count entries. Several overlapping infections can share one entry in S9.
+count entries. Several overlapping infections can share one entry in Figure 16.
 """
 import json
 from typing import NamedTuple
@@ -152,7 +152,7 @@ def write_summary(handle, events, exposure, cohort, world):
         f"hospital person-days {exposure['number_in_hospital']:,}, "
         f"ordinary admissions {events[ORDINARY]:,}, drug-triggered admissions {events[DRUG]:,}, "
         f"sepsis episode onsets {events[SEPSIS]:,}.\n"
-        f"{'Measure':<57}{'Simulation':>13}    Working reference (plausible range)\n"
+        f"{'Measure':<57}{'Simulation':>13}    Review-informed estimate (plausible range)\n"
     )
     for name, value, ref in measures(events, exposure, world):
         handle.write(f"{name:<57}{display(value, 3):>13}    {ref.label() if ref else '—'}\n")
@@ -161,7 +161,7 @@ def write_summary(handle, events, exposure, cohort, world):
         "Drug-triggered entries include placement for a hospital drug or an OPAT decision resulting in admission.\n"
         "Hospital status is measured at the start of the day among survivors. Antibiotics are current at day end.\n"
         "Hospital days per admission approximate mean stay. Stays crossing the window and same-day deaths affect this ratio.\n"
-        "Population equivalents and occupancy are related measures. The ranges are judgements, not independent fitting criteria.\n"
+        "Population equivalents and occupancy are related measures. The review-informed plausible ranges reflect clinical judgement.\n"
         "Person-level sepsis onsets use a two-clear-day gap. The 70 million reference is a bacterial subset assumption.\n"
     )
     if cohort is None:
@@ -170,7 +170,7 @@ def write_summary(handle, events, exposure, cohort, world):
     handle.write(
         "\nClinical severity and first admission · unscaled episodes\n"
         "Severe uses all symptomatic episodes. Admissions use symptomatic episodes acquired outside hospital.\n"
-        f"{'Comparison':<40}{'Episodes':>22}{'Observed %':>15}    Reference % (range)\n"
+        f"{'Comparison':<40}{'Episodes':>22}{'Observed %':>15}    Review-informed estimate, % (plausible range)\n"
     )
     for check, (n, d) in zip(CHECKS, measurements(cohort)):
         counts = f"{n:,} / {d:,}"
@@ -193,5 +193,5 @@ def write_summary(handle, events, exposure, cohort, world):
     handle.write(
         "Prior % is the share of admissions preceded by a severe day. It does not estimate admission risk among severe cases.\n"
         "Concurrent infections may share an admission. Association during an episode does not establish the cause of admission.\n"
-        "All clinical ranges are unscored plausibility checks. See Figure 1 and Supplementary Figure S9 for sources.\n"
+        "These ranges inform the clinical review without numerical scoring. See Figures 1 and 16 for sources.\n"
     )

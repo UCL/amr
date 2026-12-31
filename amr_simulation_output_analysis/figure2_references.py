@@ -1,4 +1,4 @@
-"""Display-only class placeholders for Figures 2i, 2ii and 2iii.
+"""Display-only review-informed class estimates for Figures 2i, 2ii and 2iii.
 
 The inputs are historical model estimates. No surveillance series directly
 measures resistance on the model's active infection-days. These judgement
@@ -91,7 +91,7 @@ def _names(values):
 
 
 def annotate(rows, observations):
-    """Each drug contributes once to its placeholder, even with missing runs.
+    """Each drug contributes once to its review-informed estimate, even with missing runs.
 
     Simulation uses all measured eligible members. Reference coverage is
     assessed over eligible members, independently of simulated infections.

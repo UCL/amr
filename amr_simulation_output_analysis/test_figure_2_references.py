@@ -60,7 +60,7 @@ class Figure2ReferencesTests(unittest.TestCase):
         self.assertTrue(data[data.Bacteria.eq("Treponema pallidum")].target.isna().all())
         self.assertFalse(data.duplicated(["Bacteria", "Class"]).any())
 
-    def test_class_mean_includes_members_without_placeholders(self):
+    def test_class_mean_includes_members_without_reference_estimates(self):
         def sample(percentage):
             return snapshot(
                 row("ceftriaxone", percentage, 18, "Cephalosporins 3G", bacterium="Escherichia coli"),
@@ -81,7 +81,7 @@ class Figure2ReferencesTests(unittest.TestCase):
         self.assertNotIn("target_lo", setting)
         self.assertEqual(setting.iloc[0].sim, 20)
 
-    def test_missing_observations_do_not_remove_the_placeholder_or_invent_zero(self):
+    def test_missing_observations_keep_the_estimate_without_inventing_zero(self):
         data = paper._f2_class_comparisons([snapshot(
             row("doxycycline", 7, 0),
             row("ciprofloxacin", 0, 90, "Quinolones (J01M)", days=0, bacterium="Shigella spp."),
@@ -119,10 +119,12 @@ class Figure2ReferencesTests(unittest.TestCase):
             p = table.loc[table.Class.eq("Penicillins (J01C)")].iloc[0]
             self.assertEqual((p.sim, p.target, p.target_lo, p.target_hi), (45, 62.5, 42.5, 82.5))
             page = next(folder.glob("*.html")).read_text(encoding="utf8")
-            for phrase in ("9789240116337", "any_r", "0.15", "best guesses", "breakpoints",
+            for phrase in ("9789240116337", "any_r", "0.15", "review-informed estimates", "breakpoints",
                            "±20", "±30", "deduplicated", "not statistical intervals"):
                 self.assertIn(phrase, page)
             self.assertNotIn("Individual drug comparisons", page)
             svg = next(folder.glob("*.svg")).read_text().lower()
+            self.assertIn("review-informed estimate", svg)
+            self.assertNotIn("best guess", svg)
             for colour in refs.GREYS.values():
                 self.assertIn(colour, svg)

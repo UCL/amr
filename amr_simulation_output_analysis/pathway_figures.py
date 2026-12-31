@@ -133,19 +133,19 @@ def figure13(cohorts):
                            "Ever symptomatic (%)": _span(_ratios(totals[:,b], "symptomatic", "acquired"))}
                           for i,(b,label) in enumerate(zip(order, labels))])
     rows = list(comparisons(cohorts))
-    check.set_title("B. Selected clinical episodes and provisional 2021 references", loc="left",
+    check.set_title("B. Clinical episodes and review-informed estimates for 2021", loc="left",
                     pad=31, fontsize=11, fontweight="bold")
     cy = np.arange(len(rows))
     _points(check, np.stack([r[2] for r in rows],axis=1), cy-.12, TEAL, "s", "Modelled clinical episodes")
     check.scatter([r[3] for r in rows], cy+.12, color=OCHRE, marker="D", s=23,
-                  label="External comparison and available 95% interval", zorder=3)
+                  label="Review-informed estimate and available 95% interval", zorder=3)
     for i, (_,_,_,_,bounds) in enumerate(rows):
         if bounds:
             check.hlines(i+.12,*bounds,color=OCHRE,lw=1.6)
     _rate_axes(check,[r[1] for r in rows])
     check.legend(loc="lower left",bbox_to_anchor=(0,1),frameon=False,ncol=2,fontsize=8.7)
     targets = pd.DataFrame([{"Clinical comparison":label, "Model / 100":_span(v),
-                             "Reference / 100":f"{ref:.5g}",
+                             "Review-informed estimate / 100":f"{ref:.5g}",
                              "Source interval / 100": ("—" if not bounds else f"{bounds[0]:.4g}–{bounds[1]:.4g}")}
                             for _,label,v,ref,bounds in rows])
     return fig,table,targets
@@ -186,7 +186,7 @@ def _clinical_checks(axis, cohorts):
         axis.plot([ref.lower, ref.upper], [i, i], color="#b6b9bc", lw=7,
                   solid_capstyle="butt", label="Plausible range" if i == 0 else None)
         axis.scatter(ref.point, i, color="#4a5157", marker="D", s=28, zorder=3,
-                     label="Working reference" if i == 0 else None)
+                     label="Review-informed estimate" if i == 0 else None)
         if n:
             if n > 1:
                 axis.plot([low, high], [i + .22, i + .22], color=TEAL, lw=1.5)
@@ -204,7 +204,7 @@ def _clinical_checks(axis, cohorts):
     axis.legend(loc="lower center", bbox_to_anchor=(.5, 1.01), ncol=3, frameon=False, fontsize=9)
 
 
-def supplementary(cohorts):
+def clinical_pathways(cohorts, *, title):
     cube, years = _stack(cohorts)
     totals = cube.sum(axis=2)
     first=cohorts[0]
@@ -218,7 +218,7 @@ def supplementary(cohorts):
             matrix[i,j]=np.nanmedian(valid)
     fig = plt.figure(figsize=(12.4, 19.5))
     ax = fig.add_axes([.345, .305, .635, .63])
-    fig.suptitle("Supplementary Figure S9. Clinical course by bacterium, 2022–2025",
+    fig.suptitle(title,
                  y=.985,fontsize=15,fontweight="bold",color=NAVY)
     fig.text(.5,.951,"Numbers in brackets are acquisition counts (median across runs). Outcomes overlap.",
              ha="center",fontsize=10,color=NAVY)

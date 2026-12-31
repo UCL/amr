@@ -171,8 +171,8 @@ class PaperCommandTests(unittest.TestCase):
         index = (output / "index.html").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"href='(?:Tables|Figures)/(\w+?)__", index), [
             "T1", "Supplementary_Table_S2",
-            *(f"Figure_{number}" for number in ("1", "2i", "2ii", "2iii", "2A", "2B", *range(3, 16))),
-            *(f"Supplementary_Figure_{number}" for number in ("S1", "S2", "S3", "S5", "S6", "S8", "S9")),
+            *(f"Figure_{number}" for number in ("1", "2i", "2ii", "2iii", "2A", "2B", *range(3, 17))),
+            *(f"Supplementary_Figure_{number}" for number in ("S1", "S2", "S3", "S5", "S6", "S8")),
             "Figure_6A_old", "Figure_6C_old",
         ])
 
@@ -525,6 +525,9 @@ class PaperCommandTests(unittest.TestCase):
             old + "_comparisons.csv", panel + "__class_comparison.csv",
         ]
         outdated = [table + ".html", chart + ".svg", old + "__class_comparison.csv", panel + "_comparisons.csv"]
+        prior = "Figures/Supplementary_Figure_S9__clinical_pathways_by_bacterium"
+        outdated.extend(prior + suffix for suffix in (".html", ".png", ".svg"))
+        personal.append(prior + "_notes.txt")
         for name in personal + outdated:
             (self.out / name).write_bytes(name.encode())
         with patch.object(paper, "_render_report", side_effect=_render_fixture):

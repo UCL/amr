@@ -99,10 +99,10 @@ class SnapshotTargetWordingTests(unittest.TestCase):
 
     def test_hospital_community_targets_are_labelled(self):
         self.assertIn(
-            "expert-informed structural benchmarks", self.block("Resistance Locus Summary")
+            "provisional modelling assumptions", self.block("Resistance Locus Summary")
         )
         serious = self.block("Serious Resistance Locus Summary")
-        self.assertIn("no marker-drug H:C target is available", serious)
+        self.assertIn("no marker-specific H:C estimate is available", serious)
         self.assertNotIn("H:C fit", serious)
         # The parser takes the first line with a double space as the table header.
         self.assertNotIn("  ", serious)
@@ -115,7 +115,7 @@ class SnapshotTargetWordingTests(unittest.TestCase):
         footnote = " ".join(footnote.split())
         for claim in ("sourced from WHO GLASS", "global median", "intrinsically resistant"):
             self.assertNotIn(claim, footnote)
-        self.assertIn("not measured observations", footnote)
+        self.assertIn("Review-informed resistance estimates often rely on indirect evidence", footnote)
         self.assertIn("no value is assigned", footnote)
         self.assertIn("AMR report guide linked from the README", footnote)
         readme = (calibration.REPO_ROOT / "README.md").read_text(encoding="utf-8")

@@ -125,6 +125,9 @@ class TargetRangeContractTests(unittest.TestCase):
             output = root / "supplementary" / "Calibration_target_plausible_ranges.html"
             text = output.read_text(encoding="utf-8")
             self.assertIn("Metric A", text)
+            self.assertIn("Review-informed reference estimates and ranges", text)
+            self.assertIn("Derived estimate", text)
+            self.assertIn("Derived plausible range", text)
             self.assertIn("do not enter calibration scores", text)
             self.assertIn("not listed remain point-only", text)
             self.assertIn("can differ from the reference values", text)

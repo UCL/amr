@@ -78,7 +78,15 @@ class EpisodePathwayTests(unittest.TestCase):
             self.assertEqual(charts.cohorts(all_runs,None)[0].world,8200000000)
             with self.assertRaisesRegex(ValueError,"incomplete"):
                 charts.cohorts({"n_runs":2},runs+[{}])
-            for key in ("13","S9"):
+            self.assertIn("Episode counts for Figures 13 and 16", buf.getvalue())
+            legacy = out / "calibration_summary_123457.txt"
+            legacy.write_text(txt.read_text(encoding="utf-8").replace(ep.COUNTS, ep.LEGACY_COUNTS),
+                              encoding="utf-8")
+            np.testing.assert_array_equal(parse_file(legacy)["episode_pathways"].cells, parsed.cells)
+            self.assertNotIn("S9", paper._REPORT_KEYS)
+            self.assertEqual(paper._REPORT_KEYS["16"], "make_supplementary_figure_s9_clinical_pathways")
+            self.assertEqual(paper._REPORTS[paper._REPORT_KEYS["16"]]["section"], "Figures")
+            for key in ("13", "16"):
                 name=paper._REPORT_KEYS[key]
                 reason,_=paper.render_paper_report(name,all_runs,runs,out/"unused.csv",txt,out,
                                                     (ref["id"],ref["manifest_sha256"]))
@@ -86,7 +94,11 @@ class EpisodePathwayTests(unittest.TestCase):
                 page=(out/paper._REPORTS[name]["stem"]).with_suffix(".html").read_text(encoding="utf-8")
                 self.assertIn("Escherichia coli",page)
                 self.assertIn("https://",page)
-                self.assertIn("Annual counts" if key=="S9" else "Clinical comparisons",page)
+                self.assertIn("Annual counts" if key == "16" else "Clinical comparisons", page)
+                if key == "16":
+                    self.assertIn("Figure 16. Clinical course and outcomes of bacterial infections by bacterium", page)
+                    self.assertIn("Severity and admission", page)
+                    self.assertNotIn("Supplementary Figure S9", page)
             txt.write_text(buf.getvalue().rsplit("\n",2)[0],encoding="utf-8")
             with self.assertRaisesRegex(ValueError,"Incomplete"):
                 parse_file(txt)

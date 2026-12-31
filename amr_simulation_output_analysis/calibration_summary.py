@@ -4704,8 +4704,10 @@ def generate_calibration_summary(
 
     with output_path.open("w", encoding="utf-8") as handle:
         handle.write("Calibration Snapshot\n")
-        handle.write("This report compares fixed simulation outputs with reference values. "
-                     "It does not fit model parameters.\n")
+        handle.write("This report compares simulated outcomes with review-informed reference estimates. "
+                     "It does not fit model parameters.\n"
+                     "Columns labelled 'target' retain their historical names. Published uncertainty intervals "
+                     "and review-informed plausible ranges have different meanings. See the paper figure notes.\n")
         if targets.references is not None:
             handle.write("The AMR model has not been scientifically calibrated.\n")
         handle.write(f"Simulation source CSV: {simulation_csv_path}\n")
@@ -4905,8 +4907,8 @@ def generate_calibration_summary(
                 if np.isfinite(weighted_log):
                     handle.write(f"- H:C fit |ln(sim/target)|, infection-weighted: {weighted_log:.2f}\n")
                 handle.write(
-                    "- Note: H:C any-R targets are expert-informed structural benchmarks, "
-                    "not direct harmonised empirical estimates.\n"
+                    "- Note: the H:C ratios for any resistance are provisional modelling assumptions. "
+                    "They reflect judgement about differences between settings.\n"
                 )
             handle.write("\n")
             # Full per-bacteria locus table
@@ -4959,8 +4961,8 @@ def generate_calibration_summary(
                     )
             # Figure 7 requires the Target H:C ratio column, so the table keeps it.
             handle.write(
-                "- Note: no marker-drug H:C target is available. Target H:C ratio in the table "
-                "below repeats the expert-informed any-R benchmark as shared context.\n"
+                "- Note: no marker-specific H:C estimate is available. Target H:C ratio in the table "
+                "below repeats the review-informed estimate for any resistance.\n"
             )
             handle.write(
                 "- H. pylori and TB contribute treatment exposure only. Their reserved "
@@ -5242,43 +5244,42 @@ def generate_calibration_summary(
         # Footnotes
         handle.write("\n---\nFootnotes\n\n")
         handle.write(
-            "(1) Infection deaths target: 7.7 million deaths associated with 33 bacterial\n"
+            "(1) The published estimate is 7.7 million deaths associated with 33 bacterial\n"
             "    pathogens (GBD 2019; published 95% uncertainty interval 5.7-10.2 million).\n"
-            "    The published central estimate is used unchanged as a pragmatic benchmark for\n"
-            "    the model's 2025 output rather than applying a small, precision-implying scope\n"
-            "    adjustment. The simulation numerator counts person-level sepsis-related plus\n"
-            "    non-sepsis infection deaths with at least one contributing infection other than\n"
-            "    H. pylori or MDR-TB; concurrent excluded infections do not remove an otherwise\n"
-            "    in-scope death. The model organism set and taxonomic resolution differ slightly\n"
+            "    The comparison retains the original 2019 total. The simulation counts each\n"
+            "    death from sepsis or other infection once, provided that at least one\n"
+            "    contributing infection is due to an organism other than H. pylori or MDR-TB.\n"
+            "    Concurrent excluded infections do not remove an otherwise eligible death.\n"
+            "    The model organism set and taxonomic resolution differ slightly\n"
             "    from the GBD 33-pathogen analysis, and the source estimate is for 2019. These\n"
-            "    differences are documented as interpretation limits. The target is not an\n"
+            "    differences are documented as interpretation limits. This figure is not an\n"
             "    estimate of deaths attributable to antimicrobial resistance.\n"
         )
         handle.write(
             "\n(2) Current users count each person once each day, including external treatment.\n"
-            "    The 100 million point reference and its score gate have been retired.\n"
+            "    The 100-170 million daily user range reflects uncertainty about dosing and concurrent\n"
+            "    use. The midpoint of 135 million is illustrative. The earlier score gate is retired.\n"
             "    Sales in DDD depend on dose, age, combinations and coverage. See Stage 5A(iv).\n"
         )
         handle.write(
-            "\n(3) Bacterial infection incidence target: 20% of the world population per year,\n"
-            "    with a provisional range of 15-30%. The 40 historical references sum to 19.8364%\n"
-            "    annually. Organism totals count episodes. The headline counts a person once\n"
-            "    per acquisition day. The 20% benchmark is provisional pending recalibration.\n"
+            "\n(3) The historical reference estimate is 20 days with a new bacterial infection\n"
+            "    per 100 person-years, with a review-informed plausible range of 15-30.\n"
+            "    The 40 historical organism rates sum to 19.8364 per 100 person-years.\n"
+            "    Organism totals count episodes. The headline counts each person once per acquisition day.\n"
         )
         handle.write(
-            "\n(4) Sepsis target: 70 million incident cases per year (bacterial sepsis only),\n"
-            "    with a derived plausible range of 50-100 million. The GBD 2021 Global Sepsis\n"
-            "    Collaborators (2025, Lancet Global Health 13:e2013-e2026) estimated 166 million\n"
+            "\n(4) The provisional modelling assumption is 70 million bacterial sepsis episodes\n"
+            "    per year, with a review-informed plausible range of 50-100 million.\n"
+            "    The GBD 2021 Global Sepsis Collaborators (2025, Lancet Global Health\n"
+            "    13:e2013-e2026) estimated 166 million\n"
             "    all-cause sepsis cases in 2021 (95% uncertainty interval 135-201 million). That\n"
             "    estimate includes sepsis outside this bacteria-only model's scope, including\n"
             "    viral, fungal, and parasitic sepsis and the wider burden of sepsis complicating\n"
-            "    non-infectious disease. The 70 million target and 50-100 million range are thus\n"
-            "    explicit model-scope assumptions informed by GBD, not a published GBD bacterial-\n"
-            "    sepsis point estimate or 95% uncertainty interval. The 2021 estimate is used as\n"
-            "    a pragmatic benchmark for the model's 2025 output.\n"
+            "    non-infectious disease. GBD does not supply a bacterial-only estimate or\n"
+            "    uncertainty interval for this modelled population.\n"
         )
         handle.write(
-            "\n(5) Per-bacteria infection incidence targets sourced primarily from: Antimicrobial\n"
+            "\n(5) Organism-specific incidence estimates draw on the Antimicrobial\n"
             "    Resistance Collaborators (2022, Lancet 399:629-655, GRAM study) for major\n"
             "    pathogens (E. coli, S. aureus, S. pneumoniae, K. pneumoniae, P. aeruginosa,\n"
             "    A. baumannii, E. faecium, E. faecalis); WHO 2024 STI estimates for N.\n"
@@ -5291,27 +5292,27 @@ def generate_calibration_summary(
             "    the retired MDR-TB reference is omitted. The M. genitalium incidence anchor\n"
             "    is held out pending review of its denominator and source. Smaller healthcare-\n"
             "    associated pathogens (Citrobacter, Serratia, Stenotrophomonas, Morganella,\n"
-            "    Providencia, B. cepacia) use placeholder estimates extrapolated from regional\n"
+            "    Providencia, B. cepacia) use provisional estimates extrapolated from regional\n"
             "    nosocomial surveillance data with greater uncertainty.\n"
         )
         handle.write(
             "\n(6) Carriage prevalence uses closing carrier-days divided by living person-days.\n"
             "    The Stage 5A(vi) comparisons are all-age judgements. See Figure 5 and the V3\n"
             "    model description for ranges, sources and differences in sampling. Legionella\n"
-            "    has no numerical target. Four established STIs are reported separately.\n"
+            "    has no numerical reference estimate. Four established STIs are reported separately.\n"
             "    Any resistant carriage across species assumes independence. The estimate is\n"
             "    approximate because co-carriage is unknown. It is excluded from calibration.\n"
             "    Drug-specific resistance uses the previous day's closing carrier counts to\n"
             "    match the beginning of each day. See the carriage review for coverage.\n"
         )
         handle.write(
-            "\n(7) Per-bacteria mortality targets use the GBD 2019 33-pathogen central\n"
+            "\n(7) Mortality estimates by bacterium use the GBD 2019 33-pathogen central\n"
             "    estimates and published 95% uncertainty intervals where definitions align.\n"
             "    Broader GBD categories are allocated or used as proxies where model\n"
             "    taxonomies differ; organisms outside that study retain explicitly labelled\n"
             "    review-informed estimates. Enterobacter spp is divided between the model's\n"
             "    non-cloacae and separately modelled E. cloacae rows using their previous\n"
-            "    7:4 target ratio. Bacterium-specific model death counters are non-additive\n"
+            "    7:4 allocation ratio. Bacterium-specific model death counters are non-additive\n"
             "    in polymicrobial deaths and should not be summed to reconstruct the\n"
             "    person-level headline. H. pylori and MDR-TB are excluded from the\n"
             "    bacterium-specific mortality table and mortality score. Each active\n"
@@ -5333,7 +5334,7 @@ def generate_calibration_summary(
             "    S2 D uses all opening person-days for the three population markers.\n"
         )
         handle.write(
-            "\n(10) Resistance targets are benchmarks, not measured observations for every pair.\n"
+            "\n(10) Review-informed resistance estimates often rely on indirect evidence.\n"
             "     The reviewed resistance_targets_v2 table and source register document each\n"
             "     component's eligibility and provenance. See the AMR report guide linked\n"
             "     from the README. Fifteen former prevalence targets were withdrawn. Where\n"
@@ -5347,7 +5348,7 @@ def generate_calibration_summary(
             "     suppresses display of numeric fields for that pair.\n"
         )
         handle.write(
-            "\n(11) Some pair-specific resistance targets may not be exactly reproducible under\n"
+            "\n(11) Some pair-specific resistance estimates may not be exactly reproducible under\n"
             "     the current model structure, especially where data suggest differences between\n"
             "     closely related drugs that share the same modeled mechanism pathways. These\n"
             "     residual mismatches are accepted unless sustained evidence supports adding a\n"

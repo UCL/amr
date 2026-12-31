@@ -237,6 +237,17 @@
       "group": "indexed"
     },
     {
+      "id": "make_supplementary_figure_s9_clinical_pathways",
+      "key": "16",
+      "label": "Figure 16",
+      "title": "Figure 16. Clinical course and outcomes of bacterial infections by bacterium, 2022–2025",
+      "section": "Figures",
+      "stem": "Figures/Figure_16__clinical_pathways_by_bacterium",
+      "kind": "figure",
+      "required": true,
+      "group": "indexed"
+    },
+    {
       "id": "make_supplementary_figure_s1_potential_activity_retained",
       "key": "S1",
       "label": "Supplementary Figure S1",
@@ -301,17 +312,6 @@
       "kind": "figure",
       "required": true,
       "group": "projected"
-    },
-    {
-      "id": "make_supplementary_figure_s9_clinical_pathways",
-      "key": "S9",
-      "label": "Supplementary Figure S9",
-      "title": "Supplementary Figure S9. Clinical course by bacterium, 2022–2025",
-      "section": "Supplementary Figures",
-      "stem": "Figures/Supplementary_Figure_S9__clinical_pathways_by_bacterium",
-      "kind": "figure",
-      "required": true,
-      "group": "indexed"
     },
     {
       "id": "make_figure_6_resistance_trend",

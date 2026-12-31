@@ -475,17 +475,17 @@ GROUPS = (
     ),
     (
         "2i 2ii 2iii 2A 2B T2", "Resistance comparisons",
-        "The source register distinguishes literature, expert priors and withdrawn values. The legacy files do not identify a primary study for every cell.",
+        "The source register distinguishes published evidence, modelling assumptions and withdrawn values. The legacy files do not identify a primary study for every cell.",
         "reg gram glasscore ears",
     ),
     (
         "2i 2ii 2iii 2A 2B T2", "Review of resistant pairs",
-        "These studies informed earlier exclusions or priors for enterococci and sexually transmitted infections. They do not supply a target for every drug in a class.",
+        "These studies informed earlier exclusions or priors for enterococci and sexually transmitted infections. They do not supply a reference estimate for every drug in a class.",
         "jgar agar altun ct tp1 tp2",
     ),
     (
-        "2i 2ii 2iii", "Interpretation of the placeholders",
-        "WHO GLASS describes resistance in tested specimens. GRAM combines multiple sources and EARS-Net focuses on invasive isolates. These sources give context but none measures the model’s infection-days or supplies the grey ranges.",
+        "2i 2ii 2iii", "Interpretation of the review-informed estimates",
+        "WHO GLASS describes resistance in tested specimens. GRAM combines multiple sources and EARS-Net focuses on invasive isolates. These sources give clinical context. The grey ranges for all active infection-days reflect modelling judgement.",
         "glassAMR eucastCategories",
     ),
     (
@@ -495,7 +495,7 @@ GROUPS = (
     ),
     (
         "3", "Class shares",
-        "The historical shares combine consumption series with prescribing judgements. Classification manuals define categories.",
+        "The review-informed class estimates combine consumption data with prescribing judgements. Classification manuals define categories.",
         "vb klein18 browne esac glassuse aware atc feder",
     ),
     (
@@ -509,22 +509,22 @@ GROUPS = (
         "glassFig9 aware25 awareList who26",
     ),
     (
-        "1 3 9 S9", "Inpatient antimicrobial use",
+        "1 3 9 16", "Inpatient antimicrobial use",
         "The surveys cover different ages, hospitals and antimicrobial products. They motivate broad checks for inpatient antibiotic use only.",
         "ecdcPPS globalPPS",
     ),
     (
-        "1 S9", "Hospital utilisation",
-        "Admissions, discharges and acute stays inform the working references. Occupancy and scaled totals are derived checks.",
+        "1 16", "Hospital utilisation",
+        "The estimates draw on studies of admissions, discharges and acute stays. Occupancy and scaled totals are derived checks.",
         "globalInpatient admissions19 stay",
     ),
     (
-        "1 S9", "Clinical definitions",
+        "1 16", "Clinical definitions",
         "Clinical definitions rely on organ dysfunction. The model has an underlying sepsis state and counts onsets even without ordinary symptoms.",
         "adultSepsis childSepsis sepsis",
     ),
     (
-        "S9", "Severity and admission",
+        "16", "Severity and admission",
         "These studies inform the gastrointestinal and urinary ranges. For MAL-ED, 143 hospitalisations represent 1.4% of 10,159 episodes and 4.0% of the 3,578 episodes for which care was sought.",
         "maled maledAdmit us uk au shigAdmit urinaryAdmit",
     ),
@@ -609,7 +609,7 @@ GROUPS = (
         "dx_sepsis",
     ),
     (
-        "13 S9", "Review evidence",
+        "13 16", "Review evidence",
         "US EIP sites reported 124.4 incident C. difficile cases per 100,000 in 2024, including 67.4 community-associated and 57.0 healthcare-associated. Cases required age at least one year and a positive test after eight weeks without a positive. Prior antibiotic exposure over 12 weeks was reported for 70% of reviewed cases. The trial reported four-week recurrence of 15.4% with fidaxomicin and 25.3% with vancomycin among initial responders. Keep surveillance and trial outcomes separate from acquisition and symptom return.",
         "cdi24 cdi_trial",
     ),
@@ -639,18 +639,18 @@ GROUPS = (
         "whosti syph syph2 lister cdi",
     ),
     (
-        "13 S8 S9", "Review evidence",
+        "13 S8 16", "Review evidence",
         "Community illness, consultation, antibiotic receipt and hospitalisation have separate denominators. Comparisons are specific to the study populations.",
         "iid uk us au maled malab vidac",
     ),
     (
-        "13 S8 S9", "Review evidence",
+        "13 S8 16", "Review evidence",
         "Urinary origin among bloodstream cases, deferred treatment of selected UTIs and CDI recurrence are separate clinical checks.",
         "bsi UKbsi utitrial recurrence",
     ),
     (
         "15", "Reference bands",
-        "The WHO bands summarise patient cohorts with differing follow-up. Use them for clinical context.",
+        "The WHO mortality categories summarise selected patient cohorts with differing follow-up. They provide clinical context and carry no statistical coverage probability.",
         "bppl surv",
     ),
 )
@@ -684,7 +684,7 @@ def source_notes(stem: str, *, table: bool = False) -> list[str]:
             notes.append(f"<strong>{escape(topic)}.</strong> {text}")
     if review:
         label = ("Evidence for clinical comparisons and interpretation (not scoring inputs)"
-                 if page == "13" else "Evidence under review for future comparisons (not plotted targets)")
+                 if page == "13" else "Related evidence for interpretation and future comparisons")
         notes.append("<details><summary>" + label + "</summary>" + "".join(review) + "</details>")
     return notes
 

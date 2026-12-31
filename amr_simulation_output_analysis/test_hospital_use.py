@@ -112,15 +112,19 @@ class HospitalReports(unittest.TestCase):
         np.testing.assert_allclose(axis.collections[0].get_segments()[0][:, 1], [50, 100])
         self.assertIn("70 (50–100)", [label.get_text() for label in axis.texts])
 
-    def test_s9_compares_cohorts_without_filling_missing_denominators(self):
+    def test_figure_16_compares_cohorts_without_filling_missing_denominators(self):
         first = self.cohort()
         group = {"n_runs": 1, "episode_pathways": [first],
                  "hospital_use": [events()], "antibiotic_use": [exposure()]}
         with patch.object(paper, "_save_figure") as save:
-            paper.make_supplementary_figure_s9_clinical_pathways(group, Path("."))
+            paper.make_figure_16_clinical_pathways(group, Path("."))
         fig = save.call_args.args[0]
         self.addCleanup(plt.close, fig)
         self.assertEqual(len(fig.axes), 2)
+        self.assertEqual(
+            fig.get_suptitle(),
+            "Figure 16. Clinical course and outcomes of bacterial infections by bacterium, 2022–2025",
+        )
         self.assertIn("n/a", [label.get_text() for label in fig.axes[1].texts])
         html = save.call_args.kwargs["extra_html"]
         for item in ("2 / 4", "Hospital utilisation", "50.00", "6.000", "1.300", "Urinary"):

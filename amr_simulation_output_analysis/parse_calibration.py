@@ -122,6 +122,7 @@ _SECTION_PATTERNS: list[tuple[str, str]] = [
     ("Microbiome Resistance",                     "microbiome_resistance"),
     (episode_pathways.TITLE,                      "pathway_overview"),
     (episode_pathways.COUNTS,                     "pathway_counts"),
+    (episode_pathways.LEGACY_COUNTS,              "pathway_counts"),
     ("Footnotes",                                 "footnotes"),
 ]
 
