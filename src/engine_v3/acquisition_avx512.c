@@ -131,30 +131,24 @@ static inline size_t amr_v3_disruption_tier_scalar(
 }
 
 #if defined(__linux__) && defined(__x86_64__)
-static inline __m512i amr_v3_disruption_tiers8(
+// A positive power of two with a finite normal reciprocal changes only
+// the exponent. Scaling by that reciprocal and dividing by the width both
+// round the same exact result, including on underflow and overflow. Keep
+// division for every other width.
+static inline __m256i amr_v3_disruption_tiers8(
     __m512d values,
-    __m512d tier_width,
-    __m512i maximum_tier
+    __m512d scale,
+    int multiply,
+    __m512d maximum_tier
 ) {
-    const __m512d zero = _mm512_setzero_pd();
-    const __m512d positive_infinity = _mm512_set1_pd(INFINITY);
-    const __mmask8 finite_nonnegative = (__mmask8)(
-        _mm512_cmp_pd_mask(values, zero, _CMP_GE_OQ)
-        & _mm512_cmp_pd_mask(values, positive_infinity, _CMP_LT_OQ)
-    );
-    const __mmask8 positive_infinite = _mm512_cmp_pd_mask(
-        values,
-        positive_infinity,
-        _CMP_EQ_OQ
-    );
-    const __m512i converted = _mm512_cvttpd_epu64(
-        _mm512_div_pd(values, tier_width)
-    );
-    __m512i tiers = _mm512_maskz_mov_epi64(
-        finite_nonnegative,
-        _mm512_min_epu64(converted, maximum_tier)
-    );
-    return _mm512_mask_mov_epi64(tiers, positive_infinite, maximum_tier);
+    // MAXPD returns its second operand on NaN. Thus negative and unordered
+    // values map to zero. Clamp positive infinity and every large quotient
+    // before converting. The caller's tier count fits in u16.
+    const __m512d nonnegative = _mm512_max_pd(values, _mm512_setzero_pd());
+    const __m512d tiers = multiply
+        ? _mm512_mul_pd(nonnegative, scale)
+        : _mm512_div_pd(nonnegative, scale);
+    return _mm512_cvttpd_epi32(_mm512_min_pd(tiers, maximum_tier));
 }
 #endif
 
@@ -172,16 +166,26 @@ size_t amr_v3_advance_microbiome_disruption_avx512(
     size_t offset = 0U;
 #if defined(__linux__) && defined(__x86_64__)
     const __m512d decay = _mm512_set1_pd(decay_factor);
-    const __m512d width = _mm512_set1_pd(tier_width);
     const __m512d zero = _mm512_setzero_pd();
-    const __m512i maximum_tier = _mm512_set1_epi64((int64_t)(tier_count - 1U));
+    int exponent;
+    const int multiply = frexp(tier_width, &exponent) == 0.5
+        && exponent >= -1021 && exponent <= 1023;
+    const __m512d scale = _mm512_set1_pd(multiply ? 1.0 / tier_width : tier_width);
+    const __m512d maximum_tier = _mm512_set1_pd((double)(tier_count - 1U));
     for (; offset + 8U <= count; offset += 8U) {
         const __m512d previous = _mm512_loadu_pd(disruption + offset);
         const __m512d daily_input = _mm512_loadu_pd(inputs + offset);
         __m512d product = _mm512_mul_pd(previous, decay);
         __asm__ volatile("" : "+v"(product));
         const __m512d next = _mm512_add_pd(product, daily_input);
-        _mm512_storeu_pd(inputs + offset, zero);
+        // Most input lines are already clear. Compare the bits so even
+        // negative zero is reset, including for inactive people.
+        const __mmask8 dirty = _mm512_cmpneq_epi64_mask(
+            _mm512_castpd_si512(daily_input), _mm512_setzero_si512()
+        );
+        if (dirty != 0U) {
+            _mm512_storeu_pd(inputs + offset, zero);
+        }
 
         const uint64_t alive_word = alive_words[offset / 64U];
         const __mmask8 active = (__mmask8)(
@@ -189,19 +193,18 @@ size_t amr_v3_advance_microbiome_disruption_avx512(
         );
         _mm512_mask_storeu_pd(disruption + offset, active, next);
 
-        const __m512i previous_tiers = amr_v3_disruption_tiers8(
-            previous,
-            width,
-            maximum_tier
+        const __m256i previous_tiers = amr_v3_disruption_tiers8(
+            previous, scale, multiply, maximum_tier
         );
-        const __m512i next_tiers = amr_v3_disruption_tiers8(
-            next,
-            width,
-            maximum_tier
+        const __m256i next_tiers = amr_v3_disruption_tiers8(
+            next, scale, multiply, maximum_tier
         );
         const __mmask8 moved = (__mmask8)(
-            active & _mm512_cmpneq_epi64_mask(previous_tiers, next_tiers)
+            active & _mm256_cmpneq_epi32_mask(previous_tiers, next_tiers)
         );
+        if (moved == 0U) {
+            continue;
+        }
         const __m256i people = _mm256_setr_epi32(
             (int32_t)(offset + 0U),
             (int32_t)(offset + 1U),

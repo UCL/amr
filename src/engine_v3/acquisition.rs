@@ -7486,6 +7486,83 @@ mod tests {
         assert_eq!(native_events, scalar_events);
     }
 
+    #[cfg(all(
+        feature = "native-c-kernels",
+        target_arch = "x86_64",
+        target_os = "linux"
+    ))]
+    #[test]
+    fn disruption_vector_matches_scalar_at_tier_edges_and_clears_every_input() {
+        if !disruption_recurrence_avx512_available() {
+            return;
+        }
+        let program = AcquisitionProgram::from_default_store();
+        for width in [
+            0.5,
+            0.1,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            2.0f64.powi(1023),
+        ] {
+            let table = AcquisitionEnvelopeTable::new(&program, width, 64);
+            let mut values = vec![
+                0.0,
+                -0.0,
+                -1.0,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NAN,
+                f64::MAX,
+            ];
+            for tier in 1..=64 {
+                let bits = (width * tier as f64).to_bits();
+                values.extend([bits - 1, bits, bits + 1].map(f64::from_bits));
+            }
+            let n = values.len();
+            let mut alive = vec![u64::MAX; n.div_ceil(64)];
+            alive[1] = 0;
+            alive[2] = 0xaaaa_5555_ffff_0000;
+            for step in [0, 3, 17] {
+                let mut actual = values.clone();
+                let mut inputs = values.clone();
+                inputs.rotate_left(step);
+                inputs[64..72].fill(-0.0);
+                let mut expected = values.clone();
+                let mut moved = Vec::new();
+                for i in 0..n {
+                    if alive[i / 64] & (1 << (i % 64)) == 0 {
+                        continue;
+                    }
+                    let next = values[i] * 0.9375 + inputs[i];
+                    if table.disruption_tier(next) != table.disruption_tier(values[i]) {
+                        moved.push(i as u32);
+                    }
+                    expected[i] = next;
+                }
+                let mut people = vec![u32::MAX; n];
+                // SAFETY: Feature detection above covers the production kernel.
+                // Every array owns the indicated number of initialized elements.
+                let count = unsafe {
+                    amr_v3_advance_microbiome_disruption_avx512(
+                        actual.as_mut_ptr(),
+                        inputs.as_mut_ptr(),
+                        alive.as_ptr(),
+                        n,
+                        0.9375,
+                        width,
+                        64,
+                        people.as_mut_ptr(),
+                    )
+                };
+                assert_eq!(&people[..count], moved);
+                assert!(inputs.iter().all(|x| x.to_bits() == 0));
+                for (a, b) in actual.iter().zip(expected) {
+                    assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()));
+                }
+            }
+        }
+    }
+
     #[test]
     fn disruption_tier_saturates_for_large_quotients_in_vector_and_tail() {
         let program = AcquisitionProgram::from_default_store();
