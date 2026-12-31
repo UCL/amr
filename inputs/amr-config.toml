@@ -97,7 +97,7 @@ workers = "auto"
 "hospitalization_max_days" = 30.0
 "hospitalization_prevent_discharge_with_sepsis" = 1.0
 "hospitalization_recovery_rate_per_day" = 0.28
-"hospitalization_symptomatic_infection_level_threshold" = 3.0
+"hospitalization_symptomatic_infection_level_threshold" = 3.75
 # Provisional serious non-infectious illness risks by ordinary admission route.
 "serious_illness_baseline_admission_probability" = 0.10
 "serious_illness_infection_admission_probability" = 0.05
