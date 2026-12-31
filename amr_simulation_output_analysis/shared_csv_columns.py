@@ -15,10 +15,14 @@ before publishing.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator
-from contextlib import suppress
+from collections import deque
+from collections.abc import Callable, Collection, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, suppress
+from functools import partial
 import hashlib
 import logging
+import os
 from pathlib import Path
 import re
 import shutil
@@ -30,9 +34,9 @@ import numpy as np
 import pandas as pd
 
 try:
-    from .cache_provenance import source_fingerprint
+    from .cache_provenance import CheckedPool, available_cpus, source_fingerprint
 except ImportError:  # Allows direct script execution from this folder.
-    from cache_provenance import source_fingerprint
+    from cache_provenance import CheckedPool, available_cpus, source_fingerprint
 
 logger = logging.getLogger(__name__)
 Result = TypeVar("Result")
@@ -41,9 +45,16 @@ Result = TypeVar("Result")
 _KNOWN_PANDAS = "3.0.6"
 # With fewer columns to skip, reading the original is cheap enough.
 _MIN_UNUSED_COLUMNS = 4096
-# An individual header or data record must fit. The current header takes about 4 MiB.
+# An individual header or data record must fit, including its line feed. The current
+# header takes about 4 MiB.
 _MAX_LINE_BYTES = 8 * 1024**2
-_BUFFER_BYTES = 1024**2
+# Larger blocks amortize handoffs between the reader, NumPy and SHA-256.
+# Keep each read shorter than a single maximum-length line. The producer
+# retains at most two blocks per thread plus the next submitted block.
+_BUFFER_BYTES = 4 * 1024**2
+# Both report groups can run at once. Limit this one to half the available
+# CPUs and stop adding threads once the sequential writer sets the pace.
+_MAX_THREADS = 3
 _PLAIN_HEADER = re.compile(rb"[ !#-~]+\n")  # Printable ASCII without quotes.
 _LF, _SPACE, _COMMA, _MINUS, _ZERO, _TILDE = b"\n ,-0~"
 # Floats hold every whole number below this limit exactly.
@@ -63,6 +74,10 @@ _OLD_FIGURE_6A_COLUMNS = frozenset({
 })
 
 
+class ThreadStartError(RuntimeError):
+    """Only a startup failure permits an inline verification retry."""
+
+
 class _Unsupported(Exception):
     """The original file has to be read. The message says why."""
 
@@ -71,9 +86,9 @@ class _Copy(NamedTuple):
     path: Path
     columns: frozenset[str]
     source: dict  # Fingerprint of the file that was copied.
-    digest: bytes
+    pieces: list[tuple[int, bytes]]  # Size and SHA-256 of each block, in file order.
     identity: dict  # Fingerprint of the temporary copy.
-    copy_digest: bytes
+    copy_pieces: list[tuple[int, bytes]]
     uncertain: frozenset[str]  # Columns with zeros that _copy_cells marked.
 
 
@@ -84,16 +99,74 @@ def _identity(path: Path) -> dict | None:
         return None
 
 
-def _unchanged(path: Path, identity: dict, digest: bytes) -> bool:
-    """Verify the file we created or read, including on coarse timestamp filesystems."""
+def _piece(block: bytes) -> tuple[int, bytes]:
+    return len(block), hashlib.sha256(block).digest()
+
+
+def _in_order(work: Callable[[bytes], Result], blocks: Iterable[bytes]) -> Iterator[Result]:
+    """Apply `work` to blocks in a few threads, and yield the results in the order of the blocks."""
+    threads = min(_MAX_THREADS, available_cpus() // 2)
+    if threads < 2:
+        yield from map(work, blocks)
+        return
+    try:
+        pool = CheckedPool(ThreadPoolExecutor(threads))
+    except (OSError, RuntimeError, MemoryError) as error:
+        raise ThreadStartError(str(error) or type(error).__name__) from error
+    pending = deque()
+    try:
+        for block in blocks:
+            try:
+                submitted = pool.submit(work, block)
+            except (OSError, RuntimeError, MemoryError) as error:
+                if pool.worker_failed(error):
+                    raise
+                raise ThreadStartError(str(error) or type(error).__name__) from error
+            pending.append(submitted)
+            # Read ahead just enough to keep every thread busy.
+            if len(pending) > 2 * threads:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+    finally:
+        pool.shutdown(cancel_futures=True)
+        pending.clear()
+
+
+def _in_this_thread(work: Callable[[bytes], Result], blocks: Iterable[bytes]) -> Iterator[Result]:
+    """Do the same as _in_order without any other thread, and hold only one block at a time."""
+    yield from map(work, blocks)
+
+
+def _matches(path: Path, identity: dict, pieces: list[tuple[int, bytes]], apply: Callable) -> bool:
+    """Compare the identity of a file, each of its blocks and its end with those recorded."""
     if _identity(path) != identity:
         return False
     try:
         with path.open("rb") as stream:
-            actual = hashlib.file_digest(stream, "sha256").digest()
+            blocks = (stream.read(size) for size, _ in pieces)
+            with closing(apply(_piece, blocks)) as found:
+                same = all(actual == expected for actual, expected in zip(found, pieces, strict=True))
+                same = same and not stream.read(1)
     except OSError:
         return False
-    return actual == digest and _identity(path) == identity
+    return same and _identity(path) == identity
+
+
+def _unchanged(path: Path, identity: dict, pieces: list[tuple[int, bytes]]) -> bool:
+    """Verify the file we created or read, including on coarse timestamp filesystems."""
+    try:
+        try:
+            return _matches(path, identity, pieces, _in_order)
+        except ThreadStartError as error:
+            logger.debug("Checking %s again in one thread: %s", path, error)
+        # Only a failed start can request a complete serial verification.
+        return _matches(path, identity, pieces, _in_this_thread)
+    except MemoryError as error:
+        raise MemoryError(
+            f"Not enough memory to verify {path.name}. The report was not published. "
+            "Free memory and retry with the same inputs."
+        ) from error
 
 
 class SharedCsvColumns:
@@ -128,9 +201,9 @@ class SharedCsvColumns:
                 if key in self._used:
                     raise ValueError(f"Source changed or its temporary copy changed while rendering {path.name}")
                 continue
-            if key in self._used and not _unchanged(copy.path, copy.identity, copy.copy_digest):
+            if key in self._used and not _unchanged(copy.path, copy.identity, copy.copy_pieces):
                 raise ValueError(f"Temporary copy changed while rendering {path.name}")
-            if not _unchanged(path, copy.source, copy.digest):
+            if not _unchanged(path, copy.source, copy.pieces):
                 raise ValueError(f"Source changed while rendering {path.name}")
 
     def read(
@@ -151,7 +224,7 @@ class SharedCsvColumns:
             return self._read_copy(csv_path, columns, read, mode)
         except Exception as error:
             # The caller repeats the read on the original, which then gives its own error.
-            logger.debug("Reading %s itself: %s", csv_path, error)
+            logger.debug("Reading %s directly after %s: %s", csv_path, type(error).__name__, error)
             return None
 
     def _read_copy(
@@ -207,7 +280,7 @@ class SharedCsvColumns:
         if csv_path.suffix.lower() != ".csv" or pd.__version__ != _KNOWN_PANDAS:
             raise _Unsupported("unknown file type or pandas release")
         wanted = _OLD_FIGURE_6A_COLUMNS.union(self._columns_for(csv_path))
-        with csv_path.open("rb", buffering=_BUFFER_BYTES) as original:
+        with csv_path.open("rb") as original:
             header = original.readline(_MAX_LINE_BYTES)
             if not _PLAIN_HEADER.fullmatch(header):
                 raise _Unsupported("the header is not plain text")
@@ -224,9 +297,8 @@ class SharedCsvColumns:
                 with path.open("xb", buffering=_BUFFER_BYTES) as narrow:
                     projected = ",".join(names[index] for index in kept).encode("ascii") + b"\n"
                     narrow.write(projected)
-                    copy_digest = hashlib.sha256(projected)
-                    digest = hashlib.sha256(header)
-                    uncertain = _copy_cells(original, narrow, kept, len(names), limit, digest, copy_digest)
+                    pieces, copy_pieces = [_piece(header)], [_piece(projected)]
+                    uncertain = _copy_cells(original, narrow, kept, len(names), limit, pieces, copy_pieces)
                     written = narrow.tell()
                     if written > limit:
                         raise _Unsupported("the copy needs too much temporary space")
@@ -243,9 +315,9 @@ class SharedCsvColumns:
             path,
             frozenset(names[index] for index in kept),
             source,
-            digest.digest(),
+            pieces,
             identity,
-            copy_digest.digest(),
+            copy_pieces,
             frozenset(names[index] for index in kept[uncertain]),
         )
 
@@ -267,74 +339,119 @@ class SharedCsvColumns:
         return path, min(self._remaining, free // 2, source["st_size"] // 2)
 
 
-def _blocks(original: BinaryIO, width: int) -> Iterator[tuple[bytes, int]]:
-    """Batch whole rows to scan and hash more bytes per Python call."""
-    rows: list[bytes] = []
-    size = 0
-    while line := original.readline(_MAX_LINE_BYTES):
-        if len(line) < width or not line.endswith(b"\n"):
-            raise _Unsupported("a line is short or missing its line feed")
-        rows.append(line)
-        size += len(line)
-        if size >= _BUFFER_BYTES:
-            yield b"".join(rows), len(rows)
-            rows, size = [], 0
-    if rows:
-        yield b"".join(rows), len(rows)
+def _blocks(original: BinaryIO, *, dense: bool = False) -> Iterator[bytes]:
+    """Read complete records, using smaller batches for dense selections."""
+    # Dense selections need positions and Python slices for many cells.
+    # Budget 64 bytes of transient workspace per input byte in this case.
+    # Remainders can still grow to one complete line.
+    size = max(1, _BUFFER_BYTES // 64) if dense else _BUFFER_BYTES
+    rest = b""
+    while block := original.read(size):
+        end = block.rfind(b"\n") + 1
+        # Check the line under way before keeping more of it. It ends at the first line feed,
+        # or after this read. Any other line lies inside one read, so it always fits.
+        if len(rest) + (block.find(b"\n") if end else len(block)) >= _MAX_LINE_BYTES:
+            raise _Unsupported("a line is too long")
+        if end:
+            yield b"".join((rest, memoryview(block)[:end]))
+            rest = block[end:]
+        else:
+            rest += block
+    if rest:
+        raise _Unsupported("the last line is missing its line feed")
+
+
+def _offsets(flags: np.ndarray, numbers: np.ndarray) -> np.ndarray:
+    """Return np.flatnonzero(flags)[numbers] without listing every flag.
+
+    The flags must fill whole groups of 64, and each number must have a flag.
+    """
+    if len(numbers) * 64 >= len(flags):
+        return np.flatnonzero(flags)[numbers]
+    groups = np.packbits(flags).reshape(-1, 8)
+    counts = np.bitwise_count(groups.view(np.uint64)).ravel()
+    reached = np.cumsum(counts, dtype=np.int64)
+    found = np.searchsorted(reached, numbers, side="right")
+    rank = numbers - (reached[found] - counts[found])
+    inside = np.cumsum(np.unpackbits(groups[found], axis=1), axis=1, dtype=np.uint8)
+    return 64 * found + (inside > rank[:, None]).argmax(axis=1)
+
+
+def _copy_block(
+    block: bytes, cuts: np.ndarray, width: int, columns: int,
+) -> tuple[bytes, np.ndarray, tuple[int, bytes], tuple[int, bytes]]:
+    """Return the kept cells of whole lines, their uncertain columns and the pieces of both files."""
+    raw = np.frombuffer(block, dtype=np.uint8)
+    nrows = block.count(b"\n")
+    controls = raw < _SPACE
+    # Each row already ends with LF. No other controls or quotes are allowed.
+    if b'"' in block or np.count_nonzero(controls) != nrows or raw.max() > _TILDE:
+        raise _Unsupported("a line is not plain text")
+    # Flag the start of every cell, and the end of the block as if another cell followed.
+    starts = np.zeros((len(raw) // 64 + 1) * 64, dtype=bool)
+    starts[0] = True
+    np.logical_or(controls, raw == _COMMA, out=starts[1:len(raw) + 1])
+    if np.count_nonzero(starts) != nrows * width + 1:
+        raise _Unsupported("a line has missing or extra cells")
+    numbers = np.arange(nrows)[:, None] * width + cuts
+    found = _offsets(starts, numbers.ravel()).reshape(nrows, len(cuts))
+    # Check every row boundary. A short row and a long row could cancel in the total.
+    if not (raw[found[:, -1] - 1] == _LF).all():
+        raise _Unsupported("a line has missing or extra cells")
+
+    def project_row(row):
+        intervals = zip(row[:-1:2].tolist(), row[1::2].tolist())
+        return b",".join([block[a:b - 1] for a, b in intervals]) + b"\n"
+
+    projected = b"".join(map(project_row, found))
+
+    # For the zero check only, treat row ends like any other cell boundary.
+    text = np.frombuffer(b"," + projected.replace(b"\n", b",") + b",,", dtype=np.uint8)
+    # Spaces, plus signs and other symbols that sort before the comma could hide a zero.
+    if text.min() < _COMMA or _BLANK_AS_INTEGER in projected:
+        raise _Unsupported("a needed cell has an unusual character or number")
+    commas = np.flatnonzero(text == _COMMA)[:nrows * columns]
+    one, two, three = (text[commas + offset] for offset in (1, 2, 3))
+    padded = (two == _ZERO) & (
+        (one == _ZERO) | ((one == _MINUS) & ((three == _COMMA) | (three == _ZERO)))
+    )
+    return projected, padded.reshape(nrows, columns).any(axis=0), _piece(block), _piece(projected)
 
 
 def _copy_cells(
-    original: BinaryIO, narrow: BinaryIO, kept: np.ndarray, width: int, limit: int, digest, copy_digest,
+    original: BinaryIO, narrow: BinaryIO, kept: np.ndarray, width: int, limit: int,
+    pieces: list[tuple[int, bytes]], copy_pieces: list[tuple[int, bytes]],
 ) -> np.ndarray:
     """Copy the kept cells of every remaining line and mark the columns with uncertain zeros.
 
     pandas drops the sign of "-0" when it reads an integer, but not when it reads a
     float. As a float, a padded number can also lose digits. Neither spelling is safe
     when types are inferred. Anything other than `width` plain cells in a line, or an
-    unusual kept cell, raises _Unsupported.
+    unusual kept cell, raises _Unsupported. The sizes and digests of the blocks join
+    `pieces` and `copy_pieces`.
     """
     # Copy neighbouring columns as one slice, together with the commas between them.
     breaks = np.flatnonzero(np.diff(kept) > 1)
     first = kept[np.append(0, breaks + 1)]
     last = kept[np.append(breaks, len(kept) - 1)]
+    # A slice ends where the cell after it starts. The final cut is the end of the row.
+    cuts = np.append(np.stack((first, last + 1), axis=1), width)
+    copy_block = partial(_copy_block, cuts=cuts, width=width, columns=len(kept))
     uncertain = np.zeros(len(kept), dtype=bool)
     size = narrow.tell()
-    for block, nrows in _blocks(original, width):
-        digest.update(block)
-        raw = np.frombuffer(block, dtype=np.uint8)
-        # Each row already ends with LF. No other controls or quotes are allowed.
-        if b'"' in block or np.count_nonzero(raw < _SPACE) != nrows or raw.max() > _TILDE:
-            raise _Unsupported("a line is not plain text")
-        ends = np.flatnonzero((raw == _COMMA) | (raw == _LF))
-        # Check every row boundary. A short row and a long row could cancel in the total.
-        if len(ends) != nrows * width or not (raw[ends[width - 1::width]] == _LF).all():
-            raise _Unsupported("a line has missing or extra cells")
-        ends = ends.reshape(nrows, width)
-        starts = ends[:, first - 1] + 1
-        if first[0] == 0:
-            starts[0, 0] = 0
-            starts[1:, 0] = ends[:-1, -1] + 1
-        projected = b"".join(
-            b",".join([block[a:b] for a, b in zip(left, right)]) + b"\n"
-            for left, right in zip(starts.tolist(), ends[:, last].tolist())
-        )
-        size += len(projected)
-        if size > limit:
-            raise _Unsupported("the copy needs too much temporary space")
-        narrow.write(projected)
-        copy_digest.update(projected)
-
-        # For the zero check only, treat row ends like any other cell boundary.
-        text = np.frombuffer(b"," + projected.replace(b"\n", b",") + b",,", dtype=np.uint8)
-        # Spaces, plus signs and other symbols that sort before the comma could hide a zero.
-        if text.min() < _COMMA or _BLANK_AS_INTEGER in projected:
-            raise _Unsupported("a needed cell has an unusual character or number")
-        commas = np.flatnonzero(text == _COMMA)[:nrows * len(kept)]
-        one, two, three = (text[commas + offset] for offset in (1, 2, 3))
-        padded = (two == _ZERO) & (
-            (one == _ZERO) | ((one == _MINUS) & ((three == _COMMA) | (three == _ZERO)))
-        )
-        uncertain |= padded.reshape(nrows, len(kept)).any(axis=0)
+    # A rank lookup unpacks 64 bits per cut. For scattered columns, limit
+    # row batches as well as in-flight work to avoid multiplying that cost.
+    dense = len(cuts) * 64 >= width or 2 * len(kept) > width
+    apply = _in_this_thread if dense else _in_order
+    with closing(apply(copy_block, _blocks(original, dense=dense))) as copied:
+        for projected, marked, piece, copy_piece in copied:
+            size += len(projected)
+            if size > limit:
+                raise _Unsupported("the copy needs too much temporary space")
+            narrow.write(projected)
+            uncertain |= marked
+            pieces.append(piece)
+            copy_pieces.append(copy_piece)
     return uncertain
 
 

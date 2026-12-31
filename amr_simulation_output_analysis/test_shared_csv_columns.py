@@ -3,14 +3,16 @@
 from contextlib import nullcontext, redirect_stdout
 import errno
 import gzip
-from io import StringIO
-from itertools import islice
+import hashlib
+from io import BytesIO, StringIO
+from itertools import islice, product
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -393,7 +395,7 @@ class CopyRuleTests(SharingCase):
 
     @patch.object(sharing, "_BUFFER_BYTES", 9000)
     def test_first_and_last_columns_survive_block_boundaries(self):
-        # Each block holds two rows, except for the last. Only the middle block
+        # Each block holds one row and part of the next. Only a middle block
         # contains a signed zero, which must still prevent numeric inference.
         values = ["", "3", "4", "-0", "5", "6", "7"]
         path = self.root / "edges.csv"
@@ -408,6 +410,292 @@ class CopyRuleTests(SharingCase):
             read_inferred(path)
             self.assertEqual(self.reads.paths, [copy, path])
             paper._shared_csv.get().verify_sources()
+
+    def test_native_header_uses_the_parser_and_checks_its_exact_order(self):
+        path = self.root / "daily.csv"
+        header = COMPLETE_HEADER.read_bytes()
+        native = tuple(header[:-1].decode("ascii").split(","))
+        path.write_bytes(header + b"0," * (len(native) - 1) + b"0\n")
+        with paper._stable_report_sources([(path, None)]), patch.object(pd, "read_csv", wraps=READ_CSV) as parse:
+            self.assertEqual(paper._simulation_csv_column_names(path), native)
+            self.assertEqual(parse.call_count, 1)
+            self.assertIn("usecols", parse.call_args.kwargs)
+
+        def reordered(stream, **options):
+            if keep := options.get("usecols"):
+                keep(native[-1])
+                return
+            return SimpleNamespace(columns=native)
+
+        with paper._stable_report_sources([(path, None)]), patch.object(pd, "read_csv", side_effect=reordered) as parse:
+            self.assertEqual(paper._simulation_csv_column_names(path), native)
+            self.assertEqual(parse.call_count, 2)
+
+        for data, expected in ((header + b'1,2,"broken\n', None), (b'a,a\n1,2\n', ("a", "a.1")),
+                               (b'"a,b",c\n1,2\n', ("a,b", "c"))):
+            path.write_bytes(data)
+            with paper._stable_report_sources([(path, None)]):
+                self.assertEqual(paper._simulation_csv_column_names(path), expected)
+
+    def test_single_cpu_quota_keeps_projection_inline(self):
+        from . import cache_provenance
+
+        (self.root / "cpu.max").write_text("100000 100000")
+        with (
+            patch.object(cache_provenance, "active_cgroups", return_value=[self.root]),
+            patch.object(os, "process_cpu_count", return_value=48),
+            patch.object(threading.Thread, "start", side_effect=AssertionError("unexpected thread")),
+        ):
+            self.assertEqual(list(sharing._in_order(int, [b"1", b"2"])), [1, 2])
+
+    def test_dispersed_columns_use_small_serial_batches(self):
+        from io import BytesIO
+
+        kept = np.arange(2481) * 2
+        width = len(kept) + UNUSED
+        for cell in (b"0", b""):
+            row = b",".join([cell] * width) + b"\n"
+            out, pieces = BytesIO(), []
+            with (
+                self.subTest(cell=cell),
+                patch.object(sharing, "_in_order", side_effect=AssertionError("unbounded concurrency")),
+                patch.object(np, "unpackbits", side_effect=AssertionError("dense rank expansion")),
+            ):
+                sharing._copy_cells(BytesIO(row * 120), out, kept, width, 2**20, pieces, [])
+                self.assertTrue(out.getvalue() == (b",".join([cell] * len(kept)) + b"\n") * 120)
+                self.assertLessEqual(max(size for size, _ in pieces), sharing._BUFFER_BYTES // 64 + len(row))
+
+    def test_block_sizes_and_threads_cannot_change_a_copy(self):
+        """Compare the kept cells, uncertain columns and digests with plain splitting and hashing."""
+        kept, width = np.array([0, 1, 2, 40, 90, 91, 130, 1022, 1023]), 1024
+        cells = ["0", "7", "", "1.25", "a;b", "-1", "x" * 90]
+        rows = [[cells[(row + 3 * column) % 7] for column in range(width)] for row in range(60)]
+        rows[31][40], rows[7][91], rows[58][1023] = "-0", "007", "-00"
+        source = "".join(",".join(row) + "\n" for row in rows).encode()
+        expected = "".join(",".join(row[index] for index in kept) + "\n" for row in rows).encode()
+        # Sparse cuts exercise the packed reader with both inline and concurrent copies.
+        for size, cpus in product((700, 5000, 1024**2), (1, 16)):
+            with (
+                self.subTest(size=size, cpus=cpus), patch.object(sharing, "_BUFFER_BYTES", size),
+                patch.object(sharing, "available_cpus", return_value=cpus),
+            ):
+                narrow, pieces, copy_pieces = BytesIO(), [], []
+                uncertain = sharing._copy_cells(
+                    BytesIO(source), narrow, kept, width, len(expected), pieces, copy_pieces,
+                )
+                self.assertEqual(narrow.getvalue(), expected)
+                self.assertEqual(kept[uncertain].tolist(), [40, 91, 1023])
+                for content, found in ((source, pieces), (expected, copy_pieces)):
+                    stream = BytesIO(content)
+                    digests = [hashlib.sha256(stream.read(length)).digest() for length, _ in found]
+                    self.assertEqual([digest for _, digest in found], digests)
+                    self.assertEqual(stream.read(), b"")
+
+    def test_a_line_must_fit_with_its_line_feed_wherever_it_starts(self):
+        limit, size = 64, 8  # In the same proportion as the real ones.
+        wrong = []
+        with patch.multiple(sharing, _MAX_LINE_BYTES=limit, _BUFFER_BYTES=size):
+            for start, length in product(range(size), range(1, limit + 2 * size + 2)):
+                content = b"\n" * start + b"x" * (length - 1) + b"\n1\n"
+                try:
+                    copied = b"".join(sharing._blocks(BytesIO(content))) == content
+                except sharing._Unsupported:
+                    copied = False
+                if copied != (length <= limit):
+                    wrong.append((start, length))
+        self.assertEqual(wrong, [])
+
+    def test_one_byte_decides_whether_the_longest_line_is_copied(self):
+        header, first, second = self.write("4", "5").read_bytes().splitlines(keepends=True)
+        for extra, copied in ((-1, True), (0, True), (1, False)):
+            with self.subTest(extra=extra):
+                # Only an unused cell grows, so the size of the copy cannot be what refuses it.
+                longest = second.rjust(sharing._MAX_LINE_BYTES + extra, b"9")
+                path = self.root / f"{extra}.csv"
+                path.write_bytes(header + first + longest)
+                self.assertEqual(self.files_read(read_text, path) != [path], copied)
+
+    def test_verification_reads_every_block_behind_unchanged_metadata(self):
+        path = self.write("3", "4", "5", "6")
+        content = path.read_bytes()
+        changes = {
+            "first row": content.replace(b",3\n", b",7\n"),
+            "last row": content.replace(b",6\n", b",7\n"),
+            "missing end": content[:-1],
+            "added row": content + b"0\n",
+        }
+        with patch.object(sharing, "_BUFFER_BYTES", 9000), self.share():
+            read_text(path)
+            verify = paper._shared_csv.get().verify_sources
+            fingerprint = sharing.source_fingerprint
+            before = fingerprint(path)
+            self.override(sharing, "source_fingerprint", lambda p: before if p == path else fingerprint(p))
+            verify()
+            for name, changed in changes.items():
+                with self.subTest(name):
+                    path.write_bytes(changed)
+                    with self.assertRaisesRegex(ValueError, "Source changed"):
+                        verify()
+            path.write_bytes(content)
+            verify()
+
+    def test_a_check_that_runs_out_of_threads_or_memory_is_repeated_in_full(self):
+        """Then a file is accepted only if a second check in the calling thread finds no change."""
+        path, caller = self.root / "checked.csv", threading.current_thread()
+        blocks = [bytes([letter]) * 100 for letter in b"abcdefghijkl"]
+        content, pieces = b"".join(blocks), [sharing._piece(block) for block in blocks]
+        changes = {
+            "unchanged": content, "first byte": b"-" + content[1:], "last byte": content[:-1] + b"-",
+            "missing end": content[:-1], "added end": content + b"-", "touched during the repeat": content,
+        }
+        submit, piece = sharing.ThreadPoolExecutor.submit, sharing._piece
+        for error, accepted, cpus in ((RuntimeError, 0, 4), (OSError, 1, 4), (MemoryError, 7, 16)):
+            for name, changed in changes.items():
+                futures, repeated = [], []
+
+                def run_out(pool, *task):
+                    futures.append(submit(pool, *task))  # Even a refused block is queued.
+                    if len(futures) > accepted:
+                        raise error
+                    return futures[-1]
+
+                def record(block):
+                    found = piece(block)
+                    if threading.current_thread() is caller:
+                        repeated.append(found)
+                        if name == "touched during the repeat":
+                            os.utime(path, (1, 1))
+                    return found
+
+                path.write_bytes(changed)
+                identity = sharing.source_fingerprint(path)
+                with (
+                    self.subTest(name, error=error.__name__, accepted=accepted, cpus=cpus),
+                    patch.object(sharing, "available_cpus", return_value=cpus),
+                    patch.object(sharing.ThreadPoolExecutor, "submit", run_out),
+                    patch.object(sharing, "_piece", record),
+                ):
+                    self.assertEqual(sharing._unchanged(path, identity, pieces), name == "unchanged")
+                    if name == "unchanged":
+                        self.assertEqual(repeated, pieces)
+
+        # Otherwise the threads decide. A needless repeat would only show in the time.
+        path.write_bytes(content)
+        with patch.object(sharing, "_in_this_thread") as repeat:
+            self.assertTrue(sharing._unchanged(path, sharing.source_fingerprint(path), pieces))
+        repeat.assert_not_called()
+
+    def test_failed_second_start_preserves_errors_from_both_tasks(self):
+        path = self.root / "input.csv"
+        blocks = [b"first", b"queued"]
+        path.write_bytes(b"".join(blocks))
+        pieces = [sharing._piece(block) for block in blocks]
+        identity, piece, start = sharing.source_fingerprint(path), sharing._piece, threading.Thread.start
+        for target, error in ((b"first", KeyboardInterrupt), (b"queued", SystemExit), (b"queued", OSError)):
+            running, release = threading.Event(), threading.Event()
+            calls = []
+
+            started = []
+
+            def limited(thread):
+                if not started:
+                    started.append(thread)
+                    start(thread)
+                    return
+                self.assertTrue(running.wait(5))
+                release.set()
+                raise RuntimeError("cannot start another worker")
+
+            def check(block):
+                calls.append(block)
+                running.set()
+                self.assertTrue(release.wait(5))
+                if block == target:
+                    raise error("worker failed")
+                return piece(block)
+
+            with (
+                self.subTest(target=target, error=error),
+                patch.object(sharing, "available_cpus", return_value=4),
+                patch.object(threading.Thread, "start", limited),
+                patch.object(sharing, "_piece", check),
+            ):
+                if error is OSError:
+                    self.assertFalse(sharing._unchanged(path, identity, pieces))
+                else:
+                    with self.assertRaisesRegex(error, "worker failed"):
+                        sharing._unchanged(path, identity, pieces)
+                self.assertEqual(calls, blocks)
+
+    def test_a_report_is_published_only_if_its_final_check_completes(self):
+        """Even if no thread can start, the check must find a change. Its own errors stop the report."""
+        path = self.write("3", "4", name="simulation_summary_123456.csv")
+        snapshot = self.root / "calibration_summary_123456.txt"
+        snapshot.write_text(
+            f"Calibration Snapshot\nSimulation source CSV: {path}\nTarget year: 2025\n",
+            encoding="ascii",
+        )
+        piece, verify = sharing._piece, sharing.SharedCsvColumns.verify_sources
+
+        def render(paths, runs, agg, staged, csv_runs):
+            values = read_inferred(path)["value"].tolist()
+            self.assertEqual(self.reads.paths[-1:], self.copies())
+            (staged / "index.html").write_text(str(values), encoding="ascii")
+            return []
+
+        def publish(start, work):
+            def check(shared):
+                with (
+                    patch.object(sharing, "available_cpus", return_value=4),
+                    patch.object(threading.Thread, "start", side_effect=start),
+                    patch.object(sharing, "_piece", side_effect=work),
+                ):
+                    verify(shared)
+
+            with (
+                patch.object(paper, "_render_report", side_effect=render),
+                patch.object(sharing.SharedCsvColumns, "verify_sources", check),
+                redirect_stdout(StringIO()),
+            ):
+                paper.main(["--out-dir", str(self.report), str(snapshot)])
+
+        def other_content(block):
+            return len(block), b"another digest"
+
+        refused = RuntimeError("can't start new thread")
+        for start, work, expected in (
+            (refused, other_content, ValueError),
+            (refused, MemoryError, MemoryError),
+            (refused, KeyboardInterrupt, KeyboardInterrupt),
+            (KeyboardInterrupt, AssertionError, KeyboardInterrupt),  # Never repeat a cancelled check.
+        ):
+            with self.subTest(work=work.__name__):
+                with self.assertRaises(expected):
+                    publish(start, work)
+                self.assertFalse(self.report.exists())
+                self.assertEqual(list(self.temporary.iterdir()), [])
+
+        publish(refused, piece)
+        self.assertEqual((self.report / "index.html").read_text(encoding="ascii"), "[3, 4]")
+        self.assertEqual(list(self.temporary.iterdir()), [])
+
+    def test_the_last_verification_error_identifies_the_input_and_action(self):
+        path = self.write("3", "4")
+        with (
+            patch.object(sharing, "_matches", side_effect=[sharing.ThreadStartError(), MemoryError()]) as verify,
+            self.assertRaisesRegex(MemoryError, r"Not enough memory to verify wide.csv.*retry"),
+        ):
+            sharing._unchanged(path, sharing.source_fingerprint(path), [])
+        self.assertEqual(verify.call_count, 2)
+
+    def test_a_process_that_cannot_start_threads_reads_the_original(self):
+        path = self.write("3", "4")
+        failure = RuntimeError("can't start new thread")
+        with (
+            patch.object(sharing, "available_cpus", return_value=4),
+            patch.object(threading.Thread, "start", side_effect=failure),
+        ):
+            self.assertEqual(self.files_read(read_inferred, path), [path])
 
     def test_balanced_row_width_errors_discard_the_copy(self):
         path = self.write("4", "5")
