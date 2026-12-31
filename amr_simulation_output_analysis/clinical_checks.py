@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import csv
+import logging
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
-    from . import diagnostic_testing, episode_pathways as ep, hospital_use
+    from . import diagnostic_testing, episode_pathways as ep, hospital_use, parse_calibration
 else:
     import diagnostic_testing
     import episode_pathways as ep
     import hospital_use
+    import parse_calibration
 
 MIN_EPISODES = 1000
 FOCAL = ("Urinary", "Skin / soft tissue", "Respiratory")
@@ -31,8 +33,9 @@ def diagnostic_check(window):
         return "Pending | No contact counts. Review S5 and individual decisions."
     try:
         a = diagnostic_testing.decode(window).loc["All sites"]
-    except ValueError as exc:
-        return f"Invalid | Check the diagnostic counts before using this run. {exc}"
+    except ValueError:
+        logging.getLogger(__name__).debug("Invalid diagnostic contact counts", exc_info=True)
+        return "Invalid | " + parse_calibration.INVALID_CONTACTS
     starts = int(a.id_only + a.ast_known)
     reports = int(a.before + a.on + a.after)
     if not starts or not reports:
@@ -43,7 +46,7 @@ def diagnostic_check(window):
 
 
 def first_day_counts(path: Path, run_id: str):
-    """Optional V3 journey sample. Measure the first review after acquisition.
+    """Optional infection journey sample. Measure the first review after acquisition.
 
     The review is after the sepsis draw but before prescribing, recovery or
     death that day. End-of-day flags would miss some of these events.
@@ -55,7 +58,7 @@ def first_day_counts(path: Path, run_id: str):
     with path.open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         if not required <= set(reader.fieldnames or []):
-            raise ValueError("Expected V3 infection journey columns including sepsis_at_review.")
+            raise ValueError("Expected infection journey columns including sepsis_at_review.")
         for row in reader:
             if (row["schema"] != "v3.5" or not row["run_id"].isdigit()
                     or not run_id.isdigit() or int(row["run_id"]) != int(run_id)):

@@ -1,9 +1,10 @@
-"""Produce the Paper 1 review from one small, already validated V3 snapshot."""
+"""Produce the Paper 1 review from one small, already validated AMR snapshot."""
 from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
 import json
+import logging
 from pathlib import Path
 
 if __package__:
@@ -143,6 +144,16 @@ def tables(run, score, previous, *, sample=None, comparison_note=""):
                     "case-mix and definition checks before rejection.", fold=True)
 
 
+def _public_reason(error, reasons):
+    # Opt-in debug logging keeps the traceback outside both report formats.
+    logging.getLogger(__name__).debug("Paper 1 review input error", exc_info=True)
+    if isinstance(error, FileNotFoundError):
+        return reasons["missing"]
+    if isinstance(error, OSError):
+        return reasons["unreadable"]
+    return reasons["invalid"]
+
+
 def evaluate(run, reference=None, sample=None):
     """Keep a missing comparator separate from missing observations."""
     score = scoring.calculate(run)
@@ -151,8 +162,8 @@ def evaluate(run, reference=None, sample=None):
             reference = json.loads(scoring.REFERENCE.read_text(encoding="utf-8"))
         previous = score.with_reference(reference)
         previous.total()
-    except (OSError, KeyError, TypeError, ValueError) as exc:
-        note = f"Comparison unavailable. {exc}"
+    except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
+        note = _public_reason(exc, parse_calibration.COMPARISON_ERRORS)
         previous = None
     else:
         note = ""
@@ -168,8 +179,9 @@ def automatic(run):
     """An incomplete snapshot must not suppress unrelated paper outputs."""
     try:
         return evaluate(run)
-    except (ValueError, KeyError, TypeError, OSError, IndexError, ZeroDivisionError) as exc:
-        return [Table("Incomplete Paper 1 review", ("Reason",), [(str(exc),)],
+    except (ValueError, KeyError, TypeError, OSError, IndexError, ZeroDivisionError, OverflowError) as exc:
+        reason = _public_reason(exc, parse_calibration.REVIEW_ERRORS)
+        return [Table("Incomplete Paper 1 review", ("Reason",), [(reason,)],
                       "No ranking or clinical clearance. Check the baseline window, coverage and reference set.")]
 
 
@@ -211,10 +223,10 @@ def append_review(snapshot, window):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Review a V3 calibration snapshot without running the model.")
+    parser = argparse.ArgumentParser(description="Review an AMR calibration snapshot without running the model.")
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("--reference", type=Path, help="Use this calibration summary instead of the bundled comparator.")
-    parser.add_argument("--journeys", type=Path, help="Optional matched V3.5 journey CSV for first-day sepsis checks.")
+    parser.add_argument("--journeys", type=Path, help="Optional matching journey CSV (format v3.5) for first-day sepsis checks.")
     parser.add_argument("--output", type=Path, help="New offline HTML file. Otherwise print the review.")
     parser.add_argument("--export-reference", type=Path, help="Write a new comparison JSON for a complete run.")
     args = parser.parse_args(argv)

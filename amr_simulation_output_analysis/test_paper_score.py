@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -111,6 +112,42 @@ class PaperScoreTests(unittest.TestCase):
         self.assertEqual(sum(key.startswith("2i") for key in ref["values"]), 492)
         self.assertEqual(sum(key.startswith("13 |") for key in ref["values"]), 28)
         self.assertEqual(sum(sc.WEIGHTS.values()), 100)
+
+    def test_comparison_errors_keep_the_score_and_do_not_publish_exception_details(self):
+        score = sc.Score("035147", [sc.Measure(sc.INC, "13", "Example", 2, 1, 3, 4)], [])
+        with (TemporaryDirectory() as folder, patch.object(sc, "calculate", return_value=score),
+              patch.object(cc, "checks", return_value=[])):
+            invalid = Path(folder) / "bad.json"
+            invalid.write_text("not JSON", encoding="utf-8")
+            for path, reason in ((invalid.with_suffix(".missing"), "missing"),
+                                 (Path(folder), "read access"), (invalid, "score definition")):
+                with self.subTest(reason=reason), patch.object(sc, "REFERENCE", path):
+                    sections = report.evaluate({})
+                    record = parser.review_record({"run_id": score.run_id}, sections, report.METHOD)
+                    self.assertIn("4.00/100", sections[1].title)
+                    self.assertIn(reason, sections[1].note)
+                    self.assertNotIn(folder, record + report.text_report(sections) + report.html_report(sections))
+
+    def test_legacy_review_failures_cannot_republish_private_details(self):
+        meta = {"run_id": "035147"}
+        private = "private-marker"
+        old = [
+            report.Table("Score", ("Name",), [], f"Comparison unavailable. /tmp/{private}"),
+            report.Table("Incomplete Paper 1 review", ("Reason",), [(private,)]),
+            report.Table("Checks", ("Status", "Screen", "Finding"),
+                         [("Invalid", "Diagnostic contacts", private)]),
+        ]
+        record = parser.review_record(meta, old, report.METHOD)
+        saved, method = parser._read_review(meta, [record])
+        self.assertNotIn(private, paper._review_html(saved, method, worker=True))
+        self.assertEqual(saved[2].rows[0][:2], ["Invalid", "Diagnostic contacts"])
+
+    def test_invalid_review_details_only_reach_debug_logs(self):
+        with (patch.object(sc, "calculate", side_effect=ValueError("private-marker")),
+              self.assertLogs(report.__name__, level="DEBUG") as diagnostics):
+            tables = report.automatic({})
+        self.assertIn("private-marker", diagnostics.output[0])
+        self.assertNotIn("private-marker", report.text_report(tables))
 
     def test_reports_show_no_rank_on_incomplete_snapshot(self):
         tables = report.automatic({"meta":{"run_id":"001"}})

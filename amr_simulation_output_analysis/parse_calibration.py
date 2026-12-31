@@ -86,6 +86,22 @@ PAPER_REVIEW_HEADER = "Paper 1 calibration review (5B-v1)"
 PAPER_TABLES_PREFIX = "Paper 1 review tables (5B-v1): "
 
 
+# Failure text travels in the readable summary and in the saved Figure 1 tables.
+# Keep the permitted reasons here so older snapshots can be read without
+# copying arbitrary exception messages into a new report.
+COMPARISON_ERRORS = {
+    "missing": "Comparison unavailable. Restore the missing paper_calibration_reference.json from this revision.",
+    "unreadable": "Comparison unavailable. Check read access to paper_calibration_reference.json.",
+    "invalid": "Comparison unavailable. Check the comparison data and score definition.",
+}
+REVIEW_ERRORS = {
+    "missing": "A file required for the review is missing.",
+    "unreadable": "A file required for the review could not be read.",
+    "invalid": "The snapshot or its reference data are incomplete or invalid.",
+}
+INVALID_CONTACTS = "Check the diagnostic counts before using this run."
+
+
 class ReviewTable(NamedTuple):
     title: str
     headers: tuple
@@ -130,6 +146,16 @@ def _read_review(meta, lines):
                        or not all(isinstance(x, (str, int, float)) for x in row)
                        for row in table.rows)):
             raise ValueError("Invalid Paper 1 review table values")
+        if table.note.startswith("Comparison unavailable.") and table.note not in COMPARISON_ERRORS.values():
+            table = table._replace(note="Comparison unavailable. Check the original run diagnostics.")
+        if table.title == "Incomplete Paper 1 review" and table.headers == ["Reason"]:
+            for row in table.rows:
+                if row[0] not in REVIEW_ERRORS.values():
+                    row[0] = "The saved review could not be completed."
+        if table.headers == ["Status", "Screen", "Finding"]:
+            for row in table.rows:
+                if row[:2] == ["Invalid", "Diagnostic contacts"]:
+                    row[2] = INVALID_CONTACTS
         tables.append(table)
     return tables, data["method"]
 
@@ -562,7 +588,9 @@ def parse_file(path: Union[str, Path]) -> dict:
             if amount.isdecimal():
                 parsed["acquisition_days"] = int(amount)
         if line.startswith("Stage 5B diagnostic check: "):
-            parsed["diagnostic_check"] = line.partition(": ")[2].strip()
+            diagnostic = line.partition(": ")[2].strip()
+            parsed["diagnostic_check"] = ("Invalid | " + INVALID_CONTACTS
+                                          if diagnostic.startswith("Invalid | ") else diagnostic)
     if "hospital_use" in sec:
         parsed["hospital_use"] = hospital_use.parse(sec["hospital_use"][1:])
     if "carriage_review" in sec:
