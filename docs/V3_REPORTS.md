@@ -45,7 +45,9 @@ The review is automatic for a single standard V3 baseline snapshot covering 2022
 
 The review lists the 20 largest contributions to lost points, up to ten gains and ten deteriorations compared with a selected run, and coverage by figure. Missing measurements never change other weights. A component with missing inputs and the overall score are unavailable. Tables include unscored contextual checks. Figure 15 describes agreement with the WHO bands separately. See [scoring and clinical review rules](../model_description/v3/MODEL_DESCRIPTION.md#paper-1-score-and-clinical-review).
 
-Jobs have no shared history requirement. They use the [selected comparison](../data/v3/paper_calibration_reference.json), initially run 035147. This file contains 675 previously simulated observations and an identifier for the scoring definition. It supplies no targets or simulation inputs. A missing or incompatible comparison disables changes against the reference without affecting the current score. There is no automatic acceptance or promotion of a high-scoring run.
+The calibration summary computes the review once. It records the readable review and a structured copy of the tables for the same run. Figure 1 formats those tables from the verified snapshot. Its renderer needs neither the scoring helpers nor the separate comparison file. Earlier snapshots without recorded tables still produce the headline plots. Use the standalone command below to review such runs.
+
+Jobs have no shared history requirement. The summary uses the [selected comparison](../data/v3/paper_calibration_reference.json), initially run 035147. This file contains 675 previously simulated observations and an identifier for the scoring definition. It supplies no targets or simulation inputs. A missing or incompatible comparison disables changes against the reference without affecting the current score. There is no automatic acceptance or promotion of a high-scoring run.
 
 To review existing summaries locally from the repository root, use the analysis environment and provide a new output path. Omit `--reference` to use the bundled run or `--output` to print the review.
 

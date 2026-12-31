@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from dataclasses import dataclass
-from html import escape
 import json
 from pathlib import Path
 
@@ -16,7 +14,7 @@ else:
     import parse_calibration
 
 
-TITLE = "Paper 1 calibration review (5B-v1)"
+TITLE = parse_calibration.PAPER_REVIEW_HEADER
 STATUS = ("Invalid", "Hold", "Review", "Pending", "Limited", "Clear", "Checked")
 RULES = (
     "Holds require clinical review before selection. A threshold crossing alone cannot establish "
@@ -33,13 +31,7 @@ METHOD = (
 )
 
 
-@dataclass
-class Table:
-    title: str
-    headers: tuple
-    rows: list
-    note: str = ""
-    fold: bool = False
+Table = parse_calibration.ReviewTable
 
 
 def _number(value, digits=2):
@@ -195,46 +187,13 @@ def text_report(sections):
     return "\n".join(lines + ["", METHOD, ""])
 
 
-_STYLE = """
-.p1review{font:15px/1.5 system-ui,sans-serif;color:#19394a;max-width:1140px;margin:1.5rem auto;text-align:left}
-.p1review h2{font-size:1.4rem;margin:1.3rem 0 .35rem}
-.p1review p{margin:.35rem 0 .75rem}.p1review .sheet{overflow:auto;margin-bottom:1rem}
-.p1review table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
-.p1review td,.p1review th{background:white;color:#19394a;padding:7px 10px;text-align:left;
-  border:0;border-bottom:1px solid #d9e2e6;vertical-align:top;white-space:normal}
-.p1review th{background:#e7eff2;font-weight:600}.p1review summary{cursor:pointer;font-weight:bold}
-.p1review .hold td:first-child,.p1review .invalid td:first-child{color:#92264a;font-weight:700}
-.p1review .review td:first-child{color:#885100;font-weight:600}
-.p1review .clear td:first-child,.p1review .checked td:first-child{color:#006758;font-weight:600}
-.p1review .method{font-size:13px;color:#465c69}
-"""
-
-
 def html_report(sections, *, embedded=False):
-    pieces = [f"<style>{_STYLE}</style><div class='p1review' id='paper-calibration'>"]
-    if embedded:
-        pieces.append("<details><summary>Paper 1 calibration · " + escape(sections[0].title)
-                      + (" · " + escape(sections[1].title) if len(sections) > 1 else "") + "</summary>")
-    for table in sections:
-        title = escape(table.title)
-        pieces.append(f"<details><summary>{title}</summary>" if table.fold else f"<h2>{title}</h2>")
-        pieces.append(f"<p>{escape(table.note)}</p>")
-        if table.rows:
-            pieces.append("<div class='sheet'><table><thead><tr>" +
-                          "".join(f"<th>{escape(c)}</th>" for c in table.headers) + "</tr></thead><tbody>")
-            for row in table.rows:
-                style = row[0].lower() if row[0] in STATUS else ""
-                pieces.append(f"<tr class='{style}'>" + "".join(f"<td>{escape(str(x))}</td>" for x in row) + "</tr>")
-            pieces.append("</tbody></table></div>")
-        else:
-            pieces.append("<p>None.</p>")
-        if table.fold:
-            pieces.append("</details>")
-    pieces.append(f"<p class='method'>{escape(METHOD)}</p>")
-    if embedded:
-        pieces.append("</details>")
-    pieces.append("</div>")
-    return "\n".join(pieces)
+    """Use the same table layout as Figure 1 for the standalone CLI."""
+    if __package__:
+        from .make_paper_tables import _review_html
+    else:
+        from make_paper_tables import _review_html
+    return _review_html(sections, METHOD, embedded=embedded)
 
 
 def append_review(snapshot, window):
@@ -244,8 +203,10 @@ def append_review(snapshot, window):
         return
     run["diagnostic_check"] = clinical_checks.diagnostic_check(window)
     sections = automatic(run)
+    record = parse_calibration.review_record(run["meta"], sections, METHOD)
     with snapshot.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write("\n" + text_report(sections))
+        handle.write(record + "\n")
         handle.write("Stage 5B diagnostic check: " + run["diagnostic_check"] + "\n")
 
 

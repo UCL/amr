@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from . import clinical_checks as cc, diagnostic_testing as dt, episode_pathways as ep
+from . import make_paper_tables as paper, parse_calibration as parser
 from . import paper_score as sc, paper_review as report, reviewed_targets as targets
 from .column_selector import get_required_columns
 
@@ -27,6 +28,37 @@ def cohort_with_cases(n, seeded):
 
 
 class PaperScoreTests(unittest.TestCase):
+    def test_snapshot_transports_review_as_data_without_rerunning_scoring(self):
+        meta = {"run_id": "035147"}
+        sections = [
+            report.Table("Clinical checks", ("Status", "Finding"), [("Hold", "<test>")]),
+            report.Table("Score · 80.99/100", ("Component", "Points"), [("Resistance", 17.61)]),
+        ]
+        record = parser.review_record(meta, sections, report.METHOD)
+        with TemporaryDirectory() as folder:
+            snapshot = Path(folder) / "calibration_summary_035147.txt"
+            snapshot.write_text("Calibration Snapshot\n" + report.text_report(sections) +
+                                record + "\n", encoding="utf8")
+            saved = parser.parse_file(snapshot)["paper_review"]
+        self.assertEqual(paper._review_html(*saved, embedded=True),
+                         report.html_report(sections, embedded=True))
+        self.assertIn("&lt;test&gt;", paper._review_html(*saved))
+        self.assertNotIn("<test>", paper._review_html(*saved))
+
+    def test_review_tables_require_the_same_source_and_valid_rows(self):
+        meta = {"run_id": "035147", "scoped_death_full_sha256": "a" * 64}
+        table = report.Table("Score", ("Name", "Points"), [("Users", 8)])
+        record = parser.review_record(meta, [table], report.METHOD)
+        self.assertIsNone(parser._read_review(meta, ["Older snapshot"]))
+        with self.assertRaises(ValueError):
+            parser._read_review(meta, [record, record])
+        for wrong in (dict(meta, run_id="935689"), dict(meta, scoped_death_full_sha256="b" * 64)):
+            with self.assertRaises(ValueError):
+                parser._read_review(wrong, [record])
+        malformed = parser.review_record(meta, [table._replace(rows=[("Missing",)])], report.METHOD)
+        with self.assertRaises(ValueError):
+            parser._read_review(meta, [malformed])
+
     def test_measurement_rule_including_zeros_and_endpoints(self):
         ref = sc.Measure(sc.USE, "1", "Daily users", 50, 100, 170, 8)
         for value, credit in [(0, 0), (25, 2), (50, 4), (100, 8), (169, 8), (170, 8), (340, 4)]:

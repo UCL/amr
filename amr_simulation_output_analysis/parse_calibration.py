@@ -21,6 +21,7 @@ Multiple runs:
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import NamedTuple, Union
@@ -79,13 +80,67 @@ def _read(path: Union[str, Path]) -> list[str]:
     return _fix(raw).splitlines()
 
 
+# The summary producer supplies the actual review. Paper pages only format
+# these data and never import the scorer or read its comparison run.
+PAPER_REVIEW_HEADER = "Paper 1 calibration review (5B-v1)"
+PAPER_TABLES_PREFIX = "Paper 1 review tables (5B-v1): "
+
+
+class ReviewTable(NamedTuple):
+    title: str
+    headers: tuple
+    rows: list
+    note: str = ""
+    fold: bool = False
+
+
+def review_record(meta, tables, method):
+    """Keep structured values in the snapshot alongside the readable text."""
+    data = {
+        "run": meta["run_id"],
+        "source": meta.get("scoped_death_full_sha256"),
+        "method": method,
+        "tables": [t._asdict() for t in tables],
+    }
+    return PAPER_TABLES_PREFIX + json.dumps(data, allow_nan=False, separators=(",", ":"))
+
+
+def _read_review(meta, lines):
+    records = [s[len(PAPER_TABLES_PREFIX):] for s in lines if s.startswith(PAPER_TABLES_PREFIX)]
+    if not records:
+        return None
+    if len(records) != 1:
+        raise ValueError("Duplicate Paper 1 review tables")
+    data = json.loads(records[0])
+    if (not isinstance(data, dict) or data.get("run") != meta["run_id"]
+            or data.get("source") != meta.get("scoped_death_full_sha256")
+            or not isinstance(data.get("method"), str)
+            or not isinstance(data.get("tables"), list) or not data["tables"]):
+        raise ValueError("Invalid or mismatched Paper 1 review")
+    tables = []
+    for group in data["tables"]:
+        if not isinstance(group, dict) or set(group) != set(ReviewTable._fields):
+            raise ValueError("Invalid Paper 1 review table")
+        table = ReviewTable(**group)
+        if (not isinstance(table.title, str) or not isinstance(table.note, str)
+                or not isinstance(table.fold, bool) or not isinstance(table.headers, list)
+                or not table.headers or not all(isinstance(x, str) for x in table.headers)
+                or not isinstance(table.rows, list)
+                or any(not isinstance(row, list) or len(row) != len(table.headers)
+                       or not all(isinstance(x, (str, int, float)) for x in row)
+                       for row in table.rows)):
+            raise ValueError("Invalid Paper 1 review table values")
+        tables.append(table)
+    return tables, data["method"]
+
+
 # ---------------------------------------------------------------------------
 # Section splitting
 # ---------------------------------------------------------------------------
 
 # Ordered longest-first to prevent shorter prefixes shadowing longer ones.
 _SECTION_PATTERNS: list[tuple[str, str]] = [
-    ("Paper 1 calibration review (5B-v1)", "paper_review"),
+    (PAPER_REVIEW_HEADER, "paper_review"),
     ("Deaths among people actively infected, by bacterium and home region", "deaths_among_infected_by_bacterium_region"),
     ("Bacteria Burden Benchmarks — Infections",   "bacteria_infections"),
     ("Bacteria Burden Benchmarks — Mortality",    "bacteria_mortality"),
@@ -498,6 +553,9 @@ def parse_file(path: Union[str, Path]) -> dict:
     }
 
     parsed: dict = {"meta": meta}
+    review = _read_review(meta, sec.get("paper_review", []))
+    if review is not None:
+        parsed["paper_review"] = review
     for line in lines:
         if line.startswith("Person-days with acquisition:"):
             amount = line.partition(":")[2].strip().replace(",", "")

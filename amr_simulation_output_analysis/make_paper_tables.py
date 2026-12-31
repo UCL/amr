@@ -85,15 +85,21 @@ import numpy as np
 import pandas as pd
 
 try:
-    from . import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures, reviewed_targets
+    from . import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures
     from .target_references import source_notes, source_links
     from .report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
-    from .calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges, normalize_target_key
+    from .calibration_target_ranges import (
+        DEATHS, HEADLINE, HOSPITAL, INCIDENCE, paper_estimates, paper_estimates_enabled,
+        load_expected_points, load_reference_ranges, load_target_ranges, normalize_target_key,
+    )
 except ImportError:  # Allows direct script execution from this folder.
-    import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures, reviewed_targets
+    import antibiotic_use, carriage, diagnostic_testing, figure2_references, hospital_use, pathway_figures
     from target_references import source_notes, source_links
     from report_inputs import TOPICAL_ONLY_DRUGS, load_report_inputs
-    from calibration_target_ranges import load_expected_points, load_reference_ranges, load_target_ranges, normalize_target_key
+    from calibration_target_ranges import (
+        DEATHS, HEADLINE, HOSPITAL, INCIDENCE, paper_estimates, paper_estimates_enabled,
+        load_expected_points, load_reference_ranges, load_target_ranges, normalize_target_key,
+    )
 
 try:
     from .run_identity import extract_run_artifact_id, validated_run_artifact_id
@@ -3379,8 +3385,8 @@ def _display_ranges(frame, name, agg, family):
         raise ValueError(f"Snapshot and display register disagree for {family}")
     # Check the recorded snapshot against its own frozen register before
     # substituting any newer paper estimates. Never change the score inputs.
-    if reviewed_targets.enabled(agg):
-        reviewed = reviewed_targets.display_register(register)
+    if paper_estimates_enabled(agg):
+        reviewed = paper_estimates(register)
         rows = reviewed.loc[reviewed.target_family.eq(family)]
         matched = rows.set_index(rows.target_key.map(normalize_target_key)).reindex(labels)
         matched.index = frame.index
@@ -3487,6 +3493,50 @@ def _admission_checks_html(cohorts):
     )
 
 
+_REVIEW_STATUSES = ("Invalid", "Hold", "Review", "Pending", "Limited", "Clear", "Checked")
+
+_REVIEW_STYLE = """
+.p1review{font:15px/1.5 system-ui,sans-serif;color:#19394a;max-width:1140px;margin:1.5rem auto;text-align:left}
+.p1review h2{font-size:1.4rem;margin:1.3rem 0 .35rem}
+.p1review p{margin:.35rem 0 .75rem}.p1review .sheet{overflow:auto;margin-bottom:1rem}
+.p1review table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.p1review td,.p1review th{background:white;color:#19394a;padding:7px 10px;text-align:left;
+  border:0;border-bottom:1px solid #d9e2e6;vertical-align:top;white-space:normal}
+.p1review th{background:#e7eff2;font-weight:600}.p1review summary{cursor:pointer;font-weight:bold}
+.p1review .hold td:first-child,.p1review .invalid td:first-child{color:#92264a;font-weight:700}
+.p1review .review td:first-child{color:#885100;font-weight:600}
+.p1review .clear td:first-child,.p1review .checked td:first-child{color:#006758;font-weight:600}
+.p1review .method{font-size:13px;color:#465c69}
+"""
+
+
+def _review_html(sections, method, *, embedded=False):
+    pieces = [f"<style>{_REVIEW_STYLE}</style><div class='p1review' id='paper-calibration'>"]
+    if embedded:
+        pieces.append("<details><summary>Paper 1 calibration · " + escape(sections[0].title)
+                      + (" · " + escape(sections[1].title) if len(sections) > 1 else "") + "</summary>")
+    for table in sections:
+        title = escape(table.title)
+        pieces.append(f"<details><summary>{title}</summary>" if table.fold else f"<h2>{title}</h2>")
+        pieces.append(f"<p>{escape(table.note)}</p>")
+        if table.rows:
+            pieces.append("<div class='sheet'><table><thead><tr>" +
+                          "".join(f"<th>{escape(c)}</th>" for c in table.headers) + "</tr></thead><tbody>")
+            for row in table.rows:
+                style = row[0].lower() if row[0] in _REVIEW_STATUSES else ""
+                pieces.append(f"<tr class='{style}'>" + "".join(f"<td>{escape(str(x))}</td>" for x in row) + "</tr>")
+            pieces.append("</tbody></table></div>")
+        else:
+            pieces.append("<p>None.</p>")
+        if table.fold:
+            pieces.append("</details>")
+    pieces.append(f"<p class='method'>{escape(method)}</p>")
+    if embedded:
+        pieces.append("</details>")
+    pieces.append("</div>")
+    return "\n".join(pieces)
+
+
 def make_figure_1_calibration_headline_metrics(
     agg: dict, out_dir: Path, *, require_simulation: bool = False, runs=None,
 ) -> str | None:
@@ -3551,12 +3601,12 @@ def make_figure_1_calibration_headline_metrics(
                 tgt_p = (tgt_first, tgt_first, tgt_first)
 
         reference = None
-        if reviewed_targets.enabled(agg) and tgt_p:
+        if paper_estimates_enabled(agg) and tgt_p:
             if "deaths" in row[metric_col]:
                 reference = hospital_use.Reference(7.7, 5.7, 10.2)
             if "Acquisition days" in row[metric_col]:
                 revised_incidence = True
-                estimate = reviewed_targets.HEADLINE["annual_infection_incidence_percent"]
+                estimate = HEADLINE["annual_infection_incidence_percent"]
                 reference = hospital_use.Reference(estimate.point, estimate.low, estimate.high)
                 tgt_p = reference
         if ("Sepsis" in row[metric_col] and tgt_p
@@ -3617,12 +3667,13 @@ def make_figure_1_calibration_headline_metrics(
 
     fig.tight_layout()
     assessment = ""
-    if reviewed_targets.enabled(agg) and runs and len(runs) == 1:
-        if __package__:
-            from . import paper_review
+    if paper_estimates_enabled(agg) and runs and len(runs) == 1:
+        saved = runs[0].get("paper_review")
+        if saved:
+            assessment = _review_html(*saved, embedded=True)
         else:
-            import paper_review
-        assessment = paper_review.html_report(paper_review.automatic(runs[0]), embedded=True)
+            assessment = ("<p class='note' id='paper-calibration'>This snapshot has no embedded "
+                          "Paper 1 review tables. The standalone review can score earlier runs.</p>")
     _save_figure(
         fig, out_dir, stem, title,
         f"Values cover {_paper_window(agg)}. Antibiotic users are a daily average. {_paper_run_note(n, has_simulation)}"
@@ -3695,7 +3746,7 @@ def make_figure_3_calibration_drug_class_share(
     labels = [re.sub(r"\s*\(J[0-9A-Z]+\)\s*$", "", str(value)) for value in plot_df[class_col]]
     if exposure:
         has_ranges = "_tgt_lo" in plot_df and plot_df["_tgt_lo"].notna().any()
-        revised = has_ranges and reviewed_targets.enabled(agg)
+        revised = has_ranges and paper_estimates_enabled(agg)
         fig = _paper_paired_bars(
             plot_df, labels, "Share of all antibiotic drug-days (%)", n,
             bar_height=.36, label_style="normal", shade_labels=_CLASS_SHADES, label_simulation=True,
@@ -3805,7 +3856,7 @@ def make_figure_4_calibration_infection_deaths(
     ranged = set()
     if "_tgt_lo" in bm:
         ranged = set(bm.loc[bm["_tgt_lo"].notna(), bact_col].map(normalize_target_key))
-    revised = reviewed_targets.enabled(agg) and bool(ranged.intersection(reviewed_targets.DEATHS))
+    revised = paper_estimates_enabled(agg) and bool(ranged.intersection(DEATHS))
     notes = [
         "Deaths are scaled to the global population using the run-specific population scale factor "
         "and annualised to yearly equivalents.",
@@ -10425,7 +10476,7 @@ def make_figure_16_clinical_pathways(agg: dict, out_dir: Path, *, runs=None):
         return
     fig, organisms, sites, pairs = pathway_figures.clinical_pathways(
         cohorts, title=title,
-        hospital_estimates=reviewed_targets.HOSPITAL if reviewed_targets.enabled(agg) else None,
+        hospital_estimates=HOSPITAL if paper_estimates_enabled(agg) else None,
     )
     _save_figure(
         fig, out_dir, stem, title,
@@ -10436,7 +10487,7 @@ def make_figure_16_clinical_pathways(agg: dict, out_dir: Path, *, runs=None):
             "A later admission cannot change that classification. Healthcare-associated infections may begin "
             "outside hospital. Surveillance often assigns onset from the specimen date after a minimum stay."
             + (" Grey whiskers in the right panel show broad judgement ranges."
-               if reviewed_targets.enabled(agg) else ""),
+               if paper_estimates_enabled(agg) else ""),
             "Symptoms also use all acquisitions. Admitted uses symptomatic episodes acquired outside "
             "hospital. The remaining columns use all symptomatic episodes.",
             "Care is a clinical consultation including inpatient assessment. Treatment is an antibiotic "
@@ -10452,7 +10503,7 @@ def make_figure_16_clinical_pathways(agg: dict, out_dir: Path, *, runs=None):
             "The urinary group includes upper and lower infections. Enteric studies may cover only foodborne illness.",
             "Admission during an infection can be an ordinary entry or follow a drug placement decision. "
             "These counts describe infection episodes, not the number of unique hospital entries.",
-        ], agg=agg, revised_estimates=reviewed_targets.enabled(agg),
+        ], agg=agg, revised_estimates=paper_estimates_enabled(agg),
         extra_html=_admission_checks_html(cohorts) + _hospital_comparisons_html(agg)
         + "<h2>Clinical percentages by syndrome</h2>" + _html_table(sites)
         + "<h2>Clinical percentages by organism</h2>" + _html_table(organisms)
@@ -10479,13 +10530,13 @@ def make_figure_13_active_infection_incidence(
     cohorts = pathway_figures.cohorts(agg, runs)
     if cohorts:
         register = _reference_ranges(agg)
-        if register is not None and reviewed_targets.enabled(agg):
-            register = reviewed_targets.display_register(register)
+        if register is not None and paper_estimates_enabled(agg):
+            register = paper_estimates(register)
         references = pathway_figures.incidence_references(register)
         fig, table = pathway_figures.figure13(cohorts, references)
         plotted = references.keys() & {cohorts[0].organisms[i] for i in cohorts[0].active}
-        revised = reviewed_targets.enabled(agg) and any(
-            slug.replace("_", " ") in reviewed_targets.INCIDENCE for slug in plotted
+        revised = paper_estimates_enabled(agg) and any(
+            slug.replace("_", " ") in INCIDENCE for slug in plotted
         )
         notes = [
             "Each acquisition counts once. Squares show the subset of episodes with symptoms "
@@ -11787,7 +11838,7 @@ def make_index(agg: dict, out_dir: Path) -> None:
     if agg.get("custom_target_ranges"):
         body += ("<p>The figures use supplied ranges for matching estimates. "
                  "These ranges do not change the calibration scores in the snapshots.</p>\n")
-    if reviewed_targets.enabled(agg) and n == 1:
+    if paper_estimates_enabled(agg) and n == 1:
         page = _report_stem("make_figure_1_calibration_headline_metrics") + ".html"
         if (out_dir / FIGURES_DIRNAME / page).is_file():
             body += f"<p><a href='{FIGURES_DIRNAME}/{page}#paper-calibration'>Paper 1 calibration review in Figure 1</a></p>"
@@ -11858,8 +11909,8 @@ def make_calibration_target_range_registry(agg: dict, out_dir: Path) -> None:
         "used in the figures. Figure 2 uses separate class-level ranges. The figure notes give the applicable definitions. "
         "Variation across simulation runs is reported separately.</p>\n"
     )
-    if reviewed_targets.enabled(agg):
-        ranges = reviewed_targets.display_register(ranges)
+    if paper_estimates_enabled(agg):
+        ranges = paper_estimates(ranges)
         body += ("<p>Stage 5B paper estimates. Incidence is stored as episodes per person-year. "
                  "Multiply by 100 for Figure 13. Hospital acquisition is a percentage of all new episodes. "
                  "Source links and clinical definitions accompany each figure.</p>")
