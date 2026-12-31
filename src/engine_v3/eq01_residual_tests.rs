@@ -2218,12 +2218,14 @@ mod parameter_use_audit {
         );
         assert_eq!(universe.len(), ORIGINAL_READ_SETTINGS);
         let unread_by_v3 = universe.difference(&v3_loaded).cloned().collect::<Vec<_>>();
-        let loaded_not_read_by_original =
-            v3_loaded.difference(&universe).cloned().collect::<Vec<_>>();
+        let loaded_not_read_by_original = v3_loaded
+            .difference(&universe)
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
         assert!(unread_by_v3.is_empty(), "unread by v3: {unread_by_v3:?}");
         assert_eq!(
             loaded_not_read_by_original,
-            [
+            BTreeSet::from([
                 "antibiotic_initiation_multiplier_nonsevere_community",
                 "drug_selection_multiplier_parenteral_nonsevere_community",
                 "drug_selection_multiplier_local_uti_severe_community",
@@ -2255,7 +2257,7 @@ mod parameter_use_audit {
                 "serious_illness_duration_days",
                 "serious_illness_excess_death_probability_per_day",
                 "serious_illness_infection_admission_probability",
-            ],
+            ]),
             "Only the Stage 3C, 4A and 4D controls extend the original read set"
         );
 
