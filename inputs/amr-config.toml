@@ -97,7 +97,7 @@ workers = "auto"
 "hospitalization_max_days" = 30.0
 "hospitalization_prevent_discharge_with_sepsis" = 1.0
 "hospitalization_recovery_rate_per_day" = 0.28
-"hospitalization_symptomatic_infection_level_threshold" = 3.75
+"hospitalization_symptomatic_infection_level_threshold" = 4.25
 # Provisional serious non-infectious illness risks by ordinary admission route.
 "serious_illness_baseline_admission_probability" = 0.10
 "serious_illness_infection_admission_probability" = 0.05
@@ -1693,7 +1693,7 @@ workers = "auto"
 "acinetobacter_baumannii_log_odds_young_adult" = 0.2
 "acinetobacter_baumannii_max_level" = 5.0
 "acinetobacter_baumannii_microbiome_clearance_probability_per_day" = 0.1
-"acinetobacter_baumannii_sepsis_baseline_log_odds" = -0.8
+"acinetobacter_baumannii_sepsis_baseline_log_odds" = -4.0
 "acinetobacter_baumannii_sepsis_death_log_odds_override" = 0.7
 "acinetobacter_baumannii_symptom_onset_delay_days" = 1.0
 "acinetobacter_baumannii_symptom_onset_threshold_level" = 0.5
@@ -1900,7 +1900,7 @@ workers = "auto"
 
 # Escherichia coli
 [parameters.organism_escherichia_coli]
-"escherichia_coli_acquisition_log_odds_baseline" = -11.8
+"escherichia_coli_acquisition_log_odds_baseline" = -11.1
 "escherichia_coli_base_bacteria_level_change" = 0.5
 "escherichia_coli_community_human_reservoir_profile_probability" = 0.75
 "escherichia_coli_drug_cessation_probability" = 0.025
