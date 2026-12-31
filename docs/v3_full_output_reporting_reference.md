@@ -431,8 +431,9 @@ person-level death count.
 
 For annual numbers, divide an episode count by the observed person-years
 and multiply by the reporting population. Use 100 times the count divided by
-person-years for the incidence rates. Clinical percentages use 1/0 for
-symptoms, 2/1 for severe illness, 13/1 for care, 14/1 for treatment,
+person-years for the incidence rates. Figure 16 uses 5/0 for the percentage
+acquired in hospital, including asymptomatic episodes. Clinical percentages
+use 1/0 for symptoms, 2/1 for severe illness, 13/1 for care, 14/1 for treatment,
 16/(1−15) for admission, 17/1 for sepsis and the sum of 18–21 divided by 1
 for death. Here the numbers denote cell indices. Sum counts before computing
 an organism or site percentage. Use an unavailable value for a zero denominator.

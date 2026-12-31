@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
@@ -95,6 +96,13 @@ class EpisodePathwayTests(unittest.TestCase):
                 self.assertIn("Escherichia coli",page)
                 self.assertIn("https://",page)
                 self.assertIn("Annual counts" if key == "16" else "Clinical comparisons", page)
+                if key == "13":
+                    self.assertNotIn("<h2>Clinical comparisons</h2>", page)
+                    self.assertNotIn("Panel B", page)
+                    notes = page.split("<ol class='footnotes'>")[1]
+                    self.assertIn("0.003 in the model compared with 5.67 (5.06–6.31)", notes)
+                    self.assertIn("no joint uncertainty interval", notes)
+                    self.assertEqual(notes.count("in the model compared with"), 6)
                 if key == "16":
                     self.assertIn("Figure 16. Clinical course and outcomes of bacterial infections by bacterium", page)
                     self.assertIn("Severity and admission", page)
@@ -102,6 +110,61 @@ class EpisodePathwayTests(unittest.TestCase):
             txt.write_text(buf.getvalue().rsplit("\n",2)[0],encoding="utf-8")
             with self.assertRaisesRegex(ValueError,"Incomplete"):
                 parse_file(txt)
+
+    def test_figure13_rates_and_whiskers_match_the_registered_organisms(self):
+        cohort = ep.from_window(self.frame(), self.organisms, 8200000000)
+        register = paper.load_reference_ranges(paper.load_report_inputs())
+        before = register.copy(deep=True)
+        estimates = charts.incidence_references(register)
+        self.assertEqual(charts.incidence_references(None), {})
+        self.assertFalse(estimates["shigella_spp."][-1])
+        np.testing.assert_allclose(estimates["shigella_spp."][:3], [5.2, 2.85, 8.68])
+        np.testing.assert_allclose(estimates["listeria_monocytogenes"][:3], [.0004, .0001, .0016])
+        fig, table = charts.figure13([cohort], estimates)
+        self.addCleanup(plt.close, fig)
+        self.assertEqual(len(table), 40)
+        self.assertEqual(len(fig.axes), 1)
+        self.assertEqual(table["Basis"].eq("Provisional modelling assumption").sum(), 24)
+        table = table.set_index("Bacterium")
+        self.assertEqual(set(table.index[table["Review-informed estimate / 100"].eq("—")]),
+                         {"Escherichia coli"})
+        self.assertEqual(table.loc["Shigella spp.", "Plausible range / 100"], "2.85–8.68")
+        self.assertEqual(table.loc["Providencia stuartii", "Review-informed estimate / 100"], "0.004")
+        i = table.index.get_loc("Shigella spp.")
+        segments = [s for c in fig.axes[0].collections if hasattr(c, "get_segments")
+                    for s in c.get_segments()]
+        self.assertEqual(len(segments), 39)
+        self.assertEqual(estimates["mycoplasma_genitalium"], (.4, .04, 4., True))
+        self.assertEqual(table.loc["Mycoplasma genitalium", "Plausible range / 100"], "0.04–4")
+        self.assertEqual(table.loc["Mycoplasma genitalium", "Basis"], "Provisional modelling assumption")
+        line = next(s for s in segments if abs(s[0, 1]-i) < .5)
+        np.testing.assert_allclose(line[:, 0], [2.85, 8.68])
+        pd.testing.assert_frame_equal(register, before)
+        invalid = register.loc[register.target_family.eq("infection_incidence")].copy()
+        invalid["unit"] = "percent"
+        with self.assertRaisesRegex(ValueError, "unit"):
+            charts.incidence_references(invalid)
+
+    def test_figure16_hospital_acquisition_is_independent_of_symptoms_and_admission(self):
+        cohort = ep.from_window(self.frame(), self.organisms, 8200000000)
+        fig, organisms, sites, pairs = charts.clinical_pathways([cohort], title="Figure 16")
+        self.addCleanup(plt.close, fig)
+        key = "Hospital acquired (%)"
+        organism = organisms.set_index("Group").loc["Escherichia coli"]
+        self.assertEqual(organism[key], "20")  # 1 in 5 acquisitions
+        self.assertEqual(organism["Admitted (%)"], "50")  # 1 in 2 symptomatic community cases
+        self.assertEqual(sites.set_index("Group").loc["Urinary", key], "25")
+        self.assertEqual(pairs.set_index("Group").loc["Escherichia coli · Urinary", key], "25")
+        self.assertEqual(sites.set_index("Group").loc["CNS", key], "—")
+        self.assertEqual(fig.axes[0].images[0].get_array()[0, 0], 20)
+        # The same course can be silent and acquired in hospital.
+        cells = cohort.cells.copy()
+        cells[5, 0, ep.INDEX["hospital_acquired"]] += 1
+        second = ep.Cohort(cohort.organisms, cells, cohort.person_days, cohort.world)
+        fig, orgs, _, _ = charts.clinical_pathways([cohort, second], title="Figure 16")
+        self.addCleanup(plt.close, fig)
+        self.assertEqual(fig.axes[0].images[0].get_array()[0, 0], 30)
+        self.assertEqual(orgs.iloc[0][key], "30 (21–39)")
 
     def test_comparisons_are_rate_matched_and_repeat_specific(self):
         register = json.loads((paper.REPO_ROOT/"docs/calibration/v3/stage_5a_ii.json").read_text(encoding="utf-8"))

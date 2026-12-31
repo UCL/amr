@@ -348,13 +348,19 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   how often at least one mechanism is present. A zero in that CSV field is not
   evidence that mechanisms were absent.
 - **Figure 13** uses the [clinical cohort](v3_full_output_reporting_reference.md#clinical-pathways)
-  from new snapshots. Panel A shows all acquisitions and those ever symptomatic
-  per 100 person-years. Panel B compares selected clinical episode rates with
-  provisional 2021 references. The four-group E. coli estimate is for GI disease only.
+  from new snapshots. The plot shows all acquisitions and those ever symptomatic
+  per 100 person-years. Grey diamonds and whiskers show 39 estimates and plausible
+  ranges. Lighter grey marks provisional assumptions. For M. genitalium the
+  display-only estimate is 0.4 (0.04–4.0) per 100 person-years. The historical
+  ETEC reference cannot represent all E. coli infections. The footnotes compare
+  six clinical rates with their 2021 estimates and available source intervals.
   The historical acquisition comparisons and score are unchanged. Earlier snapshots
   without the cohort can show acquisitions only. Mixed coverage is rejected.
 - **Figure 16** uses the same episode counts as Figure 13. Summaries with
-  the former Supplementary Figure S9 heading remain readable. The lower panel checks
+  the former Supplementary Figure S9 heading remain readable. Hospital acquired (%)
+  divides episodes acquired while in hospital by all new episodes in each
+  group, including asymptomatic infections. Admitted (%) counts first admissions
+  among symptomatic episodes acquired outside hospital. The lower panel checks
   severe symptoms in gastrointestinal illness and first admissions during
   gastrointestinal, urinary, Campylobacter and Shigella episodes. Grey
   intervals are broad judgements. Multiple infections can share an admission.

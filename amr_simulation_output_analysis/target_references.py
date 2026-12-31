@@ -205,6 +205,14 @@ SOURCES = {
         "MAL-ED · antibiotic use under age two",
         "https://bmjopen.bmj.com/content/12/4/e058740",
     ),
+    "mgEvidence": (
+        "WHO · limitations of population evidence on M. genitalium",
+        "https://iris.who.int/bitstream/handle/10665/371498/9789240077126-eng.pdf#page=9",
+    ),
+    "mgIncidence": (
+        "M. genitalium incidence and persistence · systematic review",
+        "https://pubmed.ncbi.nlm.nih.gov/31055469/",
+    ),
     "utitrial": (
         "Gágyor et al. · randomised trial in uncomplicated UTI",
         "https://www.bmj.com/content/351/bmj.h6544",
@@ -619,9 +627,14 @@ GROUPS = (
         "discord sepsis",
     ),
     (
-        "13", "Incidence references in the calibration summary",
-        "Clinical comparisons are reported separately from historical acquisition assumptions. The historical reference sources mix symptomatic illness, invasive disease and new infections. Unresolved assumptions remain in the register.",
+        "13", "Incidence estimates and plausible ranges",
+        "The plot uses the historical incidence register with the exceptions described above. The clinical comparisons in the footnotes use the source-year population. They share evidence with the plot.",
         "ranges ferg2 gram gbd19 havelaar rowley stiold chol pertold",
+    ),
+    (
+        "13", "M. genitalium incidence",
+        "The evidence concerns selected populations. The all-age point and tenfold bounds in Figure 13 are provisional modelling assumptions.",
+        "mgEvidence mgIncidence",
     ),
     (
         "13", "Review evidence",

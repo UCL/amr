@@ -108,47 +108,128 @@ def _points(ax, values, y, color, symbol, label):
     ax.scatter(mid, y, s=23, color=color, marker=symbol, label=label, zorder=3)
 
 
-def figure13(cohorts):
+def incidence_display_register(register):
+    """Widen only the historical M. genitalium range for display, never for scoring."""
+    selected = (register.target_family.eq("infection_incidence")
+                & register.target_key.eq("mycoplasma genitalium")
+                & register.source_id.eq("canonical_target_note_source_unresolved")
+                & register.central_value.eq(.004)
+                & register.plausible_lower.eq(.002) & register.plausible_upper.eq(.008))
+    if not selected.any():
+        return register
+    table = register.copy()
+    # Proportions in the registry. The chart and its footnote use rates per 100.
+    table.loc[selected, "plausible_lower"] = table.loc[selected, "central_value"] / 10
+    table.loc[selected, "plausible_upper"] = table.loc[selected, "central_value"] * 10
+    table.loc[selected, "provenance_class"] = "expert_best_guess_placeholder"
+    table.loc[selected, "interval_kind"] = "expert_plausible_range"
+    table.loc[selected, "source_id"] = "m_genitalium_incidence_assumption"
+    table.loc[selected, "range_method"] = "One tenth to ten times the historical point"
+    table.loc[selected, "rationale"] = "Global incidence is uncertain. See Figure 13 and section 12.1."
+    table.loc[selected, "last_reviewed"] = "2026-12-31"
+    return table
+
+
+def incidence_references(register):
+    """Read the verified annual proportions as rates per 100 person-years."""
+    if register is None:
+        return {}
+    register = incidence_display_register(register)
+    selected = register.loc[register.target_family.eq("infection_incidence")]
+    references = {}
+    for r in selected.itertuples(index=False):
+        slug = r.target_key.strip().lower().replace(" ", "_")
+        if slug == "escherichia_coli":
+            # The historical estimate covers ETEC diarrhoea alone.
+            continue
+        if slug in references:
+            raise ValueError(f"Duplicate incidence reference for {slug}")
+        point, low, high = (100 * float(x) for x in
+                            (r.central_value, r.plausible_lower, r.plausible_upper))
+        if r.unit != "proportion" or not (0 <= low <= point <= high and np.isfinite(high)):
+            raise ValueError(f"Invalid incidence range or unit for {slug}")
+        provisional = r.provenance_class == "expert_best_guess_placeholder"
+        references[slug] = (point, low, high, provisional)
+    return references
+
+
+def _plot_incidence_references(ax, estimates):
+    """Keep the reference whiskers on their own line below the two simulated rates."""
+    for weaker, shade, label in ((False, "#62676b", "Review-informed estimate"),
+                                 (True, "#acafb2", "Provisional assumption")):
+        points = [(i + .26, value) for i, value in enumerate(estimates)
+                  if value is not None and value[3] == weaker]
+        if not points:
+            continue
+        y, x, lo, hi = np.array([(y, x, lo, hi) for y, (x, lo, hi, _) in points]).T
+        ax.errorbar(x, y, xerr=[x - lo, hi - x], fmt="D", color=shade, markersize=4,
+                    elinewidth=1.3, capsize=2, label=label, zorder=3)
+
+
+def figure13(cohorts, references=None):
     cube, years = _stack(cohorts)
     totals = cube.sum(axis=2)
     first = cohorts[0]
     order = _ordered(first, totals, years)
-    fig, (ax, check) = plt.subplots(2, 1, figsize=(11.8, 15.7),
-                                   gridspec_kw={"height_ratios":[40, 7]})
-    fig.subplots_adjust(left=.30, right=.97, top=.92, bottom=.05, hspace=.26)
+    estimates = [(references or {}).get(first.organisms[b]) for b in order]
+    has_references = any(estimates)
+    fig, ax = plt.subplots(figsize=(13, 14))
+    fig.subplots_adjust(left=.30, right=.97, top=.91, bottom=.05)
     fig.suptitle("Figure 13. Annual infection incidence by bacterium, 2022–2025",
                  fontsize=15, fontweight="bold", color=NAVY, y=.985)
-    ax.set_title("A. New acquisitions and episodes that developed symptoms", loc="left",
+    ax.set_title("New acquisitions and episodes that developed symptoms", loc="left",
                  pad=31, fontsize=11, fontweight="bold")
     labels = [_name(first.organisms[b]) for b in order]
     y = np.arange(len(order))
     acq = 100 * totals[:, order, 0] / years[:, None]
     sym = 100 * totals[:, order, 1] / years[:, None]
-    _points(ax, acq, y-.14, NAVY, "o", "All acquisitions")
-    _points(ax, sym, y+.14, TEAL, "s", "Ever symptomatic")
+    _points(ax, acq, y - (.26 if has_references else .14), NAVY, "o", "All acquisitions")
+    _points(ax, sym, y if has_references else y + .14, TEAL, "s", "Ever symptomatic")
+    if has_references:
+        _plot_incidence_references(ax, estimates)
     _rate_axes(ax, labels)
-    ax.legend(loc="lower left", bbox_to_anchor=(0,1), ncol=2, frameon=False, fontsize=9)
+    ax.legend(loc="lower left", bbox_to_anchor=(0,1), ncol=4 if has_references else 2,
+              frameon=False, fontsize=8.5, columnspacing=1.3, handletextpad=.4)
     table = pd.DataFrame([{"Bacterium": label, "Acquired / 100": _span(acq[:, i]),
                            "Symptomatic / 100": _span(sym[:, i]),
                            "Ever symptomatic (%)": _span(_ratios(totals[:,b], "symptomatic", "acquired"))}
                           for i,(b,label) in enumerate(zip(order, labels))])
-    rows = list(comparisons(cohorts))
-    check.set_title("B. Clinical episodes and review-informed estimates for 2021", loc="left",
-                    pad=31, fontsize=11, fontweight="bold")
-    cy = np.arange(len(rows))
-    _points(check, np.stack([r[2] for r in rows],axis=1), cy-.12, TEAL, "s", "Modelled clinical episodes")
-    check.scatter([r[3] for r in rows], cy+.12, color=OCHRE, marker="D", s=23,
-                  label="Review-informed estimate and available 95% interval", zorder=3)
-    for i, (_,_,_,_,bounds) in enumerate(rows):
-        if bounds:
-            check.hlines(i+.12,*bounds,color=OCHRE,lw=1.6)
-    _rate_axes(check,[r[1] for r in rows])
-    check.legend(loc="lower left",bbox_to_anchor=(0,1),frameon=False,ncol=2,fontsize=8.7)
-    targets = pd.DataFrame([{"Clinical comparison":label, "Model / 100":_span(v),
-                             "Review-informed estimate / 100":f"{ref:.5g}",
-                             "Source interval / 100": ("—" if not bounds else f"{bounds[0]:.4g}–{bounds[1]:.4g}")}
-                            for _,label,v,ref,bounds in rows])
-    return fig,table,targets
+    if has_references:
+        table["Review-informed estimate / 100"] = [
+            f"{r[0]:.5g}" if r else "—" for r in estimates]
+        table["Plausible range / 100"] = [
+            f"{r[1]:.5g}–{r[2]:.5g}" if r else "—" for r in estimates]
+        table["Basis"] = [
+            "No matched estimate" if not r else
+            "Provisional modelling assumption" if r[3] else "Review-informed estimate"
+            for r in estimates]
+    return fig, table
+
+
+def clinical_notes(cohorts):
+    """Describe the six comparisons using the same episode definitions as the chart."""
+    def rate(value):
+        return np.format_float_positional(value, precision=3, fractional=False, trim="-")
+
+    def comparison(values, estimate, bounds):
+        model = rate(values[0]) if len(values) == 1 else _span(values)
+        interval = f" ({rate(bounds[0])}–{rate(bounds[1])})" if bounds else ""
+        return f"{model} in the model compared with {rate(estimate)}{interval}"
+
+    values = {key: comparison(model, ref, bounds)
+              for key, _, model, ref, bounds in comparisons(cohorts)}
+    return [
+        "<strong>Gastrointestinal illness.</strong> For symptomatic episodes the Shigella rate was "
+        f"{values['sgi']}. For C. jejuni it was {values['cgi']}. The Campylobacter estimate "
+        "covers several species. For diarrhoeal E. coli the rate was "
+        f"{values['egi']}. The four diarrhoeal groups have no joint uncertainty interval. "
+        "This estimate applies only to gastrointestinal illness.",
+        "<strong>Urinary infections.</strong> Across all organisms the symptomatic rate was "
+        f"{values['uti']}. The reference covers all causes.",
+        "<strong>Enteric fever and invasive disease.</strong> Counting episodes with symptoms or "
+        f"sepsis once across all primary sites, the typhoid rate was {values['typhi']}. "
+        f"For invasive non-typhoidal Salmonella it was {values['invasive']}.",
+    ]
 
 
 def absolute_outcomes(cohorts):
@@ -210,7 +291,8 @@ def clinical_pathways(cohorts, *, title):
     first=cohorts[0]
     order=_ordered(first, totals, years)
     labels=[_name(first.organisms[b]) for b in order]
-    values=np.stack([_ratios(totals[:,order],n,d) for _,n,d in SHARES],axis=2)
+    shares = (("Hospital acquired", "hospital_acquired", "acquired"), *SHARES)
+    values=np.stack([_ratios(totals[:,order],n,d) for _,n,d in shares],axis=2)
     matrix=np.full(values.shape[1:],np.nan)
     for i,j in np.ndindex(matrix.shape):
         valid=values[:,i,j]
@@ -220,12 +302,13 @@ def clinical_pathways(cohorts, *, title):
     ax = fig.add_axes([.345, .305, .635, .63])
     fig.suptitle(title,
                  y=.985,fontsize=15,fontweight="bold",color=NAVY)
-    fig.text(.5,.951,"Numbers in brackets are acquisition counts (median across runs). Outcomes overlap.",
+    fig.text(.5,.958,"Numbers in brackets are acquisition counts (median across runs). Outcomes overlap.",
              ha="center",fontsize=10,color=NAVY)
     cmap=LinearSegmentedColormap.from_list("proportion",["#f1f8f8","#9ddbd0","#2d938b","#074959"])
     cmap.set_bad("#e9e9eb")
     ax.imshow(matrix,aspect="auto",cmap=cmap,vmin=0,vmax=100,interpolation="nearest")
-    ax.set_xticks(range(len(SHARES)),[x[0] for x in SHARES],fontsize=9,fontweight="bold")
+    headings = [label.replace("Hospital acquired", "Hospital\nacquired") for label, _, _ in shares]
+    ax.set_xticks(range(len(shares)), headings, fontsize=9, fontweight="bold")
     ax.xaxis.tick_top()
     # Make small denominators visible on the chart itself.
     axis_labels = [f"{name}  ({np.median(totals[:,b,0]):,.5g})" for name, b in zip(labels, order)]
@@ -238,9 +321,9 @@ def clinical_pathways(cohorts, *, title):
                 color="white" if value>=65 else NAVY)
     for spine in ax.spines.values():
         spine.set_visible(False)
-    fig.text(.5,.288,"Symptoms per acquisition. Admission per symptomatic community acquisition. Other columns per symptomatic episode.",
+    fig.text(.5,.288,"Hospital acquisition and symptoms use all acquisitions. Admission uses symptomatic community acquisitions.",
              ha="center",fontsize=9)
-    fig.text(.5,.275,"Grey dashes indicate no denominator. Death is a person-level event during observation and may have another cause.",
+    fig.text(.5,.275,"Other percentages use symptomatic episodes. A dash means no denominator. Death can have another cause.",
              ha="center",fontsize=9)
     fig.text(.5, .245, "Clinical severity and first hospital admission", ha="center",
              fontsize=13, fontweight="bold", color=NAVY)
@@ -253,7 +336,7 @@ def clinical_pathways(cohorts, *, title):
         row={"Group":name,"Acquisitions":_span(count(x,"acquired")),
              "Symptomatic n":_span(count(x,"symptomatic")),
              "Symptomatic community n":_span(count(x,"symptomatic_community"))}
-        for title,n,d in SHARES:
+        for title,n,d in shares:
             row[title+" (%)"]=_span(_ratios(x,n,d))
         row["Still open"]=_span(count(x,"open"))
         return row

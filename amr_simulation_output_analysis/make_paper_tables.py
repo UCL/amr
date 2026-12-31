@@ -3352,11 +3352,17 @@ _DEATH_SHADES = {
 }
 
 
-def _display_ranges(frame, name, agg, family):
-    """Use the run's verified display register, respecting the snapshot precision."""
+def _reference_ranges(agg):
+    """Use the supplied range register, or the verified V3 register on the worker."""
     register = agg.get("calibration_target_ranges")
     if register is None and agg.get("meta", {}).get("summary_reference_set") == "amr.v3.summary.v2":
         register = load_reference_ranges(load_report_inputs())
+    return register
+
+
+def _display_ranges(frame, name, agg, family):
+    """Use the run's verified display register, respecting the snapshot precision."""
+    register = _reference_ranges(agg)
     if register is None:
         return frame
     classes = family == "drug_class_share"
@@ -10371,9 +10377,11 @@ def make_figure_16_clinical_pathways(agg: dict, out_dir: Path, *, runs=None):
         fig, out_dir, stem, title,
         "Outcomes by primary site and organism. Percentages use the eligible episodes in each column.",
         [
-            "Symptoms use all acquisitions. Admission uses symptomatic episodes acquired outside "
-            "hospital. The remaining columns use all symptomatic episodes. Episodes in hospital "
-            "at acquisition cannot count as new admissions.",
+            "Hospital acquired is the percentage of all new infection episodes acquired while the person "
+            "was in hospital, including episodes without symptoms. Hospital status is recorded at acquisition. "
+            "A later admission cannot change that classification.",
+            "Symptoms also use all acquisitions. Admitted uses symptomatic episodes acquired outside "
+            "hospital. The remaining columns use all symptomatic episodes.",
             "Care is a clinical consultation including inpatient assessment. Treatment is an antibiotic "
             "linked to this episode, including a course already used for another reason. "
             "Events overlap and may occur in different orders.",
@@ -10412,26 +10420,43 @@ def make_figure_13_active_infection_incidence(
     """
     cohorts = pathway_figures.cohorts(agg, runs)
     if cohorts:
-        fig, table, clinical = pathway_figures.figure13(cohorts)
+        references = pathway_figures.incidence_references(_reference_ranges(agg))
+        fig, table = pathway_figures.figure13(cohorts, references)
         notes = [
-            "Panel A counts accepted acquisitions by original organism and episodes with at least one "
-            "symptomatic observation. A recurrence within the same episode is counted once. "
-            "The scale is linear through 0.01 and logarithmic above it. Zero is a measured count.",
-            "Panel B uses symptomatic gastrointestinal episodes at site 7 and symptomatic urinary "
-            "episodes at site 1 across all organisms. Typhoid and invasive Salmonella include "
-            "symptoms or sepsis at any primary site. These provisional comparisons do not affect scoring.",
-            "The 2021 review-informed estimates per 100 use a global population of 7,919,937,187. The intervals describe "
-            "source uncertainty. The 2022–25 simulations are compared on a person-year basis. "
-            + source_links("world ferg uti typhoid invasive"),
-            "The Campylobacter estimate covers more species than C. jejuni. The E. coli GI point "
-            "combines four diarrhoeal groups for sensitivity only. No joint interval is assumed. "
-            "The urinary reference covers all causes. No diarrhoeal estimate is applied to all-site E. coli.",
-            _episode_run_note(cohorts),
+            "Each acquisition counts once. Squares show the subset of episodes with symptoms "
+            "at any time during follow-up. The scale is linear through 0.01 and logarithmic above it. "
+            "Zero is a measured count.",
         ]
+        if references:
+            notes.extend([
+                "Grey diamonds show review-informed estimates per 100 person-years. Whiskers show "
+                "plausible ranges. Pale diamonds indicate provisional modelling assumptions. Some "
+                "sources cover symptomatic illness, invasive disease or specific ages, whereas the "
+                "model counts acquisitions including asymptomatic infections.",
+                "The historical E. coli estimate covers enterotoxigenic diarrhoea only. It cannot "
+                "represent all sites. The simulated E. coli rates cover all sites.",
+            ])
+        if "mycoplasma_genitalium" in references:
+            point, low, high, _ = references["mycoplasma_genitalium"]
+            notes.append(
+                f"<strong>M. genitalium.</strong> The assumed all-age incidence is {point:g} per 100 "
+                f"person-years (plausible range {low:g}–{high:g}). The historical point has no verified "
+                "global incidence source. The wide bounds reflect judgement about the evidence gap. "
+                "This comparison is excluded from scoring."
+            )
+        notes.extend([
+            _episode_run_note(cohorts),
+            "<strong>Clinical comparisons.</strong> The rates below compare modelled illness in "
+            "2022–2025 per 100 person-years with review-informed estimates for 2021 per 100 people "
+            f"using a population of {pathway_figures.POPULATION_2021:,}. Parentheses after an estimate "
+            "give the 95% source interval where available. These comparisons share some of the evidence "
+            "used for the plotted estimates and carry no additional score.",
+            *pathway_figures.clinical_notes(cohorts),
+            source_links("world ferg uti typhoid invasive"),
+        ])
         _save_figure(fig, out_dir, _SF7_STEM, _SF7_TITLE,
                      "Incidence per 100 person-years, by acquisition cohort and clinical presentation.",
-                     notes, agg=agg, extra_html="<h2>Clinical comparisons</h2>" + _html_table(clinical)
-                     + "<h2>All active organisms</h2>" + _html_table(table))
+                     notes, agg=agg, extra_html="<h2>All active organisms</h2>" + _html_table(table))
         return {"generated": "real data", "bacteria_included": len(table), "n_runs": len(cohorts)}
     notes: list[str] = []
     tables: list[dict[str, tuple[float, float, float] | None]] = []
@@ -11687,7 +11712,7 @@ _RANGE_TITLE = "Review-informed reference estimates and ranges"
 
 def _display_register(ranges: pd.DataFrame) -> pd.DataFrame:
     """Provide plain-language labels while preserving the versioned data."""
-    display = ranges.copy()
+    display = pathway_figures.incidence_display_register(ranges).copy()
     display["provenance_class"] = display["provenance_class"].replace({
         "published_source_range": "Published estimate",
         "source_informed_transformed": "Derived estimate",
