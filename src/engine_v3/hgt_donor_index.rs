@@ -1,9 +1,67 @@
 use crate::engine_v3::state::AlignedColumn;
 
 const WORD_BITS: usize = u64::BITS as usize;
-const WORDS_PER_BLOCK: usize = 64;
-const BLOCKS_PER_SUPERBLOCK: usize = 64;
+// A block holds 128 bytes of words. Keep its cumulative
+// end rank inside one superblock. All 16 end ranks fit in two SSE2
+// vectors, and even a full superblock fits in a positive signed i16.
+const WORDS_PER_BLOCK: usize = 16;
+const BLOCKS_PER_SUPERBLOCK: usize = 16;
+const _: () = assert!(WORD_BITS * WORDS_PER_BLOCK * BLOCKS_PER_SUPERBLOCK <= u16::MAX as usize);
 const NO_MECHANISM_PLANE: u16 = u16::MAX;
+type BlockEnds = [u16; BLOCKS_PER_SUPERBLOCK];
+
+#[inline(always)]
+fn shift_block_ends(ends: &mut BlockEnds, first: usize, insert: bool) {
+    // The caller changes exactly one valid bit. On removal every suffix
+    // rank includes that bit. On insertion there is room in every suffix.
+    // Include the padding slots so the final group follows the same rule.
+    let start = if first == 0 { 0 } else { ends[first - 1] };
+    let count = usize::from(ends[first] - start);
+    if insert {
+        assert!(
+            count < WORD_BITS * WORDS_PER_BLOCK,
+            "v3 HGT donor block count overflow"
+        );
+    } else {
+        assert!(count != 0, "v3 HGT donor block count underflow");
+    }
+    let delta = if insert { 1 } else { u16::MAX };
+    for (lane, value) in ends.iter_mut().enumerate() {
+        *value = value.wrapping_add(if lane >= first { delta } else { 0 });
+    }
+}
+
+#[inline(always)]
+fn select_block(ends: &BlockEnds, ordinal: u32) -> usize {
+    debug_assert!(ordinal < u32::from(ends[BLOCKS_PER_SUPERBLOCK - 1]));
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::*;
+        // The loads and packed comparison below require exactly two groups
+        // of eight lanes. A different directory width needs a new selector.
+        const _: () = assert!(BLOCKS_PER_SUPERBLOCK == 16);
+        const _: () =
+            assert!(WORD_BITS * WORDS_PER_BLOCK * BLOCKS_PER_SUPERBLOCK <= i16::MAX as usize);
+        // SAFETY: SSE2 is baseline on x86-64. Each load covers eight
+        // initialized u16s, and all ranks are nonnegative as signed i16s.
+        let mask = unsafe {
+            let rank = _mm_set1_epi16(ordinal as i16);
+            let lo = _mm_loadu_si128(ends.as_ptr().cast());
+            let hi = _mm_loadu_si128(ends.as_ptr().add(8).cast());
+            _mm_movemask_epi8(_mm_packs_epi16(
+                _mm_cmpgt_epi16(lo, rank),
+                _mm_cmpgt_epi16(hi, rank),
+            )) as u32
+        };
+        mask.trailing_zeros() as usize
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        ends.iter()
+            .position(|&end| u32::from(end) > ordinal)
+            .expect("v3 HGT donor superblock has no covering block")
+    }
+}
 
 /// Select the person at `ordinal` in ascending order using the bitplane's
 /// block and superblock counts. The transition-maintained donor index
@@ -26,21 +84,17 @@ fn select_one_plane(
             continue;
         }
         let first_block = superblock_idx * BLOCKS_PER_SUPERBLOCK;
-        for block_idx in first_block..first_block + BLOCKS_PER_SUPERBLOCK {
-            let Some(&count) = block_counts.get(block_idx) else {
-                break;
-            };
-            let count = u32::from(count);
-            if remaining >= count {
-                remaining -= count;
-                continue;
-            }
-            let first_word = block_idx * WORDS_PER_BLOCK;
-            let final_word = (first_word + WORDS_PER_BLOCK).min(words.len());
-            let offset = select_in_block(&words[first_word..final_word], remaining);
-            return Some((first_word * WORD_BITS + offset) as u32);
+        let ends: &BlockEnds = block_counts[first_block..first_block + BLOCKS_PER_SUPERBLOCK]
+            .try_into()
+            .expect("v3 HGT donor block directory width");
+        let block = select_block(ends, remaining);
+        if block > 0 {
+            remaining -= u32::from(ends[block - 1]);
         }
-        unreachable!("v3 HGT donor superblock count diverged from its blocks");
+        let first_word = (first_block + block) * WORDS_PER_BLOCK;
+        let final_word = (first_word + WORDS_PER_BLOCK).min(words.len());
+        let offset = select_in_block(&words[first_word..final_word], remaining);
+        return Some((first_word * WORD_BITS + offset) as u32);
     }
     unreachable!("v3 HGT donor plane count diverged from its superblocks");
 }
@@ -145,16 +199,15 @@ impl OrdinalProjectionPass<'_> {
             .zip(first_set.chunks(WORDS_PER_BLOCK))
             .zip(second_set.chunks(WORDS_PER_BLOCK))
         {
-            let block_start = rank;
             for ((&members, &first), &second) in block.iter().zip(first_block).zip(second_block) {
-                if members == 0 {
-                    continue;
+                if members & (first | second) != 0 {
+                    consistent &= mark_member_ordinals(first_marks, rank, members, members & first);
+                    consistent &=
+                        mark_member_ordinals(second_marks, rank, members, members & second);
                 }
-                consistent &= mark_member_ordinals(first_marks, rank, members, members & first);
-                consistent &= mark_member_ordinals(second_marks, rank, members, members & second);
                 rank += members.count_ones() as usize;
             }
-            consistent &= count_matches(self.block_counts, blocks, rank - block_start);
+            consistent &= count_matches(self.block_counts, blocks, rank - superblock_start);
             blocks += 1;
             if blocks % BLOCKS_PER_SUPERBLOCK == 0 {
                 let superblock = blocks / BLOCKS_PER_SUPERBLOCK - 1;
@@ -168,7 +221,15 @@ impl OrdinalProjectionPass<'_> {
             let members = rank - superblock_start;
             consistent &= count_matches(self.superblock_counts, superblock, members);
         }
-        consistent && blocks == self.block_counts.len() && rank == self.plane_count
+        // Padding entries repeat the last end rank. A short final
+        // superblock has no members in those lanes.
+        consistent
+            && blocks.div_ceil(BLOCKS_PER_SUPERBLOCK) * BLOCKS_PER_SUPERBLOCK
+                == self.block_counts.len()
+            && self.block_counts[blocks..]
+                .iter()
+                .all(|&count| usize::from(count) == rank - superblock_start)
+            && rank == self.plane_count
     }
 }
 
@@ -400,6 +461,7 @@ pub(crate) struct HgtDonorIndex {
     compact_infection_presence_guard: bool,
     infection_mechanism_presence: AlignedColumn<u64>,
     mechanism_presence: AlignedColumn<u64>,
+    // Inclusive end ranks within each superblock, padded to a complete group.
     block_counts: AlignedColumn<u16>,
     superblock_counts: AlignedColumn<u32>,
     plane_counts: AlignedColumn<u32>,
@@ -457,6 +519,7 @@ impl HgtDonorIndex {
         let words_per_plane = people.div_ceil(WORD_BITS).max(1);
         let blocks_per_plane = words_per_plane.div_ceil(WORDS_PER_BLOCK).max(1);
         let superblocks_per_plane = blocks_per_plane.div_ceil(BLOCKS_PER_SUPERBLOCK).max(1);
+        let blocks_per_plane = superblocks_per_plane * BLOCKS_PER_SUPERBLOCK;
         let pair_count = bacteria_count
             .checked_mul(mechanism_count)
             .expect("v3 HGT donor pair count overflow");
@@ -776,16 +839,18 @@ impl HgtDonorIndex {
         };
 
         let block = word / WORDS_PER_BLOCK;
-        let block_offset = plane * self.blocks_per_plane + block;
         let superblock = block / BLOCKS_PER_SUPERBLOCK;
         let superblock_offset = plane * self.superblocks_per_plane + superblock;
-        let old_block_count = self.block_counts.as_slice()[block_offset];
+        let start = superblock_offset * BLOCKS_PER_SUPERBLOCK;
+        let ends = &mut self.block_counts.as_mut_slice()[start..start + BLOCKS_PER_SUPERBLOCK];
+        shift_block_ends(
+            ends.try_into().expect("v3 HGT donor block directory width"),
+            block % BLOCKS_PER_SUPERBLOCK,
+            insert,
+        );
         let old_superblock_count = self.superblock_counts.as_slice()[superblock_offset];
         let old_plane_count = self.plane_counts.as_slice()[plane];
         if insert {
-            self.block_counts.as_mut_slice()[block_offset] = old_block_count
-                .checked_add(1)
-                .expect("v3 HGT donor block count overflow");
             self.superblock_counts.as_mut_slice()[superblock_offset] = old_superblock_count
                 .checked_add(1)
                 .expect("v3 HGT donor superblock count overflow");
@@ -793,9 +858,6 @@ impl HgtDonorIndex {
                 .checked_add(1)
                 .expect("v3 HGT donor plane count overflow");
         } else {
-            self.block_counts.as_mut_slice()[block_offset] = old_block_count
-                .checked_sub(1)
-                .expect("v3 HGT donor block count underflow");
             self.superblock_counts.as_mut_slice()[superblock_offset] = old_superblock_count
                 .checked_sub(1)
                 .expect("v3 HGT donor superblock count underflow");
@@ -897,12 +959,12 @@ impl HgtDonorIndex {
             .projections_for_test
     }
 
-    /// Discarded selects on one plane that visit as many words as one projection
-    /// pass: after its block counts a select scans half a block of words on
-    /// average, and a projection visits every word of the plane once.
+    /// Keep the established projection discard budget independently
+    /// of directory geometry. A select also reads several directory entries
+    /// and the target person's state.
     #[inline]
     fn ordinal_projection_break_even(&self) -> usize {
-        (self.words_per_plane / (WORDS_PER_BLOCK / 2)).max(1)
+        (self.words_per_plane / 32).max(1)
     }
 
     /// Marks, for each person-space set, the ordinals of the plane members in
@@ -1001,6 +1063,50 @@ mod tests {
                     ordinal += 1;
                 }
             }
+        }
+    }
+
+    #[test]
+    fn block_end_ranks_handle_full_empty_and_partial_superblocks() {
+        let span = WORD_BITS * WORDS_PER_BLOCK * BLOCKS_PER_SUPERBLOCK;
+        let n = 2 * span + WORD_BITS + 3;
+        let mut index = HgtDonorIndex::new(n, 2, 1, [(0, 0), (1, 0)]);
+        let mut present = vec![false; n];
+        for (pass, stride) in [1, 2, 17, 64, 513, 1024, 8192, 1].into_iter().enumerate() {
+            for person in (0..n).step_by(stride) {
+                let old = present[person];
+                index.transition_microbiome(person, 1, old as u64, (!old) as u64, false);
+                present[person] = !old;
+            }
+            let mut ordinal = 0;
+            for (person, &member) in present.iter().enumerate() {
+                if member {
+                    assert_eq!(
+                        index.select(1, 0, ordinal),
+                        Some(person as u32),
+                        "pass {pass}"
+                    );
+                    ordinal += 1;
+                }
+            }
+            assert_eq!(index.frontier_len(1, 0), ordinal);
+            assert_eq!(index.select(1, 0, ordinal), None);
+            assert_eq!(index.frontier_len(0, 0), 0);
+            let mut filter = index.begin_ordinal_filter();
+            filter.enter_plane(index.plane_of(1, 0));
+            filter.project(&index, |sets| {
+                for person in (0..n).step_by(3) {
+                    sets.insert(0, person);
+                }
+                true
+            });
+            assert_eq!(filter.projection, OrdinalProjection::Ready);
+            for rank in 0..ordinal {
+                let person = index.select(1, 0, rank).unwrap();
+                assert_eq!(filter.may_contain(0, rank), person % 3 == 0);
+                assert!(!filter.may_contain(1, rank));
+            }
+            index.end_ordinal_filter(filter);
         }
     }
 
