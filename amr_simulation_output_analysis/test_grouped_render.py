@@ -30,6 +30,23 @@ class GroupedRenderTests(unittest.TestCase):
         self.size = (16, 10)
         self.run = "718047"
 
+    def test_verified_standalone_chart_preserves_vector_formats(self):
+        from .node_analysis_protocol import VerifiedPlotSource, verified_plot_source
+
+        frame = pd.DataFrame({
+            "time_in_years": [0., 1.], "total_population": [100, 101],
+            "number_in_hospital": [2, 3], "number_severely_immunosuppressed": [1, 1],
+            "total_currently_infected": [5, 6], "infection_proportion": [0.05, 0.06],
+        })
+        token = verified_plot_source.set(VerifiedPlotSource({}, int(self.run), None))
+        self.addCleanup(verified_plot_source.reset, token)
+        for fmt, marker in (("svg", b"<svg"), ("pdf", b"%PDF-")):
+            with self.subTest(fmt=fmt), redirect_stdout(io.StringIO()):
+                config = replace(render._only(self.config, 1), figure_format=fmt)
+                grouped._render_grouped_plots(frame, config, self.run)
+                path = self.root / f"grouped_figure_1_{self.run}.{fmt}"
+                self.assertIn(marker, path.read_bytes()[:1024])
+
     def pending_details(self, workers=4):
         batch = render.detail_render._Batch(len(self.frame))
         batch.children.update(range(workers))

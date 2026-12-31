@@ -143,7 +143,10 @@ def _render_grouped_plots(df, config, run_identifier, policy_rows=()):
     if verified_plot_source.get() is not None:
         from .detail_render import check_chart
         for path in selected_grouped_paths(config, run_identifier):
-            check_chart(path)
+            if path.suffix.lower() == ".png":
+                check_chart(path)
+            elif path.is_symlink() or not path.is_file() or not path.stat().st_size:
+                raise ValueError("Missing or empty grouped figure")
     print("[OK] Grouped plots (1-12) creation completed")
 
 
