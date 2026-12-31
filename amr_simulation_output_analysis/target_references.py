@@ -485,6 +485,13 @@ SOURCES = {
 # as the origin of a plotted value. T2 is Supplementary Table S2.
 _REVISED_ESTIMATES = (
     (
+        "1 16", "Clinical review thresholds",
+        "The review thresholds are screening judgements. The studies differ in age, setting, infection "
+        "definition and timing. No threshold on its own proves clinical impossibility. Hospital admission "
+        "during an infection may have another cause. Review suspected discrepancies before selection.",
+        "adultSepsis childSepsis maledAdmit urinaryAdmit gas uti",
+    ),
+    (
         "1", "Incidence scale",
         "The all-organism range draws on the same evidence as Figure 13. Count it once when judging fit.",
         "ferg gas uti",
@@ -768,7 +775,7 @@ def source_notes(stem: str, *, table: bool = False, revised: bool = True) -> lis
         else:
             notes.append(f"<strong>{escape(topic)}.</strong> {text}")
     if review:
-        label = ("Evidence for clinical comparisons and interpretation (not scoring inputs)"
+        label = ("Clinical evidence and context (study-specific subsets are not scoring inputs)"
                  if page == "13" else "Related evidence for interpretation and future comparisons")
         notes.append("<details><summary>" + label + "</summary>" + "".join(review) + "</details>")
     return notes

@@ -39,6 +39,24 @@ only that the chosen statistic met its configured threshold. An average
 can hide a large discrepancy for an individual pair. A missing reference
 makes the relevant check incomplete even when the average looks good.
 
+## Paper 1 calibration review
+
+The review is automatic for a single standard V3 baseline snapshot covering 2022–2025. Search the calibration text for **Paper 1 calibration review (5B-v1)** or expand the review in Figure 1. No new simulation fields or changes to the paper catalogue are required. First check holds, missing evidence and pending journey checks. Then compare six component scores and the overall score out of 100. The historical diagnostic and its gates remain separate.
+
+The review lists the 20 largest contributions to lost points, up to ten gains and ten deteriorations compared with a selected run, and coverage by figure. Missing measurements never change other weights. A component with missing inputs and the overall score are unavailable. Tables include unscored contextual checks. Figure 15 describes agreement with the WHO bands separately. See [scoring and clinical review rules](../model_description/v3/MODEL_DESCRIPTION.md#paper-1-score-and-clinical-review).
+
+Jobs have no shared history requirement. They use the [selected comparison](../data/v3/paper_calibration_reference.json), initially run 035147. This file contains 675 previously simulated observations and an identifier for the scoring definition. It supplies no targets or simulation inputs. A missing or incompatible comparison disables changes against the reference without affecting the current score. There is no automatic acceptance or promotion of a high-scoring run.
+
+To review existing summaries locally from the repository root, use the analysis environment and provide a new output path. Omit `--reference` to use the bundled run or `--output` to print the review.
+
+```powershell
+python -m amr_simulation_output_analysis.paper_review calibration_summary_035147.txt --reference calibration_summary_935689.txt --output review.html
+```
+
+Add `--journeys path/to/trajectories.csv` for an optional V3.5 journey sample from the same run. Check the original manifest and seed when matching files. The reader checks the run ID and uses only observed first reviews after acquisitions in the comparison window. The target organism and site filters must represent the population under review. A missing sample leaves this check pending.
+
+After agreeing on a new benchmark, export its measurements with `--export-reference new_reference.json`, review the new file and replace the tracked comparison JSON in the same commit. Keep the scoring rules fixed across candidate runs and document any change to the reference estimates. Never append a snapshot from another run to a calibration file.
+
 ## Reproduce one run
 
 Keep the full Git revision, the original raw ZIP and the files it contains
@@ -145,8 +163,7 @@ This section uses the same 1,460 baseline days as the headline. It shows
 person counts, annualised rates, approximate stay, occupancy, antibiotic use
 and five clinical plausibility comparisons. Entries include admissions without
 any modelled infection. Combining snapshots with and without these counters
-is unsupported. Neither the new ranges nor the hospital comparisons change
-the score.
+is unsupported. The historical diagnostic omits the new ranges. The Paper 1 score uses selected measures.
 
 **Stage 5A(vi).** The updated calibration snapshot includes a versioned
 carriage review (5Avi-v1). The historical v2 files are unchanged. The review
@@ -160,7 +177,7 @@ its opening counts are missing. Do not combine old and new snapshots.
 **Stage 5A(iv).** The current summary has an additional versioned section
 `Antibiotic use observations (5Aiv-v1)` containing the totals behind Figures
 1 and 3. The frozen v2 reference files still document the historical reference estimates.
-The revised consumption checks are separate and unscored. Use the same code
+The Paper 1 score uses daily users and class shares. Use the same code
 revision and complete 2022–2025 window for each run in a report.
 
 **Stage 5A(ii)(b).** Use a fresh schema-17 baseline run for the complete
@@ -176,7 +193,7 @@ for local and Job Runner analysis. The episode vector precedes the four antibiot
 
 [Stage 4B(i)](../model_description/v3/MODEL_DESCRIPTION.md#persistent-stis) retains all four STI categories, including acquired syphilis, within the 40 active categories. Use the new STI section of the calibration snapshot for prevalence, treatment choice, duration, incidental exposure and susceptibility information. The reader uses [four summary vectors](v3_full_output_reporting_reference.md#sti-window) on day 35,039. It excludes the historical STI carriage and mortality comparisons, the M. genitalium incidence placeholder and syphilis resistance benchmarks from fitting. The frozen reference files themselves are unchanged.
 
-[Stage 4A treatment outputs](v3_full_output_reporting_reference.md#external-treatment-and-recovery) are in the main CSV and the calibration text report. The 42 organism positions are retained. Two are reserved and excluded from clinical comparisons. The 40 active incidence references sum to 19.8364% per year. Drug shares include external treatment. Stage 5A(iv) removes daily users and drug-class shares from the diagnostic score. Scores should only be compared within the same model and reporting revision.
+[Stage 4A treatment outputs](v3_full_output_reporting_reference.md#external-treatment-and-recovery) are in the main CSV and the calibration text report. The 42 organism positions are retained. Two are reserved and excluded from clinical comparisons. The historical incidence references sum to 19.8364% per year. The reviewed estimates sum to about 35 episodes per 100 person-years. Drug shares include external treatment. Stage 5A(iv) removes daily users and drug-class shares from the diagnostic score. Scores should only be compared within the same model and reporting revision.
 
 The current definition, `amr.v3.summary.v2`, takes its numerical references from commit
 `c437b6721039a0a21d61745ce94d68e81a767003` and compares them with current
@@ -287,7 +304,7 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   runs. They do not cover uncertainty in parameters, reference values or model
   structure. A report on one run shows no such range.
 - **Figure 1** shows the illustrative midpoint of 135 million daily antibiotic
-  users with the 100–170 million sensitivity range. It remains unscored.
+  users with the 100–170 million sensitivity range. The Paper 1 score uses this range.
 - **Figure 4** uses the registered uncertainty bounds for published mortality
   estimates and plausible ranges for derived estimates and provisional modelling assumptions.
   Lighter grey indicates less direct evidence. Outcomes without a suitable
@@ -349,10 +366,10 @@ shows in a CSV file ending in `_comparisons.csv`. Look for it beside the figure 
   evidence that mechanisms were absent.
 - **Figure 13** uses the [clinical cohort](v3_full_output_reporting_reference.md#clinical-pathways)
   from new snapshots. The plot shows all acquisitions and those ever symptomatic
-  per 100 person-years. Grey diamonds and whiskers show 39 estimates and plausible
+  per 100 person-years. Grey diamonds and whiskers show 40 estimates and plausible
   ranges. Lighter grey marks provisional assumptions. For M. genitalium the
-  display-only estimate is 0.4 (0.04–4.0) per 100 person-years. The historical
-  ETEC reference cannot represent all E. coli infections. The footnotes compare
+  provisional estimate is 0.4 (0.04–4.0) per 100 person-years. The all-site
+  E. coli estimate includes urinary and gastrointestinal disease. The footnotes compare
   six clinical rates with their 2021 estimates and available source intervals.
   The historical acquisition comparisons and score are unchanged. Earlier snapshots
   without the cohort can show acquisitions only. Mixed coverage is rejected.
@@ -416,8 +433,8 @@ separate from Figure 12. It is saved as
 
 For verified current snapshots, the paper command automatically publishes the
 158 ranges after checking the central values, years and units against the
-pinned points. These intervals are for display only. They do not change
-scores or describe variation between simulation runs. An alternative display
+pinned points. The Paper 1 review uses a fixed selection of revised ranges. These ranges do not change
+the legacy score or describe variation between simulation runs. An alternative display
 registry and its matching point table can be supplied together.
 
 - `--target-ranges` takes the range file. You can use

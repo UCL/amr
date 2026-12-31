@@ -123,7 +123,7 @@ class DetailColumnSelectionTests(unittest.TestCase):
         # These calibration groups are added separately from the pattern lists.
         # Use their mapped positions, independently of the selector's regexes.
         mapping = Path(__file__).resolve().parents[1] / "docs/v1_current_v3_full_field_mapping.tsv"
-        groups = {"EXTERNAL", "STI", "BJI", "CDI", "BSI", "EPI", "AMU", "ADM"}
+        groups = {"EXTERNAL", "STI", "BJI", "CDI", "BSI", "EPI", "AMU", "ADM", "DX"}
         seen = set()
         calibration = set()
         with mapping.open(encoding="utf-8", newline="") as source:

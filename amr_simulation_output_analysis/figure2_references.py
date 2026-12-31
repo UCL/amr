@@ -1,8 +1,8 @@
-"""Display-only review-informed class estimates for Figures 2i, 2ii and 2iii.
+"""Review-informed class estimates for Figures 2i, 2ii and 2iii.
 
 The inputs are historical model estimates. No surveillance series directly
 measures resistance on the model's active infection-days. These judgement
-ranges are deliberately broad and have no role in scoring or prescribing.
+ranges are deliberately broad. They inform the Paper 1 score only.
 """
 import numpy as np
 import pandas as pd

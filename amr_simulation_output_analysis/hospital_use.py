@@ -193,5 +193,5 @@ def write_summary(handle, events, exposure, cohort, world):
     handle.write(
         "Prior % is the share of admissions preceded by a severe day. It does not estimate admission risk among severe cases.\n"
         "Concurrent infections may share an admission. Association during an episode does not establish the cause of admission.\n"
-        "These ranges inform the clinical review without numerical scoring. See Figures 1 and 16 for sources.\n"
+        "The Paper 1 score uses selected ranges. Clinical holds require separate review. See Figures 1 and 16 for sources.\n"
     )

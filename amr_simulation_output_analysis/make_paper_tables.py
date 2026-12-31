@@ -59,7 +59,7 @@ import hashlib
 from html import escape
 import inspect
 import io
-from itertools import batched
+import itertools
 import json
 import math
 from operator import itemgetter
@@ -591,7 +591,7 @@ _HEADLINE_TARGET_SOURCE_NOTES = [
     "differs from the model, which excludes deaths involving only H. pylori or MDR-TB.",
     "Antibiotic users count once per day across all indications. The grey bar at 135 million "
     "marks the midpoint of the illustrative 100–170 million range for dosing and concurrent use. "
-    "This comparison is unscored. "
+    "This comparison is a provisional measure of exposure. "
     "Klein et al. (2024) estimated sales of 17 DDD per 1,000 inhabitants per day in 2023. "
     "This is a volume measure. See the exposure table for a comparison excluding rifampicin.",
     "Acquisition incidence counts a person once on each day with one or more new infections. "
@@ -2709,7 +2709,7 @@ def _f2_tokens(block, starts, stops):
 def _f2_setting_typed(source, offsets, selected: np.ndarray, texts: int, width: int):
     """Read each indexed row once. Preserve unusual tokens for exact validation."""
     strings, counts = [], []
-    for part in batched(offsets, 8):
+    for part in itertools.batched(offsets, 8):
         rows = []
         for start, size in part:
             source.seek(start)
@@ -2757,12 +2757,12 @@ def _f2_setting_batches(
         if _f2_file_identity(os.fstat(source.fileno())) != stamp:
             raise ValueError("source changed before reading daily counts")
         if offsets is None:
-            for rows in batched(_f2_setting_records(source, header, selected), batch):
+            for rows in itertools.batched(_f2_setting_records(source, header, selected), batch):
                 yield pd.DataFrame(rows, columns=wanted, dtype=str)
             return
 
         indices = np.array(selected)
-        for part in batched(offsets, batch):
+        for part in itertools.batched(offsets, batch):
             strings, counts = _f2_setting_typed(source, part, indices, texts, len(header))
             yield pd.concat([
                 pd.DataFrame(strings, columns=wanted[:texts], dtype=object),
@@ -3332,7 +3332,7 @@ def _use_summary_html(observations):
         "courses crossing the window boundaries.</p>"
         "<p>Klein et al. estimated 17 DDD per 1,000 inhabitants per day in 2023. The illustrative "
         "comparison range is 12–21 drug-days per 1,000 person-days excluding rifampicin. "
-        "Neither daily users nor class shares contribute to the score.</p>" + _html_table(table)
+        "Daily users and class shares contribute to the Paper 1 score only.</p>" + _html_table(table)
     )
 
 
@@ -3488,7 +3488,7 @@ def _admission_checks_html(cohorts):
 
 
 def make_figure_1_calibration_headline_metrics(
-    agg: dict, out_dir: Path, *, require_simulation: bool = False,
+    agg: dict, out_dir: Path, *, require_simulation: bool = False, runs=None,
 ) -> str | None:
     """
     Figure 1: 4-panel grouped bar chart for headline calibration metrics
@@ -3616,6 +3616,13 @@ def make_figure_1_calibration_headline_metrics(
         ax.set_ylabel("Value", fontsize=8)
 
     fig.tight_layout()
+    assessment = ""
+    if reviewed_targets.enabled(agg) and runs and len(runs) == 1:
+        if __package__:
+            from . import paper_review
+        else:
+            import paper_review
+        assessment = paper_review.html_report(paper_review.automatic(runs[0]), embedded=True)
     _save_figure(
         fig, out_dir, stem, title,
         f"Values cover {_paper_window(agg)}. Antibiotic users are a daily average. {_paper_run_note(n, has_simulation)}"
@@ -3632,7 +3639,7 @@ def make_figure_1_calibration_headline_metrics(
             else ["The input snapshots do not identify a verified reference set."]
         ),
         agg=agg, revised_estimates=revised_incidence,
-        extra_html=(_paper_caption(title) if has_values else "") + _hospital_comparisons_html(agg)
+        extra_html=(_paper_caption(title) if has_values else "") + assessment + _hospital_comparisons_html(agg)
         + (_use_summary_html(exposure) if exposure else ""),
         status=None if has_simulation else ("partial" if has_values else "no-values"),
     )
@@ -3698,7 +3705,8 @@ def make_figure_3_calibration_drug_class_share(
             + ("The revised rifamycin estimate allows for TB treatment. We rescale the remaining "
                "shares proportionally so the 28 estimates still sum to 100%."
                if revised else "Check the rifamycin reference for coverage of TB treatment."),
-            "These comparisons are unscored. " + _PAPER_SHORT_BAR_NOTE,
+            ("The class shares contribute to the Paper 1 score. " if revised else
+             "These comparisons are unscored. ") + _PAPER_SHORT_BAR_NOTE,
             *_consumption_notes(exposure),
         ]
         if has_ranges:
@@ -3814,7 +3822,7 @@ def make_figure_4_calibration_infection_deaths(
             "For published estimates (dark grey), whiskers show published uncertainty intervals. "
             "For derived estimates (medium grey) and provisional modelling assumptions (light grey), "
             "they show review-informed plausible ranges. Some source categories cover more organisms "
-            "than the modelled group. The ranges do not change the calibration score.",
+            "than the modelled group. The Paper 1 score uses these ranges for eligible comparisons.",
         ])
         if "invasive non-typhoidal salmonella spp." in ranged:
             notes.append("The invasive non-typhoidal Salmonella estimate uses deaths due to invasive "
@@ -10514,7 +10522,8 @@ def make_figure_13_active_infection_incidence(
                 f"<strong>M. genitalium.</strong> The historical assumption of {point:g} acquisitions per "
                 f"100 person-years has no verified global source. To reflect this uncertainty, the figure "
                 f"and standalone register show one tenth to ten times that value ({low:g}–{high:g}). "
-                "This comparison is excluded from scoring."
+                "This comparison is excluded from scoring in the historical diagnostic."
+                + (" It contributes to the Paper 1 incidence score." if revised else "")
             )
             if not revised:
                 notes.append("The available studies cover selected populations. " + source_links("mgEvidence mgIncidence"))
@@ -10523,8 +10532,11 @@ def make_figure_13_active_infection_incidence(
             "<strong>Clinical comparisons.</strong> The rates below compare modelled illness in "
             "2022–2025 per 100 person-years with review-informed estimates for 2021 per 100 people "
             f"using a population of {pathway_figures.POPULATION_2021:,}. Parentheses after an estimate "
-            "give the 95% source interval where available. These comparisons carry no additional score."
-            + (" Some draw on the same evidence as the plotted estimates." if revised else ""),
+            "give the 95% source interval where available."
+            + (" Some draw on the same evidence as the plotted estimates. The Paper 1 score uses these "
+               "clinical comparisons and excludes the corresponding Shigella, Campylobacter, typhoid "
+               "and invasive Salmonella acquisition points." if revised else
+               " These comparisons do not change the historical diagnostic score."),
             *pathway_figures.clinical_notes(cohorts),
             source_links("world ferg uti typhoid invasive"),
         ])
@@ -11697,6 +11709,16 @@ def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict
     ]
     if excluded:
         notes.append("Excluded inputs — " + ", ".join(excluded))
+    # Keep WHO categories separate from the model's scoring intervals.
+    observed = inside = 0
+    for (*_, tier), (cases, deaths, _, _) in zip(_CFR_GROUPS, totals):
+        if cases:
+            observed += 1
+            lo, hi, _label = _CFR_BANDS[tier]
+            value = 100 * deaths / cases
+            inside += int(value < hi if tier == 0 else value > lo if tier == 4 else lo <= value <= hi)
+    notes.append(f"{inside} of {observed} observed resistant groups fall within their WHO bands. "
+                 "This comparison is descriptive and has zero weight in the Paper 1 score.")
     extra = "<h2>Episodes, deaths and unadjusted risk ratios</h2>" + _html_table(_cfr_table(totals))
     _save_figure(_cfr_plot(totals), out_dir, _CFR_STEM, _CFR_TITLE, note, notes,
                  agg=agg if not excluded else None, extra_html=extra,
@@ -11765,10 +11787,14 @@ def make_index(agg: dict, out_dir: Path) -> None:
     if agg.get("custom_target_ranges"):
         body += ("<p>The figures use supplied ranges for matching estimates. "
                  "These ranges do not change the calibration scores in the snapshots.</p>\n")
+    if reviewed_targets.enabled(agg) and n == 1:
+        page = _report_stem("make_figure_1_calibration_headline_metrics") + ".html"
+        if (out_dir / FIGURES_DIRNAME / page).is_file():
+            body += f"<p><a href='{FIGURES_DIRNAME}/{page}#paper-calibration'>Paper 1 calibration review in Figure 1</a></p>"
     if (out_dir / RANGE_PAGE).is_file():
         body += (
             f"<p><a href='{RANGE_PAGE.as_posix()}'>Reference estimates and ranges in the register</a> "
-            "are for display only.</p>\n"
+            "include both scored and contextual comparisons.</p>\n"
         )
     failed = sections.count(f"<strong>{_PAGE_STATUS['error']}</strong>")
     if failed:
@@ -11826,7 +11852,8 @@ def make_calibration_target_range_registry(agg: dict, out_dir: Path) -> None:
         "Derived estimates use a conversion or extrapolation. Review-informed estimates may combine "
         "several sources with judgement. A provisional modelling assumption indicates limited direct evidence. "
         "A plausible range has no specified statistical coverage.</p>"
-        "<p class='note'>These bounds do not enter calibration scores or acceptance gates. "
+        "<p class='note'>These bounds do not enter calibration scores in the historical diagnostic or its "
+        "acceptance gates. The Paper 1 score uses the selected ranges described in the model description. "
         "Estimates not listed remain point-only in this register. The historical entries can differ from the reference values "
         "used in the figures. Figure 2 uses separate class-level ranges. The figure notes give the applicable definitions. "
         "Variation across simulation runs is reported separately.</p>\n"
@@ -12125,7 +12152,7 @@ def _paper_calls(
             make_supplementary_table_s2_resistance_benchmarks, runs, out, agg=agg, kind="table",
         ),
         "make_figure_1_calibration_headline_metrics": _PaperCall(
-            make_figure_1_calibration_headline_metrics, agg, out, **calibration,
+            make_figure_1_calibration_headline_metrics, agg, out, runs=runs, **calibration,
         ),
         "make_figure_2i": _PaperCall(make_figure_2_paper_parts, agg, out, part="2i", **resistance),
         "make_figure_2ii": _PaperCall(make_figure_2_paper_parts, agg, out, part="2ii", **resistance),

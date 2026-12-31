@@ -85,6 +85,7 @@ def _read(path: Union[str, Path]) -> list[str]:
 
 # Ordered longest-first to prevent shorter prefixes shadowing longer ones.
 _SECTION_PATTERNS: list[tuple[str, str]] = [
+    ("Paper 1 calibration review (5B-v1)", "paper_review"),
     ("Deaths among people actively infected, by bacterium and home region", "deaths_among_infected_by_bacterium_region"),
     ("Bacteria Burden Benchmarks — Infections",   "bacteria_infections"),
     ("Bacteria Burden Benchmarks — Mortality",    "bacteria_mortality"),
@@ -497,6 +498,13 @@ def parse_file(path: Union[str, Path]) -> dict:
     }
 
     parsed: dict = {"meta": meta}
+    for line in lines:
+        if line.startswith("Person-days with acquisition:"):
+            amount = line.partition(":")[2].strip().replace(",", "")
+            if amount.isdecimal():
+                parsed["acquisition_days"] = int(amount)
+        if line.startswith("Stage 5B diagnostic check: "):
+            parsed["diagnostic_check"] = line.partition(": ")[2].strip()
     if "hospital_use" in sec:
         parsed["hospital_use"] = hospital_use.parse(sec["hospital_use"][1:])
     if "carriage_review" in sec:

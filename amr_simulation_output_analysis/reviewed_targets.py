@@ -1,4 +1,4 @@
-"""Paper comparisons for Stage 5B. No changes to simulation inputs or scoring.
+"""Paper comparisons for Stage 5B. Simulation inputs and the historical score stay fixed.
 
 Points and whiskers are independent of run results. Units below are the
 plotted units. The checked historical register stores incidence as a fraction.

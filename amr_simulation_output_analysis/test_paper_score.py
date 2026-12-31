@@ -1,0 +1,153 @@
+"""Stage 5B score arithmetic, selection holds, diagnostics and reference integrity."""
+import json
+import math
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import numpy as np
+import pandas as pd
+
+from . import clinical_checks as cc, diagnostic_testing as dt, episode_pathways as ep
+from . import paper_score as sc, paper_review as report, reviewed_targets as targets
+from .column_selector import get_required_columns
+
+
+def pair(organism, drug, value, low, high):
+    return sc.Measure(sc.RES, "2i", f"{organism} · {drug}", value, low, high, 1, (organism, drug))
+
+
+def cohort_with_cases(n, seeded):
+    organisms = tuple(x.replace(" ", "_") for x in targets.HOSPITAL) + tuple(sorted(ep.RESERVED))
+    cells = np.zeros((42, 10, len(ep.FIELDS)), dtype=np.int64)
+    cells[0, 2, ep.INDEX["acquired"]] = n
+    cells[0, 2, ep.INDEX["sepsis"]] = seeded
+    return ep.Cohort(organisms, cells, 1000000, 8200000000)
+
+
+class PaperScoreTests(unittest.TestCase):
+    def test_measurement_rule_including_zeros_and_endpoints(self):
+        ref = sc.Measure(sc.USE, "1", "Daily users", 50, 100, 170, 8)
+        for value, credit in [(0, 0), (25, 2), (50, 4), (100, 8), (169, 8), (170, 8), (340, 4)]:
+            self.assertEqual(replace(ref, value=value).points(), credit)
+        self.assertEqual(replace(ref, low=0, value=0).points(), 8)
+        for value in (math.inf, math.nan, -1):
+            with self.assertRaises(sc.Incomplete):
+                replace(ref, value=value).points()
+        for value, credit in [(15, 1), (5, .5), (45, .5), (65, .25)]:
+            self.assertAlmostEqual(pair("a", "x", value, 15, 35).points(), credit)
+
+    def test_equal_weights_per_group_ignore_touching_ranges(self):
+        a = pair("a", "x", 10, 5, 25)
+        b = pair("a", "y", 20, 45, 60)
+        c = pair("b", "x", 0, 25 + 1e-14, 30)
+        d = pair("b", "y", 0, 80, 90)
+        e = pair("b", "z", 0, 80, 90)
+        links = list(sc.contrasts([a, b, c, d, e]))
+        self.assertEqual(len(links), 4)
+        self.assertEqual(sorted(p.weight for p in links), [.5, .5, 1, 2])
+        self.assertEqual(sum(p.points() for p in links), .5)
+        self.assertEqual(sum(p.weight for p in links), 4)
+        self.assertEqual(sum(p.points() for p in sc.contrasts([replace(x, value=20) for x in (a,b,c,d)])), 0)
+        self.assertIsNone(next(sc.contrasts([a, replace(b, value=None)])).points())
+
+    def test_missing_does_not_redistribute_and_changes_balance(self):
+        m = sc.Measure(sc.INC, "13", "Urinary", 1, 2, 3, 4)
+        r = sc.Measure(sc.USE, "1", "Daily", 3, 5, 6, 8)
+        a = sc.Score("1", [m, r], [])
+        b = sc.Score("2", [replace(m, value=2), replace(r, value=1)], [])
+        c = sc.Score("3", [m, replace(r, value=None)], [])
+        self.assertIsNone(c.total())
+        self.assertEqual(c.total(sc.INC), 2)
+        with self.assertRaises(sc.Incomplete):
+            c.as_reference()
+        changes = sc.discrepancies(b, a)
+        self.assertAlmostEqual(sum(t[0] for t in changes), b.total()-a.total())
+        self.assertEqual(changes[0][0], 2)
+        self.assertLess(changes[1][0], 0)
+        with self.assertRaises(sc.Incomplete):
+            sc.discrepancies(a, sc.Score("4", [replace(m, high=4), r], []))
+        with self.assertRaises(sc.Incomplete):
+            sc.build("partial", [m])
+
+    def test_bundled_comparison_coverage(self):
+        ref = json.loads(sc.REFERENCE.read_text(encoding="utf-8"))
+        self.assertEqual(ref["version"], sc.VERSION)
+        self.assertEqual(len(ref["values"]), 675)
+        self.assertTrue(all(math.isfinite(x) for x in ref["values"].values()))
+        self.assertEqual(sum(key.startswith("2i") for key in ref["values"]), 492)
+        self.assertEqual(sum(key.startswith("13 |") for key in ref["values"]), 28)
+        self.assertEqual(sum(sc.WEIGHTS.values()), 100)
+
+    def test_reports_show_no_rank_on_incomplete_snapshot(self):
+        tables = report.automatic({"meta":{"run_id":"001"}})
+        self.assertIn("Incomplete", report.text_report(tables))
+        self.assertIn("No ranking", report.html_report(tables))
+
+    def test_html_and_comparison_limits(self):
+        m = sc.Measure(sc.MORT, "4", "<test>", 0, 2, 3, 1)
+        values = [replace(m, name=f"<row{i}>") for i in range(24)]
+        score = sc.Score("2", values, [])
+        earlier = sc.Score("1", [replace(x, value=2) for x in values], [])
+        tables = list(report._changes(score, earlier))
+        self.assertEqual([len(t.rows) for t in tables], [20, 0, 10])
+        self.assertIn("&lt;row0&gt;", report.html_report(tables))
+        self.assertNotIn("<row0>", report.html_report(tables))
+        self.assertEqual(len(list(report._changes(earlier, score))[1].rows), 10)
+
+
+class ClinicalTests(unittest.TestCase):
+    def test_only_review_at_boundary_and_hold_never_claims_impossibility(self):
+        self.assertEqual(cc._screen("x", 500, 500, 25, 50).status, "Limited")
+        self.assertEqual(cc._screen("x", 250, 1000, 25, 50).status, "Clear")
+        self.assertEqual(cc._screen("x", 500, 1000, 25, 50).status, "Review")
+        self.assertEqual(cc._screen("x", 501, 1000, 25, 50).status, "Hold")
+        # Include septic episodes without ordinary symptoms. Exclude primary bloodstream cases.
+        series = cohort_with_cases(1000, 901)
+        series.cells[0, 3, ep.INDEX["acquired"]] = 5000
+        alerts = list(cc._sepsis(series, None))
+        self.assertIn("901/1,000", alerts[0].detail)
+        self.assertEqual(alerts[0].status, "Hold")
+        self.assertEqual(alerts[-1].status, "Pending")
+
+    def test_first_day_uses_next_review_only_and_checks_identity(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.csv"
+            day = dt.FIRST_DAY
+            csv = ("schema,run_id,journey_id,bacterium,syndrome,acquisition_day,step,day,sepsis_at_review,sepsis\n"
+                   f"v3.5,12,1,Example,3,{day},{day},0,,0\n"
+                   f"v3.5,12,1,Example,3,{day},{day+1},1,1,0\n"
+                   f"v3.5,12,2,Example,4,{day},{day+1},1,1,1\n"
+                   f"v3.5,12,3,Example,3,{day},{day+1},1,,1\n")
+            path.write_text(csv, encoding="utf8")
+            self.assertEqual(cc.first_day_counts(path, "012"), ({"example":1},{"example":1}))
+            with self.assertRaises(ValueError):
+                cc.first_day_counts(path, "13")
+            path.write_text(csv + csv.splitlines()[2], encoding="utf8")
+            with self.assertRaises(ValueError):
+                cc.first_day_counts(path, "12")
+
+    def test_diagnostic_timing_counts_and_zero_denominator(self):
+        self.assertIn(dt.COLUMN, get_required_columns([dt.COLUMN]))
+        self.assertIn("Pending", cc.diagnostic_check(pd.DataFrame()))
+        frame = pd.DataFrame({"time_step":range(dt.FIRST_DAY, dt.LAST_DAY+1), dt.COLUMN:"0;0"})
+        for vals, expected in [
+            ([10, 8, 6, 3, 1, 2, 2, 4, 1], "20.0%"),
+            ([10, 8, 6, 3, 1, 2, 2, 4, 4], "Invalid"),
+            ([0]*9, "Review"),
+        ]:
+            frame.loc[len(frame)-1, dt.COLUMN] = ";".join(map(str, vals*10))
+            self.assertIn(expected, cc.diagnostic_check(frame))
+
+    def test_joint_mild_disease_uses_community_denominator(self):
+        co = cohort_with_cases(1000, 0)
+        row = co.cells[0,0]
+        row[ep.INDEX["acquired"]] = row[ep.INDEX["symptomatic"]] = 2000
+        row[ep.INDEX["hospital_acquired"]] = row[ep.INDEX["symptomatic_hospital_acquired"]] = 1000
+        row[ep.INDEX["symptomatic_admitted"]] = 310
+        clin = [sc.Measure(sc.INC, "13 clinical", key, 1, 5, 6, 4)
+                for key in ("Urinary · all organisms", "Shigella · GI", "Campylobacter · GI")]
+        results = list(cc._clinical(co, clin))
+        self.assertTrue(any(x.area.startswith("Mild disease · Urinary") and x.status == "Hold" for x in results))
+        self.assertTrue(any(x.area == "Urinary · admission" and "31.00%" in x.detail for x in results))

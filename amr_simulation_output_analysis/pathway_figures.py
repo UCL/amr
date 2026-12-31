@@ -16,6 +16,7 @@ else:
 # Source counts in millions and 95% uncertainty bounds, checked against
 # docs/calibration/v3/stage_5a_ii.json. These comparisons do not affect scoring.
 POPULATION_2021 = 7_919_937_187
+ECOLI_GI_RANGE = (2, 12)  # Judgement per 100 person-years, not a joint statistical interval.
 # Key, label, organism (None = all), one-based site (None = all), outcome,
 # estimate and range. The diarrhoeal E. coli sum has no joint interval.
 COMPARISONS = (
@@ -229,7 +230,8 @@ def clinical_notes(cohorts):
         "<strong>Gastrointestinal illness.</strong> For symptomatic episodes the Shigella rate was "
         f"{values['sgi']}. For C. jejuni it was {values['cgi']}. The Campylobacter estimate "
         "covers several species. For diarrhoeal E. coli the rate was "
-        f"{values['egi']}. For the four diarrhoeal groups together we use 2–12 per 100 "
+        f"{values['egi']}. For the four diarrhoeal groups together we use "
+        f"{ECOLI_GI_RANGE[0]}–{ECOLI_GI_RANGE[1]} per 100 "
         "as a broad judgement range. The study gives no joint uncertainty interval. "
         "This estimate applies only to gastrointestinal illness.",
         "<strong>Urinary infections.</strong> Across all organisms the symptomatic rate was "

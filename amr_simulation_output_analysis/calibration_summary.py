@@ -4665,7 +4665,8 @@ def generate_calibration_summary(
                      "Columns labelled 'target' retain their historical names. Published uncertainty intervals "
                      "and review-informed plausible ranges have different meanings. See the paper figure notes.\n")
         if targets.references is not None:
-            handle.write("The AMR model has not been scientifically calibrated.\n")
+            handle.write("The AMR model has not been scientifically calibrated.\n"
+                         "For complete V3 runs, see Paper 1 calibration review (5B-v1) at the end.\n")
         handle.write(f"Simulation source CSV: {simulation_csv_path}\n")
         if targets.references is not None:
             handle.write(f"Summary reference set: {targets.references.definition}\n")
@@ -4983,6 +4984,9 @@ def generate_calibration_summary(
             "%",
         )
 
+        if targets.references is not None:
+            handle.write("\nHistorical diagnostic only. For the Paper 1 score and clinical checks "
+                         "see the Stage 5B review at the end.\n")
         _write_calibration_score_summary(handle, calibration_score)
 
         # The reserve group overlaps these classes and is kept out of the share table.
@@ -5282,7 +5286,7 @@ def generate_calibration_summary(
         handle.write(
             "\n(8) Class shares count current drug-days, including H. pylori and TB. The WHO\n"
             "    comparisons use a separate denominator excluding rifampicin. Historical class\n"
-            "    shares and daily user counts carry no weight in the current score.\n"
+            "    shares and daily user counts carry no weight in the historical score.\n"
         )
         handle.write(
             "\n(9) Any resistant carriage is an approximation from marginal counts. We average\n"
@@ -5336,6 +5340,9 @@ def generate_calibration_summary(
         if context.get("antibiotic_use") is not None:
             antibiotic_use.write_summary(handle, context["antibiotic_use"], targets.world_population)
 
+    if targets.references is not None and cohort is not None:
+        from .paper_review import append_review
+        append_review(output_path, year_df)
     return output_path
 
 def get_resistance_benchmark_table(
