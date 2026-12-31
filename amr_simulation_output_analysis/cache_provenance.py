@@ -1,4 +1,10 @@
-"""Shared CSV reader limits, source identity and optional Parquet cache checks."""
+"""Shared reader limits, source identity and optional Parquet cache checks.
+
+The standalone readers and isolated paper workers already share this
+standard-library module. Keep their CPU and thread-start checks here so
+CSV copies, input hashing and PNG checks follow the same failure rules
+without importing plotting or cache backends into a reader.
+"""
 
 from __future__ import annotations
 

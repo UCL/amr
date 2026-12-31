@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -46,6 +48,35 @@ def _write_csv(path: Path, marker: int, include_extra: bool = True) -> None:
     if include_extra:
         frame["extra"] = [marker + 10, marker + 10]
     frame.to_csv(path, index=False)
+
+
+class CheckedPoolTests(unittest.TestCase):
+    def test_cancellation_in_a_queued_task_survives_failed_thread_start(self):
+        release = threading.Event()
+        cancelled = KeyboardInterrupt()
+
+        def first():
+            release.wait(10)
+            raise ValueError("earlier worker failure")
+
+        def refuse_start():
+            # The executor has queued the second task without returning a
+            # Future. Its only running worker can now drain both tasks.
+            release.set()
+            raise RuntimeError("cannot start thread")
+
+        with ThreadPoolExecutor(2) as executor:
+            pool = cache_provenance.CheckedPool(executor)
+            pool.submit(first)
+            with (
+                mock.patch.object(threading.Thread, "start", side_effect=refuse_start),
+                self.assertRaises(KeyboardInterrupt) as caught,
+            ):
+                pool.submit(mock.Mock(side_effect=cancelled))
+            self.assertIs(caught.exception, cancelled)
+            self.assertTrue(pool.worker_failed(cancelled))
+            pool.shutdown()
+            self.assertFalse(pool.worker_failed(cancelled))
 
 
 class SimulationProjectionTests(unittest.TestCase):

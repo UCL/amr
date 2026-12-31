@@ -76,8 +76,11 @@ serial_reload = ContextVar("serial_csv_reload", default=None)
 full_read_budget = ContextVar("full_read_budget", default=None)
 _MIB = 1024 ** 2
 _MIN_BYTES = 128 * _MIB
-# Includes the interpreter, shared libraries, all tokenizer allocations
-# (even on malformed data) and conversion scratch, across successive batches.
+# Linux address-space ceiling for each bounded Full parser, including its
+# libraries, tokenizer and conversion scratch across 2048-row batches. For
+# a 35,040-day projection (~16,700 of ~64,900 columns), nine such readers
+# reserve 31.5 GiB before result files. A lower cap admits more readers
+# but risks replaying the entire read after one parser exceeds its limit.
 _PARSER_LIMIT = 3584 * _MIB
 _WORKER_IDLE_TIMEOUT = 300
 _NUMERIC = ("int64", "float64")
