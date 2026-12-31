@@ -1087,9 +1087,15 @@ struct WorkerStartupReport {
     initialization_state: Option<Box<InitializedStateShardArtifact>>,
 }
 
+enum RunLifetime {
+    Resumable,
+    Terminal,
+}
+
 enum WorkerCommand {
     Run {
         config: GenotypeEpochRunConfig,
+        final_day: Option<u32>,
         journeys: Option<journeys::Selection>,
         reply: Sender<GenotypeEpochWorkerReport>,
     },
@@ -3424,6 +3430,24 @@ pub struct GenotypeEpochRuntime {
     profile_exchange: Arc<crate::engine_v3::profile_reservoir::ProfileReservoirExchange>,
 }
 
+/// Keep the workers alive through output finalization and telemetry. The
+/// full-horizon caller can release them, but cannot dispatch another epoch.
+pub(super) struct CompletedEpochRuntime(GenotypeEpochRuntime);
+
+impl CompletedEpochRuntime {
+    pub(super) fn finish_regional_resistance_output(
+        &mut self,
+    ) -> Result<Option<RegionalResistanceOutputAttestation>, String> {
+        self.0.finish_regional_resistance_output()
+    }
+
+    pub(super) fn finish_scoped_death_output(
+        &mut self,
+    ) -> Result<Option<ScopedDeathOutputAttestation>, String> {
+        self.0.finish_scoped_death_output()
+    }
+}
+
 struct CompiledScientificPrograms {
     program: Arc<V3ScientificProgram>,
     acquisition: Arc<AcquisitionProgram>,
@@ -4352,8 +4376,28 @@ impl GenotypeEpochRuntime {
 
     pub(crate) fn run_observed(
         &mut self,
+        config: GenotypeEpochRunConfig,
+        journeys: Option<journeys::Selection>,
+    ) -> GenotypeEpochRunReport {
+        self.run_epochs(config, journeys, RunLifetime::Resumable)
+    }
+
+    /// Consume the runtime before bounding queue storage. A resumable run's
+    /// last pass is only a batch boundary and must retain future wakeups.
+    pub(super) fn run_terminal_observed(
+        mut self,
+        config: GenotypeEpochRunConfig,
+        journeys: Option<journeys::Selection>,
+    ) -> (GenotypeEpochRunReport, CompletedEpochRuntime) {
+        let report = self.run_epochs(config, journeys, RunLifetime::Terminal);
+        (report, CompletedEpochRuntime(self))
+    }
+
+    fn run_epochs(
+        &mut self,
         mut config: GenotypeEpochRunConfig,
         journeys: Option<journeys::Selection>,
+        lifetime: RunLifetime,
     ) -> GenotypeEpochRunReport {
         assert!(
             !self.epoch_txn_open,
@@ -4418,6 +4462,10 @@ impl GenotypeEpochRuntime {
                  {horizon_day} exceeds the u32 due-day representation"
             );
         }
+        let final_day = match lifetime {
+            RunLifetime::Resumable => None,
+            RunLifetime::Terminal => Some(terminal_day as u32),
+        };
         #[cfg(feature = "v3-b17-mode-observer")]
         if self.b17_mode_observer.enabled() {
             self.b17_mode_observer.prepare(config.passes);
@@ -4440,6 +4488,7 @@ impl GenotypeEpochRuntime {
             // their coordination waits.
             if let Err(error) = worker.tx.send(WorkerCommand::Run {
                 config,
+                final_day,
                 journeys,
                 reply: reply_tx.clone(),
             }) {
@@ -21561,9 +21610,14 @@ fn worker_loop(
         match command {
             WorkerCommand::Run {
                 config,
+                final_day,
                 journeys,
                 reply,
             } => {
+                if let Some(day) = final_day {
+                    // Install before shard.run initializes the calendar.
+                    shard.microbiome_resistance_wheel.set_final_day(day);
+                }
                 shard.journeys = journeys.map(|s| Box::new(journeys::Sampler::new(s)));
                 #[cfg(test)]
                 {

@@ -2899,7 +2899,7 @@ pub fn execute_with_journeys<W: Write>(
     telemetry.end(initialization)?;
 
     let model = telemetry.begin("model")?;
-    let report = runtime.run_observed(config.model_run_config(), selection);
+    let (report, mut runtime) = runtime.run_terminal_observed(config.model_run_config(), selection);
     let regional_resistance_output = runtime
         .finish_regional_resistance_output()
         .map_err(|error| io::Error::new(io::ErrorKind::Other, error))?;

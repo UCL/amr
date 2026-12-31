@@ -134,6 +134,10 @@ fn acquired_profile_boundaries_strip_host_ineligible_mechanisms() {
 #[cfg(feature = "v3-b17-mode-observer")]
 fn normalized_b17_observer_report_projection(mut report: GenotypeEpochRunReport) -> String {
     report.b17_mode_observer = None;
+    normalized_report_projection(report)
+}
+
+fn normalized_report_projection(mut report: GenotypeEpochRunReport) -> String {
     report.elapsed = Duration::ZERO;
     for worker in &mut report.workers {
         worker.mechanism_elapsed = Duration::ZERO;
@@ -164,6 +168,178 @@ fn normalized_b17_observer_report_projection(mut report: GenotypeEpochRunReport)
         worker.affinity.observed_cpu = None;
     }
     format!("{report:?}")
+}
+
+#[test]
+fn terminal_resistance_wheel_keeps_owner_updates_and_clearance_wakeups() {
+    let (mut shard, program) = route_test_shard(1);
+    reset_route_test_state(
+        &mut shard,
+        1,
+        program.bacteria_count(),
+        program.mechanism_count(),
+    );
+    insert_route_test_microbiome(&mut shard, &program, 0, 0, 0);
+    shard.microbiome_resistance_wheel.set_final_day(256);
+    shard.schedule_microbiome_clearance(0, 0, 257, 255);
+    shard.schedule_microbiome_resistance(0, 0, 257, 255);
+    shard.microbiome_resistance_wheel.assert_pristine();
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    assert_eq!(shard.microbiomes.reversion_due(0, 0), 257);
+    #[cfg(feature = "v3-versioned-pair-events")]
+    assert_eq!(shard.microbiomes.resistance_version(0, 0), 1);
+    let mut due = Vec::new();
+    shard.microbiome_clearance_wheel.take_due(257, &mut due);
+    assert_eq!(due.len(), 1);
+    assert_eq!(microbiome_due_pair(due[0]), 0);
+}
+
+#[test]
+fn terminal_workers_preserve_state_and_both_exports() {
+    use crate::engine_v3::full_output::{V3FullOutputArtifact, V3FullOutputIdentity};
+    use std::io::{self, Cursor, Write};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Regional(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Regional {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    const RUN_ID: u32 = 42;
+    let run = GenotypeEpochRunConfig {
+        passes: 7,
+        calibration_collect_stride: 1,
+        ..multi_worker_run_config(253)
+    };
+    let execute = |terminal: bool| {
+        let mut runtime = GenotypeEpochRuntime::new_with_matched_baseline_full_output(
+            matched_baseline_runtime_config(2_048, 2, run.seed),
+            crate::config::matched_baseline_inputs(),
+        );
+        let bytes = Regional::default();
+        runtime
+            .regional_resistance_exchange
+            .enable_writer(bytes.clone(), RUN_ID);
+        let (report, regional) = if terminal {
+            let (report, mut finished) = runtime.run_terminal_observed(run, None);
+            (report, finished.finish_regional_resistance_output())
+        } else {
+            let report = runtime.run(run);
+            (report, runtime.finish_regional_resistance_output())
+        };
+        let regional = regional.unwrap().expect("regional output");
+        let bytes = Arc::try_unwrap(bytes.0).unwrap().into_inner().unwrap();
+        let mut full = Vec::new();
+        V3FullOutputArtifact::new(
+            V3FullOutputIdentity::baseline(RUN_ID).unwrap(),
+            (&report).into(),
+        )
+        .unwrap()
+        .write_compatible_csv(&mut full, Cursor::new(&bytes), &regional)
+        .unwrap();
+        (report, bytes, full)
+    };
+    let (expected, expected_regional, expected_full) = execute(false);
+    let (actual, actual_regional, actual_full) = execute(true);
+    assert_eq!(actual.workers.len(), 2);
+    assert_eq!(actual.completed_passes, run.passes);
+    assert_eq!(actual.workers.len(), expected.workers.len());
+    // The last worker at the barrier carries the global XOR contribution.
+    // Compare the aggregate and each worker's actual state independently.
+    assert_eq!(actual.checksum, expected.checksum);
+    for (a, b) in actual.workers.iter().zip(&expected.workers) {
+        assert_eq!(a.worker_id, b.worker_id);
+        assert_eq!(a.schema6_model_state_sha256, b.schema6_model_state_sha256);
+    }
+    assert!(!actual_regional.is_empty() && actual_regional == expected_regional);
+    assert!(!actual_full.is_empty() && actual_full == expected_full);
+}
+
+#[test]
+fn terminal_run_matches_resumable_reports_across_a_continuation() {
+    // A single worker keeps the global checksum on the same worker in both reports.
+    const PEOPLE: usize = 512;
+    let config = route_test_config(PEOPLE);
+    let first = GenotypeEpochRunConfig {
+        passes: 0, // Normalized to one pass before computing the terminal day.
+        ..multi_worker_run_config(255)
+    };
+
+    // Inspect the actual calendars on identical shards. End the continuation on
+    // the first pending wakeup so equality cannot rely on an idle interval.
+    let day = GenotypeEpochRunConfig { passes: 1, ..first };
+    let (mut reference, _) = route_test_shard(PEOPLE);
+    let (mut stopped, _) = route_test_shard(PEOPLE);
+    stopped.microbiome_resistance_wheel.set_final_day(255);
+    let opening = reference.run(day);
+    assert_eq!(
+        opening.schema6_model_state_sha256,
+        stopped.run(day).schema6_model_state_sha256
+    );
+    stopped.microbiome_resistance_wheel.assert_pristine();
+    let wheel = &reference.microbiome_resistance_wheel;
+    #[cfg(not(feature = "v3-versioned-pair-events"))]
+    let pending = wheel.projected_entries_for_test();
+    #[cfg(feature = "v3-versioned-pair-events")]
+    let pending = wheel.projected_entries_for_test(256);
+    let (pair, next, ..) = pending
+        .into_iter()
+        .min_by_key(|entry| entry.1)
+        .expect("a resumable batch must retain future wakeups");
+    let passes = (next - 255) as usize;
+    assert!(
+        (1..=365).contains(&passes),
+        "unexpected fixture delay {passes}"
+    );
+    let last = GenotypeEpochRunConfig {
+        passes,
+        ..multi_worker_run_config(256)
+    };
+    let resumed = reference.run(last);
+    assert!(reference
+        .microbiome_resistance_due_pairs
+        .iter()
+        .any(|&event| microbiome_due_pair(event) == pair));
+
+    let mut control = GenotypeEpochRuntime::new(config.clone());
+    let mut observed = GenotypeEpochRuntime::new(config.clone());
+    let expected = normalized_report_projection(control.run(first));
+    let (one_day, finished) = GenotypeEpochRuntime::new(config).run_terminal_observed(first, None);
+    assert_eq!(expected, normalized_report_projection(one_day));
+    drop(finished);
+    assert_eq!(
+        expected,
+        normalized_report_projection(observed.run_observed(first, None))
+    );
+
+    let last = GenotypeEpochRunConfig {
+        calibration_collect_stride: last.passes,
+        ..last
+    };
+    let expected = control.run(last);
+    let (actual, mut finished) = observed.run_terminal_observed(last, None);
+    assert_eq!(
+        resumed.schema6_model_state_sha256,
+        actual.workers[0].schema6_model_state_sha256
+    );
+    assert_eq!(
+        normalized_report_projection(expected),
+        normalized_report_projection(actual)
+    );
+    assert!(finished
+        .finish_regional_resistance_output()
+        .unwrap()
+        .is_none());
+    assert!(finished.finish_scoped_death_output().unwrap().is_none());
 }
 
 #[cfg(feature = "v3-b17-mode-observer")]

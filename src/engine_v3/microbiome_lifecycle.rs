@@ -326,6 +326,7 @@ fn versioned_wheel_due_low16(event: u64) -> u16 {
 /// Pair generations let the owner slab reject superseded events without
 /// retaining due dates in every pair record.
 pub(crate) struct MicrobiomeEventWheel {
+    end_exclusive: u32,
     level0: Vec<Vec<MicrobiomeStoredEvent>>,
     level1: Vec<Vec<MicrobiomeStoredEvent>>,
     level2: Vec<Vec<MicrobiomeStoredEvent>>,
@@ -336,12 +337,20 @@ pub(crate) struct MicrobiomeEventWheel {
 impl MicrobiomeEventWheel {
     pub(crate) fn new() -> Self {
         Self {
+            end_exclusive: MICROBIOME_EVENT_UNSCHEDULED,
             level0: (0..WHEEL_SIZE).map(|_| Vec::new()).collect(),
             level1: (0..WHEEL_SIZE).map(|_| Vec::new()).collect(),
             level2: (0..WHEEL_SIZE).map(|_| Vec::new()).collect(),
             #[cfg(feature = "v3-versioned-pair-events")]
             level3: (0..WHEEL_SIZE).map(|_| Vec::new()).collect(),
         }
+    }
+
+    /// Only a consuming run knows the last day that can be dispatched.
+    /// Keep every sampled due day and version in the owner. Skip only the
+    /// queue insertion when that wakeup cannot occur before shutdown.
+    pub(super) fn set_final_day(&mut self, day: u32) {
+        self.end_exclusive = day.checked_add(1).expect("validated final day");
     }
 
     pub(crate) fn assert_pristine(&self) {
@@ -355,7 +364,7 @@ impl MicrobiomeEventWheel {
     #[cfg(not(feature = "v3-versioned-pair-events"))]
     #[inline]
     pub(crate) fn schedule(&mut self, pair: u32, due: u32, current_day: u64) {
-        if due == MICROBIOME_EVENT_UNSCHEDULED {
+        if due >= self.end_exclusive {
             return;
         }
         let current = current_day.min(u32::MAX as u64) as u32;
@@ -379,7 +388,7 @@ impl MicrobiomeEventWheel {
         current_day: u64,
         version: u16,
     ) {
-        if due == MICROBIOME_EVENT_UNSCHEDULED {
+        if due >= self.end_exclusive {
             return;
         }
         self.schedule_versioned_event(pair, due, version, current_day);
@@ -1128,6 +1137,78 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn terminal_wheel_distinguishes_the_last_real_day_from_the_sentinel() {
+        let last = MICROBIOME_EVENT_UNSCHEDULED - 1;
+        for boundary in [last - 1, last] {
+            let mut wheel = MicrobiomeEventWheel::new();
+            wheel.set_final_day(boundary);
+            for due in [last - 1, last, MICROBIOME_EVENT_UNSCHEDULED] {
+                #[cfg(not(feature = "v3-versioned-pair-events"))]
+                wheel.schedule(9, due, u64::from(last - 2));
+                #[cfg(feature = "v3-versioned-pair-events")]
+                wheel.schedule_versioned(9, due, u64::from(last - 2), 17);
+            }
+            let mut events = Vec::new();
+            for day in last - 1..=boundary {
+                wheel.take_due(u64::from(day), &mut events);
+                assert_eq!(events.len(), 1);
+                assert_eq!(microbiome_due_pair(events[0]), 9);
+                #[cfg(feature = "v3-versioned-pair-events")]
+                assert_eq!(microbiome_due_version(events[0]), 17);
+            }
+            wheel.assert_pristine();
+        }
+    }
+
+    #[test]
+    fn terminal_wheel_preserves_exact_delivery_order_through_the_final_day() {
+        fn enqueue(wheel: &mut MicrobiomeEventWheel, pair: u32, due: u32, day: u64) {
+            #[cfg(not(feature = "v3-versioned-pair-events"))]
+            wheel.schedule(pair, due, day);
+            #[cfg(feature = "v3-versioned-pair-events")]
+            wheel.schedule_versioned(pair, due, day, day as u16);
+        }
+
+        let mut continuing = MicrobiomeEventWheel::new();
+        let mut terminal = MicrobiomeEventWheel::new();
+        terminal.set_final_day(65_538);
+        let (mut expected, mut actual) = (Vec::new(), Vec::new());
+        for day in 65_279..=65_538 {
+            for wheel in [&mut continuing, &mut terminal] {
+                if day == 65_279 {
+                    // The distant entry aliases the level-2 bucket at rollover
+                    // on the unversioned wheel. The sentinel is never queued.
+                    enqueue(wheel, 5, 65_537 + (1 << 24), day);
+                    enqueue(wheel, 2, 65_537, day);
+                    enqueue(wheel, 7, 65_537, day);
+                    enqueue(wheel, 8, 65_538, day);
+                    enqueue(wheel, 9, 65_539, day);
+                    enqueue(wheel, 10, u32::MAX, day);
+                }
+                if day == 65_534 {
+                    // These near entries precede the cascade, including a
+                    // repeated key and day that must retain its position.
+                    enqueue(wheel, 7, 65_537, day);
+                    enqueue(wheel, 3, 65_537, day);
+                }
+            }
+            continuing.take_due(day, &mut expected);
+            terminal.take_due(day, &mut actual);
+            assert_eq!(actual, expected, "day {day}");
+            let pairs = actual.iter().copied().map(microbiome_due_pair);
+            match day {
+                65_537 => assert!(pairs.eq([7, 3, 2, 7])),
+                65_538 => assert!(pairs.eq([8])),
+                _ => assert!(actual.is_empty()),
+            }
+        }
+        terminal.assert_pristine();
+        continuing.take_due(65_539, &mut expected);
+        assert_eq!(expected.len(), 1);
+        assert_eq!(microbiome_due_pair(expected[0]), 9);
     }
 
     #[test]
