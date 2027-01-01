@@ -67,7 +67,7 @@ class Inputs:
         self.side = run.regional
         self.root = run.staging
         self.run_id = run.native["identity"]["run_id"]
-        self.full.check_prefixes(lambda day: f"{day},17,0,{self.run_id},")
+        self.full.check_prefixes(lambda day: f"{day},18,0,{self.run_id},")
 
     def summary_columns(self):
         return data_loader._requested_source_columns(

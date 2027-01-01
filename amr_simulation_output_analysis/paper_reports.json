@@ -229,7 +229,7 @@
       "id": "make_figure_15_case_fatality",
       "key": "15",
       "label": "Figure 15",
-      "title": "Figure 15. 30-day case fatality by bacterial resistance phenotype, 2022–2025",
+      "title": "Figure 15. 30-day case fatality after the first AST order, 2022–2025",
       "section": "Figures",
       "stem": "Figures/Figure_15__30_day_case_fatality_by_resistance",
       "kind": "figure",

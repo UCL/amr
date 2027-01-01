@@ -253,8 +253,13 @@ impl TestingProgram {
     }
 
     #[inline]
+    pub(crate) fn scheduled_result_day(&self, initiated_day: u32) -> u64 {
+        u64::from(initiated_day) + self.resistance_result_delay_days.max(0) as u64
+    }
+
+    #[inline]
     pub(crate) fn result_due(&self, initiated_day: u32, timestep: u64) -> bool {
-        (timestep as i64) >= i64::from(initiated_day) + i64::from(self.resistance_result_delay_days)
+        timestep >= self.scheduled_result_day(initiated_day)
     }
 
     #[inline]

@@ -87,7 +87,7 @@ class WorkerBudgetTests(unittest.TestCase):
 
         def readers(cpus, gib, *, verified=True):
             return wide_csv._worker_count(
-                cpus, gib * 1024**3, batches, 64879, 16679, "batched", verified_full=verified,
+                cpus, gib * 1024**3, batches, 64880, 16679, "batched", verified_full=verified,
             )
 
         # Regional CPUs and memory have already been deducted. Another CPU
@@ -142,7 +142,7 @@ class WorkerBudgetTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "Linux address-space limit")
     def test_bounded_plan_does_not_require_an_unbounded_pool(self):
         batches = [wide_csv._Batch(0, 512 * 1024**2, wide_csv.BATCH_ROWS, 0, 0)] * 18
-        args = (42, 34 * 1024**3, batches, 64879, 16743, "batched")
+        args = (42, 34 * 1024**3, batches, 64880, 16743, "batched")
         self.assertLess(wide_csv._worker_count(*args), 2)
         self.assertEqual(wide_csv.reader_plan(*args, verified_full=True), (5, wide_csv._PARSER_LIMIT))
         self.assertLess(wide_csv.reader_plan(*args, verified_full=False)[0], 2)

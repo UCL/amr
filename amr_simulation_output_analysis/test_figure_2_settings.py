@@ -34,7 +34,7 @@ def counts(setting, infected, bacterium="escherichia_coli", **positive):
     return columns
 
 
-def write_run(folder, run_id, daily, *, schema=17, days=WINDOW, ignored=()):
+def write_run(folder, run_id, daily, *, schema=18, days=WINDOW, ignored=()):
     """Write a summary stub beside its CSV. Every baseline day repeats the same counts."""
     identity = ["simulation_summary_schema_version", "run_id", "time_step", "policy_option"]
     values = ",".join(map(str, daily.values()))
@@ -166,7 +166,7 @@ class Figure2SettingTests(unittest.TestCase):
     def test_unmeasured_runs_are_explained_and_write_no_chart_or_comparison(self):
         valid = counts("hospital", 3, amoxicillin=1)
         cases = [
-            ("schema 17 is required", valid, {"schema": 5}),
+            ("schema 18 is required", valid, {"schema": 5}),
             ("each day of 2022–2025", valid, {"days": WINDOW[:-1]}),
             ("each day of 2022–2025", valid, {"ignored": [(FIRST_DAY, 0)]}),
             ("missing or invalid count", counts("hospital", "1.5", amoxicillin=1), {}),
@@ -265,7 +265,7 @@ class SettingWindowTests(unittest.TestCase):
             "time_step", "simulation_summary_schema_version", "policy_option", "run_id", *self.values,
         ])
         cells = ",".join(map(str, self.values.values()))
-        self.rows = [f"{day},17,0,123456,{cells}" for day in reversed(WINDOW)]
+        self.rows = [f"{day},18,0,123456,{cells}" for day in reversed(WINDOW)]
 
     def save(self, rows):
         self.path.write_bytes(("\n".join([self.header, *rows]) + "\n").encode("ascii"))
@@ -323,7 +323,7 @@ class SettingWindowTests(unittest.TestCase):
             self.assertEqual(paper._f2_file_identity(handle)[-1], 9)
 
     def test_one_index_for_both_settings_keeps_exact_counts_and_reloads_changed_files(self):
-        self.save(self.rows + ["0,17,0,123456,0,0,0,0", f"{FIRST_DAY},17,2,123456,0,0,0,0"])
+        self.save(self.rows + ["0,18,0,123456,0,0,0,0", f"{FIRST_DAY},18,2,123456,0,0,0,0"])
         with (
             mock.patch.object(paper, "_f2_setting_window", wraps=paper._f2_setting_window) as scan,
             paper._stable_report_sources([(self.path, None)]),
@@ -340,7 +340,7 @@ class SettingWindowTests(unittest.TestCase):
 
     def test_an_unchanged_stamp_cannot_reuse_the_previous_reports_window(self):
         with mock.patch.object(paper, "_f2_file_identity", return_value=(0,) * 5):
-            self.save([*self.rows, self.rows[0].replace(",17,0,", ",17,1,")])
+            self.save([*self.rows, self.rows[0].replace(",18,0,", ",18,1,")])
             with paper._stable_report_sources([(self.path, None)]):
                 self.read()
             self.save([*self.rows, self.rows[0]])
@@ -381,12 +381,12 @@ class SettingWindowTests(unittest.TestCase):
         invalid = [
             ("each day", self.rows + [first]),
             ("one valid baseline run ID", [*self.rows[:-1], last.replace("123456", "999999")]),
-            ("invalid model days", [*self.rows, "bad,17,0,123456,0,0,0,0"]),
-            ("row width", [*self.rows, "0,17,0,123456,0,0,0"]),
-            ("invalid policy", [*self.rows, "0,17,x,123456,0,0,0,0"]),
-            ("exceeds", [*self.rows[:-1], f"{FIRST_DAY},17,0,123456,0,1,0,0"]),
-            ("missing or invalid count", [*self.rows[:-1], f"{FIRST_DAY},17,0,123456,,1,0,0"]),
-            ("schema 17", [*self.rows[:-1], f"{FIRST_DAY},5,0,123456,0,0,0,0"]),
+            ("invalid model days", [*self.rows, "bad,18,0,123456,0,0,0,0"]),
+            ("row width", [*self.rows, "0,18,0,123456,0,0,0"]),
+            ("invalid policy", [*self.rows, "0,18,x,123456,0,0,0,0"]),
+            ("exceeds", [*self.rows[:-1], f"{FIRST_DAY},18,0,123456,0,1,0,0"]),
+            ("missing or invalid count", [*self.rows[:-1], f"{FIRST_DAY},18,0,123456,,1,0,0"]),
+            ("schema 18", [*self.rows[:-1], f"{FIRST_DAY},5,0,123456,0,0,0,0"]),
         ]
         for reason, rows in invalid:
             with self.subTest(reason=reason):
@@ -407,7 +407,7 @@ class SettingWindowTests(unittest.TestCase):
         for reason, last in (
             ("missing or invalid count", quoted[-1][:-1] + "1\x00x"),
             ("row width", quoted[-1] + ",0"),
-            ("invalid policy", quoted[-1].replace(",17,0,", ",17,bad,")),
+            ("invalid policy", quoted[-1].replace(",18,0,", ",18,bad,")),
         ):
             with self.subTest(reason=reason):
                 self.save([*quoted[:-1], last])
@@ -434,7 +434,7 @@ class SettingWindowTests(unittest.TestCase):
         infected = [str(10**18 - 1), "000000000000000007", "120", "9"]
         positive = [str(10**18 - 2), "7", "0", "09"]
         cells = [
-            [day, 17, 0, 123456, infected[day % 4], positive[day % 4], 9, 1] for day in WINDOW
+            [day, 18, 0, 123456, infected[day % 4], positive[day % 4], 9, 1] for day in WINDOW
         ]
 
         def check():
@@ -454,7 +454,7 @@ class SettingWindowTests(unittest.TestCase):
             check()
 
     def test_indexed_counts_never_retry_a_transient_bad_row(self):
-        row = b"1,17,0,99,3,2\n"
+        row = b"1,18,0,99,3,2\n"
         for bad, reason in ((row[:-1], "source changed"), (row[:-1] + b",", "source changed"),
                             (row.replace(b",3,", b",33"), "row width"), (row.replace(b",2", b",x"), "invalid count")):
             self.save(self.rows)

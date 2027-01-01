@@ -1346,6 +1346,76 @@ fn late_ast_cannot_stop_a_restart_or_a_new_episode_or_a_shared_course() {
 }
 
 #[test]
+fn first_ast_order_tracks_the_same_panel_once_even_after_clearance() {
+    let (mut shard, program, b) = course_fixture();
+    let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);
+    let day = crate::engine_v3::resistant_case_fatality::START;
+    // Acquisition before the window is eligible if the first order is in it.
+    symptomatic(&mut shard, b, i, day as u32 - 1);
+    under_care_identify(&mut shard, b, i);
+    let ep = &mut shard.infections[b].course[i];
+    ep.observed.diagnosis.panel = pathways::Panel::Identified;
+    ep.assess_contact(day as u32, INFECTION_CLINICAL_SYMPTOMATIC, false, 0.0);
+    shard.seed_infection_context_stocks();
+    shard.testing = true;
+    shard.daily_summary.begin_day(true);
+    let marker = course_drug("ceftriaxone");
+    let report_day = shard.testing_program.scheduled_result_day(day as u32);
+    let global = shard.global_start;
+    // Find a real order with a marker error at reporting but not at ordering.
+    let seed = (0..100_000)
+        .find(|&seed| {
+            let draw = splitmix64(
+                seed ^ day.wrapping_mul(0x94D0_49BB_1331_11EB)
+                    ^ (global as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ (b as u64).wrapping_mul(0xE703_7ED1_A0B4_28DB)
+                    ^ 0x3C6E_F372_FE94_F82B,
+            );
+            let error =
+                |t| shard.testing_program.result_error_mask(seed, t, global, b) & (1 << marker);
+            unit_f64(draw) < 0.02 && error(day) == 0 && error(report_day) != 0
+        })
+        .unwrap();
+    let profile = shard.infections[b].profile[i];
+    let value = shard.infection_genotypes.profile(b, profile)[marker];
+    let positive = shard.testing_program.result_value(value, true) > 0.0;
+    assert_eq!(
+        shard
+            .progress_infections(day, seed)
+            .resistance_tests_initiated,
+        1
+    );
+    assert_eq!(shard.pathway_summary.2[35], 1);
+    let slot = shard.infections[b].diagnostic_slot[i];
+    assert!(!shard.diagnostics.result_profile(slot).is_valid());
+    for t in day + 1..=report_day {
+        assert_eq!(
+            shard
+                .progress_infections(t, seed)
+                .resistance_tests_initiated,
+            0
+        );
+    }
+    assert!(shard.diagnostics.result_profile(slot).is_valid());
+    assert_ne!(shard.diagnostics.result_error_mask(slot) & (1 << marker), 0);
+    shard.infections[b].antibiotic_effect[i] = 100.0;
+    shard.progress_infections(report_day + 1, seed);
+    assert_eq!(shard.infections[b].len(), 0);
+    shard.case_fatality.finish_due(
+        day + 30,
+        &[(day + 26) as u32],
+        shard.daily_summary.case_fatality_counts_mut(),
+        &mut shard.pathway_summary.2,
+    );
+    let expected = if positive {
+        [1, 1, 1, 0, 0]
+    } else {
+        [1, 0, 0, 1, 1]
+    };
+    assert_eq!(shard.pathway_summary.2[35..40], expected);
+}
+
+#[test]
 fn ast_uses_the_ordered_specimen_even_if_the_active_profile_changes() {
     let (mut shard, program, b) = course_fixture();
     let i = push_route_test_infection_with_syndrome(&mut shard, &program, 0, b, 0, 1, 1);

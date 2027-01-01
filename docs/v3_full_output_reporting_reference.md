@@ -9,10 +9,10 @@ source/build and binary must be recorded separately for each result.
 
 ## Exact layout and source of truth
 
-Schema **17** has **64,879 columns**. It preserves the column positions
-from schema 16 and appends the diagnostic contact window.
+Schema **18** has **64,880 columns**. It preserves the column positions
+from schema 17 and appends the first-AST-order case fatality window.
 The header-line SHA-256 is
-`67b9f5e245889c72f50963ff6b4921b89564b2f111cfab2987512ccb70384760`.
+`851308f970219dd05e1c13027d83a5afb3a0b029bbd7125136a548fab9c977d9`.
 The [canonical header](../inputs/full-output-header.csv) gives every name in order.
 The [field definitions](v1_current_v3_full_field_mapping.tsv) describe the units,
 observation boundary, classification and availability of each family.
@@ -32,8 +32,8 @@ for each of 62 drugs. The regional address is
 production Full row. Required collection failure is an error, not a flag-0
 placeholder row.
 
-Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts. The CDI field holds 628 counts on the reporting day and a two-zero marker otherwise. The bloodstream and clinical pathway fields hold 840 and 11,340 counts respectively on that day and the same two-zero marker otherwise. The diagnostic contact field holds 90 counts on that day and two zeros otherwise.
-Expanding these gives **80,106 numeric elements on the complete window row (67,216 on other rows)**. Column, expanded-element,
+Thirty-two cells contain semicolon-delimited vectors of 42 bacteria. Four STI fields each hold 219 nonnegative integer counts. One bone and joint field holds 150 counts. The CDI field holds 628 counts on the reporting day and a two-zero marker otherwise. The bloodstream and clinical pathway fields hold 840 and 11,340 counts respectively on that day and the same two-zero marker otherwise. The diagnostic contact and first-AST-order fields hold 90 and 115 counts respectively on that day and two zeros each otherwise.
+Expanding these gives **80,221 numeric elements on the complete window row (67,218 on other rows)**. Column, expanded-element,
 mapping-family and timepoint counts are different denominators.
 Integer cells use integer display, other ordinary numbers use Rust Display,
 elapsed years use three decimal places, S89 uses six, and rows end with LF.
@@ -187,6 +187,31 @@ engine counts the event at the same point. The older description of a count
 limited to survivors is obsolete.
 
 ## 30-day case fatality
+
+### First AST order cohort in Figure 15
+
+The final column, `ast_order_cfr30_window` at zero-based index 64,879, is
+`0;0` until day 35,039. A complete baseline window ends with a vector of 115
+nonnegative integers. Each of the 23 groups in the order given below contributes
+five values. They are eligible first orders, resistant cases, resistant deaths,
+susceptible cases and susceptible deaths. The first value counts orders at
+entry. The other four are accumulated only after complete follow-up. Check that
+the two case counts sum to the order count, that deaths do not exceed cases,
+and that markers covering the same organism agree on total cases and deaths.
+
+Include each identified episode once on its first order day D in 33,580–35,009,
+independent of when the infection was acquired. A first order before that
+window cannot be replaced by a repeat order. Mortality is checked before
+testing each day. Count all-cause deaths on D+1 through D+30 inclusive, even
+after clearance or before the report would have reached the clinician.
+For each marker classify a positive simulated AST value as resistant. Use
+the specimen frozen at order and the model's reporting error for the
+scheduled result day. Projecting this value changes no treatment decisions.
+The cohort differs from S5, which starts from acquisition or diagnostic
+eligibility. No order-based comparison can be recovered from earlier
+acquisition counts or marginal testing totals.
+
+### All acquisitions in the expandable table
 
 Zero-based columns 64,704 to 64,795 carry 23 groups of four counts, ordered as
 [WHO BPPL 2024, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43)
@@ -440,11 +465,11 @@ an organism or site percentage. Use an unavailable value for a zero denominator.
 
 ## Zeros, missingness and deliberate differences
 
-Every row has exactly 64,879 cells. Blank, NA, null and sentinel cells are not
+Every row has exactly 64,880 cells. Blank, NA, null and sentinel cells are not
 supported. Non-finite or missing required observations fail the write.
 Exactly **4,285 specified columns** are fixed compatibility placeholders:
 B27; S32-S34; S39; S48-S49; S71-S80; S92; S95-S97. Their zeros are not
-observations. Other observed cells may legitimately be zero. There are 60,587
+observations. Other observed cells may legitimately be zero. There are 60,595
 populated or derived columns; an observed zero and S89's empty-denominator
 zero have separate meanings from a compatibility placeholder.
 

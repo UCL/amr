@@ -1,7 +1,7 @@
-//! V3 Full schema 17 adds diagnostics among attended incident infections.
+//! V3 Full schema 18 adds 30-day follow-up after first AST orders.
 //!
 //! The native artifact is a borrowed, allocation-free view over the seven
-//! retained typed logs. The compatibility adapter streams the pinned 64,879
+//! retained typed logs. The compatibility adapter streams the pinned 64,880
 //! column schema using bounded reusable buffers. It never materializes a
 //! second output history. Schema compatibility does not preserve documented
 //! v1 reporting defects: S03 and S35-S38 project their populated v3 daily
@@ -37,10 +37,10 @@ pub const V1_FULL_COMPAT_MECHANISM_COUNT: usize = 46;
 pub const V1_FULL_COMPAT_HEADER_SHA256: &str =
     "5768a53e2abb798cd284884ec98d7a2df1fd28218ab92364ad85ebd2e392cbd7";
 
-/// Full schema 17 appends one diagnostic contact vector to schema 16.
+/// Full schema 18 appends one first-AST-order outcome vector to schema 17.
 /// These constants describe the target format only. They do not certify the
 /// observation definitions or select a production writer.
-pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 17;
+pub const CURRENT_V1_FULL_SCHEMA_VERSION: u64 = 18;
 const CFR_START: usize = 64_704;
 const CARE_FIELDS: [DailyScalar; 6] = [
     DailyScalar::InpatientAntibioticUsers,
@@ -68,9 +68,9 @@ pub const CURRENT_V1_FULL_COLUMN_COUNT: usize = CFR_START
     + super::sti::COLUMNS.len()
     + 2
     + super::daily_summary::V1_OUTPUT_SYNDROME_COUNT
-    + 3;
+    + 4;
 pub const CURRENT_V1_FULL_HEADER_SHA256: &str =
-    "67b9f5e245889c72f50963ff6b4921b89564b2f111cfab2987512ccb70384760";
+    "851308f970219dd05e1c13027d83a5afb3a0b029bbd7125136a548fab9c977d9";
 pub const CURRENT_V1_DIAGNOSTIC_COLLECTION_COLUMN: usize = 34;
 pub const CURRENT_V1_REGIONAL_COLLECTION_COLUMN: usize = 33_203;
 
@@ -865,7 +865,9 @@ fn finish_row(
     }
     if let Some(episodes) = row.daily.pathways {
         encoder.push_u64_vector(&episodes.1);
+        encoder.push_u64_vector(&episodes.2);
     } else {
+        encoder.push_zero_vector(2);
         encoder.push_zero_vector(2);
     }
     encoder.finish()
@@ -922,7 +924,7 @@ pub fn canonical_v1_full_header_line() -> &'static str {
     })
 }
 
-/// Current Full header, including the schema-17 additions.
+/// Current Full header, including the schema-18 additions.
 pub fn canonical_current_v1_full_header_line() -> &'static str {
     static VALIDATED: OnceLock<()> = OnceLock::new();
     VALIDATED.get_or_init(|| {
@@ -1101,6 +1103,29 @@ fn validate_native_row(
     let daily = row.daily;
     let current = row.current_state;
     let population = daily.scalar(DailyScalar::TotalPopulation);
+    if let Some(totals) = daily.pathways {
+        for group in totals
+            .2
+            .chunks_exact(super::resistant_case_fatality::AST_STRIDE)
+        {
+            native_equal(
+                checked_native_sum([group[1], group[3]], row_index, "AST cases")?,
+                group[0],
+                row_index,
+                "complete follow-up for first AST orders",
+                aggregate_checks,
+            )?;
+            for pair in group[1..].chunks_exact(2) {
+                native_subset(
+                    pair[1],
+                    pair[0],
+                    row_index,
+                    "AST deaths within cases",
+                    aggregate_checks,
+                )?;
+            }
+        }
+    }
     for pair in daily.case_fatality_counts().chunks_exact(2) {
         native_subset(
             pair[1],
@@ -2267,10 +2292,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     const EPOCH: u64 = 365;
-    // Schema 17 adds the diagnostic contact column. These three early rows
+    // Schema 18 appends the AST-order follow-up column. These three early rows
     // precede the complete reporting window, so each ends with 0;0.
     const NATIVE_COVERAGE_GOLDEN_SHA256: &str =
-        "59311b188335d503d49baafb15e1f52806e954914d938715dffd04fe5f54e6cd";
+        "429b8cef3aac0618e3def74dace73450814d1c10fa26d83adbf76a17a702670c";
 
     #[test]
     fn current_header_preserves_legacy_order_and_exact_collection_positions() {
@@ -2374,7 +2399,7 @@ mod tests {
             );
         }
         assert_eq!(
-            &header[header.len() - CARE_FIELDS.len() - 3],
+            &header[header.len() - CARE_FIELDS.len() - 4],
             &super::super::genotype_epoch::bloodstream::COLUMN
         );
         assert_eq!(header[64_871], "episode_pathway_window");
@@ -2388,6 +2413,7 @@ mod tests {
                 "hospital_admissions_ordinary",
                 "hospital_admissions_drug_triggered",
                 "diagnostic_contact_window",
+                "ast_order_cfr30_window",
             ]
         );
     }
@@ -2907,7 +2933,7 @@ mod tests {
                 .expect("write bounded Full-output acceptance artifact");
         }
         assert_eq!(write_attestation.sha256, NATIVE_COVERAGE_GOLDEN_SHA256);
-        assert_eq!(compatible.len(), 5_753_756);
+        assert_eq!(compatible.len(), 5_753_791);
     }
 
     #[test]
@@ -3052,7 +3078,7 @@ mod tests {
         let ranges = mapping_ranges();
         let start = |id: &str| ranges.get(id).expect("mapped record").0;
         assert_eq!(values.get(start("B01")), Some("365"));
-        assert_eq!(values.get(start("B02")), Some("17"));
+        assert_eq!(values.get(start("B02")), Some("18"));
         assert_eq!(values.get(start("B03")), Some("0"));
         assert_eq!(values.get(start("B04")), Some("42"));
         assert_eq!(values.get(start("B05")), Some("1.000"));
@@ -3401,6 +3427,7 @@ mod tests {
             .chain(std::iter::once("0;0".to_owned()))
             .chain(CARE_FIELDS.map(|field| daily.scalar(field).to_string()))
             .chain(std::iter::once("0;0".to_owned())) // diagnostic_contact_window
+            .chain(std::iter::once("0;0".to_owned())) // ast_order_cfr30_window
             .collect::<Vec<_>>();
         let ending = format!(",{},{}\n", cells[3..].join(","), outcomes.join(","));
         assert!(output.ends_with(ending.as_bytes()));
@@ -3434,11 +3461,18 @@ mod tests {
         }
         let mut episodes = super::super::genotype_epoch::pathways::Summary::default();
         episodes.1.copy_from_slice(&contacts);
+        episodes.2[..5].copy_from_slice(&[12, 8, 3, 4, 1]);
         let mut row = artifact.row(0).unwrap();
         row.daily.pathways = Some(&episodes);
         buffers.encode(identity, row, Ok(())).unwrap();
-        let (_, last) = buffers.encoder.line.trim_end().rsplit_once(',').unwrap();
-        assert_eq!(last, contacts.map(|n| n.to_string()).join(";"));
+        let mut fields = buffers.encoder.line.trim_end().rsplit(',');
+        let orders = fields.next().unwrap().split(';').collect::<Vec<_>>();
+        assert_eq!(orders.len(), 23 * 5);
+        assert_eq!(&orders[..5], &["12", "8", "3", "4", "1"]);
+        assert_eq!(
+            fields.next().unwrap(),
+            contacts.map(|n| n.to_string()).join(";")
+        );
     }
 
     #[test]

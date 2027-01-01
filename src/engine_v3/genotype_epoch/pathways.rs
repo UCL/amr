@@ -1,5 +1,5 @@
 //! Reporting only. Close each acquisition once, at clearance, death or window end.
-//! All totals use the organism and primary site recorded at acquisition.
+//! The third vector follows first AST orders independently of acquisition dates.
 use super::{
     course::Episode, GenotypeShard, DEATH_CAUSE_BACKGROUND, DEATH_CAUSE_DRUG_TOXICITY,
     DEATH_CAUSE_INFECTION_NON_SEPSIS, DEATH_CAUSE_SEPSIS,
@@ -65,13 +65,18 @@ pub(super) enum End {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Summary(pub(crate) Box<[u64]>, pub(crate) Box<[u64]>);
+pub(crate) struct Summary(
+    pub(crate) Box<[u64]>,
+    pub(crate) Box<[u64]>,
+    pub(crate) Box<[u64]>,
+);
 
 impl Default for Summary {
     fn default() -> Self {
         Self(
             vec![0; WIDTH].into_boxed_slice(),
             vec![0; DIAGNOSTIC_WIDTH].into_boxed_slice(),
+            vec![0; crate::engine_v3::resistant_case_fatality::AST_WIDTH].into_boxed_slice(),
         )
     }
 }
@@ -83,6 +88,7 @@ impl Summary {
             .iter_mut()
             .zip(other.0.iter())
             .chain(self.1.iter_mut().zip(other.1.iter()))
+            .chain(self.2.iter_mut().zip(other.2.iter()))
         {
             *sum += count;
         }

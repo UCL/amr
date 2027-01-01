@@ -871,11 +871,11 @@ def _discover_simulation_csvs_with_scale(
 _CSV_HEADER_CACHE: dict[Path, tuple[str, ...] | None] = {}
 _daily_index = ContextVar("daily_index", default=None)
 # The fast header path is optional. A new native schema still uses pandas.
-_NATIVE_HEADER_SHA256 = "67b9f5e245889c72f50963ff6b4921b89564b2f111cfab2987512ccb70384760"
+_NATIVE_HEADER_SHA256 = "851308f970219dd05e1c13027d83a5afb3a0b029bbd7125136a548fab9c977d9"
 
 
 def _read_header(path: Path) -> tuple[str, ...]:
-    """Keep pandas tokenization without building 64,879 empty Series."""
+    """Keep pandas tokenization without building 64,880 empty Series."""
     if _daily_index.get() is not None and path.suffix.lower() == ".csv":
         with path.open("rb") as stream:
             header = stream.readline(8 * 1024**2)
@@ -2959,8 +2959,8 @@ def _f2_setting_person_days(
             window = baseline.loc[selected]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("17").all():
-                raise ValueError("schema 17 is required on each selected day")
+            if not window["simulation_summary_schema_version"].eq("18").all():
+                raise ValueError("schema 18 is required on each selected day")
             days.extend(step[selected].tolist())
             run_ids.update(window["run_id"])
             totals = _daily_count_totals(window, wanted, len(identity), denominators)
@@ -3145,7 +3145,7 @@ def _make_figure_2_setting_resistance_fit(
         unavailable(
             "no-eligible-runs",
             f"No run supplied measured {setting} active-infection person-days for 2022–2025. "
-            "Each run needs the schema 17 simulation CSV recorded by its own calibration summary, "
+            "Each run needs the schema 18 simulation CSV recorded by its own calibration summary, "
             f"with valid daily {setting} counts on every baseline day. Nothing is substituted "
             "for a run that lacks them.",
             problems,
@@ -4224,7 +4224,7 @@ def _figure_7_rows_from_simulation_csv(
 
     header = _simulation_csv_columns(csv_path)
     if not header or not set(_F7_REQUIRED_COLUMNS).issubset(header):
-        report("missing required schema-17 regional observations or run metadata")
+        report("missing required schema-18 regional observations or run metadata")
         return []
     if any(f"{name}.1" in header for name in _F7_REQUIRED_COLUMNS):
         report("duplicate regional input columns")
@@ -4254,8 +4254,8 @@ def _figure_7_rows_from_simulation_csv(
             or not 1 <= int(ids.iloc[0]) <= 1_000_000):
         report("expected one valid baseline run ID")
         return []
-    if not window["simulation_summary_schema_version"].eq("17").all():
-        report("schema 17 is required throughout the baseline window")
+    if not window["simulation_summary_schema_version"].eq("18").all():
+        report("schema 18 is required throughout the baseline window")
         return []
     if not window["regional_resistance_collected"].eq("1").all():
         report("regional observations were not collected throughout the baseline window")
@@ -9422,7 +9422,7 @@ _SF5_TITLE = "Supplementary Figure S5. Diagnostic testing and targeted-treatment
 _SF5_STEM = _report_stem("make_supplementary_figure_s5_diagnostic_testing_targeted_treatment_cascade")
 _SF5_COLLECTION_ENABLED_COLUMN = "diagnostic_cascade_collection_enabled"
 _SF5_SCHEMA_COLUMN = "simulation_summary_schema_version"
-_SF5_REQUIRED_MESSAGE = "S5 requires a schema-17 simulation summary with diagnostic-cascade collection enabled."
+_SF5_REQUIRED_MESSAGE = "S5 requires a schema-18 simulation summary with diagnostic-cascade collection enabled."
 _SF5_STAGES: list[dict[str, str | None]] = [
     {
         "key": "eligible",
@@ -9625,8 +9625,8 @@ def _sf5_rows_from_csvs(
             problems.append(f"{csv_path.name}: simulation CSV has no rows.")
             continue
 
-        if not df[_SF5_SCHEMA_COLUMN].eq("17").all():
-            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 17.")
+        if not df[_SF5_SCHEMA_COLUMN].eq("18").all():
+            problems.append(f"{csv_path.name}: unsupported simulation-summary schema. S5 requires version 18.")
             continue
         run_id = csv_path.stem
         if "run_id" in df.columns:
@@ -11715,7 +11715,7 @@ def make_figure_14_infection_deaths_by_region_age(
 # Figure 15. WHO BPPL 2024, Annex 2, Table A2.1. Rows retain the published
 # bands, including the open upper band. The marker is a model proxy only.
 _CFR_STEM = _report_stem("make_figure_15_case_fatality")
-_CFR_TITLE = "Figure 15. 30-day case fatality by bacterial resistance phenotype, 2022–2025"
+_CFR_TITLE = "Figure 15. 30-day case fatality after the first AST order, 2022–2025"
 _CFR_BANDS = ((0, 5, "<5%"), (5, 10, "5–10%"), (11, 20, "11–20%"), (21, 30, "21–30%"), (30, 100, ">30%"))
 # Bacterium slug, marker drug, display name, WHO resistance class, band index.
 _CFR_GROUPS = (
@@ -11750,10 +11750,31 @@ _CFR_COLUMNS = [
     for metric in ("cases", "deaths")
 ]
 _CFR_FOLLOW_UP = 30
+_CFR_AST = "ast_order_cfr30_window"
 
 
-def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
-    """Read one run. Outcome row D contains both totals for episodes starting on D−30."""
+def _cfr_order_counts(vector: str) -> list[list[int]]:
+    """Validate the complete order window independently of acquisition dates."""
+    tokens = vector.split(";")
+    if len(tokens) != 5 * len(_CFR_GROUPS) or not all(
+        re.fullmatch(r"[0-9]{1,20}", x) and int(x) < 2**64 for x in tokens
+    ):
+        raise ValueError("invalid or incomplete AST-order follow-up vector")
+    totals = []
+    by_organism = {}
+    for j, (slug, drug, *_) in enumerate(_CFR_GROUPS):
+        n, r, rd, s, sd = map(int, tokens[5*j:5*j+5])
+        if r + s != n or rd > r or sd > s:
+            raise ValueError(f"inconsistent AST follow-up for {slug} / {drug}")
+        # Two marker drugs for one organism share the patients and death dates.
+        if by_organism.setdefault(slug, (n, rd + sd)) != (n, rd + sd):
+            raise ValueError(f"AST marker cohorts disagree for {slug}")
+        totals.append([r, rd, s, sd])
+    return totals
+
+
+def _cfr_run_counts(csv_path: Path) -> tuple[list[list[int]], list[list[int]]]:
+    """Read the first-order and all-acquisition cohorts in a single pass."""
     first = (2022 - _F1_SIM_EPOCH_YEAR) * 365
     stop = (2026 - _F1_SIM_EPOCH_YEAR) * 365
     path = csv_path.resolve()
@@ -11762,14 +11783,15 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
     header, offsets = index if index is not None else (_simulation_csv_column_names(path), None)
     acquisitions = "infection_acquisition_events_by_bacteria"
     fields = ["simulation_summary_schema_version", "run_id", "time_step", "policy_option",
-              acquisitions, *_CFR_COLUMNS]
+              acquisitions, _CFR_AST, *_CFR_COLUMNS]
     if not header or not set(fields).issubset(header):
-        raise ValueError("missing 30-day follow-up counts or run information in the main CSV")
+        raise ValueError("missing AST-order or acquisition follow-up counts in the main CSV (schema 18 required)")
     if len(header) != len(set(header)) or any(f"{name}.1" in header for name in fields):
         raise ValueError("duplicate input columns")
 
     # Share Figure 2's index of daily rows, including its row-width and source checks.
     rows = {}
+    orders = None
     run_ids = set()
     texts = len(fields) - len(_CFR_COLUMNS)
     with closing(_f2_setting_batches(path, stamp, header, offsets, fields, 1460, texts)) as batches:
@@ -11784,14 +11806,20 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
             window = baseline.loc[days.ge(first) & days.lt(stop)]
             if window.empty:
                 continue
-            if not window["simulation_summary_schema_version"].eq("17").all():
-                raise ValueError("schema 17 required")
+            if not window["simulation_summary_schema_version"].eq("18").all():
+                raise ValueError("schema 18 required")
             run_ids.update(window["run_id"])
             counts = [_f2_setting_exact_counts(window[name]) for name in _CFR_COLUMNS]
-            for day, vector, values in zip(window["time_step"], window[acquisitions], zip(*counts)):
+            for day, vector, ordered, values in zip(
+                window["time_step"], window[acquisitions], window[_CFR_AST], zip(*counts), strict=True
+            ):
                 step = int(day)
                 if step in rows:
                     raise ValueError("duplicate baseline day")
+                if step == stop - 1:
+                    orders = _cfr_order_counts(ordered)
+                elif ordered != "0;0":
+                    raise ValueError("unexpected AST-order counts before the end of the window")
                 if step < first + _CFR_FOLLOW_UP and any(values):
                     raise ValueError("30-day counts before the first complete follow-up")
                 parts = vector.split(";")
@@ -11802,7 +11830,7 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
                 rows[step] = (tuple(map(int, parts)), values)
     if _f2_file_identity(path.stat()) != stamp:
         raise ValueError("source changed while reading case fatality counts")
-    if sorted(rows) != list(range(first, stop)):
+    if orders is None or sorted(rows) != list(range(first, stop)):
         raise ValueError("one baseline row per day of 2022–2025 is required")
     run_id = next(iter(run_ids)) if len(run_ids) == 1 else ""
     artifact = validated_run_artifact_id(csv_path)
@@ -11828,7 +11856,7 @@ def _cfr_run_counts(csv_path: Path) -> list[list[int]]:
             for k, value in enumerate(values):
                 total[k] += value
         totals.append(total)
-    return totals
+    return orders, totals
 
 
 def _cfr_percent(deaths: int, cases: int) -> str:
@@ -11861,9 +11889,9 @@ def _cfr_plot(counts: list[list[int]]) -> plt.Figure:
     limit = min(100, max(40, 10 * int(np.ceil((peak + 2) / 10))))
     fig, ax = plt.subplots(figsize=(14.5, 11.6))
     fig.subplots_adjust(left=.385, right=.80, top=.865, bottom=.082)
-    fig.suptitle("30-day case fatality by bacterial resistance phenotype", x=.025, y=.98,
+    fig.suptitle("30-day case fatality after the first AST order", x=.025, y=.98,
                  ha="left", fontsize=19, fontweight="bold", color=ink)
-    fig.text(.025, .934, "Figure 15   /   Baseline acquisitions in 2022–2025   /   All-cause deaths per 100 infection episodes",
+    fig.text(.025, .934, "Figure 15   /   Identified infections with AST ordered in 2022–2025   /   All-cause deaths per 100 episodes",
              fontsize=11, color=muted)
     for x, label, colour in ((.025, "Resistant", colours[0]), (.148, "Susceptible", colours[1])):
         fig.text(x, .903, "●", color=colour, size=13, va="center")
@@ -11914,35 +11942,41 @@ def _cfr_plot(counts: list[list[int]]) -> plt.Figure:
 
 def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict | None = None) -> None:
     totals = [[0] * 4 for _ in _CFR_GROUPS]
+    acquisitions = [[0] * 4 for _ in _CFR_GROUPS]
     included, excluded = [], []
     for path in csv_paths:
         try:
-            counts = _cfr_run_counts(path)
+            orders, all_cases = _cfr_run_counts(path)
         except (OSError, ValueError) as error:
             excluded.append(f"{escape(path.name)} ({escape(str(error))})")
             continue
         included.append(escape(path.name))
-        for total, row in zip(totals, counts):
-            for i, value in enumerate(row):
-                total[i] += value
+        for destination, counts in ((totals, orders), (acquisitions, all_cases)):
+            for total, row in zip(destination, counts, strict=True):
+                for i, value in enumerate(row):
+                    total[i] += value
 
     if not included:
         _save_figure(None, out_dir, _CFR_STEM, _CFR_TITLE,
-                     "Figure 15 requires a complete 2022–2025 baseline window with schema 17 follow-up counts.",
+                     "Figure 15 requires a complete 2022–2025 baseline window with schema 18 follow-up counts.",
                      excluded, status="no-eligible-runs")
         return
 
-    note = ("Each percentage uses the sum of deaths divided by the sum of new episodes "
-            f"across {len(included)} included run(s). Each episode has 30 complete days of follow-up.")
+    note = ("AST means antimicrobial susceptibility testing. Each percentage divides all-cause deaths "
+            "on days 1–30 after the first AST order by eligible episodes in that group, "
+            f"pooled across {len(included)} included run(s).")
     notes = [
         "The shading shows WHO mortality categories for resistant infections. These categories do not express statistical uncertainty. WHO includes 30-day "
         "and in-hospital mortality. Differences in patient mix and follow-up limit direct comparison.",
-        "Resistance is classified at acquisition using the model marker in the table. "
-        "A stored resistance value above 0.001 defines the resistant group (R). The remaining "
-        "episodes form the susceptible group (S). These proxies do not establish laboratory susceptibility.",
-        "The numerator counts deaths from any cause on days 1–30 after acquisition, including after "
-        "recovery. Cases in the last 30 days of 2025 are excluded from both groups.",
-        "Each new episode counts separately. One death can follow several episodes and an episode can "
+        "Entry requires bacterial identification and a first AST order during the window, even if acquisition "
+        "was earlier. The order day approximates specimen collection. Both groups require 30 subsequent "
+        "days of observable follow-up, so orders in the final 30 days of 2025 are excluded.",
+        "The model freezes the specimen at ordering. A positive simulated AST result for the marker drug "
+        "defines R and a negative result defines S. The calculation includes the model's reporting errors "
+        "on the scheduled result day, even when the patient dies before receiving a report.",
+        "Deaths before the result and after clearance count. A reported result is not required. "
+        "Who gets tested depends on clinical circumstances and access. Use caution when comparing policies "
+        "that change testing. Each episode counts separately. One death can follow several episodes and an episode can "
         "qualify for two markers. Do not sum rows. The unadjusted risk ratio divides R fatality by S "
         "fatality. A dash indicates no cases or an undefined ratio. Small counts can give unstable estimates.",
         "The Enterobacter rows include E. cloacae and the separate Enterobacter spp. category. "
@@ -11961,7 +11995,14 @@ def make_figure_15_case_fatality(csv_paths: list[Path], out_dir: Path, agg: dict
             inside += int(value < hi if tier == 0 else value > lo if tier == 4 else lo <= value <= hi)
     notes.append(f"{inside} of {observed} observed resistant groups fall within their WHO bands. "
                  "This comparison is descriptive and has zero weight in the Paper 1 score.")
-    extra = "<h2>Episodes, deaths and unadjusted risk ratios</h2>" + _html_table(_cfr_table(totals))
+    extra = (
+        "<h2>First AST orders, deaths and unadjusted risk ratios</h2>" + _html_table(_cfr_table(totals))
+        + "<details><summary>All acquisitions, including untested infections</summary>"
+        "<p>This separate comparison starts at acquisition. It includes deaths on days 1–30 after acquisition "
+        "and classifies resistance from the stored marker value above 0.001 at acquisition. All other values "
+        "are in S. The final 30 acquisition days are excluded. The WHO bands apply to resistant infections only.</p>"
+        + _html_table(_cfr_table(acquisitions)) + "</details>"
+    )
     _save_figure(_cfr_plot(totals), out_dir, _CFR_STEM, _CFR_TITLE, note, notes,
                  agg=agg if not excluded else None, extra_html=extra,
                  status="partial" if excluded else None)

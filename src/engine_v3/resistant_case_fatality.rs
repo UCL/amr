@@ -1,8 +1,9 @@
-//! Reporting only. Classify accepted acquisition episodes once and look up
-//! their owners' death dates after 30 complete subsequent mortality checks.
+//! Reporting only. Independently enrol acquisitions and first AST orders,
+//! then look up death dates after 30 complete subsequent mortality checks.
 //! The endpoint stays observable through recovery, treatment and reinfection.
 
 use super::genotype::current_v1_bounded_resistance;
+use super::testing::TestingProgram;
 use crate::simulation::population::{BACTERIA_LIST, DRUG_SHORT_NAMES, INFECTION_EPS};
 
 pub(crate) const FOLLOW_UP: u64 = 30;
@@ -37,8 +38,13 @@ pub(crate) const GROUPS: [(&str, &str); 23] = [
     ("enterobacter_spp", "meropenem"),
 ];
 pub(crate) const CELLS: usize = GROUPS.len() * 4;
+// Each AST row has a separate order-day total, followed by the four counts
+// from completed follow-up (R cases, R deaths, S cases, S deaths).
+pub(crate) const AST_STRIDE: usize = 5;
+pub(crate) const AST_WIDTH: usize = GROUPS.len() * AST_STRIDE;
 const UNUSED: u8 = u8::MAX;
 const _: () = assert!(CELLS < UNUSED as usize);
+const _: () = assert!(AST_WIDTH < UNUSED as usize);
 
 #[derive(Clone, Copy)]
 struct Marker {
@@ -46,11 +52,11 @@ struct Marker {
     base: u8,
 }
 
-// One entry per episode even if the organism belongs to two WHO rows.
-// Each offset selects the cases/deaths pair for the status at acquisition.
+// One entry per cohort and episode, even for two WHO markers.
 struct Episode {
     person: u32,
     offsets: [u8; 2],
+    ast: bool,
 }
 
 #[derive(Default)]
@@ -111,6 +117,52 @@ impl CaseFatality {
             let resistant = current_v1_bounded_resistance(profile[marker.drug]) > INFECTION_EPS;
             *offset = marker.base + if resistant { 0 } else { 2 };
         }
+        self.schedule(
+            day,
+            Episode {
+                person,
+                offsets,
+                ast: false,
+            },
+        );
+    }
+
+    /// Called only on the transition from identified to first AST ordered.
+    /// Use the same frozen specimen, deterministic reporting errors and
+    /// positive-result rule as prescribing. No clinician sees a result here.
+    #[inline]
+    pub(crate) fn observe_order<'a>(
+        &mut self,
+        day: u64,
+        person: u32,
+        bacteria: usize,
+        testing: &TestingProgram,
+        specimen: impl FnOnce() -> (&'a [f64], u64),
+        totals: &mut [u64],
+    ) {
+        if !(START..END - FOLLOW_UP).contains(&day) || self.markers[bacteria].is_empty() {
+            return;
+        }
+        let (sample, errors) = specimen();
+        let mut offsets = [UNUSED; 2];
+        for (offset, marker) in offsets.iter_mut().zip(&self.markers[bacteria]) {
+            let start = usize::from(marker.base) / 4 * AST_STRIDE;
+            totals[start] += 1;
+            let error = errors & (1u64 << marker.drug) != 0;
+            let positive = testing.result_value(sample[marker.drug], error) > 0.0;
+            *offset = (start + if positive { 1 } else { 3 }) as u8;
+        }
+        self.schedule(
+            day,
+            Episode {
+                person,
+                offsets,
+                ast: true,
+            },
+        );
+    }
+
+    fn schedule(&mut self, day: u64, episode: Episode) {
         let due = day + FOLLOW_UP;
         let bucket = &mut self.queue[(due % FOLLOW_UP) as usize];
         if bucket.due != due {
@@ -119,18 +171,29 @@ impl CaseFatality {
             bucket.episodes.clear();
             bucket.due = due;
         }
-        bucket.episodes.push(Episode { person, offsets });
+        bucket.episodes.push(episode);
     }
 
     // Called after today's mortality and before today's new acquisitions.
     // Both counts go on the follow-up row, so partial follow-up can never
     // contribute survivors to the denominator.
-    pub(crate) fn finish_due(&mut self, day: u64, deaths: &[u32], counts: &mut [u64]) {
+    pub(crate) fn finish_due(
+        &mut self,
+        day: u64,
+        deaths: &[u32],
+        acquisitions: &mut [u64],
+        orders: &mut [u64],
+    ) {
         let bucket = &mut self.queue[(day % FOLLOW_UP) as usize];
         if bucket.due != day {
             return;
         }
         for episode in bucket.episodes.drain(..) {
+            let counts = if episode.ast {
+                &mut *orders
+            } else {
+                &mut *acquisitions
+            };
             let death = u64::from(deaths[episode.person as usize]);
             let died = death > day - FOLLOW_UP && death <= day;
             for offset in episode.offsets {
@@ -154,6 +217,70 @@ mod tests {
     }
 
     #[test]
+    fn first_order_freezes_marker_errors_and_keeps_early_deaths() {
+        let mut observer = CaseFatality::new();
+        let program = TestingProgram::from_default_store();
+        let b = organism("escherichia_coli");
+        let c = DRUG_SHORT_NAMES
+            .iter()
+            .position(|&d| d == "ceftriaxone")
+            .unwrap();
+        let m = DRUG_SHORT_NAMES
+            .iter()
+            .position(|&d| d == "meropenem")
+            .unwrap();
+        let mut specimen = vec![0.0; DRUG_SHORT_NAMES.len()];
+        let mut orders = [0; AST_WIDTH];
+        let mut all = [0; CELLS];
+        // Same person and same day in both queues, with opposite marker status.
+        observer.observe(START, 0, b, || &specimen);
+        specimen[m] = 0.8;
+        observer.observe_order(
+            START,
+            0,
+            b,
+            &program,
+            || (&specimen, (1 << c) | (1 << m)),
+            &mut orders,
+        );
+        // A positive AST value below the acquisition proxy threshold remains positive.
+        specimen[m] = INFECTION_EPS / 2.0;
+        observer.observe_order(START, 1, b, &program, || (&specimen, 0), &mut orders);
+        specimen.fill(0.0);
+        observer.observe_order(START, 2, b, &program, || (&specimen, 0), &mut orders);
+        let death = [(START + 1) as u32, (START + 30) as u32, (START + 31) as u32];
+        observer.finish_due(START + 29, &death, &mut all, &mut orders);
+        assert_eq!(orders[35..40], [3, 0, 0, 0, 0]);
+        observer.finish_due(START + 30, &death, &mut all, &mut orders);
+        observer.finish_due(START + 30, &death, &mut all, &mut orders);
+        assert_eq!(orders[35..40], [3, 1, 1, 2, 1]);
+        assert_eq!(orders[75..80], [3, 1, 1, 2, 1]);
+        assert_eq!(all[28..32], [0, 0, 1, 1]);
+        assert_eq!(all[60..64], [0, 0, 1, 1]);
+    }
+
+    #[test]
+    fn window_is_based_on_order_date_and_two_enterobacter_species_share_each_row() {
+        let mut observer = CaseFatality::new();
+        let program = TestingProgram::from_default_store();
+        let specimen = vec![1.0; DRUG_SHORT_NAMES.len()];
+        let mut orders = [0; AST_WIDTH];
+        for b in [
+            organism("enterobacter_spp."),
+            organism("enterobacter_cloacae"),
+        ] {
+            for day in [START - 1, END - 30] {
+                observer.observe_order(day, 0, b, &program, || panic!(), &mut orders);
+            }
+            observer.observe_order(END - 31, 0, b, &program, || (&specimen, 0), &mut orders);
+        }
+        observer.finish_due(END - 1, &[(END - 1) as u32], &mut [0; CELLS], &mut orders);
+        assert_eq!(orders[45..50], [2, 2, 2, 0, 0]);
+        assert_eq!(orders[110..115], [2, 2, 2, 0, 0]);
+        assert_eq!(orders.iter().sum::<u64>(), 12);
+    }
+
+    #[test]
     fn classifies_both_groups_at_entry_and_retains_each_episode() {
         let mut observer = CaseFatality::new();
         let mut profile = vec![0.0; DRUG_SHORT_NAMES.len()];
@@ -168,12 +295,12 @@ mod tests {
         observer.observe(START, 1, ecoli, || &profile);
         let death = [(START + 30) as u32, u32::MAX];
         let mut counts = [0; CELLS];
-        observer.finish_due(START + 29, &death, &mut counts);
+        observer.finish_due(START + 29, &death, &mut counts, &mut [0; AST_WIDTH]);
         assert_eq!(counts, [0; CELLS]);
-        observer.finish_due(START + 30, &death, &mut counts);
+        observer.finish_due(START + 30, &death, &mut counts, &mut [0; AST_WIDTH]);
         assert_eq!(counts[28..32], [1, 1, 1, 0]); // ceftriaxone
         assert_eq!(counts[60..64], [0, 0, 2, 1]); // meropenem
-        observer.finish_due(START + 32, &death, &mut counts);
+        observer.finish_due(START + 32, &death, &mut counts, &mut [0; AST_WIDTH]);
         assert_eq!(counts[28..32], [1, 1, 2, 1]);
         assert_eq!(counts[60..64], [0, 0, 3, 2]);
         assert_eq!(counts.iter().sum::<u64>(), 10);
@@ -192,8 +319,8 @@ mod tests {
         }
         let mut counts = [0; CELLS];
         let deaths = [(END - 30) as u32, END as u32, u32::MAX];
-        observer.finish_due(END - 1, &deaths, &mut counts);
-        observer.finish_due(END - 1, &deaths, &mut counts);
+        observer.finish_due(END - 1, &deaths, &mut counts, &mut [0; AST_WIDTH]);
+        observer.finish_due(END - 1, &deaths, &mut counts, &mut [0; AST_WIDTH]);
         assert_eq!(counts[72..76], [3, 1, 0, 0]);
         assert_eq!(counts.iter().sum::<u64>(), 4);
     }
@@ -206,7 +333,12 @@ mod tests {
         observer.observe(START, 0, aureus, || &profile);
         observer.observe(START + 60, 1, aureus, || &profile);
         let mut counts = [0; CELLS];
-        observer.finish_due(START + 90, &[(START + 70) as u32, u32::MAX], &mut counts);
+        observer.finish_due(
+            START + 90,
+            &[(START + 70) as u32, u32::MAX],
+            &mut counts,
+            &mut [0; AST_WIDTH],
+        );
         assert_eq!(counts[72..76], [0, 0, 1, 0]);
     }
 
@@ -220,7 +352,12 @@ mod tests {
                 observer.observe(day, 0, b, || &profile);
             }
             let mut counts = [0; CELLS];
-            observer.finish_due(day + FOLLOW_UP, &[u32::MAX], &mut counts);
+            observer.finish_due(
+                day + FOLLOW_UP,
+                &[u32::MAX],
+                &mut counts,
+                &mut [0; AST_WIDTH],
+            );
             for ((name, _), row) in GROUPS.iter().zip(counts.chunks_exact(4)) {
                 let n = if *name == "enterobacter_spp" { 2 } else { 1 };
                 assert_eq!(

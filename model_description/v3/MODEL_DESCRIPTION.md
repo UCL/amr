@@ -1013,7 +1013,7 @@ This is a simplified representation of review of outstanding results. The probab
 
 For example, the reliability of susceptibility results for *Stenotrophomonas maltophilia* varies with the drug and testing method ([Rhoads DD, 2021](https://doi.org/10.1128/JCM.01094-21)). The common 2% error probability simplifies this variation. It should not be interpreted as a measured error rate for each organism–drug pair.
 
-The schema-17 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
+The schema-18 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
 
 **Interpreting diagnostics in the paper.** The calibration summary pools active infection-days over the window. It divides the identified and result-ready totals by the matching organism-specific infection-day total. Coinfections contribute a day for each organism. A separate percentage describes results available among identified infection-days. The external H. pylori and TB treatment streams are excluded.
 
@@ -23676,7 +23676,7 @@ The field mapping and the reporting reference mark some points of the day with s
 | D22 | Adding together the counts of the parallel workers |
 | D24 | Calculating past-year totals |
 
-For the current compatible adapter, a row is identified within its artifact by `simulation_summary_schema_version`, `policy_option`, `run_id`, and `time_step`. The native Full adapter emits schema version 17 and policy option 0, with one run identifier for the artifact. `policy_option` is therefore a reported identity field on this route, not evidence that multiple policy histories occur in one file or that policy-comparison functionality has been validated. A run identifier distinguishes the declared output identity only when interpreted with the separate source/configuration record described above.
+For the current compatible adapter, a row is identified within its artifact by `simulation_summary_schema_version`, `policy_option`, `run_id`, and `time_step`. The native Full adapter emits schema version 18 and policy option 0, with one run identifier for the artifact. `policy_option` is therefore a reported identity field on this route, not evidence that multiple policy histories occur in one file or that policy-comparison functionality has been validated. A run identifier distinguishes the declared output identity only when interpreted with the separate source/configuration record described above.
 
 
 ### C.3 Column Categories
@@ -23695,29 +23695,39 @@ The compatibility surface starts with 89 base columns (including `diagnostic_cas
 | Activity/resistance/MIC | applied/potential activity, positive counts, any-R sums, MIC sums, mechanism counts | raw counts or sums; `*_sum` fields are not implicit means |
 | Rolling windows | acquisition and cause-specific death `*_past_year` fields | current retained row plus at most 364 prior retained rows |
 
-Mortality cause totals are mutually exclusive daily person flows. In schema 17, the sepsis and non-sepsis infection cells in regional and region-by-age death partitions use the headline model-contributor scope; background and toxicity cells retain their broad cause scope. Thus those two regional infection-cause sums reconcile with the corresponding S98 headline counts, rather than with every broadly attributed infection death. Organism, syndrome, acquisition-context and similar death planes are contextual attributions and can contain multiple cells for one person when more than one active infection record qualifies. They must not be summed as a distinct-person total; §10 and the reporting reference describe the accounting boundary.
+Mortality cause totals are mutually exclusive daily person flows. In schema 18, the sepsis and non-sepsis infection cells in regional and region-by-age death partitions use the headline model-contributor scope; background and toxicity cells retain their broad cause scope. Thus those two regional infection-cause sums reconcile with the corresponding S98 headline counts, rather than with every broadly attributed infection death. Organism, syndrome, acquisition-context and similar death planes are contextual attributions and can contain multiple cells for one person when more than one active infection record qualifies. They must not be summed as a distinct-person total; §10 and the reporting reference describe the accounting boundary.
 
 The only ratio family is S89, the 30 region-by-age proportions. Its denominator is the living population of the corresponding region across the five age groups. An empty region emits `0.000000`; otherwise values use six decimal places. Other rates or means must be derived downstream with an explicit denominator.
 
 
 **30-day case fatality (Figure 15).** For each of the 23 resistance groups in
 [WHO BPPL 2024, Annex 2, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43),
-the model records two groups of newly acquired episodes. The resistant group has
-a stored resistance value above 0.001 for the specified marker drug at
-acquisition. The susceptible group contains the remaining episodes.
-These are model proxies. They use the underlying profile independently of
-diagnostic testing and the single serious-resistance marker in Section 5.4.
+the main comparison starts at the first AST order for an identified infection.
+The order approximates specimen collection. Orders in 2022–2025 qualify even if
+acquisition was earlier. Both groups exclude the last 30 order days of 2025.
 
-For each group the percentage is 100 times the number of episodes followed by
-death from any cause within 30 days divided by the number of eligible episodes.
-The main CSV records both counts 30 days after acquisition. Deaths after clearance
-still count. The last 30 acquisition days of 2025 have incomplete follow-up and
-are excluded. A person with several infections can contribute several episodes.
-An episode with two relevant drugs enters each comparison independently.
-The relative risk divides the resistant percentage by the susceptible percentage.
-It is unadjusted for age, severity, infection site and other differences between
-groups. WHO combines 30-day and in-hospital mortality evidence, so its bands
-provide context for the resistant group. See the [reporting rules](../../docs/v3_full_output_reporting_reference.md#30-day-case-fatality).
+The sampled profile is fixed at ordering. A positive AST value for the listed
+marker defines resistance. A negative result defines susceptibility. To avoid
+selecting only patients who survive to receive the result, the observer uses
+the same deterministic reporting error as the laboratory would apply on
+the scheduled reporting day, even when death intervenes. The result stays
+unavailable for clinical decisions until the usual laboratory process reports it.
+
+For each group the percentage is 100 times the number of eligible episodes
+followed by death from any cause on days 1–30 after the order divided by all
+eligible episodes in the group. Clearance does not stop follow-up. Each new
+infection has its own first order. One death can contribute to several episodes
+and an episode can contribute to two marker comparisons. The unadjusted risk
+ratio divides resistant by susceptible fatality. Testing access, severity and
+policies affect who enters this cohort. WHO combines differing clinical
+populations and mortality endpoints. The bands are descriptive and have zero
+weight in the Paper 1 score.
+
+The expandable all-acquisition table retains the original population comparison.
+It includes untested infections, uses a stored marker value above 0.001 at
+acquisition to define resistance and counts all-cause deaths on days 1–30
+after acquisition. The same complete-follow-up rule applies from this earlier
+time origin. See the [reporting rules](../../docs/v3_full_output_reporting_reference.md#30-day-case-fatality).
 
 <a name="external-outputs"></a>
 
@@ -23770,11 +23780,11 @@ For symptomatic recoveries and the subset that never became severe or septic, th
 
 ### C.4 Total Column Count
 
-The main CSV layout is schema version 17 with exactly **64,879 columns** and header-line SHA-256 `67b9f5e245889c72f50963ff6b4921b89564b2f111cfab2987512ccb70384760`. Expanding all semicolon vectors yields **80,106 numeric elements on the complete window row (67,216 on other rows)**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
+The main CSV layout is schema version 18 with exactly **64,880 columns** and header-line SHA-256 `851308f970219dd05e1c13027d83a5afb3a0b029bbd7125136a548fab9c977d9`. Expanding all semicolon vectors yields **80,221 numeric elements on the complete window row (67,218 on other rows)**. The exact ordered header fixture and current per-column field mapping, linked from the reporting reference, are the column authority. The July schema-1 fixture is historical evidence and does not select the production writer.
 
 The [eight inpatient and serious illness fields](../../docs/v3_full_output_reporting_reference.md#hospitalisation-and-serious-underlying-illness) count people once per day. To estimate the background death rate per 1,000 infected inpatient-days, divide the total of `deaths_background_in_hospital_with_active_infection` by the total of `in_hospital_with_active_infection` over the same days and multiply by 1,000. Leave the rate undefined if the denominator is zero. The denominator is measured immediately before mortality and includes any active organism, wherever acquired. A death after discharge can still contribute to `deaths_with_serious_underlying_illness`.
 
-Every retained row has every column. There is no blank, `NA`, null, or sentinel cell. Non-finite floats fail the write. The diagnostic and regional collection flags are 1 for every production Full row; missing or misaligned required data fail the write instead of becoming zeros. The `Full` output of the earlier engine at `775ab76` defines 4,495 fixed-zero columns; the model intentionally populates 210 of them (S03 and S35-S38) because that projection suppresses real counters. The native writer therefore emits 60,587 populated or derived columns and 4,285 fixed compatibility zeros. A compatibility zero, an observed numeric zero, and S89's defined empty-denominator zero have different meanings. Regional resistance uses a bounded streamed merge, post-rule active records classified by home region, and the same reporting grid as the global and care-setting resistance fields. The reporting projection does not alter native model resistance state.
+Every retained row has every column. There is no blank, `NA`, null, or sentinel cell. Non-finite floats fail the write. The diagnostic and regional collection flags are 1 for every production Full row; missing or misaligned required data fail the write instead of becoming zeros. The `Full` output of the earlier engine at `775ab76` defines 4,495 fixed-zero columns; the model intentionally populates 210 of them (S03 and S35-S38) because that projection suppresses real counters. The native writer therefore emits 60,595 populated or derived columns and 4,285 fixed compatibility zeros. A compatibility zero, an observed numeric zero, and S89's defined empty-denominator zero have different meanings. Regional resistance uses a bounded streamed merge, post-rule active records classified by home region, and the same reporting grid as the global and care-setting resistance fields. The reporting projection does not alter native model resistance state.
 
 **Reading the compatibility columns.** An internal event can affect the trajectory even when its historical CSV column is fixed at zero. For example, the count of drugs currently used by a person enters the prescribing rules, but the B27 columns for one, two or three or more drugs are placeholders. Similarly, the follow-up store tracks the drug-use check described in Appendix D even though the S71–S80 block is unmeasured. Check the [field classifications](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences) before interpreting a zero.
 
@@ -23995,7 +24005,7 @@ These records are used only for the results. They never affect care or treatment
 | Effective drugs | Drugs with an activity of at least 0.5 against the infection. A person can be treated without having an effective drug. Only drugs still being taken count as effective treatment. | Calculated in step 10. | `output_effective_drug_mask` |
 | First effective treatment of sepsis | The time from onset to the first effective drug: at onset, later the same day, one day, two to three days, or four or more days. | Counted once. If there was no effective drug, the episode is counted by how it ended: recovery, death or the end of the run. | `record_effective` |
 | Additions to earlier days | Counts that belong to the day on which an episode began. | Testing stages are added to the first day of the testing episode. Sepsis outcomes are added to the day of onset. | `DailyClinicalEpisodePatch` |
-| Follow-up for 30-day case fatality | For selected bacteria, whether a new infection was resistant to a chosen drug, and whether the person died from any cause within 30 days (§C.3). | Noted when the infection begins, from 2022 onwards. Counted 30 days later, after the deaths in step 8. It continues if the infection ends earlier. | [`CaseFatality`](../../src/engine_v3/resistant_case_fatality.rs) |
+| Follow-up for 30-day case fatality | Two independent cohorts per marker, starting at acquisition and at first AST order. Each stores the person and resistance group for reporting (§C.3). | Count death from any cause during the next 30 days, including after clearance. | [`CaseFatality`](../../src/engine_v3/resistant_case_fatality.rs) |
 | People starting antibiotics | A person with one or more drugs still current at observation that began today. | Count once per day, including when several drugs began. Continuation leaves the original date unchanged. A drug that has already stopped contributes no start at this observation. | `new_drug_initiations_count` |
 | Courses on day five | Pairs of a current drug and an infection, active or fading, five days after the actual drug start. | This historical count can include exposure for another indication. The separate clinical failure check uses the treatment links, symptoms or sepsis, level and timing in §6.2. | `DailyBacteriaCount::DrugFailures`, `drug_failure_count_by_bacteria` |
 | Groups for the daily counts | For each person, the number of active infections, the number of these with resistance, and the syndrome under which the person is counted. The age groups in the results are 0–5, 6–14, 15–49, 50–79 and 80+ years. | Updated when one of these changes. | [`CurrentStatePersonTracker`](../../src/engine_v3/current_state.rs) |

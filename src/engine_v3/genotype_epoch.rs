@@ -8917,6 +8917,7 @@ impl GenotypeShard {
                     epoch,
                     &self.death_day_by_person,
                     self.daily_summary.case_fatality_counts_mut(),
+                    &mut self.pathway_summary.2,
                 );
             }
             mortality_acute_people = mortality_acute_people.wrapping_add(mortality.acute_people);
@@ -19040,7 +19041,36 @@ impl GenotypeShard {
                                 let sample = infection.profile[infection_idx];
                                 infection_genotypes.retain_profile(bacteria_idx, sample);
                                 diagnostics.order_ast(diagnostic_slot, initiated_day, sample);
-                                if episode.observed.diagnosis.panel == pathways::Panel::Identified {
+                                // Episode history survives changes to the live diagnostic slot.
+                                let first_order =
+                                    episode.observed.diagnosis.panel == pathways::Panel::Identified;
+                                if first_order && daily_summary.enabled() {
+                                    // Use the order date even if acquisition predates the window.
+                                    // The draw is keyed by the scheduled report day, including for
+                                    // patients who die before the real panel can be delivered.
+                                    self.case_fatality.observe_order(
+                                        timestep,
+                                        person as u32,
+                                        bacteria_idx,
+                                        testing_program,
+                                        || {
+                                            let due =
+                                                testing_program.scheduled_result_day(initiated_day);
+                                            let errors = testing_program.result_error_mask(
+                                                seed,
+                                                due,
+                                                global_person,
+                                                bacteria_idx,
+                                            );
+                                            (
+                                                infection_genotypes.profile(bacteria_idx, sample),
+                                                errors,
+                                            )
+                                        },
+                                        &mut self.pathway_summary.2,
+                                    );
+                                }
+                                if first_order {
                                     episode.observed.diagnosis.panel = pathways::Panel::Ordered;
                                 }
                                 // Official v1 `ed0243b4`: initiation alone does

@@ -92,15 +92,16 @@ The build checks the revision and tracked file bytes, including line endings.
 ```
 
 The preview does not start the simulation or measure free memory. Check the
-memory and disk available for the full run. The main CSV has 64,879 columns and one row
-per day. Schema 17 adds a [diagnostic contact window](docs/v3_full_output_reporting_reference.md#diagnostic-contact-window)
-for Supplementary Figure S5. It retains daily ordinary and drug-triggered hospital admissions.
-It retains the four antibiotic use fields, the 92 counts for 30-day case fatality (Figure 15)
-and 50 external treatment and recovery fields. Ten daily event counts retain every infection by primary syndrome. Nine window vectors summarise the four
+memory and disk available for the full run. The main CSV has 64,880 columns and one row
+per day. Schema 18 adds the [first AST order cohort](docs/v3_full_output_reporting_reference.md#30-day-case-fatality)
+for Figure 15. It retains the 92 daily counts for all acquisitions, diagnostic
+contacts for S5, daily admissions and antibiotic use, and 50 external treatment
+and recovery fields. Ten daily event counts retain every infection by primary
+syndrome. Ten window vectors summarise the four
 persistent STIs, [bone and joint infections](docs/v3_full_output_reporting_reference.md#bone-and-joint-window),
 [CDI](docs/v3_full_output_reporting_reference.md#cdi-window), [bloodstream involvement](docs/v3_full_output_reporting_reference.md#bloodstream-window)
 [clinical pathways](docs/v3_full_output_reporting_reference.md#clinical-pathways)
-and diagnostic outcomes over 2022–2025.
+diagnostic contacts and 30-day mortality after first AST orders in 2022–2025.
 The calibration summary includes hospital utilisation and outcomes by organism
 and primary site. Figure 1 includes the sepsis plausibility range. Figure 13
 compares acquisition and symptomatic incidence. Figure 16 shows the clinical

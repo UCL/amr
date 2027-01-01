@@ -801,7 +801,9 @@ impl DailySummaryLog {
         self.epochs.capacity() * std::mem::size_of::<u64>()
             + self.count_rows.capacity() * std::mem::size_of::<u64>()
             + usize::from(self.pathways.is_some())
-                * (pathways::WIDTH + pathways::DIAGNOSTIC_WIDTH)
+                * (pathways::WIDTH
+                    + pathways::DIAGNOSTIC_WIDTH
+                    + super::resistant_case_fatality::AST_WIDTH)
                 * std::mem::size_of::<u64>()
             + usize::from(self.bloodstream.is_some()) * std::mem::size_of::<bloodstream::Summary>()
             + usize::from(self.cdi.is_some()) * std::mem::size_of::<super::cdi::Summary>()
@@ -812,7 +814,12 @@ impl DailySummaryLog {
     pub fn fingerprint(&self) -> u64 {
         let mut fingerprint = 0xD6E8_FEB8_6659_FD93u64;
         if let Some(episodes) = &self.pathways {
-            for &n in episodes.0.iter().chain(episodes.1.iter()) {
+            for &n in episodes
+                .0
+                .iter()
+                .chain(episodes.1.iter())
+                .chain(episodes.2.iter())
+            {
                 fingerprint = fingerprint.rotate_left(7) ^ n;
             }
         }
@@ -5253,6 +5260,7 @@ mod tests {
         let mut episodes = pathways::Summary::default();
         episodes.0[0] = 7;
         episodes.1[0] = 3;
+        episodes.2[..5].copy_from_slice(&[7, 2, 1, 5, 3]);
         cd.0[1] = 5;
         worker.0[0][0] = 3;
         for day in sti::FIRST..sti::END - 1 {
@@ -5271,6 +5279,7 @@ mod tests {
         let totals = log.row(log.len() - 1).unwrap().pathways.unwrap();
         assert_eq!(totals.0[0], 14);
         assert_eq!(totals.1[0], 6);
+        assert_eq!(&totals.2[..5], &[14, 4, 2, 10, 6]);
         assert_eq!(
             log.row(log.len() - 1).unwrap().bloodstream.unwrap().0[1],
             12

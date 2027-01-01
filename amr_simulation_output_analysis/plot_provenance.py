@@ -19,7 +19,7 @@ from .cache_provenance import SourceChangedError, assert_source_unchanged, sourc
 
 logger = logging.getLogger(__name__)
 _MAPPING = Path(__file__).resolve().parents[1] / "docs/v1_current_v3_full_field_mapping.tsv"
-_SCHEMA_COLUMNS = 64_879
+_SCHEMA_COLUMNS = 64_880
 
 
 class NativeInputError(ValueError):
@@ -41,7 +41,7 @@ def check_run_rows(frame: pd.DataFrame, expected_run_id: int | None = None) -> N
     # and missing values must not compare equal to policy 0 or run ID 1.
     for name, expected, label in (
         ("run_id", expected_run_id, "run IDs"),
-        ("simulation_summary_schema_version", 17, "schema versions"),
+        ("simulation_summary_schema_version", 18, "schema versions"),
         ("policy_option", 0, "policy options"),
     ):
         values = frame.get(name)
@@ -92,12 +92,12 @@ class NativePlotColumns:
 def _full_schema() -> tuple[tuple[str, ...], frozenset[str]]:
     """Load the canonical header and its reviewed column families once."""
     header = (_MAPPING.parents[1] / "inputs/full-output-header.csv").read_bytes()
-    if hashlib.sha256(header).hexdigest() != "67b9f5e245889c72f50963ff6b4921b89564b2f111cfab2987512ccb70384760":
-        raise NativeInputError("Unexpected schema-17 CSV header")
+    if hashlib.sha256(header).hexdigest() != "851308f970219dd05e1c13027d83a5afb3a0b029bbd7125136a548fab9c977d9":
+        raise NativeInputError("Unexpected schema-18 CSV header")
     names = tuple(header.decode("utf-8").rstrip("\n").split(","))
     table = _MAPPING.read_bytes()
-    if hashlib.sha256(table).hexdigest() != "e866315be318c59036cdc76c3b5503f733f53df19155972dc70befbbc15487d8":
-        raise NativeInputError("Unexpected schema-17 field definitions")
+    if hashlib.sha256(table).hexdigest() != "788e3895e58d63a0c0567a59869b9261e0f6250ed8d55f7f222acc18c46f1887":
+        raise NativeInputError("Unexpected schema-18 field definitions")
     seen = set()
     unavailable = set()
     for row in csv.DictReader(table.decode("utf-8").splitlines(), delimiter="\t"):
@@ -109,12 +109,12 @@ def _full_schema() -> tuple[tuple[str, ...], frozenset[str]]:
             for offset in range(int(row["width"])):
                 index = base + offset * int(row["step"])
                 if index in seen or not 0 <= index < len(names):
-                    raise NativeInputError(f"Invalid schema-17 field position {index}")
+                    raise NativeInputError(f"Invalid schema-18 field position {index}")
                 seen.add(index)
                 if row["status_class"] == "compatibility-zero":
                     unavailable.add(names[index])
     if len(seen) != len(names) or len(names) != _SCHEMA_COLUMNS or len(unavailable) != 4_285:
-        raise NativeInputError("Incomplete schema-17 field definitions")
+        raise NativeInputError("Incomplete schema-18 field definitions")
     return names, frozenset(unavailable)
 
 
@@ -331,7 +331,7 @@ def _verified_columns(
 
     header, unavailable = _full_schema()
     if tuple(columns) != header:
-        raise NativeInputError("Native plot CSV header differs from the ordered schema-17 mapping")
+        raise NativeInputError("Native plot CSV header differs from the ordered schema-18 mapping")
     with path.open(encoding="utf-8", newline="") as stream:
         reader = csv.reader(stream)
         next(reader, None)
@@ -341,6 +341,6 @@ def _verified_columns(
         row_run_id = int(first[3])
     except (IndexError, ValueError) as error:
         raise NativeInputError("Native plot CSV has an invalid run ID") from error
-    if len(first) != len(header) or first[1] != "17" or row_run_id != run_id:
+    if len(first) != len(header) or first[1] != "18" or row_run_id != run_id:
         raise NativeInputError("Native plot CSV has an unexpected schema version or run ID")
     return NativePlotColumns(run_id, digest, unavailable)

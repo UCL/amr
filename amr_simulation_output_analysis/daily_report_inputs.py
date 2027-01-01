@@ -22,7 +22,7 @@ export = ContextVar("paper_comparison_export", default=None)
 
 @contextmanager
 def use_table(table, run_id, *, exporter=None):
-    table.check_prefixes(lambda day: f"{day},17,0,{run_id},")
+    table.check_prefixes(lambda day: f"{day},18,0,{run_id},")
     token = _active.set(table)
     drawing = export.set(exporter)
     try:

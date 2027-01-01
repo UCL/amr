@@ -100,7 +100,7 @@ class Input:
         self.names = ["time_step", "simulation_summary_schema_version", "policy_option", "run_id", "count"]
         self.columns = {name: i for i, name in enumerate(self.names)}
         self.header_size = len(",".join(self.names)) + 1
-        self.lines = ["0,17,0,4,1", "1,17,0,4,3"]
+        self.lines = ["0,18,0,4,1", "1,18,0,4,3"]
         self.offsets = [0, len(self.lines[0]) + 1, sum(len(row) + 1 for row in self.lines)]
         self.checked = 0
 
