@@ -196,7 +196,10 @@ def main() -> None:
         raise RuntimeError("Expected exactly one severe-symptom threshold row in the manual.")
     if updated_text != existing_text:
         if args.check:
-            raise SystemExit("The V3 parameter tables or severity description need refreshing.")
+            raise SystemExit(
+                "The AMR manual is out of date. From the repository root, run "
+                "python3.13 model_description/v3/update_parameter_appendix.py"
+            )
         if existing_text != MODEL_DESCRIPTION_PATH.read_text(encoding="utf-8"):
             raise RuntimeError("The manual changed during generation. Run the updater again.")
         MODEL_DESCRIPTION_PATH.write_text(updated_text, encoding="utf-8", newline="\n")

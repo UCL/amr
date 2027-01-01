@@ -44,11 +44,15 @@ You can also [make an offline copy](model_description/v3/README.md).
    report before using it.
 
 The model, its inputs and its analysis come from the same Git revision.
-To change the shared defaults, edit [inputs/amr-config.toml](inputs/amr-config.toml),
-commit and push, then pull the revision in Job Runner. Check that the
-review shows your new commit before submitting. In this TOML file you can
-group digits with underscores, for example `50_000_000` or `0.123_456`.
-Place each underscore between two digits. Use plain numbers in JSON files.
+To change the shared defaults, edit [inputs/amr-config.toml](inputs/amr-config.toml)
+and [refresh Appendix B](model_description/v3/README.md#refresh-appendix-b).
+Commit the settings and updated manual together and push the commit.
+In Job Runner, choose **Pull latest & review** and check the revision
+before submitting.
+
+In the TOML file you can group digits with underscores, for example
+`50_000_000` or `0.123_456`. Place each underscore between two digits.
+Use plain numbers in JSON files.
 
 The committed population is a default, not a maximum. A larger population
 needs more memory and may need more workers. For a single submission,

@@ -28,14 +28,17 @@ The earlier paper pages display their original SVGs where no PNG was published.
 
 ## Refresh Appendix B
 
-Rendering alone leaves the parameter tables unchanged. To update them,
-use a clean checkout with Rust and Cargo. Run the following from its root.
+After editing [the shared settings](../../inputs/amr-config.toml), run this
+from the repository root with Python 3.13, Rust and Cargo. The updater uses
+the Python standard library and needs no HTML rendering packages.
 
 ```bash
-.venv-docs/bin/python model_description/v3/update_parameter_appendix.py
-.venv-docs/bin/python model_description/v3/update_parameter_appendix.py --check
-git diff -- model_description/v3/MODEL_DESCRIPTION.md
+python3.13 model_description/v3/update_parameter_appendix.py
+git diff -- inputs/amr-config.toml model_description/v3/MODEL_DESCRIPTION.md
 ```
+
+Review the changed rows and commit both files together. Rendering HTML alone
+leaves the parameter tables unchanged.
 
 The updater also refreshes the severe-symptom threshold and its range in section 4.
 The `--check` option compares these values and all of Appendix B without writing.
@@ -43,7 +46,8 @@ The updater runs `cargo run --locked --quiet --bin dump_parameter_appendix`
 for B.1–B.11. It then builds [B.12](MODEL_DESCRIPTION.md#b12-complete-amr-configuration-inventory)
 from [the model inputs](../../inputs/amr-config.toml), keeping the section names,
 literal keys and exact values, including digit separators. The contents entry
-is maintained by the updater. Refresh the HTML and run the checks above afterwards.
+is maintained by the updater. If you keep an offline HTML copy, regenerate it
+and run the checks above.
 
 To change an explanation, edit [the inventory descriptions](parameter_descriptions.py)
 and refresh the appendix. Check new settings against the Rust rule that reads them.
