@@ -10110,7 +10110,7 @@ See: [§9.1 Transfer compatibility](#91-transfer-compatibility), [§9.2 The HGT 
 
 The [configuration file](../../inputs/amr-config.toml) contains **12,253 entries** across **237 named sections** and the top-level `format_version` key. Use the links below or search for the exact key with **Ctrl+F**.
 
-TOML is the text format of the settings file. The tables preserve all digits, including trailing zeros. Underscores group digits. For a specific simulation, check its saved inputs and effective run settings. If an optional setting is omitted, the model can use a default. An explicit zero is a supplied value.
+TOML is the text format of the settings file. The tables preserve all digits, including trailing zeros. Underscores group digits. For a specific simulation, check its saved inputs and effective run settings. Every key listed here is required. For example, an organism uses the shared sepsis baseline only if the model defines no separate key for that organism. An explicit zero is a supplied value.
 
 | Go to | Entries |
 | --- | ---: |

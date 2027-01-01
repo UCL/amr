@@ -117,8 +117,9 @@ def generate_complete_inventory() -> str:
         "Use the links below or search for the exact key with **Ctrl+F**.", "",
         "TOML is the text format of the settings file. The tables preserve all digits, including trailing zeros. "
         "Underscores group digits. For a specific simulation, check its saved inputs "
-        "and effective run settings. If an optional setting is omitted, the model can use a default. An explicit "
-        "zero is a supplied value.", "",
+        "and effective run settings. Every key listed here is required. For example, an organism uses "
+        "the shared sepsis baseline only if the model defines no separate key for that organism. "
+        "An explicit zero is a supplied value.", "",
         "| Go to | Entries |", "| --- | ---: |",
     ]
     tables = []

@@ -1028,7 +1028,12 @@ fn print_drug_bacteria_matrix(store: &amr_project::config::ParameterStore) {
     );
     println!();
 
-    let headers = &["Bacteria", "Drug", "Potency without acquired resistance", "Prescribing preference multiplier"];
+    let headers = &[
+        "Bacteria",
+        "Drug",
+        "Potency without acquired resistance",
+        "Prescribing preference multiplier",
+    ];
     let mut rows = Vec::new();
     for (b_idx, &bacteria) in BACTERIA_LIST.iter().enumerate() {
         for (d_idx, &drug) in DRUG_SHORT_NAMES.iter().enumerate() {
