@@ -277,13 +277,17 @@ def native_plot_columns(path: Path, fingerprint: dict, columns: list[str]) -> Na
         if verified is None:
             return None
     native = _verified_columns(path, fingerprint, columns, verified)
+    warn_unmeasured_plot_fields(native.unavailable)
+    return native
+
+
+def warn_unmeasured_plot_fields(unavailable: frozenset[str]) -> None:
     logger.warning(
         "AMR leaves %s compatibility fields unmeasured. Plots exclude those fields, "
         "including historical drug-count bins, carriage duration, infection resolution and drug scores. "
         "Affected panels or charts may be unavailable.",
-        f"{len(native.unavailable):,}",
+        f"{len(unavailable):,}",
     )
-    return native
 
 
 def verified_full_schema_digest(path: Path, fingerprint: dict, columns: list[str]) -> str | None:

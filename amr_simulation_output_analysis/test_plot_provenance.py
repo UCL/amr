@@ -1105,6 +1105,35 @@ class PlotProvenanceTests(unittest.TestCase):
 
 
 class RunnerPlotIdentityTests(NodeAnalysisCLIFixture):
+    def test_batch_warns_once_only_after_native_verification(self):
+        from types import SimpleNamespace
+        from . import batch_reports
+
+        self.select_request(detail=[], summary=False)
+        plots = self.job / "plots"
+        plots.mkdir()
+        (plots / "grouped_figure_1.png").write_bytes(b"checked plot")
+        run = SimpleNamespace(
+            full=SimpleNamespace(path=self.csv), plots=plots, outputs=self.outputs,
+            cache=self.cache, source=self.source, native=self.manifest,
+            selection=self.selection, verify=lambda *_: None,
+        )
+        with (
+            patch.object(batch_reports, "_checked_plots", return_value=()),
+            patch.object(batch_reports.detail, "enabled_detail_plot_names", return_value=[]),
+            patch.object(provenance, "_full_schema", return_value=((), POLYPHARMACY)),
+            patch.object(protocol.metadata, "version", side_effect=self.fixture_package_version),
+        ):
+            original = self.csv.read_bytes()
+            self.csv.write_bytes(original + b"changed")
+            with self.assertNoLogs(provenance.logger), redirect_stderr(StringIO()):
+                self.assertEqual(batch_reports.finish(run), 2)
+            self.csv.write_bytes(original)
+            with self.assertLogs(provenance.logger, level="WARNING") as warnings:
+                self.assertEqual(batch_reports.finish(run), 0)
+        self.assertEqual(len(warnings.records), 1)
+        self.assertIn(f"{len(POLYPHARMACY)} compatibility fields unmeasured", warnings.records[0].getMessage())
+
     def _snapshot_inputs(self):
         columns = ("time_step", "simulation_summary_schema_version", "policy_option", "run_id", "total_population")
         rows = [",".join(columns), *(f"{step},17,0,{self.run_id},10" for step in range(2048))]

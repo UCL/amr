@@ -288,6 +288,9 @@ def finish(run):
     paths = node.NodePaths.from_cli(str(run.full.path), run.outputs, run.cache, run.source)
 
     def plots(_):
+        # Report once after verification, even when two workers read plot columns.
+        _, unavailable = plot_provenance._full_schema()
+        plot_provenance.warn_unmeasured_plot_fields(unavailable)
         for rows in completed:
             detail.record_detail_results(rows)
         for path in run.plots.iterdir():
