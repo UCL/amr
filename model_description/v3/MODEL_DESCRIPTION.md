@@ -8696,14 +8696,14 @@ These are the non-zero input coefficients for each bacterium and mechanism. The 
 | stenotrophomonas_maltophilia | enzyme_aac_aph | 0.05 |
 | stenotrophomonas_maltophilia | efflux_tet_abc | 0.02 |
 | stenotrophomonas_maltophilia | mutation_siderophore_uptake | 5e-4 |
-| staphylococcus_aureus | target_site_pbp2a_meca | 5e-5 |
+| staphylococcus_aureus | target_site_pbp2a_meca | 3e-5 |
 | staphylococcus_aureus | target_site_van_a | 3e-9 |
 | staphylococcus_aureus | target_site_van_b | 3e-9 |
 | staphylococcus_aureus | mutation_gyra_primary | 30 |
 | staphylococcus_aureus | mutation_gyra_parc_secondary | 30 |
 | staphylococcus_aureus | target_site_erm_b | 30 |
 | staphylococcus_aureus | target_site_cfr | 1 |
-| staphylococcus_aureus | enzyme_cat | 0.045 |
+| staphylococcus_aureus | enzyme_cat | 0.03 |
 | staphylococcus_aureus | global_efflux_pump | 5 |
 | staphylococcus_aureus | mutation_folate_pathway | 30 |
 | staphylococcus_aureus | mutation_nitroreductase | 0.003 |
@@ -8713,9 +8713,9 @@ These are the non-zero input coefficients for each bacterium and mechanism. The 
 | staphylococcus_aureus | protection_fus_b | 30 |
 | staphylococcus_aureus | protection_tet_m | 3 |
 | staphylococcus_aureus | enzyme_aac_aph | 0.3 |
-| staphylococcus_aureus | enzyme_bla_z | 1.5e-4 |
+| staphylococcus_aureus | enzyme_bla_z | 5e-5 |
 | staphylococcus_aureus | mutation_23s_rrna | 30 |
-| staphylococcus_aureus | mutation_23s_rrna_oxazolidinone | 3e-4 |
+| staphylococcus_aureus | mutation_23s_rrna_oxazolidinone | 1e-4 |
 | staphylococcus_epidermidis | target_site_pbp2a_meca | 3e-4 |
 | staphylococcus_epidermidis | target_site_van_a | 5e-9 |
 | staphylococcus_epidermidis | target_site_van_b | 5e-9 |
@@ -8743,7 +8743,7 @@ These are the non-zero input coefficients for each bacterium and mechanism. The 
 | streptococcus_pneumoniae | mutation_rpo_b | 30 |
 | streptococcus_pneumoniae | protection_tet_m | 0.01 |
 | streptococcus_pneumoniae | mutation_23s_rrna | 30 |
-| streptococcus_pneumoniae | mutation_pbp_mosaic | 8e-9 |
+| streptococcus_pneumoniae | mutation_pbp_mosaic | 3e-9 |
 | salmonella_enterica_serovar_typhi | enzyme_esbl_ctx_m | 5e-6 |
 | salmonella_enterica_serovar_typhi | enzyme_esbl_tem | 5e-6 |
 | salmonella_enterica_serovar_typhi | enzyme_esbl_shv | 5e-6 |
@@ -8898,19 +8898,19 @@ These are the non-zero input coefficients for each bacterium and mechanism. The 
 | streptococcus_agalactiae | protection_tet_m | 30 |
 | streptococcus_agalactiae | mutation_23s_rrna | 30 |
 | streptococcus_agalactiae | mutation_pbp_mosaic | 1e-4 |
-| haemophilus_influenzae | enzyme_esbl_ctx_m | 2e-4 |
-| haemophilus_influenzae | enzyme_esbl_shv | 2e-4 |
+| haemophilus_influenzae | enzyme_esbl_ctx_m | 1e-4 |
+| haemophilus_influenzae | enzyme_esbl_shv | 1e-4 |
 | haemophilus_influenzae | enzyme_kpc | 3e-6 |
-| haemophilus_influenzae | enzyme_ndm_vim | 3e-6 |
-| haemophilus_influenzae | enzyme_oxa_48 | 3e-6 |
-| haemophilus_influenzae | enzyme_ampc_cmy | 2e-4 |
-| haemophilus_influenzae | enzyme_ampc_dha | 2e-4 |
+| haemophilus_influenzae | enzyme_ndm_vim | 1.5e-6 |
+| haemophilus_influenzae | enzyme_oxa_48 | 1.5e-6 |
+| haemophilus_influenzae | enzyme_ampc_cmy | 1e-4 |
+| haemophilus_influenzae | enzyme_ampc_dha | 1e-4 |
 | haemophilus_influenzae | mutation_gyra_primary | 2 |
 | haemophilus_influenzae | mutation_gyra_parc_secondary | 2 |
 | haemophilus_influenzae | protection_qnr | 2 |
 | haemophilus_influenzae | enzyme_16s_rrmt | 30 |
 | haemophilus_influenzae | target_site_erm_b | 30 |
-| haemophilus_influenzae | target_site_cfr | 0.3 |
+| haemophilus_influenzae | target_site_cfr | 0.15 |
 | haemophilus_influenzae | enzyme_cat | 30 |
 | haemophilus_influenzae | efflux_acrab_tolc | 1 |
 | haemophilus_influenzae | modification_mcr_1 | 2e-4 |
@@ -8922,8 +8922,8 @@ These are the non-zero input coefficients for each bacterium and mechanism. The 
 | haemophilus_influenzae | enzyme_aac_aph | 30 |
 | haemophilus_influenzae | enzyme_narrow_spectrum_gram_negative_penicillinase | 0.01 |
 | haemophilus_influenzae | mutation_23s_rrna | 30 |
-| haemophilus_influenzae | mutation_pbp_mosaic | 0.002 |
-| haemophilus_influenzae | efflux_mtr_cde | 5e-5 |
+| haemophilus_influenzae | mutation_pbp_mosaic | 0.001 |
+| haemophilus_influenzae | efflux_mtr_cde | 3e-5 |
 | chlamydia_trachomatis | mutation_gyra_primary | 0.02 |
 | chlamydia_trachomatis | mutation_gyra_parc_secondary | 0.02 |
 | chlamydia_trachomatis | target_site_erm_b | 0.02 |
@@ -9047,33 +9047,33 @@ These are the non-zero input coefficients for each bacterium and mechanism. The 
 | campylobacter_jejuni | protection_tet_m | 0.8 |
 | campylobacter_jejuni | mutation_23s_rrna | 0.003 |
 | campylobacter_jejuni | efflux_tet_abc | 0.5 |
-| enterobacter_cloacae | enzyme_esbl_ctx_m | 2e-5 |
-| enterobacter_cloacae | enzyme_esbl_tem | 2e-5 |
-| enterobacter_cloacae | enzyme_esbl_shv | 2e-5 |
-| enterobacter_cloacae | enzyme_kpc | 5e-11 |
-| enterobacter_cloacae | enzyme_ndm_vim | 5e-11 |
-| enterobacter_cloacae | enzyme_oxa_48 | 5e-11 |
-| enterobacter_cloacae | mutation_ampc_derepression | 3e-6 |
-| enterobacter_cloacae | mutation_gyra_primary | 0.02 |
-| enterobacter_cloacae | mutation_gyra_parc_secondary | 0.01 |
-| enterobacter_cloacae | protection_qnr | 0.02 |
-| enterobacter_cloacae | enzyme_16s_rrmt | 3e-4 |
-| enterobacter_cloacae | enzyme_cat | 0.05 |
-| enterobacter_cloacae | efflux_acrab_tolc | 0.003 |
-| enterobacter_cloacae | modification_mcr_1 | 0.4 |
-| enterobacter_cloacae | mutation_polymyxin_regulatory | 0.2 |
-| enterobacter_cloacae | global_efflux_pump | 0.005 |
-| enterobacter_cloacae | mutation_folate_pathway | 5e-5 |
-| enterobacter_cloacae | mutation_nitroreductase | 0.5 |
+| enterobacter_cloacae | enzyme_esbl_ctx_m | 1e-5 |
+| enterobacter_cloacae | enzyme_esbl_tem | 1e-5 |
+| enterobacter_cloacae | enzyme_esbl_shv | 1e-5 |
+| enterobacter_cloacae | enzyme_kpc | 3e-11 |
+| enterobacter_cloacae | enzyme_ndm_vim | 3e-11 |
+| enterobacter_cloacae | enzyme_oxa_48 | 3e-11 |
+| enterobacter_cloacae | mutation_ampc_derepression | 1.5e-6 |
+| enterobacter_cloacae | mutation_gyra_primary | 0.01 |
+| enterobacter_cloacae | mutation_gyra_parc_secondary | 0.005 |
+| enterobacter_cloacae | protection_qnr | 0.01 |
+| enterobacter_cloacae | enzyme_16s_rrmt | 1.5e-4 |
+| enterobacter_cloacae | enzyme_cat | 0.03 |
+| enterobacter_cloacae | efflux_acrab_tolc | 0.0015 |
+| enterobacter_cloacae | modification_mcr_1 | 0.2 |
+| enterobacter_cloacae | mutation_polymyxin_regulatory | 0.1 |
+| enterobacter_cloacae | global_efflux_pump | 0.003 |
+| enterobacter_cloacae | mutation_folate_pathway | 3e-5 |
+| enterobacter_cloacae | mutation_nitroreductase | 1 |
 | enterobacter_cloacae | enzyme_fos | 30 |
-| enterobacter_cloacae | mutation_rpo_b | 3e-4 |
-| enterobacter_cloacae | protection_tet_m | 3e-4 |
-| enterobacter_cloacae | enzyme_aac_aph | 5e-4 |
-| enterobacter_cloacae | enzyme_narrow_spectrum_gram_negative_penicillinase | 3e-6 |
-| enterobacter_cloacae | enzyme_mph_a | 3e-7 |
-| enterobacter_cloacae | efflux_tet_abc | 0.002 |
-| enterobacter_cloacae | mutation_pbp_mosaic | 3e-5 |
-| enterobacter_cloacae | mutation_siderophore_uptake | 3e-5 |
+| enterobacter_cloacae | mutation_rpo_b | 1.5e-4 |
+| enterobacter_cloacae | protection_tet_m | 1.5e-4 |
+| enterobacter_cloacae | enzyme_aac_aph | 3e-4 |
+| enterobacter_cloacae | enzyme_narrow_spectrum_gram_negative_penicillinase | 1.5e-6 |
+| enterobacter_cloacae | enzyme_mph_a | 1.5e-7 |
+| enterobacter_cloacae | efflux_tet_abc | 0.001 |
+| enterobacter_cloacae | mutation_pbp_mosaic | 1.5e-5 |
+| enterobacter_cloacae | mutation_siderophore_uptake | 1.5e-5 |
 | yersinia_enterocolitica | enzyme_esbl_ctx_m | 0.05 |
 | yersinia_enterocolitica | enzyme_esbl_tem | 0.05 |
 | yersinia_enterocolitica | enzyme_esbl_shv | 0.05 |
@@ -19544,50 +19544,50 @@ The values describe simulated events and how resistance profiles are assigned. T
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `bacteria_enterobacter_cloacae_mechanism_efflux_acrab_tolc_emergence_rate` | `0.003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_efflux_acrab_tolc_emergence_rate` | `0.001_5` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_efflux_mexxy_oprm_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_efflux_mtr_cde_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_efflux_tet_abc_emergence_rate` | `0.002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_16s_rrmt_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_aac_aph_emergence_rate` | `0.0005` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_efflux_tet_abc_emergence_rate` | `0.001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_16s_rrmt_emergence_rate` | `0.000_15` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_aac_aph_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_enzyme_ampc_cmy_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_enzyme_ampc_dha_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_enzyme_bla_z_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_cat_emergence_rate` | `0.05` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_esbl_ctx_m_emergence_rate` | `0.000_02` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_esbl_shv_emergence_rate` | `0.000_02` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_esbl_tem_emergence_rate` | `0.000_02` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_cat_emergence_rate` | `0.03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_esbl_ctx_m_emergence_rate` | `0.000_01` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_esbl_shv_emergence_rate` | `0.000_01` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_esbl_tem_emergence_rate` | `0.000_01` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_enzyme_fos_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_kpc_emergence_rate` | `0.000_000_000_05` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_mph_a_emergence_rate` | `0.000_000_3` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_emergence_rate` | `0.000_003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_ndm_vim_emergence_rate` | `0.000_000_000_05` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_enzyme_oxa_48_emergence_rate` | `0.000_000_000_05` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_kpc_emergence_rate` | `0.000_000_000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_mph_a_emergence_rate` | `0.000_000_15` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_emergence_rate` | `0.000_001_5` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_ndm_vim_emergence_rate` | `0.000_000_000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_enzyme_oxa_48_emergence_rate` | `0.000_000_000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_enzyme_oxa_acinetobacter_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_global_efflux_pump_emergence_rate` | `0.005` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_modification_mcr_1_emergence_rate` | `0.4` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_global_efflux_pump_emergence_rate` | `0.003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_modification_mcr_1_emergence_rate` | `0.2` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_mutation_16s_rrna_tetracycline_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_mutation_23s_rrna_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_mutation_23s_rrna_oxazolidinone_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_ampc_derepression_emergence_rate` | `0.000_003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_folate_pathway_emergence_rate` | `0.00005` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_gyra_parc_secondary_emergence_rate` | `0.01` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_gyra_primary_emergence_rate` | `0.02` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_ampc_derepression_emergence_rate` | `0.000_001_5` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_folate_pathway_emergence_rate` | `0.000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_gyra_parc_secondary_emergence_rate` | `0.005` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_gyra_primary_emergence_rate` | `0.01` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_mutation_liafsr_cls_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_mutation_mpr_f_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_nitroreductase_emergence_rate` | `0.5` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.2` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_nitroreductase_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.000_015` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.1` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_emergence_rate` | `0.000_15` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor` | `0.05` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
 | `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.015` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.000_015` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_protection_fus_b_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_protection_qnr_emergence_rate` | `0.02` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_protection_tet_m_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_protection_qnr_emergence_rate` | `0.01` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_enterobacter_cloacae_mechanism_protection_tet_m_emergence_rate` | `0.000_15` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_target_site_cfr_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_target_site_erm_b_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_target_site_pbp2a_meca_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19858,23 +19858,23 @@ The values describe simulated events and how resistance profiles are assigned. T
 | --- | ---: | --- |
 | `bacteria_haemophilus_influenzae_mechanism_efflux_acrab_tolc_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_efflux_mexxy_oprm_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_haemophilus_influenzae_mechanism_efflux_mtr_cde_emergence_rate` | `0.000_05` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_haemophilus_influenzae_mechanism_efflux_mtr_cde_emergence_rate` | `0.000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_efflux_tet_abc_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_enzyme_16s_rrmt_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_enzyme_aac_aph_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_haemophilus_influenzae_mechanism_enzyme_ampc_cmy_emergence_rate` | `0.0002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_haemophilus_influenzae_mechanism_enzyme_ampc_dha_emergence_rate` | `0.0002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_haemophilus_influenzae_mechanism_enzyme_ampc_cmy_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_haemophilus_influenzae_mechanism_enzyme_ampc_dha_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_enzyme_bla_z_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_enzyme_cat_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_haemophilus_influenzae_mechanism_enzyme_esbl_ctx_m_emergence_rate` | `0.0002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_haemophilus_influenzae_mechanism_enzyme_esbl_shv_emergence_rate` | `0.0002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_haemophilus_influenzae_mechanism_enzyme_esbl_ctx_m_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_haemophilus_influenzae_mechanism_enzyme_esbl_shv_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_enzyme_esbl_tem_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_enzyme_fos_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_enzyme_kpc_emergence_rate` | `0.000_003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_enzyme_mph_a_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_emergence_rate` | `0.01` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_haemophilus_influenzae_mechanism_enzyme_ndm_vim_emergence_rate` | `0.000_003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_haemophilus_influenzae_mechanism_enzyme_oxa_48_emergence_rate` | `0.000_003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_haemophilus_influenzae_mechanism_enzyme_ndm_vim_emergence_rate` | `0.000_001_5` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_haemophilus_influenzae_mechanism_enzyme_oxa_48_emergence_rate` | `0.000_001_5` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_enzyme_oxa_acinetobacter_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_global_efflux_pump_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_modification_mcr_1_emergence_rate` | `0.0002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19888,7 +19888,7 @@ The values describe simulated events and how resistance profiles are assigned. T
 | `bacteria_haemophilus_influenzae_mechanism_mutation_liafsr_cls_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_mutation_mpr_f_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_mutation_nitroreductase_emergence_rate` | `0.002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_haemophilus_influenzae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_haemophilus_influenzae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_mutation_rpo_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_mutation_rpo_b_environmental_floor` | `0.05` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
@@ -19899,7 +19899,7 @@ The values describe simulated events and how resistance profiles are assigned. T
 | `bacteria_haemophilus_influenzae_mechanism_protection_fus_b_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_protection_qnr_emergence_rate` | `2.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_protection_tet_m_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_haemophilus_influenzae_mechanism_target_site_cfr_emergence_rate` | `0.3` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_haemophilus_influenzae_mechanism_target_site_cfr_emergence_rate` | `0.15` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_target_site_erm_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_target_site_pbp2a_meca_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_target_site_van_a_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20970,8 +20970,8 @@ The values describe simulated events and how resistance profiles are assigned. T
 | `bacteria_staphylococcus_aureus_mechanism_enzyme_aac_aph_emergence_rate` | `0.3` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_enzyme_ampc_cmy_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_enzyme_ampc_dha_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_staphylococcus_aureus_mechanism_enzyme_bla_z_emergence_rate` | `0.00015` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_staphylococcus_aureus_mechanism_enzyme_cat_emergence_rate` | `0.045` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_staphylococcus_aureus_mechanism_enzyme_bla_z_emergence_rate` | `0.00005` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_staphylococcus_aureus_mechanism_enzyme_cat_emergence_rate` | `0.03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_enzyme_esbl_ctx_m_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_enzyme_esbl_shv_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_enzyme_esbl_tem_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20986,7 +20986,7 @@ The values describe simulated events and how resistance profiles are assigned. T
 | `bacteria_staphylococcus_aureus_mechanism_modification_mcr_1_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_mutation_16s_rrna_tetracycline_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_mutation_23s_rrna_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_staphylococcus_aureus_mechanism_mutation_23s_rrna_oxazolidinone_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_staphylococcus_aureus_mechanism_mutation_23s_rrna_oxazolidinone_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_mutation_ampc_derepression_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_mutation_folate_pathway_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_mutation_gyra_parc_secondary_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -21005,7 +21005,7 @@ The values describe simulated events and how resistance profiles are assigned. T
 | `bacteria_staphylococcus_aureus_mechanism_protection_tet_m_emergence_rate` | `3.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_target_site_cfr_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_target_site_erm_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_staphylococcus_aureus_mechanism_target_site_pbp2a_meca_emergence_rate` | `0.000_05` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_staphylococcus_aureus_mechanism_target_site_pbp2a_meca_emergence_rate` | `0.000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_target_site_van_a_emergence_rate` | `0.000_000_003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_staphylococcus_aureus_mechanism_target_site_van_b_emergence_rate` | `0.000_000_003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 
@@ -21198,7 +21198,7 @@ The values describe simulated events and how resistance profiles are assigned. T
 | `bacteria_streptococcus_pneumoniae_mechanism_mutation_liafsr_cls_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_streptococcus_pneumoniae_mechanism_mutation_mpr_f_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_streptococcus_pneumoniae_mechanism_mutation_nitroreductase_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_streptococcus_pneumoniae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.000_000_008` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
+| `bacteria_streptococcus_pneumoniae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.000_000_003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_streptococcus_pneumoniae_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_streptococcus_pneumoniae_mechanism_mutation_rpo_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_streptococcus_pneumoniae_mechanism_mutation_rpo_b_environmental_floor` | `0.06` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
