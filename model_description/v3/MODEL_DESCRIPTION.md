@@ -58,7 +58,7 @@ This individual-based simulation follows people through bacterial infection, ant
 
 The model updates each person's health, infections and antibiotic use every day. The chance of an event depends on that person's circumstances at the time. For example, a person with persistent symptoms may seek care, start treatment and recover before the infection has cleared. The order in which the model considers these events matters.
 
-The [baseline simulation](../../inputs/amr-config.toml) covers 1930–2025, with 365 days per year and 35,040 simulated days in total. The 50 million people include those born during the study period. Population totals therefore vary as people are born and die.
+The [baseline simulation](../../inputs/amr-config.toml) covers 1930–2025, with 365 days per year and 35,040 simulated days in total. The [`population_size` setting](#b121-run-controls) includes people born during the study period. Population totals therefore vary as people are born and die.
 
 Each person has an age, a region of residence, a current location and a history of illness and treatment. Some characteristics are shared by all of a person's infections. Others, such as the level of bacteria at an infection site and the day symptoms began, are specific to each infection. [Appendix D](#appendix-d-individual-level-variable-dictionary) lists these variables and explains when they change.
 
@@ -2497,7 +2497,7 @@ We aim for broad agreement across the principal figures. For each figure we exam
 
 We consider the findings across all domains together, taking into account missing data, overlap between sources and discrepancies that the available evidence cannot explain.
 
-The 50 million simulated people include those born during the study period. Rates use observed person-time at risk. Repeating the simulation with the same parameter values and new random draws allows us to assess variation due to chance. Evaluating uncertainty in the parameters would require additional sets. Observations used to choose parameter values cannot also provide independent validation.
+The [simulated population](#b121-run-controls) includes people born during the study period. Rates use observed person-time at risk. Repeating the simulation with the same parameter values and new random draws allows us to assess variation due to chance. Evaluating uncertainty in the parameters would require additional sets. Observations used to choose parameter values cannot also provide independent validation.
 
 The [review of headline measures](../../docs/calibration/v3/Stage_5A_i.html) and the [review of incidence and care](../../docs/calibration/v3/Stage_5A_ii.html) illustrate the importance of denominators. For example, a rate of 99.6 deaths per 100,000 corresponds to 8.17 million deaths in a population of 8.2 billion. The GBD 2019 count of 7.7 million refers to the population in that year. Interpreting differences between counts also requires attention to the causes and organisms included. For incidence, a person contributes at most once on each day with a new acquisition and can contribute on several days in a year.
 
@@ -10143,7 +10143,7 @@ The top-level format version is separate from the settings in `[run]`.
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `population_size` | `50000000` | Number of people represented over the run, including future births. |
+| `population_size` | `100_000_000` | Number of people represented over the run, including future births. |
 | `time_steps` | `35040` | Number of simulated days from the start of 1930. Each year has 365 days. |
 | `base_seed` | `"random"` | Starting number for the sequence of random numbers. The random option selects a fresh starting number for each run. |
 | `workers` | `"auto"` | Computing setting selected automatically for a standard run. |
