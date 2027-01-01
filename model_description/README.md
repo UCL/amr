@@ -26,5 +26,5 @@ and [unfinished extension notes](DEFERRED_MODEL_EXTENSION.md) are here for
 historical reference. The scripts in this folder apply to the archive.
 Running `_md_to_html.py` creates `MODEL_DESCRIPTION.rebuilt.html` beside the
 saved copy. Use the original checkout to reproduce the old appendix.
-[Appendix D.4](v3/MODEL_DESCRIPTION.md#d4-looking-up-an-earlier-variable-name)
-matches earlier variable names to the quantities AMR records today.
+[Appendix D.4](v3/MODEL_DESCRIPTION.md#d4-variable-index)
+explains how the model represents individual variables and calculations.

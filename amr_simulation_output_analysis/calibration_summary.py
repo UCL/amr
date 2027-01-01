@@ -4673,7 +4673,7 @@ def generate_calibration_summary(
                      "and review-informed plausible ranges have different meanings. See the paper figure notes.\n")
         if targets.references is not None:
             handle.write("The AMR model has not been scientifically calibrated.\n"
-                         "For complete V3 runs, see Paper 1 calibration review (5B-v1) at the end.\n")
+                         "For complete V3 runs, see the Paper 1 calibration review at the end.\n")
         handle.write(f"Simulation source CSV: {simulation_csv_path}\n")
         if targets.references is not None:
             handle.write(f"Summary reference set: {targets.references.definition}\n")

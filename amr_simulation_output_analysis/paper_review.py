@@ -25,11 +25,14 @@ RULES = (
     "Clear applies only to the indicated screen. No run is automatically accepted."
 )
 METHOD = (
-    "2022–2025, baseline policy. 675 measurements plus 589 resistance contrasts. Full credit inside "
-    "each range. Outside it, use the smaller of the simulated value and nearest bound divided by the "
-    "larger. For resistance use 10 / (10 + gap in percentage points). Differences between non-overlapping "
-    "ranges receive credit up to the minimum required gap. The score ranks fits and is not a probability. "
-    "These working thresholds and weights are for Paper 1. The legacy diagnostic score is separate."
+    "2022–2025, baseline policy. Each of 675 measurements earns up to 70% of its points for range "
+    "agreement and 30% for proximity to the central estimate. Inside the range, agreement is full. "
+    "Outside, divide the smaller of the value and nearest bound by the larger. For Figure 2 use "
+    "10 / (10 + gap in percentage points) instead. Proximity falls linearly from full at the estimate "
+    "to zero at the bound on the observed side. Figure 2 uses the original 20 or 30 percentage point "
+    "half-width even when a range is clipped at 0% or 100%. The 589 resistance contrasts share four "
+    "separate points for reproducing the gaps between non-overlapping ranges. The score ranks fits. "
+    "The historical diagnostic score is separate."
 )
 
 
@@ -48,17 +51,17 @@ def _value(m):
     return "Missing" if m.value is None else f"{m.value:.5g}"
 
 
-def _range(m):
+def _estimate(m):
     if isinstance(m, scoring.Contrast):
         return f"≥{m.high.low-m.low.high:.4g} pp"
-    return f"{m.low:.5g}–{m.high:.5g}"
+    return f"{m.centre:.5g} ({m.low:.5g}–{m.high:.5g})"
 
 
 def _changes(score, previous):
     lost = scoring.discrepancies(score)
     yield Table("20 largest losses of possible points",
-                ("Comparison", "Model", "Range", "Points lost"),
-                [(m.key, _value(m), _range(m), f"{delta:.4f}") for delta, m, _ in lost[:20]],
+                ("Comparison", "Model", "Estimate (range)", "Points lost"),
+                [(m.key, _value(m), _estimate(m), f"{delta:.4f}") for delta, m, _ in lost[:20]],
                 "Each entry is a contribution to the overall score. A contrast uses the second "
                 "percentage minus the first. pp means percentage points.")
     if not previous:
@@ -66,8 +69,8 @@ def _changes(score, previous):
     changes = scoring.discrepancies(score, previous)
     for title, sign in (("10 largest improvements", 1), ("10 largest deteriorations", -1)):
         ordered = changes if sign == 1 else reversed(changes)
-        yield Table(title, ("Comparison", f"Run {previous.run_id}", f"Run {score.run_id}", "Range", "Points gained"),
-                    [(m.key, _value(old), _value(m), _range(m), f"{delta:+.4f}")
+        yield Table(title, ("Comparison", f"Run {previous.run_id}", f"Run {score.run_id}", "Estimate (range)", "Points gained"),
+                    [(m.key, _value(old), _value(m), _estimate(m), f"{delta:+.4f}")
                      for delta, m, old in ordered if sign * delta > 0][:10])
 
 
@@ -181,7 +184,7 @@ def tables(run, score, previous, *, sample=None, comparison_note=""):
                 [(c.status, c.area, c.detail) for c in high],
                 f"{len(high)} blocking signals. Related screens can overlap. " + RULES)
     current = score.total()
-    title = f"Paper 1 calibration score · {_number(current)}/100" if current is not None else "Incomplete calibration score"
+    title = f"Paper 1 calibration score (70/30) · {_number(current)}/100" if current is not None else "Incomplete calibration score"
     columns = ("Component", "Weight", "Score / 100", "Points")
     if previous:
         columns += (f"Points · {previous.run_id}", "Change")

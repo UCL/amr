@@ -47,11 +47,33 @@ links directly to the review when available. Check clinical holds, missing
 evidence and pending journey checks before comparing the six components and
 the score out of 100. A high score never clears a clinical hold.
 
+The internal score `paper-5B-v2` gives each of 675 direct comparisons 70% of
+its weight for agreement with the plausible range and 30% for proximity to
+the review-informed estimate. The six domain weights are unchanged. Direct
+comparisons account for 96 points. The other four points measure the
+separation of 589 resistance contrasts.
+
+- Range agreement is full within either bound, including the endpoints.
+  Outside the range, divide the smaller of the observation and nearest
+  bound by the larger. For Figure 2, use `10 / (10 + gap)`, with the gap
+  measured in percentage points outside the range.
+- Proximity is full at the central estimate and decreases linearly to zero
+  at the bound on the same side of the estimate. It stays zero beyond
+  that bound. Figure 2 uses the original half-width of 20 or 30 percentage
+  points, even when the displayed range stops at 0% or 100%. An exact
+  match earns full credit even if the estimate itself is zero.
+
+For example, the sepsis estimate is 70 million episodes per year with a
+range of 50–100 million. A simulation with 70 million earns 5 points,
+90 million earns 4 and 100 million earns 3.5. The historical diagnostic
+score and the clinical checks are independent of this calculation.
+
 The review identifies the 20 largest losses of possible points and up to ten
 gains and ten deteriorations against the selected run. A missing scored
 measurement makes its component and the overall score unavailable. The other
 weights stay fixed. Some checks are contextual, including the WHO bands in
-Figure 15. See the [scoring and clinical review rules](../model_description/v3/MODEL_DESCRIPTION.md#paper-1-score-and-clinical-review).
+Figure 15. See the [scoring code](../amr_simulation_output_analysis/paper_score.py) and
+the [clinical plausibility checks](../model_description/v3/MODEL_DESCRIPTION.md#clinical-plausibility-checks).
 
 The supplementary clinical tables in this review use existing counts. They separate
 symptomatic disease by organism and primary syndrome, and show episodes with a first
@@ -68,8 +90,10 @@ snapshots can still produce the chart without a review. The standalone
 command below can assess earlier snapshots with sufficient observations.
 
 The [comparison file](../data/v3/paper_calibration_reference.json) records
-675 simulated observations from the selected run, initially 035147, and the
-score definition. It supplies no model inputs or targets. A missing, unreadable
+675 simulated observations from run 560327 and the score definition. This
+run earns **68.61/100** with the 70/30 rule. Recalculate earlier summaries
+with the standalone command before comparing them with this benchmark.
+The comparison file supplies no model inputs or targets. A missing, unreadable
 or incompatible file prevents comparison with that run but leaves the current
 score available. Check the file from the matching AMR revision before retrying.
 

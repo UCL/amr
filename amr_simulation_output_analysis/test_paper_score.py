@@ -17,7 +17,8 @@ from .column_selector import get_required_columns
 
 
 def pair(organism, drug, value, low, high):
-    return sc.Measure(sc.RES, "2i", f"{organism} · {drug}", value, low, high, 1, (organism, drug))
+    return sc.Measure(sc.RES, "2i", f"{organism} · {drug}", value, (low+high)/2,
+                      low, high, 1, (organism, drug), (high-low)/2)
 
 
 def cohort_with_cases(n, seeded):
@@ -59,7 +60,7 @@ class PaperScoreTests(unittest.TestCase):
         meta = {"run_id": "035147"}
         sections = [
             report.Table("Clinical checks", ("Status", "Finding"), [("Hold", "<test>")]),
-            report.Table("Score · 80.99/100", ("Component", "Points"), [("Resistance", 17.61)]),
+            report.Table("Score · 66.57/100", ("Component", "Points"), [("Resistance", 15.0)]),
         ]
         record = parser.review_record(meta, sections, report.METHOD)
         with TemporaryDirectory() as folder:
@@ -71,6 +72,18 @@ class PaperScoreTests(unittest.TestCase):
                          report.html_report(sections, embedded=True))
         self.assertIn("&lt;test&gt;", paper._review_html(*saved))
         self.assertNotIn("<test>", paper._review_html(*saved))
+
+    def test_earlier_review_keeps_its_own_method(self):
+        record = parser.review_record({"run_id": "035147"}, [
+            report.Table("Score · 80.99/100", ("Component", "Points"), [("Resistance", 17.61)]),
+        ], "Full credit inside each range.").replace("5B-v2", "5B-v1")
+        with TemporaryDirectory() as folder:
+            snapshot = Path(folder) / "calibration_summary_035147.txt"
+            snapshot.write_text("Calibration Snapshot\nPaper 1 calibration review (5B-v1)\n" +
+                                record + "\n", encoding="utf8")
+            tables, method = parser.parse_file(snapshot)["paper_review"]
+        self.assertIn("80.99", tables[0].title)
+        self.assertEqual(method, "Full credit inside each range.")
 
     def test_review_tables_require_the_same_source_and_valid_rows(self):
         meta = {"run_id": "035147", "scoped_death_full_sha256": "a" * 64}
@@ -87,15 +100,46 @@ class PaperScoreTests(unittest.TestCase):
             parser._read_review(meta, [malformed])
 
     def test_measurement_rule_including_zeros_and_endpoints(self):
-        ref = sc.Measure(sc.USE, "1", "Daily users", 50, 100, 170, 8)
-        for value, credit in [(0, 0), (25, 2), (50, 4), (100, 8), (169, 8), (170, 8), (340, 4)]:
-            self.assertEqual(replace(ref, value=value).points(), credit)
-        self.assertEqual(replace(ref, low=0, value=0).points(), 8)
+        ref = sc.Measure(sc.CLIN, "1", "Sepsis", 70, 70, 50, 100, 5)
+        for value, credit in [(0, 0), (25, 1.75), (50, 3.5), (60, 4.25), (70, 5),
+                              (80, 4.5), (85, 4.25), (90, 4), (100, 3.5), (200, 1.75)]:
+            self.assertAlmostEqual(replace(ref, value=value).points(), credit)
+        # A zero central estimate has no lower side. Exact matches still earn full credit.
+        one_sided = replace(ref, low=0, centre=0, value=0)
+        self.assertEqual(one_sided.points(), 5)
+        self.assertAlmostEqual(replace(one_sided, value=50).points(), 4.25)
+        self.assertEqual(replace(ref, centre=100, value=100).points(), 5)
+        self.assertEqual(replace(ref, low=70, high=70).points(), 5)
+        self.assertIsNone(replace(ref, value=None).points())
         for value in (math.inf, math.nan, -1):
             with self.assertRaises(sc.Incomplete):
                 replace(ref, value=value).points()
-        for value, credit in [(15, 1), (5, .5), (45, .5), (65, .25)]:
+        for centre in (math.inf, math.nan, 49, 101):
+            with self.assertRaises(sc.Incomplete):
+                replace(ref, centre=centre)
+
+    def test_resistance_uses_unclipped_half_width_and_outside_gap(self):
+        for value, credit in [(25, 1), (15, .7), (5, .35), (45, .35), (65, .175)]:
             self.assertAlmostEqual(pair("a", "x", value, 15, 35).points(), credit)
+        low = sc.Measure(sc.RES, "2i", "a · x", 0, .1, 0, 20.1, 1, ("a", "x"), 20)
+        self.assertAlmostEqual(low.points(), .9985)
+        high = replace(low, value=100, centre=97, low=67, high=100, half_width_pp=30)
+        self.assertAlmostEqual(high.points(), .97)
+        for width in (0, None, math.nan, math.inf):
+            with self.assertRaises(sc.Incomplete):
+                replace(low, half_width_pp=width)
+
+    def test_inside_range_changes_appear_in_review_and_target_changes_reject_comparison(self):
+        m = sc.Measure(sc.CLIN, "1", "Sepsis", 90, 70, 50, 100, 5)
+        current = sc.Score("1", [m], [])
+        previous = sc.Score("2", [replace(m, value=100)], [])
+        lost, gains, _ = report._changes(current, previous)
+        self.assertEqual(lost.rows[0][2:], ("70 (50–100)", "1.0000"))
+        self.assertEqual(gains.rows[0][-1], "+0.5000")
+        with self.assertRaises(sc.Incomplete):
+            sc.discrepancies(current, sc.Score("2", [replace(m, centre=80)], []))
+        with self.assertRaises(sc.Incomplete):
+            current.with_reference(dict(current.as_reference(), version="paper-5B-v1"))
 
     def test_equal_weights_per_group_ignore_touching_ranges(self):
         a = pair("a", "x", 10, 5, 25)
@@ -112,18 +156,18 @@ class PaperScoreTests(unittest.TestCase):
         self.assertIsNone(next(sc.contrasts([a, replace(b, value=None)])).points())
 
     def test_missing_does_not_redistribute_and_changes_balance(self):
-        m = sc.Measure(sc.INC, "13", "Urinary", 1, 2, 3, 4)
-        r = sc.Measure(sc.USE, "1", "Daily", 3, 5, 6, 8)
+        m = sc.Measure(sc.INC, "13", "Urinary", 1, 2.5, 2, 3, 4)
+        r = sc.Measure(sc.USE, "1", "Daily", 3, 5.5, 5, 6, 8)
         a = sc.Score("1", [m, r], [])
         b = sc.Score("2", [replace(m, value=2), replace(r, value=1)], [])
         c = sc.Score("3", [m, replace(r, value=None)], [])
         self.assertIsNone(c.total())
-        self.assertEqual(c.total(sc.INC), 2)
+        self.assertAlmostEqual(c.total(sc.INC), 1.4)
         with self.assertRaises(sc.Incomplete):
             c.as_reference()
         changes = sc.discrepancies(b, a)
         self.assertAlmostEqual(sum(t[0] for t in changes), b.total()-a.total())
-        self.assertEqual(changes[0][0], 2)
+        self.assertAlmostEqual(changes[0][0], 1.4)
         self.assertLess(changes[1][0], 0)
         with self.assertRaises(sc.Incomplete):
             sc.discrepancies(a, sc.Score("4", [replace(m, high=4), r], []))
@@ -140,7 +184,7 @@ class PaperScoreTests(unittest.TestCase):
         self.assertEqual(sum(sc.WEIGHTS.values()), 100)
 
     def test_comparison_errors_keep_the_score_and_do_not_publish_exception_details(self):
-        score = sc.Score("035147", [sc.Measure(sc.INC, "13", "Example", 2, 1, 3, 4)], [])
+        score = sc.Score("035147", [sc.Measure(sc.INC, "13", "Example", 2, 2, 1, 3, 4)], [])
         with (TemporaryDirectory() as folder, patch.object(sc, "calculate", return_value=score),
               patch.object(cc, "checks", return_value=[])):
             invalid = Path(folder) / "bad.json"
@@ -198,7 +242,7 @@ class PaperScoreTests(unittest.TestCase):
         self.assertIn("No ranking", report.html_report(tables))
 
     def test_html_and_comparison_limits(self):
-        m = sc.Measure(sc.MORT, "4", "<test>", 0, 2, 3, 1)
+        m = sc.Measure(sc.MORT, "4", "<test>", 0, 2.5, 2, 3, 1)
         values = [replace(m, name=f"<row{i}>") for i in range(24)]
         score = sc.Score("2", values, [])
         earlier = sc.Score("1", [replace(x, value=2) for x in values], [])
@@ -282,7 +326,7 @@ class ClinicalTests(unittest.TestCase):
         row[ep.INDEX["acquired"]] = row[ep.INDEX["symptomatic"]] = 2000
         row[ep.INDEX["hospital_acquired"]] = row[ep.INDEX["symptomatic_hospital_acquired"]] = 1000
         row[ep.INDEX["symptomatic_admitted"]] = 310
-        clin = [sc.Measure(sc.INC, "13 clinical", key, 1, 5, 6, 4)
+        clin = [sc.Measure(sc.INC, "13 clinical", key, 1, 5.5, 5, 6, 4)
                 for key in ("Urinary · all organisms", "Shigella · GI", "Campylobacter · GI")]
         results = list(cc._clinical(co, clin))
         self.assertTrue(any(x.area.startswith("Mild disease · Urinary") and x.status == "Hold" for x in results))

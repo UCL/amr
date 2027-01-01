@@ -137,7 +137,7 @@ SETTINGS = {
     "cdiff_carrier_progression_log_odds_per_disruption": "Additional C. difficile infection log-odds per unit of microbiome disruption in carriers.",
     "cdiff_carrier_progression_max_log_odds": "Cap on the extra infection log-odds attributed to disruption in C. difficile carriers.",
     "default_microbiome_clearance_probability_per_day": "Default daily chance of losing carriage before duration and drug adjustments.",
-    "default_microbiome_disruption_log_odds": "Base daily disruption input before the V3 drug and route weights (§6.3).",
+    "default_microbiome_disruption_log_odds": "Base daily disruption input before applying drug and route weights (§6.3).",
     "infection_from_microbiome_dampening": "Chance that each eligible mechanism from carriage is also recorded in the infection after the inheritance check.",
     "log_odds_microbiome_present": "Adjustment to infection log-odds when the person already carries the same bacterium.",
     "microbiome_clearance_probability_on_drug_treatment": "Probability of also clearing same-organism carriage when treatment helps resolve the infection.",
@@ -337,7 +337,7 @@ def inactive_description(section: str, key: str) -> str:
         if key.endswith("_testing_adoption_rate_per_year"):
             return "Unused annual testing uptake term. The model uses a curve to describe how testing spreads over time."
         if key.startswith("majority_r_"):
-            return "Unused setting for historical resistance summaries over a moving time window."
+            return "Inactive setting for a moving summary of resistance."
         if key.endswith("_adherence_modifier"):
             return "Unused regional adjustment for adherence to MDR-TB treatment."
         if key.startswith("mdr_tb_") and key.endswith("_mortality_multiplier"):
@@ -360,7 +360,7 @@ def inactive_description(section: str, key: str) -> str:
         if key.startswith("debug_"):
             return "Diagnostic switch that has no effect in a standard run."
         if key == "mechanism_assignment_probability_on_any_r_gain":
-            return "Probability kept for comparison with earlier settings. The simulation does not use it."
+            return "Inactive probability of assigning a mechanism when resistance is detected. The model derives resistance from the mechanisms present."
         if key in ORGANISM:
             return "Fallback only. All 42 organisms supply their own value."
     raise ValueError(f"Unrecognised historical setting {section}.{key}")

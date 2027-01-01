@@ -82,8 +82,9 @@ def _read(path: Union[str, Path]) -> list[str]:
 
 # The summary producer supplies the actual review. Paper pages only format
 # these data and never import the scorer or read its comparison run.
-PAPER_REVIEW_HEADER = "Paper 1 calibration review (5B-v1)"
-PAPER_TABLES_PREFIX = "Paper 1 review tables (5B-v1): "
+PAPER_REVIEW_HEADER = "Paper 1 calibration review (5B-v2)"
+PAPER_TABLES_PREFIX = "Paper 1 review tables (5B-v2): "
+_OLD_PAPER_TABLES_PREFIX = "Paper 1 review tables (5B-v1): "
 
 
 # Failure text travels in the readable summary and in the saved Figure 1 tables.
@@ -122,7 +123,9 @@ def review_record(meta, tables, method):
 
 
 def _read_review(meta, lines):
-    records = [s[len(PAPER_TABLES_PREFIX):] for s in lines if s.startswith(PAPER_TABLES_PREFIX)]
+    # A saved review carries its own method. Only fresh calculations use 70/30.
+    records = [s[len(prefix):] for s in lines for prefix in (PAPER_TABLES_PREFIX, _OLD_PAPER_TABLES_PREFIX)
+               if s.startswith(prefix)]
     if not records:
         return None
     if len(records) != 1:
@@ -167,6 +170,7 @@ def _read_review(meta, lines):
 # Ordered longest-first to prevent shorter prefixes shadowing longer ones.
 _SECTION_PATTERNS: list[tuple[str, str]] = [
     (PAPER_REVIEW_HEADER, "paper_review"),
+    ("Paper 1 calibration review (5B-v1)", "paper_review"),
     ("Deaths among people actively infected, by bacterium and home region", "deaths_among_infected_by_bacterium_region"),
     ("Bacteria Burden Benchmarks — Infections",   "bacteria_infections"),
     ("Bacteria Burden Benchmarks — Mortality",    "bacteria_mortality"),

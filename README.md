@@ -373,8 +373,8 @@ analysis. The earlier Full output retained the last 1,460 days.
 Use `model_description/MODEL_DESCRIPTION.md` from the run's own revision
 for its policy branches, checkpoints and individual journeys. The
 [archived material](model_description/README.md#records-for-earlier-runs)
-can help you interpret old files. To match an old variable name to a current
-one, see [Appendix D.4](model_description/v3/MODEL_DESCRIPTION.md#d4-looking-up-an-earlier-variable-name).
+can help you interpret old files. For a guide to the quantities the model
+represents, see [Appendix D.4](model_description/v3/MODEL_DESCRIPTION.md#d4-variable-index).
 The current checkout's `executable_amr` exits with guidance.
 
 ## Licence and attribution

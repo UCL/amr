@@ -41,7 +41,7 @@ GROUPS = {
     "effects": ("Mechanism effects", "The class codes are listed in Appendix A.3. An explicit class value takes precedence over its general value where the effect applies."),
     "pairs": ("Organisms and mechanisms", "The values describe simulated events and profile assignments. The model also applies eligibility and context rules. See [Section 7](#7-resistance-dynamics)."),
     "transfer": ("Ordered transfer pairs", "The organism before `_to_` is the donor in the model. The reverse direction has its own entry. See [Section 9](#9-horizontal-gene-transfer-hgt)."),
-    "historical": ("Historical and conditional settings", "These entries are retained for reproducibility. The current configuration treats them as read-only."),
+    "historical": ("Inactive and conditional settings", "These read-only entries either have no effect in the baseline simulation or apply only under the conditions described below."),
 }
 
 SCALARS = {

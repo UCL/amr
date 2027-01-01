@@ -24,11 +24,11 @@ else:
     from calibration_target_ranges import load_reference_ranges, normalize_target_key
     from report_inputs import MANIFEST_SHA256, load_report_inputs
 
-VERSION = "paper-5B-v1"
+VERSION = "paper-5B-v2"
 REFERENCE = Path(__file__).resolve().parents[1] / "data/v3/paper_calibration_reference.json"
 # Commit the measurement layout alongside a revised scoring definition.
 # A new run or new estimates with the same definition keep this digest.
-REFERENCE_LAYOUT_SHA256 = "bfdc2d2bb3988c5ee5aa357267aefa869e6f03b6267f70c4e8bdce11be7ca78b"
+REFERENCE_LAYOUT_SHA256 = "5764fb0a73aea10230eec51519c5af3ace0f39fd24a6edf43a900773594f7d95"
 
 
 def reference_layout(data):
@@ -66,28 +66,50 @@ class Measure:
     panel: str
     name: str
     value: float | None
+    centre: float
     low: float
     high: float
     weight: float
     # Only Figure 2 has two axes over which to compare ordering.
     pair: tuple[str, str] | None = None
+    # Original Figure 2 half-width before clipping to 0–100%.
+    half_width_pp: float | None = None
+
+    def __post_init__(self):
+        if not 0 <= self.low <= self.centre <= self.high or not isfinite(self.high):
+            raise Incomplete(f"Invalid estimate or range for {self.key}")
+        if self.pair is not None:
+            if self.half_width_pp is None or not isfinite(self.half_width_pp) or self.half_width_pp <= 0:
+                raise Incomplete(f"Invalid Figure 2 half-width for {self.key}")
 
     @property
     def key(self):
         return self.panel + " | " + self.name
 
     def points(self):
-        """Points earned towards 100. The interval boundaries are inclusive."""
+        """Give 70% of the weight to range agreement and 30% to proximity."""
         x = self.value
         if x is None:
             return None
         if not isfinite(x) or x < 0 or (self.pair and x > 100):
             raise Incomplete(f"Invalid measurement for {self.key}")
-        if self.low <= x <= self.high:
+        if x == self.centre:
             return self.weight
-        if self.pair:
-            return self.weight / (1 + max(self.low - x, x - self.high) / 10)
-        return self.weight * (x / self.low if x < self.low else self.high / x)
+        if self.low <= x <= self.high:
+            agreement = 1.
+            # Use the distance to the bound on the observed side. An estimate
+            # equal to a bound (e.g. zero) is handled by the exact match above.
+            width = self.half_width_pp if self.pair else (
+                self.centre - self.low if x < self.centre else self.high - self.centre
+            )
+            proximity = max(0., 1. - abs(x - self.centre) / width)
+        else:
+            proximity = 0.
+            if self.pair:
+                agreement = 1 / (1 + max(self.low - x, x - self.high) / 10)
+            else:
+                agreement = x / self.low if x < self.low else self.high / x
+        return self.weight * (0.70 * agreement + 0.30 * proximity)
 
 
 @dataclass(frozen=True)
@@ -170,20 +192,21 @@ def measurements(run):
     register = {(r.target_family, normalize_target_key(r.target_key)): r for r in ranges.itertuples()}
     entries = []
 
-    def add(domain, panel, name, value, low, high, weight, pair=None):
-        entries.append(Measure(domain, panel, name, _number(value), float(low), float(high), weight, pair))
+    def add(domain, panel, name, value, centre, low, high, weight, pair=None, half_width_pp=None):
+        entries.append(Measure(domain, panel, name, _number(value), float(centre),
+                               float(low), float(high), weight, pair, half_width_pp))
 
     def registered(domain, panel, family, observations, budget, *, root=False, scale=1., exclude=(), context=()):
         refs = [(k, r) for (f, k), r in register.items() if f == family and k not in exclude]
         weights = [0. if k in context else sqrt(r.central_value) if root else 1. for k, r in refs]
         total = fsum(weights)
         for (key, r), weight in zip(refs, weights):
-            add(domain, panel, r.target_key, observations.get(key), scale*r.plausible_lower,
-                scale*r.plausible_upper, budget * weight / total)
+            add(domain, panel, r.target_key, observations.get(key), scale*r.central_value,
+                scale*r.plausible_lower, scale*r.plausible_upper, budget * weight / total)
 
     def headline(domain, key, name, value, weight):
         r = register["headline", key]
-        add(domain, "1", name, value, r.plausible_lower, r.plausible_upper, weight)
+        add(domain, "1", name, value, r.central_value, r.plausible_lower, r.plausible_upper, weight)
 
     deaths = _observations(run["infection_deaths_by_region"], "Region", "Simulated deaths (window)")
     annual = cohort.world / cohort.years / 1e6
@@ -197,11 +220,11 @@ def measurements(run):
     metrics = hospital_use.measures(run["hospital_use"], exposure, cohort.world)
     for name, value, ref in metrics:
         if ref is hospital_use.SEPSIS_MILLIONS:
-            add(CLIN, "1", name, value, ref.lower, ref.upper, 5)
+            add(CLIN, "1", name, value, ref.point, ref.lower, ref.upper, 5)
         elif ref is hospital_use.ADMISSIONS or ref is hospital_use.OCCUPANCY:
-            add(CLIN, "16", name, value, ref.lower, ref.upper, 2)
+            add(CLIN, "16", name, value, ref.point, ref.lower, ref.upper, 2)
         elif ref is hospital_use.TREATED or ref is hospital_use.MULTIPLE:
-            add(USE, "16", name, value, ref.lower, ref.upper, 2)
+            add(USE, "16", name, value, ref.point, ref.lower, ref.upper, 2)
     # The comparisons use modelled 2022–25 drug-days across all indications.
     classes = _observations(run["drug_class_share"], "Class", "Share 2022-2025 (%)")
     if "quinolones (j01m)" in classes:
@@ -224,14 +247,15 @@ def measurements(run):
     registered(INC, "13", "infection_incidence", acquired, 5, root=True, scale=100,
                exclude=reserved, context=INDIRECT | CLINICAL_ONLY)
     registered(CLIN, "16 hospital", "hospital_acquisition", hospital, 2)
-    for key, label, values, _, bounds in pathway_figures.comparisons([cohort]):
+    for key, label, values, centre, bounds in pathway_figures.comparisons([cohort]):
         weight = {"sgi": 4/3, "cgi": 4/3, "egi": 4/3, "uti": 4, "typhi": 1, "invasive": 1}[key]
         if key == "egi":
             bounds = pathway_figures.ECOLI_GI_RANGE
-        add(INC, "13 clinical", label, values[0], *bounds, weight)
+        add(INC, "13 clinical", label, values[0], centre, *bounds, weight)
     for check, (n, d) in zip(hospital_use.CHECKS, hospital_use.measurements(cohort)):
         weight = 0 if check.organism else 3  # two extra clinical screens, no double counting
-        add(CLIN, "16 clinical", check.label, _ratio(n, d), check.reference.lower, check.reference.upper, weight)
+        ref = check.reference
+        add(CLIN, "16 clinical", check.label, _ratio(n, d), ref.point, ref.lower, ref.upper, weight)
 
     cells = paper._f2_class_comparisons([run], paper.FIGURE2_SUMMARY_MODE)
     if cells.empty or "target" not in cells:
@@ -246,8 +270,8 @@ def measurements(run):
             # A partial set of measured drugs would change the meaning of this
             # class average. Partial *reference* coverage is allowed by Figure 2.
             value = r.sim if r.simulated_drugs == r.eligible_drugs else None
-            add(RES, panel[organism], " · ".join(pair), value, r.target_lo, r.target_hi,
-                16 / n_bacteria / len(group), pair)
+            add(RES, panel[organism], " · ".join(pair), value, r.target, r.target_lo, r.target_hi,
+                16 / n_bacteria / len(group), pair, float(r.half_width_pp))
     return entries
 
 
@@ -269,7 +293,8 @@ class Score:
     def signature(self):
         # Compare only like-for-like reference definitions. Ignore round-off
         # from computing class means on different analysis platforms.
-        spec = sorted((m.key, m.domain, round(m.low, 9), round(m.high, 9), round(m.weight, 10))
+        spec = sorted((m.key, m.domain, round(m.centre, 9), round(m.low, 9), round(m.high, 9),
+                       m.half_width_pp, round(m.weight, 10))
                       for m in self.measures if m.weight)
         return hashlib.sha256(json.dumps(spec, ensure_ascii=True).encode()).hexdigest()
 
@@ -298,8 +323,6 @@ def build(run_id, entries):
         raise Incomplete("Expected 675 unique measurements and 589 resistance contrasts. "
                          f"Found {len(scored)} measurements and {len(patterns)} contrasts.")
     for m in entries:
-        if not 0 <= m.low <= m.high or not isfinite(m.high):
-            raise Incomplete(f"Invalid range for {m.key}")
         m.points()
     for domain, weight in WEIGHTS.items():
         if abs(fsum(t.weight for t in result.terms if t.domain == domain) - weight) > 1e-8:
