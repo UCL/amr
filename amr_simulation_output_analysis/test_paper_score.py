@@ -29,6 +29,21 @@ def cohort_with_cases(n, seeded):
 
 
 class PaperScoreTests(unittest.TestCase):
+    def test_contrast_magnitude_keeps_direction_separate_and_excludes_missing(self):
+        first = pair("a", "x", 10, 0, 20)
+        second = pair("a", "y", 30, 40, 60)
+        other = pair("b", "x", 12, 50, 70)
+
+        def score(items):
+            return sc.Score("reference", items, list(sc.contrasts(items)))
+
+        reference = score([first, second, other])
+        compressed = score([first, replace(second, value=11), replace(other, value=None)])
+        table = report._separation(compressed, reference)
+        self.assertEqual(table.rows[0][1:], (1, 0, 1, 0, "0.00%", "100.00%"))
+        self.assertEqual(table.rows[1][1:], (0, 1, 0, 0, "—", "0.00%"))
+        self.assertEqual(table.rows[2][1:], (1, 1, 1, 0, "0.00%", "50.00%"))
+
     def test_comparison_layout_is_independent_of_the_observed_estimates(self):
         reference = json.loads(sc.REFERENCE.read_text(encoding="utf-8"))
         self.assertEqual(reference["version"], sc.VERSION)
@@ -195,6 +210,30 @@ class PaperScoreTests(unittest.TestCase):
 
 
 class ClinicalTests(unittest.TestCase):
+    def test_site_tables_use_symptomatic_and_community_denominators(self):
+        co = cohort_with_cases(100, 0)
+        row = co.cells[0, 0]
+        for field, value in {
+            "acquired": 4000, "symptomatic": 2000, "severe": 1000, "sepsis": 1600,
+            "symptomatic_sepsis": 1200, "hospital_acquired": 1000,
+            "symptomatic_hospital_acquired": 1000, "symptomatic_admitted": 500,
+            "admitted": 500, "admitted_ordinary": 300, "admitted_drug": 200,
+            "death_background": 5, "symptomatic_death_background": 5,
+        }.items():
+            row[ep.INDEX[field]] = value
+        sites, clinical, routes = report._site_tables(co)
+        self.assertEqual(sites.rows[0][1:], ("1,000", "500", "50.00%", "182.5", "109.5", "73", "40.00%"))
+        self.assertEqual(routes.rows[0][1:], sites.rows[0][1:])
+        self.assertEqual(clinical.rows[0][1], "severe, sepsis, admission")
+        self.assertEqual(clinical.rows[0][4:6], ("50.00%", "60.00%"))
+        self.assertEqual(clinical.rows[0][-2:], ("0.25%", "50.00%"))
+        self.assertEqual(len(clinical.rows), 2)
+        self.assertEqual(clinical.rows[1][4], "—")
+        self.assertEqual(sites.rows[1][3], "—")
+        self.assertEqual(cc.site_flags("CNS", row), [])
+        row[ep.INDEX["symptomatic_hospital_acquired"]] = 1001
+        self.assertNotIn("admission", cc.site_flags("Urinary", row))
+
     def test_only_review_at_boundary_and_hold_never_claims_impossibility(self):
         self.assertEqual(cc._screen("x", 500, 500, 25, 50).status, "Limited")
         self.assertEqual(cc._screen("x", 250, 1000, 25, 50).status, "Clear")

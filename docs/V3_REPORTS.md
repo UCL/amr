@@ -53,6 +53,15 @@ measurement makes its component and the overall score unavailable. The other
 weights stay fixed. Some checks are contextual, including the WHO bands in
 Figure 15. See the [scoring and clinical review rules](../model_description/v3/MODEL_DESCRIPTION.md#paper-1-score-and-clinical-review).
 
+The supplementary clinical tables in this review use existing counts. They separate
+symptomatic disease by organism and primary syndrome, and show episodes with a first
+admission per 1,000 living person-years by route. An admission can coincide with more
+than one infection. Distinct person entries appear separately in Figure 16. The
+resistance table shows how many informative comparisons reproduce the expected
+direction and how many also meet the minimum gap between the two ranges. These
+descriptive counts add no new points or holds. Recreate the tables for an earlier
+compatible snapshot with the standalone command below.
+
 The summary stores the review once, as text and as structured tables.
 Figure 1 displays the saved tables without recalculating scores. Older
 snapshots can still produce the chart without a review. The standalone

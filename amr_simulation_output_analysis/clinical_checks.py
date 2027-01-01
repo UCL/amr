@@ -150,10 +150,39 @@ def _clinical(cohort, measures):
                 f"Sepsis in {septic:,}/{symptomatic:,}. Compare the scope of pharyngitis, case mix and deaths.")
 
 
+def site_groups(cohort):
+    """Every observed organism/site combination, in descending symptomatic volume within site."""
+    for site, label in enumerate(ep.SITES):
+        rows = [(cohort.organisms[b].replace("_", " "), cohort.cells[b, site]) for b in cohort.active
+                if ep.count(cohort.cells[b, site], "acquired")]
+        for name, row in sorted(rows, key=lambda item: -int(ep.count(item[1], "symptomatic"))):
+            yield label, name, row
+
+
+def site_flags(site, row):
+    """Highlight majority outcomes for review only. Use the appropriate denominator for each."""
+    if site not in FOCAL and site != "Gastrointestinal":
+        return []
+    flags = []
+    for label, numerator, denominator in (
+        ("severe", "severe", "symptomatic"),
+        ("sepsis", "symptomatic_sepsis", "symptomatic"),
+        ("admission", "symptomatic_admitted", "symptomatic_community"),
+    ):
+        eligible = int(ep.count(row, denominator))
+        if eligible >= MIN_EPISODES and 2 * int(ep.count(row, numerator)) >= eligible:
+            flags.append(label)
+    return flags
+
+
 def checks(run, score, sample=None):
     cohort = run["episode_pathways"]
     yield from _sepsis(cohort, sample)
     yield from _clinical(cohort, score.measures)
+    flagged = sum(bool(site_flags(site, row)) for site, _, row in site_groups(cohort))
+    yield Check("Symptomatic illness by site", "Review" if flagged else "Checked",
+                f"{flagged} organism and site combinations reached 50% for severe symptoms, sepsis "
+                "or admission in the four screening sites. See the site tables. This is a review prompt only.")
     text = run.get("diagnostic_check", "Pending | No decision counts in this snapshot. Check S5.")
     status, _, detail = text.partition(" | ")
     if status not in {"Checked", "Pending", "Review", "Invalid"}:

@@ -905,7 +905,7 @@ These values are compiled in [course.rs](../../src/engine_v3/genotype_epoch/cour
 | Additional early control | Peaks at 0.25 on day 3 and tapers through day 6 | Only for episodes with the higher propensity, starting at acquisition |
 | Complete clearance after immune control | 0.25 | Each subsequent day under the ordinary rule. See below for syndrome 9. |
 | Symptom resolution | 0.5 × onset threshold | After the level update, with no current sepsis |
-| Severe-symptom threshold | Uniform around the configured centre, half-width 0.75 at the current centre of 3.75 | One draw per general episode, giving 3.0–4.5. The half-width cannot exceed a non-negative centre. |
+| Severe-symptom threshold | Uniform around the configured centre of 4.25, half-width 0.75 | One draw per general episode, giving 3.5–5. The half-width cannot exceed a non-negative centre. |
 | Secondary blood involvement | 0.005 | Daily above the severity threshold for continuing ordinary infections without immune control, excluding diarrhoeal cholera. The separate STI rule makes a single draw only for symptomatic gonorrhoea (§4.5). |
 | End of secondary blood involvement | 0.50 | Per day while present. Immune control or fading ends it directly. |
 | Recognition of secondary blood involvement | 0.50 | Conditional on testing opportunity, evidence of the organism, actual blood involvement and severe symptoms or sepsis (§5.3) |
@@ -2565,6 +2565,8 @@ The 492 resistance levels are averaged by class within each of 37 organisms, the
 
 There are 675 directly scored measurements. Missing evidence for a scored row leaves the score incomplete. We retain the original weights. In particular the headline acquisition rate, the two extra organism-specific admission checks and the WHO case fatality bands in Figure 15 are contextual. The acquisition component omits the four organism rows already represented by clinical typhoid, invasive Salmonella, Shigella and Campylobacter comparisons. It also omits the eight mortality-derived estimates for A. baumannii, P. aeruginosa, E. faecium, E. cloacae, other Enterobacter, Citrobacter, Morganella and Serratia. All-site E. coli still shares some evidence with clinical illness. We report these dependencies when interpreting results.
 
+**Resistance differences in the supplementary assessment.** Alongside the score we count contrasts with the expected ordering and contrasts that also reach the minimum gap G. Each observed contrast contributes once to these descriptive counts. We report missing contrasts separately, withhold percentages when no contrasts are observed and show the separate within-organism and within-class counts. This checks whether agreement relies on a narrow spread of simulated values. It adds no score or acceptance threshold.
+
 **Clinical review before ranking.** The [clinical screens](../../amr_simulation_output_analysis/clinical_checks.py) are deliberately broad prompts for investigation. A hold suspends selection pending explanation. A confirmed clinically indefensible pattern or decision-rule violation disqualifies the set regardless of score. No published study establishes the following cutoffs as universal limits. Values exactly on a threshold do not trigger that level of escalation.
 
 | Outcome | Review above | Hold above |
@@ -2580,6 +2582,10 @@ There are 675 directly scored measurements. Missing evidence for a scored row le
 Sepsis screens pool primary urinary, skin and soft-tissue, and respiratory infections within each organism, including episodes with no ordinary symptoms. The first review uses an optional matched journey sample with an observed decision on day 1. It precedes that day's prescribing, mortality and recovery. The model assesses sepsis before adding new acquisitions. A closing daily state can therefore miss a brief episode. The ordinary snapshot supports the ever-septic check only. Zero sepsis in at least 100,000 acquisitions across all sites prompts review of organism scope. Death from sepsis refers to the person and can occur during several simultaneous infections.
 
 Apply percentage screens only with at least 1,000 eligible observations. Check smaller groups separately. Admission uses symptomatic episodes acquired outside hospital. The same admission can coincide with several infections. For urinary, Shigella and Campylobacter illness, a clinical incidence below half the lower bound together with admission over twice the upper bound raises a linked mild-disease concern. Review group A streptococcal respiratory illness separately. See the syndrome definitions and study populations below.
+
+**Supplementary review by organism and primary syndrome.** The Paper 1 review shows all observed combinations. Divide symptomatic episodes by living person-years and multiply by 100 to measure symptomatic incidence. Use symptomatic episodes for the percentages ever severe, ever septic, seen for care, prescribed an antibiotic for the episode or dying from any cause during the episode. Sepsis can occur without an ordinary symptom flag. The all-acquisition screens above remain separate. We highlight combinations where at least half of 1,000 or more eligible episodes have severe symptoms, sepsis or admission in urinary, skin and soft-tissue, respiratory or gastrointestinal disease. This is a prompt to examine the clinical spectrum. It does not add a hold, target or score.
+
+The admission percentage uses symptomatic episodes acquired outside hospital. To assess population burden, divide the number of such episodes with a first admission by **all living person-years** and multiply by 1,000. We report the ordinary and treatment-triggered rates separately. The drug share divides treatment-triggered entries by the sum of the two routes for the same episodes. One hospital entry can appear against more than one active episode, and the admission can be for a different indication. Figure 16 counts distinct entries separately. A change in the admission percentage can reflect a change in the number of mild episodes even when the population burden rises.
 
 If half or fewer of the informative resistance contrasts in either direction are correctly ordered, hold for review of the pattern. Flag misses over 20 percentage points outside Figure 2 ranges for review of sample size, measurement, drug coverage and reference quality. Review individual treatment starts and switches against information actually available at the decision, paying attention to concurrent indications and permitted reserve exceptions. Aggregate AST timing cannot establish whether the prescriber used a result. Check treatment response in controlled simulations before final selection. Verify suspected problems against independent runs of the same settings and independent seeds. Document any clinical exception and the justification for retaining or rejecting the candidate. Never reweight a run to conceal a discrepancy.
 
@@ -3090,9 +3096,9 @@ See: [§6.1 Treatment initiation](#61-treatment-initiation-deciding-to-start-ant
 | hospitalization_base_log_odds | -10.4 |
 | hospitalization_log_odds_per_age_year | 0.02 |
 | hospitalization_log_odds_sepsis | 13 |
-| hospitalization_log_odds_symptomatic_infection | 8.5 |
+| hospitalization_log_odds_symptomatic_infection | 7.5 |
 | hospitalization_log_odds_serious_resistance_test_positive | 2 |
-| hospitalization_symptomatic_infection_level_threshold | 3.75 |
+| hospitalization_symptomatic_infection_level_threshold | 4.25 |
 | hospital_recovery_rate_per_day | 0.28 |
 | hospital_max_days | 30 |
 | hospital_prevent_discharge_with_sepsis | 1 |
@@ -3358,22 +3364,22 @@ See: [§3.1 Community acquisition](#31-community-acquisition), [§4.2 Infection 
 
 | Bacteria | Acq log-odds | Init level | Δ level/day | Max level | Microb clr/day | Microb vs inf | Drug cess prob | Sx threshold | Sx delay (d) | Sepsis onset log-odds | Mech-less rev rate | Community human-profile probability | Hosp prune % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| acinetobacter_baumannii | -18 | 0.01 | 0.55 | 5 | 0.1 | 8 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.3 | 75 |
+| acinetobacter_baumannii | -18 | 0.01 | 0.55 | 5 | 0.1 | 8 | 0.0075 | 0.5 | 1 | -4 | 4e-4 | 0.3 | 75 |
 | citrobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.08 | 9.8 | 0.0045 | 0.5 | 1 | -4.8 | 4e-4 | 0.35 | 65 |
 | enterobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.07 | 10.6 | 0.0045 | 0.5 | 1 | -1.3 | 4e-4 | 0.3 | 75 |
 | enterococcus_faecalis | -17.2 | 0.01 | 0.48 | 5 | 0.003 | 11 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.8 | 75 |
 | enterococcus_faecium | -17.5 | 0.01 | 0.48 | 5 | 0.008 | 8.5 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.8 | 75 |
-| escherichia_coli | -11.8 | 0.01 | 0.5 | 5 | 0.005 | 6.3 | 0.025 | 0.5 | 1 | -9 | 4e-4 | 0.75 | 50 |
+| escherichia_coli | -11.1 | 0.01 | 0.5 | 5 | 0.005 | 6.3 | 0.025 | 0.5 | 1 | -9 | 4e-4 | 0.75 | 50 |
 | klebsiella_pneumoniae | -14.9 | 0.01 | 0.52 | 5 | 0.03 | 7.4 | 0.0075 | 0.5 | 1 | -5 | 4e-4 | 0.45 | 75 |
 | morganella_spp. | -17.2 | 0.01 | 0.48 | 5 | 0.1 | 10 | 0.0045 | 0.5 | 1 | -5.9 | 4e-4 | 0.35 | 65 |
 | proteus_spp. | -16.1 | 0.01 | 0.5 | 5 | 0.08 | 8.5 | 0.0045 | 0.5 | 1 | -5 | 4e-4 | 0.35 | 65 |
 | serratia_spp. | -17.3 | 0.01 | 0.48 | 5 | 0.1 | 10 | 0.0045 | 0.5 | 1 | -1.5 | 4e-4 | 0.3 | 65 |
 | p_stuartii | -17.5 | 0.01 | 0.5 | 5 | 0.09 | 8.7 | 0.0045 | 0.75 | 1 | -10.5 | 4e-4 | 0.35 | 65 |
-| pseudomonas_aeruginosa | -16 | 0.01 | 0.55 | 5 | 0.12 | 7.7 | 0.0075 | 0.8 | 1 | -1 | 4e-4 | 0.3 | 75 |
+| pseudomonas_aeruginosa | -16 | 0.01 | 0.55 | 5 | 0.12 | 7.7 | 0.0075 | 0.8 | 1 | -4 | 4e-4 | 0.3 | 75 |
 | stenotrophomonas_maltophilia | -18 | 0.01 | 0.45 | 5 | 0.2 | 7 | 0.0045 | 0.9 | 2.5 | -6.1 | 4e-4 | 0.3 | 75 |
 | staphylococcus_aureus | -12.9 | 0.01 | 0.6 | 5 | 0.05 | 7.1 | 0.015 | 0.5 | 1 | -7.7 | 4e-4 | 0.8 | 65 |
 | staphylococcus_epidermidis | -16.7 | 0.01 | 0.35 | 4 | 0.002 | 13.5 | 0.0045 | 1 | 3 | -6.3 | 4e-4 | 0.5 | 65 |
-| streptococcus_pneumoniae | -12.4 | 0.01 | 0.6 | 5 | 0.05 | 7 | 0.015 | 0.5 | 1 | -8 | 4e-4 | 0.95 | 50 |
+| streptococcus_pneumoniae | -12.4 | 0.01 | 0.6 | 5 | 0.05 | 7 | 0.015 | 0.5 | 1 | -8.5 | 4e-4 | 0.95 | 50 |
 | salmonella_enterica_serovar_typhi | -17.3 | 0.01 | 0.45 | 5 | 0.003 | -8 | 0.0045 | 0.5 | 1 | -5.5 | 4e-4 | 0.95 | 20 |
 | salmonella_enterica_serovar_paratyphi_a | -16.1 | 0.01 | 0.45 | 5 | 0.15 | -1 | 0.0045 | 0.5 | 1 | -7.9 | 4e-4 | 0.75 | 20 |
 | invasive_non-typhoidal_salmonella_spp. | -17.1 | 0.01 | 0.5 | 5 | 0.12 | 3.2 | 0.0045 | 0.5 | 1 | -6.5 | 4e-4 | 0.3 | 65 |
@@ -10166,11 +10172,11 @@ Log-odds terms enter the indicated calculation additively. An intercept gives th
 | `hospitalization_log_odds_per_age_year` | `0.02` | Change in admission log-odds for each year of age. |
 | `hospitalization_log_odds_sepsis` | `13.0` | Admission log-odds added when the person has sepsis. |
 | `hospitalization_log_odds_serious_resistance_test_positive` | `2.0` | Admission log-odds added for a reported positive result on the organism’s serious-resistance marker. |
-| `hospitalization_log_odds_symptomatic_infection` | `8.5` | Admission log-odds added when a symptomatic infection meets the severity criterion. |
+| `hospitalization_log_odds_symptomatic_infection` | `7.5` | Admission log-odds added when a symptomatic infection meets the severity criterion. |
 | `hospitalization_max_days` | `30.0` | Stay length in days that triggers discharge once discharge is allowed. A clinical restriction can extend the stay. |
 | `hospitalization_prevent_discharge_with_sepsis` | `1.0` | Switch controlling whether sepsis blocks discharge. |
 | `hospitalization_recovery_rate_per_day` | `0.28` | Daily chance of discharge while eligible to leave hospital. |
-| `hospitalization_symptomatic_infection_level_threshold` | `3.75` | Centre of the severe-symptom threshold distribution for general episodes. Fixed threshold for H. pylori and MDR-TB. |
+| `hospitalization_symptomatic_infection_level_threshold` | `4.25` | Centre of the severe-symptom threshold distribution for general episodes. Fixed threshold for H. pylori and MDR-TB. |
 | `serious_illness_baseline_admission_probability` | `0.10` | Probability of serious underlying illness for the age and region component of ordinary admissions. |
 | `serious_illness_infection_admission_probability` | `0.05` | Probability of concurrent serious underlying illness for the excess admissions associated with infection. |
 | `serious_illness_duration_days` | `30` | Duration of elevated background mortality in whole days starting on admission. Discharge leaves the expiry day unchanged. |
@@ -11823,7 +11829,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `acinetobacter_baumannii_log_odds_young_adult` | `0.2` | Replaces the default acquisition age term for the young adult group. |
 | `acinetobacter_baumannii_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `acinetobacter_baumannii_microbiome_clearance_probability_per_day` | `0.1` | Daily baseline probability that carriage of this organism ends. |
-| `acinetobacter_baumannii_sepsis_baseline_log_odds` | `-0.8` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
+| `acinetobacter_baumannii_sepsis_baseline_log_odds` | `-4.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `acinetobacter_baumannii_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `acinetobacter_baumannii_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `acinetobacter_baumannii_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
@@ -12054,7 +12060,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `escherichia_coli_acquisition_log_odds_baseline` | `-11.8` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `escherichia_coli_acquisition_log_odds_baseline` | `-11.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `escherichia_coli_base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `escherichia_coli_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection draws its profile from the model’s human reservoir. |
 | `escherichia_coli_drug_cessation_probability` | `0.025` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
@@ -12424,7 +12430,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `pseudomonas_aeruginosa_log_odds_microbiome_vs_infection` | `7.7` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `pseudomonas_aeruginosa_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `pseudomonas_aeruginosa_microbiome_clearance_probability_per_day` | `0.12` | Daily baseline probability that carriage of this organism ends. |
-| `pseudomonas_aeruginosa_sepsis_baseline_log_odds` | `-1.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
+| `pseudomonas_aeruginosa_sepsis_baseline_log_odds` | `-4.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `pseudomonas_aeruginosa_sepsis_death_log_odds_override` | `0.7` | Adjustment to sepsis death log-odds. The largest applicable organism adjustment is added once per person. |
 | `pseudomonas_aeruginosa_symptom_onset_base_log_odds` | `-1.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `pseudomonas_aeruginosa_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
@@ -12654,7 +12660,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_pneumoniae_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `streptococcus_pneumoniae_microbiome_clearance_probability_per_day` | `0.05` | Daily baseline probability that carriage of this organism ends. |
 | `streptococcus_pneumoniae_pediatric_sepsis_log_odds` | `0.9` | Extra sepsis onset log-odds for this organism after day 28 through age 18, added to the general age term. |
-| `streptococcus_pneumoniae_sepsis_baseline_log_odds` | `-8.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
+| `streptococcus_pneumoniae_sepsis_baseline_log_odds` | `-8.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `streptococcus_pneumoniae_symptom_onset_base_log_odds` | `1.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `streptococcus_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `streptococcus_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |

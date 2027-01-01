@@ -33,9 +33,12 @@ use a clean checkout with Rust and Cargo. Run the following from its root.
 
 ```bash
 .venv-docs/bin/python model_description/v3/update_parameter_appendix.py
+.venv-docs/bin/python model_description/v3/update_parameter_appendix.py --check
 git diff -- model_description/v3/MODEL_DESCRIPTION.md
 ```
 
+The updater also refreshes the severe-symptom threshold and its range in section 4.
+The `--check` option compares these values and all of Appendix B without writing.
 The updater runs `cargo run --locked --quiet --bin dump_parameter_appendix`
 for B.1–B.11. It then builds [B.12](MODEL_DESCRIPTION.md#b12-complete-amr-configuration-inventory)
 from [the model inputs](../../inputs/amr-config.toml), keeping the section names,

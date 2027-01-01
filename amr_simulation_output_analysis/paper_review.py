@@ -8,9 +8,10 @@ import logging
 from pathlib import Path
 
 if __package__:
-    from . import clinical_checks, paper_score as scoring, parse_calibration
+    from . import clinical_checks, episode_pathways as ep, paper_score as scoring, parse_calibration
 else:
     import clinical_checks
+    import episode_pathways as ep
     import paper_score as scoring
     import parse_calibration
 
@@ -92,6 +93,79 @@ def _coverage(score):
                  "uses acquisition setting. Figure 15 reports its own descriptive WHO comparison.")
 
 
+def _share(n, denominator):
+    if not denominator:
+        return "—"
+    pct = 100 * int(n) / int(denominator)
+    return "<0.01%" if 0 < pct < .01 else f"{pct:.2f}%"
+
+
+def _separation(score, previous):
+    """Raw numbers of informative contrasts, independent of the group-weighted score."""
+    def counts(run, axis):
+        pairs = [p for p in run.patterns if axis is None or p.axis == axis]
+        known = [p for p in pairs if p.high.value is not None and p.low.value is not None]
+        direction = sum(p.high.value > p.low.value for p in known)
+        full = sum(p.high.value - p.low.value >= p.high.low - p.low.high - 1e-9 for p in known)
+        return (len(known), len(pairs) - len(known), direction, full, _share(full, len(known)))
+
+    rows = []
+    headers = ("Contrast", "Observed", "Missing", "Correct direction", "Full gap", "Full gap (%)")
+    if previous:
+        headers += (f"Full gap (%) · {previous.run_id}",)
+    for axis, label in ((0, "Classes within organisms"), (1, "Organisms within classes"), (None, "Combined")):
+        row = (label, *counts(score, axis))
+        if previous:
+            row += (counts(previous, axis)[-1],)
+        rows.append(row)
+    return Table("Resistance differences", headers, rows,
+                 "Full gap requires the right direction and at least the distance between the nearest "
+                 "ends of the two reference ranges. Each observed contrast counts once here. "
+                 "The score still uses partial credit and equal weighting of eligible groups.")
+
+
+def _site_tables(cohort):
+    """Describe the same symptomatic cohorts as Figure 16 using unrounded counts."""
+    def rates(label, row):
+        n = int(ep.count(row, "symptomatic_community"))
+        admitted = int(ep.count(row, "symptomatic_admitted"))
+        ordinary = int(ep.count(row, "admitted_ordinary"))
+        drug = int(ep.count(row, "admitted_drug"))
+        per_thousand = tuple(f"{v * 1000 / cohort.years:.4g}" for v in (admitted, ordinary, drug))
+        return (label, f"{n:,}", f"{admitted:,}", _share(admitted, n), *per_thousand, _share(drug, admitted))
+
+    headers = ("Site", "Eligible", "Admitted", "Admitted (%)", "Total / 1,000 PY",
+               "Ordinary / 1,000 PY", "Drug / 1,000 PY", "Drug share of admissions")
+    note = ("Eligible episodes became symptomatic and were acquired outside hospital. "
+            "Each contributes at most its first admission. PY means living person-years in the whole population. "
+            "A single admission can involve several infections. A treatment-triggered entry can relate to another indication.")
+    by_site = [rates(site, cohort.cells[:, i].sum(axis=0)) for i, site in enumerate(ep.SITES)]
+    yield Table("Symptomatic episodes involving admission", headers, by_site, note)
+
+    clinical, routes = [], []
+    for site, organism, row in clinical_checks.site_groups(cohort):
+        label = f"{site} · {organism}"
+        n = int(ep.count(row, "symptomatic"))
+        outcomes = tuple(_share(ep.count(row, key), n) for key in (
+            "severe", "symptomatic_sepsis", "symptomatic_attended", "symptomatic_prescribed", "symptomatic_deaths"
+        ))
+        route = rates(label, row)
+        flags = clinical_checks.site_flags(site, row)
+        clinical.append((label, ", ".join(flags) or "—", f"{n:,}", f"{100*n/cohort.years:.4g}",
+                         *outcomes, route[3]))
+        routes.append(route)
+    yield Table("Symptomatic illness by organism and primary site",
+                ("Site and organism", "Review", "Symptomatic", "Per 100 PY", "Severe", "Sepsis",
+                 "Consulted", "Prescribed", "Died", "Admitted"), clinical,
+                "Outcomes use symptomatic episodes, except admission which uses the community subset. "
+                "Deaths include any cause while the episode was active. Outcomes can overlap. "
+                "Review highlights outcomes reaching 50% with at least 1,000 eligible episodes in urinary, "
+                "skin, respiratory and gastrointestinal illness. These prompts add no holds or points. "
+                "Rows include every observed pair. A dash in a percentage means no denominator.", fold=True)
+    yield Table("Admission routes by organism and primary site",
+                ("Site and organism", *headers[1:]), routes, note, fold=True)
+
+
 def tables(run, score, previous, *, sample=None, comparison_note=""):
     checks = list(clinical_checks.checks(run, score, sample))
     high = [c for c in checks if c.status in ("Hold", "Invalid")]
@@ -134,6 +208,10 @@ def tables(run, score, previous, *, sample=None, comparison_note=""):
                 "at the three primary sites, including those without ordinary symptoms. Admission uses "
                 "symptomatic episodes acquired outside hospital. GI means gastrointestinal.")
     yield _coverage(score)
+    if score.patterns:
+        yield _separation(score, previous)
+    if "episode_pathways" in run:
+        yield from _site_tables(run["episode_pathways"])
     if current is not None:
         yield from _changes(score, previous)
     outliers = [c for c in checks if c.area.startswith("Outlier · ")]

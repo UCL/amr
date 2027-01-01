@@ -14,7 +14,7 @@ from _md_to_html import Navigation, OUTPUT, SOURCE, render
 from parameter_descriptions import describe
 from update_parameter_appendix import (
     APPENDIX_B_HEADING, APPENDIX_C_HEADING, CONFIG_PATH, CONTENTS_ITEM, INVENTORY_ID,
-    INVENTORY_TITLE, config_entries, generate_complete_inventory, replace_appendix_block,
+    INVENTORY_TITLE, config_entries, generate_complete_inventory, replace_appendix_block, severity_row,
 )
 
 
@@ -62,6 +62,8 @@ class ManualTests(unittest.TestCase):
     def test_appendix_b_covers_every_config_key(self):
         config = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         manual = SOURCE.read_text(encoding="utf-8")
+        centre = config["parameters"]["hospital_and_travel"]["hospitalization_symptomatic_infection_level_threshold"]
+        self.assertIn(severity_row(centre), manual)
         contents, rest = manual.split(APPENDIX_B_HEADING, 1)
         self.assertEqual(contents.count(CONTENTS_ITEM), 1)
         appendix, following = rest.split(APPENDIX_C_HEADING, 1)

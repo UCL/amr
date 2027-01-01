@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from collections import defaultdict
 from pathlib import Path
 import re
@@ -171,10 +172,30 @@ def replace_appendix_block(document_text: str, appendix_markdown: str) -> str:
     return prefix + appendix_markdown.rstrip() + "\n\n" + document_text[stop:]
 
 
+def severity_row(centre: float) -> str:
+    width = min(.75, max(0., centre))
+    return (f"| Severe-symptom threshold | Uniform around the configured centre of {centre:g}, "
+            f"half-width {width:g} | One draw per general episode, giving {centre-width:g}–{centre+width:g}. "
+            "The half-width cannot exceed a non-negative centre. |")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Check the parameter tables without writing.")
+    args = parser.parse_args()
     existing_text = MODEL_DESCRIPTION_PATH.read_text(encoding="utf-8")
+    settings = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     updated_text = replace_appendix_block(existing_text, generate_appendix_markdown())
+    if settings != tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8")):
+        raise RuntimeError("The configuration changed while generating the manual. Run the updater again.")
+    centre = settings["parameters"]["hospital_and_travel"]["hospitalization_symptomatic_infection_level_threshold"]
+    updated_text, count = re.subn(r"^\| Severe-symptom threshold \|.*$", severity_row(centre),
+                                  updated_text, flags=re.MULTILINE)
+    if count != 1:
+        raise RuntimeError("Expected exactly one severe-symptom threshold row in the manual.")
     if updated_text != existing_text:
+        if args.check:
+            raise SystemExit("The V3 parameter tables or severity description need refreshing.")
         if existing_text != MODEL_DESCRIPTION_PATH.read_text(encoding="utf-8"):
             raise RuntimeError("The manual changed during generation. Run the updater again.")
         MODEL_DESCRIPTION_PATH.write_text(updated_text, encoding="utf-8", newline="\n")
