@@ -143,11 +143,10 @@ fn print_heading() {
     println!("## Appendix B — Parameter Reference");
     println!();
     println!(
-        "These tables show selected defaults resolved by Rust from \
-              [the committed configuration](../../inputs/amr-config.toml) when this appendix \
-              was generated. For an individual run use its saved inputs and effective \
-              configuration. The [refresh instructions](README.md#refresh-appendix-b) \
-              describe how to update these tables."
+        "The tables give the settings used by the model with the [supplied input \
+         file](../../inputs/amr-config.toml). For a particular simulation, check the inputs \
+         and settings saved with that run. The [instructions for reproducing the \
+         tables](README.md#refresh-appendix-b) explain how to generate this appendix."
     );
     println!();
 }
@@ -161,9 +160,10 @@ fn print_global_scalars(store: &amr_project::config::ParameterStore) {
     println!("### B.1 Global Scalar Parameters");
     println!();
     println!(
-        "Scalar parameters that govern cross-cutting model behaviour. \
-              Grouped thematically; each row gives the parameter name and its \
-              default value."
+        "A scalar is a single number. These tables group the model-wide settings by topic \
+         and give the exact name and default value of each parameter. In the parameter \
+         names, `prob` means probability, `mult` means multiplier and `log_odds` refers to \
+         the natural logarithm of the odds."
     );
     println!();
     println!(
@@ -892,9 +892,9 @@ fn print_drug_properties(store: &amr_project::config::ParameterStore) {
     println!("### B.2 Drug Properties");
     println!();
     println!(
-        "Properties of the {} catalogue entries. Retapamulin is retained for indexing only (§6.2). The introduction time step is measured in days \
+        "Properties of the {} catalogue entries. Retapamulin is retained for indexing only (§6.2). The day of introduction is counted \
          from 1 January 1930. The class codes come from the simulation's drug catalogue \
-         and are defined in [Appendix A.3](#a3-drug-classes-39-internal-classes-mirroring-the-live-drugclass-enum).",
+         and are defined in [Appendix A.3](#a3-drug-classes).",
         DRUG_SHORT_NAMES.len()
     );
     println!();
@@ -911,14 +911,14 @@ fn print_drug_properties(store: &amr_project::config::ParameterStore) {
     let headers = &[
         "Drug",
         "Class code",
-        "Intro (days)",
-        "Init level",
-        "t½ (days)",
-        "2× dose mult",
+        "Day introduced",
+        "Initial drug level",
+        "Half-life (days)",
+        "Double-dose multiplier",
         "Spectrum",
-        "Tox hazard",
-        "Tox t½ (days)",
-        "Microbiome disrupt",
+        "Toxicity death hazard per unit of drug level",
+        "Toxicity half-life (days)",
+        "Microbiome disruption",
     ];
     let mut rows = Vec::new();
     for (d_idx, &drug) in DRUG_SHORT_NAMES.iter().enumerate() {
@@ -968,19 +968,19 @@ fn print_bacteria_properties(store: &amr_project::config::ParameterStore) {
 
     let headers = &[
         "Bacteria",
-        "Acq log-odds",
-        "Init level",
-        "Δ level/day",
-        "Max level",
-        "Microb clr/day",
-        "Microb vs inf",
-        "Drug cess prob",
-        "Sx threshold",
-        "Sx delay (d)",
+        "Baseline acquisition log-odds",
+        "Initial bacterial level",
+        "Daily change in level",
+        "Maximum level",
+        "Daily carriage clearance probability",
+        "Carriage vs infection log-odds adjustment",
+        "Daily probability of stopping treatment",
+        "Symptom onset threshold",
+        "Delay to symptoms (days)",
         "Sepsis onset log-odds",
-        "Mech-less rev rate",
-        "Community human-profile probability",
-        "Hosp prune %",
+        "Reversion rate without a mechanism (inactive)",
+        "Probability of sampling a human resistance profile in the community",
+        "Reduction in sampling weight for susceptible hospital strains (%)",
     ];
     let mut rows = Vec::new();
     for (idx, &bacteria) in BACTERIA_LIST.iter().enumerate() {
@@ -1028,7 +1028,7 @@ fn print_drug_bacteria_matrix(store: &amr_project::config::ParameterStore) {
     );
     println!();
 
-    let headers = &["Bacteria", "Drug", "Potency (no R)", "Init multiplier"];
+    let headers = &["Bacteria", "Drug", "Potency without acquired resistance", "Prescribing preference multiplier"];
     let mut rows = Vec::new();
     for (b_idx, &bacteria) in BACTERIA_LIST.iter().enumerate() {
         for (d_idx, &drug) in DRUG_SHORT_NAMES.iter().enumerate() {
@@ -1055,8 +1055,9 @@ fn print_regional_parameters(store: &amr_project::config::ParameterStore) {
     println!("### B.5 Regional Parameters");
     println!();
     println!(
-        "Region-level scalars (applicable to all bacteria) and the per-region \
-              per-bacteria acquisition log-odds adjustments."
+        "The first table gives adjustments that apply to all organisms in a region. The \
+         second gives additional adjustments to the log-odds of acquiring each organism in \
+         each region."
     );
     println!();
     println!(
@@ -1067,18 +1068,18 @@ fn print_regional_parameters(store: &amr_project::config::ParameterStore) {
     println!();
 
     // Region scalars
-    println!("#### Region Scalars");
+    println!("#### Regional adjustments for all organisms");
     println!();
     let headers = &[
         "Region",
-        "Travel mult",
-        "Cessation mult",
+        "Travel multiplier",
+        "Treatment stopping multiplier",
         "Mortality log-odds",
         "Sepsis recovery log-odds",
-        "Sepsis mort mult",
-        "Testing mult",
-        "Abx init log-odds",
-        "Hosp log-odds",
+        "Sepsis mortality multiplier",
+        "Testing multiplier",
+        "Log-odds of starting antibiotics",
+        "Hospital admission log-odds",
     ];
     let mut rows = Vec::new();
     for (idx, &region) in REGION_VARIANTS.iter().enumerate() {

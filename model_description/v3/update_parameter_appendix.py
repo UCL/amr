@@ -39,7 +39,7 @@ GROUPS = {
     "organism": ("Organism settings", "An organism-specific intercept replaces the corresponding default. Other terms can be additive. See [Section 3](#3-infection-acquisition)."),
     "drug": ("Drugs and organism pairs", "Potency describes baseline activity. The initiation multiplier weights drug choice after identification. A `before_YEAR` value applies up to the stated year, excluding that year."),
     "effects": ("Mechanism effects", "The class codes are listed in Appendix A.3. An explicit class value takes precedence over its general value where the effect applies."),
-    "pairs": ("Organisms and mechanisms", "The values describe simulated events and profile assignments. The model also applies eligibility and context rules. See [Section 7](#7-resistance-dynamics)."),
+    "pairs": ("Organisms and mechanisms", "The values describe simulated events and how resistance profiles are assigned. The model also applies eligibility and context rules. See [Section 7](#7-resistance-dynamics)."),
     "transfer": ("Ordered transfer pairs", "The organism before `_to_` is the donor in the model. The reverse direction has its own entry. See [Section 9](#9-horizontal-gene-transfer-hgt)."),
     "historical": ("Inactive and conditional settings", "These read-only entries either have no effect in the baseline simulation or apply only under the conditions described below."),
 }
@@ -115,9 +115,9 @@ def generate_complete_inventory() -> str:
         f"The [configuration file](../../inputs/amr-config.toml) contains **{total:,} entries** "
         f"across **{sections} named sections** and the top-level `format_version` key. "
         "Use the links below or search for the exact key with **Ctrl+F**.", "",
-        "Each table shows the values as written in the TOML file, including trailing zeros. "
+        "TOML is the text format of the settings file. The tables preserve all digits, including trailing zeros. "
         "Underscores group digits. For a specific simulation, check its saved inputs "
-        "and effective run settings. A missing override can inherit a default, whereas an explicit "
+        "and effective run settings. If an optional setting is omitted, the model can use a default. An explicit "
         "zero is a supplied value.", "",
         "| Go to | Entries |", "| --- | ---: |",
     ]

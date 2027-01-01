@@ -1,26 +1,19 @@
 # Modelling antimicrobial resistance in bacterial infections
 
-**Supplementary methods**
-
-This individual-based simulation follows people through bacterial infection, antibiotic treatment, recovery and death. It describes how antibiotic exposure and carriage of resistant bacteria shape patterns of antimicrobial resistance across six world regions from 1930 to 2025.
-
-[One simulated day](#11-framework-structure) sets out the order of events. The examples of [recovery and recurrence](#clinical-example) and [treatment decisions](#course-example) illustrate how the model distinguishes symptoms, bacterial clearance and the information available to a prescriber.
-
-The appendices list the [organisms, drugs and resistance mechanisms](#appendix-a-bacteria-drugs-mechanisms-and-enums), [parameter values](#appendix-b-parameter-reference), [output definitions](#appendix-c-output-specification) and [individual-level variables](#appendix-d-individual-level-variable-dictionary).
-
 ## Contents
 
 1. [Overview](#1-overview)
+    - [What happens to one person each day](#11-framework-structure)
 2. [Population and Demographics](#2-population-and-demographics)
-    - [Persistent sexually transmitted infections](#persistent-stis)
 3. [Infection Acquisition](#3-infection-acquisition)
 4. [Clinical Progression](#4-clinical-progression)
+    - [Persistent sexually transmitted infections](#persistent-stis)
 5. [Diagnostic Testing](#5-diagnostic-testing)
 6. [Antibiotic Treatment](#6-antibiotic-treatment)
     - [Indications and concurrent infections](#treatment-indications)
     - [When a drug stops](#course-stopping)
     - [Response, failure and the restart window](#course-restart)
-    - [Antibiotic exposure for H. pylori and TB](#external-treatment)
+    - [Antibiotic exposure for H. pylori and tuberculosis](#external-treatment)
     - [Planned short courses and single administrations](#sti-plans)
 7. [Resistance Dynamics](#7-resistance-dynamics)
 8. [Microbiome and Carriage](#8-microbiome-and-carriage)
@@ -29,9 +22,10 @@ The appendices list the [organisms, drugs and resistance mechanisms](#appendix-a
 11. [Potential future model uses](#11-potential-future-model-uses)
 12. [Limitations](#12-limitations)
 
-- [Appendix A — Bacteria, Drugs, Mechanisms and Enums](#appendix-a-bacteria-drugs-mechanisms-and-enums)
+- [Terms and abbreviations](#terms-and-abbreviations)
+- [Appendix A — Bacteria, antibiotics, resistance mechanisms and model categories](#appendix-a-bacteria-drugs-mechanisms-and-enums)
 - [Appendix B — Parameter Reference](#appendix-b-parameter-reference)
-    - [B.1 Global Scalar Parameters](#b1-global-scalar-parameters)
+    - [B.1 Model-wide parameter values](#b1-global-scalar-parameters)
     - [B.2 Drug Properties](#b2-drug-properties)
     - [B.3 Bacteria Properties](#b3-bacteria-properties)
     - [B.4 Drug–Bacteria Potency Matrix](#b4-drugbacteria-potency-matrix)
@@ -58,88 +52,78 @@ The appendices list the [organisms, drugs and resistance mechanisms](#appendix-a
 
 ## 1. Overview
 
-The simulation follows infections caused by 40 bacterial categories. Antibiotic use for [*H. pylori* and tuberculosis](#external-treatment) contributes to each person's drug exposure, although the model does not simulate the clinical course of those two infections.
-
-The table summarises the distinctions needed to interpret the results.
-
-| Process | Interpretation |
-|---|---|
-| Infection and recovery (§4) | Symptoms may resolve before bacteria clear. [Bloodstream involvement](#bloodstream-involvement-and-clinical-evidence) may develop and resolve during an infection at another site. |
-| Consultation and prescribing (§§5–6) | A consultation may end without a prescription. Reassessment, diagnosis, drug selection and [hospital discharge](#discharge-eligibility) are separate decisions. |
-| Profile sampling (§3.4) | The model samples resistance profiles from circulating bacteria and keeps a local archive of profiles observed in the past. |
-| Clinical status and mortality (§§2, 4 and 10) | [Serious underlying illness](#serious-illness) can raise [background mortality](#101-background-mortality) after symptoms resolve or an infection clears. |
-| Reporting (Appendices C and D) | The model records population outcomes daily. Individual [infection journeys](#c5-infection-journey-logs) show how clinical observations and treatment decisions relate to the underlying infection. |
+This individual-based simulation follows people through bacterial infection, antibiotic treatment, recovery and death. It describes how antibiotic exposure and carriage of resistant bacteria shape patterns of antimicrobial resistance (AMR) across the world from 1930 to 2025.
 
 ### 1.1 Framework structure
 
-The model reconstructs the emergence of resistance over time. Its main outcomes include infection incidence, antibiotic use, resistance, sepsis and mortality. Evaluation of a specific policy would require additional evidence and assessment of uncertainty (§11).
+The model updates each person's health, infections and antibiotic use every day. The chance of an event depends on that person's circumstances at the time. For example, a person with persistent symptoms may seek care, start treatment and recover before the infection has cleared. The order in which the model considers these events matters.
 
-The simulation covers 1930–2025 inclusive, with 365 days per year and 35,040 daily steps. The [input file](../../inputs/amr-config.toml) specifies 50 million people, including those born during the simulation. Each run uses a randomly selected seed and an automatically determined number of workers. The run manifest records both. The [run guide](../../README.md) describes how to execute the simulation.
+The [baseline simulation](../../inputs/amr-config.toml) covers 1930–2025, with 365 days per year and 35,040 simulated days in total. The 50 million people include those born during the study period. Population totals therefore vary as people are born and die.
 
-The baseline scenario has policy identifier 0. When a simulation starts at a later date, the model generates a fresh population for that date.
+Each person has an age, a region of residence, a current location and a history of illness and treatment. Some characteristics are shared by all of a person's infections. Others, such as the level of bacteria at an infection site and the day symptoms began, are specific to each infection. [Appendix D](#appendix-d-individual-level-variable-dictionary) lists these variables and explains when they change.
 
-The framework tracks 40 active bacterial categories in 42 fixed catalogue positions, 61 prescribable antibiotics in 62 fixed positions (39 internal drug classes), and 46 resistance mechanisms. The population is distributed across 6 world regions (North America, Europe, Asia, Oceania, South America, Africa), each with distinct epidemiological, travel, hospitalisation, and healthcare profiles.
+The model follows infections caused by 40 bacterial categories. It also includes antibiotics used to treat [*H. pylori* and tuberculosis](#external-treatment) without simulating the course of those infections. Together these account for the 42 entries in the organism tables. Of the 62 antibiotics listed, 61 can be prescribed. The model groups them into 39 classes and represents 46 resistance mechanisms. The six regions are North America, Europe, Asia, Oceania, South America and Africa.
 
-The framework aims to capture how bacterial resistance in one individual can affect risk in others in the same region (and accounts for movement between regions). It does not model infection spread dynamically. The model generates infection incidence from configured organism, region, age, carriage, vaccination, care-setting, sanitation-era and selected organism-era terms. Immunodeficiency changes several downstream clinical risks, but the acquisition formula has no direct immunodeficiency term (Section 3.1).
+The model distinguishes **whether someone acquires an infection** from **which resistance mechanisms the bacteria carry**. The risk of acquiring an infection depends on the organism, age, region, carriage, vaccination, hospital stay and historical period (§3). For resistance, the model uses information from other infections with the same organism in the region (§3.4). It does not identify who transmitted an infection to whom. Immunodeficiency affects the course of illness and treatment but has no direct term in the equation for acquiring infection.
 
-The simulation advances in discrete daily steps. Each simulated day, every living person in the population is processed through a sequence of mechanistic rules. These rules govern the events that can happen to a person on any given day and include:
+The main outcomes are infection incidence, antibiotic use, resistance, sepsis and mortality. The following sections describe how the model represents each of these processes.
 
 - Demographic processes (ageing, births, background mortality)
-- Infection acquisition from community, hospital, or endogenous sources
+- Acquisition of infection in the community or in hospital, including infection with bacteria the person already carries
 - Infection progression, including potential development of sepsis
-- Diagnostic testing — bacterial identification followed by antimicrobial susceptibility testing
-- Antibiotic initiation, continuation, and cessation
-- Resistance emergence via de novo mutation or horizontal gene transfer
+- Diagnostic testing to identify the bacterium and assess which antibiotics might work
+- Starting, continuing, changing and stopping antibiotics
+- Emergence of resistance during an infection or carriage, and transfer of resistance genes between bacteria
 - Mortality from infection, sepsis, or drug toxicity
 
-**One simulated day.** The model applies the steps below in the same order every day, so an earlier step can change what happens later that day. [Appendix D](#d3-daily-update-rules) describes each rule in more detail. The step numbers here refer to the order of events within a single day.
+**What counts as an infection?** Several related concepts are important when following one person over time.
 
 - **Infection episode.** Each person can have one episode of each bacterium at a time. Symptoms may come and go within that episode. Neither their return nor secondary bloodstream involvement counts as a new acquisition.
-- **Active or fading.** An episode is active above a bacterial level of 0.001 and fading at a positive level of 0.001 or less. A fading episode loses symptoms and diagnostic results but can rebound.
+- **Active or fading.** An episode is active above a bacterial level of 0.001 and fading at a positive level of 0.001 or less. The model no longer counts a fading infection as active. Its bacterial level can rise again.
 - **Residual infection.** A previously symptomatic episode still has a positive bacterial level and currently has neither symptoms nor sepsis. It can be active or fading. An infection that has never caused symptoms is a separate case.
-- *Carriage*: the person carries a bacterium without being ill from it (§8).
-- *Mechanism*: a property that protects a bacterium from certain drugs (§7.1). A *profile* is a set of mechanisms found together.
-- *Main strain*: the predominant strain of an infection, also called the majority strain (§§3.4 and 7). A mechanism can also be present in only a minority of the infecting bacteria (§7.3).
+- **Carriage.** Bacteria are present without causing illness at the site of carriage. A person may carry an organism and also have an infection with it at another site (§8).
+- **Resistance mechanism and resistance profile.** A mechanism is a property of a bacterium that reduces the activity of one or more antibiotics. A resistance profile is the set of acquired mechanisms present together. A strain can have no acquired mechanisms and still be naturally less susceptible to a drug (§6.5).
+- **Predominant strain.** The main strain accounts for the majority of the infecting bacteria. A resistance mechanism may be present only in a minority. This distinction affects how resistance is represented in the person and which resistance profiles can be assigned to new infections (§§3.4 and 7).
 
-The steps are:
+**One simulated day.** The model applies the following rules in a fixed order every day. A decision can use only information available at that point. For example, a test result reported after the treatment decision can first affect prescribing the next day. The numbers correspond to the [daily rules in Appendix D](#d3-daily-update-rules).
 
-1. **Opening record.** Before anything changes, the model notes the main-strain profile of each active infection, with the person's current region and care setting. Step 12 uses these notes.
+1. **Resistance at the start of the day.** For each active infection, the model records the resistance profile of the predominant strain, the organism, the region and whether the person is in hospital. These observations contribute to step 12.
 2. **Vaccination, age and immune state.** People who joined the population at the end of the previous day can be vaccinated. Everyone becomes one day older. Immunodeficiency can then begin or end.
-3. **Hospital and travel.** Temporary serious illness windows expire. An ordinary admission can reveal [serious underlying illness](#serious-illness). People can be discharged, and trips can then start or end.
+3. **Hospital care and travel.** The model checks whether any period of increased mortality risk from serious illness has ended. It considers admission and discharge. An admission can reveal [serious underlying illness](#serious-illness). Trips between regions can then begin or end.
 4. **Medical contact and new sepsis.** Sepsis ends in infections that faded on the preceding day. For each general episode the model checks for a consultation or reassessment before considering sepsis onset. Sepsis can prompt urgent assessment that same day, including when it returns after a brief recovery (§§4.3 and 6.1).
-5. **Current treatment and drug levels.** External components reaching their planned end date release their indication. The model checks existing courses against the evidence available this morning and makes any ordinary stopping decisions (§6.2). Each continuing drug returns to its standard level. Stopped drugs decay according to their half-lives (§6.3).
-6. **Treatment decisions.** Response and restart checks precede routine prescribing. A successful switch or withdrawal after failure takes priority over restarting, and a successful restart takes priority over routine selection. Continuing the same drug preserves its start date. An unsuccessful attempt leaves the routine route available if there is a reason to prescribe. External treatment starts are considered last, before toxicity.
+5. **Continuing treatment and drug levels.** The model checks whether planned treatment for tuberculosis or *H. pylori* has ended. For each antibiotic, it considers the clinical information available that morning and whether treatment should stop (§6.2). The level of a continuing drug returns to its prescribed level. After stopping, the amount remaining in the body declines according to the drug's half-life (§6.3).
+6. **Treatment decisions.** The model assesses response to treatment and whether to restart a recently stopped drug. A change or withdrawal after treatment failure takes priority over restarting, which takes priority over routine prescribing. Continuing the same antibiotic preserves its start date. Routine prescribing remains possible if an earlier decision did not lead to a change and there is a reason to treat. The model considers new courses for tuberculosis and *H. pylori* last.
 7. **Toxicity and microbiome disruption.** Both are updated from the new drug levels. If the risk of death from toxicity is above the stopping threshold, the current drug with the most accumulated toxicity is stopped (§6.7).
 8. **Death and recovery from sepsis.** Causes of death are checked in the order sepsis, drug toxicity, infection without sepsis and background (§10). The first that applies is the only cause, and the person takes no further part in the day. Survivors can then recover from sepsis.
-9. **Carriage and new infections.** For each bacterium without an episode in the person, carriage can begin, change or end, and a new infection can begin. The chance of infection depends on carriage as it was before this step. A possible infection first receives its profile (§3.4). Current drugs can then prevent it (§6.8). Otherwise the episode begins.
-10. **Resistance and drug effect.** This step applies to episodes that began before today. Mechanisms can pass between the infection and carriage of the same bacterium (§8.2). New mechanisms can emerge, and mechanisms can spread to the main strain (§7.3). The effect of the drugs on the infection is then calculated. The sepsis observer checks current treatment against this activity before step 11 can clear the infection.
+9. **Carriage and new infections.** For each organism with which the person has no continuing infection, carriage can begin, change or end. The risk of infection that day depends on carriage at the start of this step. The model assigns a resistance profile to the bacteria in a possible new infection (§3.4). If current antibiotics prevent the infection, no episode starts (§6.8).
+10. **Resistance and drug effect.** This step applies to episodes that began before today. Mechanisms can pass between the infection and carriage of the same bacterium (§8.2). New mechanisms can emerge, and mechanisms can spread to the main strain (§7.3). The effect of the drugs on the infection is then calculated. For sepsis, the model records whether treatment was effective before the infection can clear in step 11.
 11. **Testing and course of infection.** This step applies to every episode, including one that began today. Testing comes first, followed by the chance that the immune system controls or clears the infection. The main strain can then lose mechanisms that no drug favours (§7.4). Finally the infection level changes, symptoms can begin, resolve or recur, and the episode can fade or end.
-12. **Gene transfer and end of the day.** Mechanisms can pass between different bacteria in the same person (§9). Follow-up checks that are due are recorded. People due to be born join the population and follow the rules from tomorrow. The library of circulating profiles (§3.4) is refreshed from the notes made in step 1, and the day's results are completed.
+12. **Gene transfer and end of the day.** Mechanisms can pass between different bacteria in the same person (§9). Follow-up checks that are due are recorded. People due to be born join the population and follow the rules from tomorrow. The model updates the local sample of circulating resistance profiles (§3.4) using the observations from step 1 and calculates daily totals.
 
-This order has four consequences:
+**How timing affects interpretation**
 
 - A new infection goes through step 11 on the day it begins. It reaches steps 4 and 10 on the next day.
 - A test result that becomes ready in step 11 can first influence treatment on the next day.
 - An urgent consultation triggered by new sepsis can affect mortality that day. It cannot change the onset event that prompted it. Hospital admission after a treatment decision also enters the mortality assessment (§10.2).
-- A new infection, or a change in the main strain, is first noted in step 1 of the next day. It can enter the library at the end of that day.
+- A new infection, or a change in the main strain, is first noted in step 1 of the next day. It can contribute to the sample of resistance profiles at the end of that day.
 
 Results are counted at different points of the day (§C.2).
 
-**Stochastic processes.** The model samples events such as infection, testing, treatment and death. A different seed or worker count can change the trajectory. For a replay, retain the source code, effective seed, actual worker count, model inputs, configuration and run manifest. A single trajectory cannot quantify variability between runs or uncertainty in the parameters, evidence and model structure.
+**Chance events.** The rules often determine a probability. For example, a daily probability of 0.20 means that, on average, about 20 in every 100 people in the same circumstances experience the event that day. The model makes a random choice for each eligible person or episode. We call this a *draw*. Repeating the simulation with the same parameters can therefore give slightly different results. This is called stochastic variation.
 
 **Interpreting the parameter set.** The paper describes one parameter set. We compare simulated outcomes with observations across several domains (§12.1). Agreement with observations used to inform the parameter values does not establish independent predictive validity.
 
-**Evidence and uncertainty.** Section 12.1 describes the review-informed reference estimates. They draw on antibiotic consumption studies, resistance surveillance and estimates of disease burden, including WHO GLASS, ECDC EARS-Net, CDC AR Threats and GRAM/GBD. The strength and applicability of the evidence vary across outcomes. A single parameter set cannot quantify parameter uncertainty. Policy analyses will need to address that uncertainty alongside stochastic variation and uncertainty about data sources and model structure.
+**Evidence and uncertainty.** The [review-informed estimates](#121-review-informed-reference-estimates-and-calibration) draw on antibiotic consumption studies, resistance surveillance and estimates of disease burden. They include data from the World Health Organization (WHO), the European Centre for Disease Prevention and Control (ECDC), the US Centers for Disease Control and Prevention (CDC), the Global Research on Antimicrobial Resistance (GRAM) project and the Global Burden of Disease (GBD) study. The applicability of the evidence varies across outcomes. Variation between runs with the same parameters does not measure uncertainty in the parameters, data sources or model structure.
 
 
 ### 1.2 Document structure
 
-The document is organised to follow the progression of an individual through the simulation:
+The sections follow the course of an infection and explain how events in individuals contribute to population outcomes. The [guide to terms and abbreviations](#terms-and-abbreviations) brings together the definitions used across sections.
 
 | Section | Content |
 |---------|---------------|
 | **2. Population** | Who the simulated people are — age, sex, region, and the modelled immunodeficiency state |
-| **3. Infection Acquisition** | How people catch bacteria (epidemiology — incidence, risk factors, hospital vs community) |
+| **3. Infection Acquisition** | How infection risk varies by organism, age, region, carriage and hospital status |
 | **4. Clinical Progression** | What happens once infected — symptoms, syndromes, sepsis |
 | **5. Diagnostic Testing** | When and how bacteria and resistance are identified |
 | **6. Antibiotic Treatment** | How drugs are started, chosen, dosed, and stopped (empiric and targeted prescribing) |
@@ -168,7 +152,7 @@ This section describes the virtual people in the model — who they are, where t
 
 The population is created at day 0 (representing the calendar year 1930). Each individual is assigned:
 
-- **Age.** A joint region and age-band draw is followed by a draw of an integer age in days within the band. Negative ages represent future births. A person reaching zero enters the population at the close of that step and first participates in ordinary disease rules on the next step. Some future births fall beyond the run horizon.
+- **Age.** The model selects an age group and region together, then assigns age in whole days within that group. For people due to be born later, a negative age indicates the number of days until birth. The person joins the population at the end of the day on which their age reaches zero. The usual rules for illness apply from the next day. Some births fall after the simulation ends.
 - **Birth sex**: Male or female, assigned with equal probability.
 - **Region**: Sampled from demographic weights reflecting the global population distribution.
 
@@ -187,7 +171,7 @@ A **Citation / source** column usually indicates evidence for the presence, dire
 
 *UN DESA Population Division (2024) provides the demographic context. The percentages use the configured sampling weights.*
 
-These are model sampling weights, not a literal census reconstruction of any single year. The difference between the two columns arises because the configured negative-age weights also shape future births over the simulation horizon. Their broad regional ordering is informed by the United Nations World Population Prospects 2024 (UN DESA Population Division, 2024). The table describes initial sampling probabilities, not achieved regional population shares or age profiles among survivors in later years.
+These are model sampling weights, not a literal census reconstruction of any single year. The difference between the two columns arises because the configured negative-age weights also shape future births over the simulated period. Their broad regional ordering is informed by the United Nations World Population Prospects 2024 (UN DESA Population Division, 2024). The table describes initial sampling probabilities, not achieved regional population shares or age profiles among survivors in later years.
 
 The regions differ in antibiotic availability, hospital capacity, testing rates, and the prevalence of specific pathogens. A person's region shapes nearly every aspect of their simulated clinical journey.
 
@@ -238,7 +222,7 @@ Pregnancy is not currently represented as a separate maternal immunologic state 
 
 At initialisation each cohort member has a 5% probability of an immunodeficiency state, controlled by `immunosuppression_startup_seed_fraction`. This includes people assigned a future birth date.
 
-For someone without immunodeficiency the two onset inputs, 0.00005 and 0.00006, sum to a daily onset probability of 0.00011. The engine then assigns the type according to age. The probability of a chronic episode is 0.30 through the first birthday, 0.20 thereafter through age 18, 0.40 after 18 through age 65 and 0.60 above 65. These boundaries include the exact birthday in the younger band. See [Appendix B.9](#b9-immunodeficiency-sex-and-vaccination-parameters) and the [life event rules](../../src/engine_v3/lifecycle.rs).
+For someone without immunodeficiency the two onset inputs, 0.00005 and 0.00006, sum to a daily onset probability of 0.00011. The model then assigns the type according to age. The probability of a chronic episode is 0.30 through the first birthday, 0.20 thereafter through age 18, 0.40 after 18 through age 65 and 0.60 above 65. These boundaries include the exact birthday in the younger band. See [Appendix B.9](#b9-immunodeficiency-sex-and-vaccination-parameters) and the [life event rules](../../src/engine_v3/lifecycle.rs).
 
 These immunodeficiency probabilities should be read as part of a **composite infection-vulnerability state**, not as literal prevalence estimates of formal immunodeficiency diagnoses. The model therefore aggregates classic immunodeficiency, transplant medicine, chemotherapy-related neutropenia, advanced HIV, frailty, and other clinically important causes of impaired host defence into one tractable state variable (Fishman JA, 2007; Taplitz RA et al., 2018).
 
@@ -259,7 +243,7 @@ The table below summarises all the ways immunosuppression changes a person's tra
 
 Clinically, severely immunocompromised patients often also receive broader empiric antibiotic cover, sometimes extending to agents such as carbapenems or aminoglycosides because of opportunistic pathogens, resistant organisms, repeated prior antibiotic exposure, and heavier healthcare contact. The model does not encode a separate immunodeficiency-specific bonus for broad-spectrum drug selection. Instead, that real-world tendency is captured indirectly through the model's general empiric preference for broader-spectrum therapy, increased testing, higher sepsis risk, higher hospitalization exposure, and a small constrained prophylaxis pool for some immunocompromised hosts.
 
-**Log-odds.** Many sections describe probabilities on the log-odds (logit) scale. In parameter names, `log_odds` can also denote the effect of a covariate. An additive change in log-odds is a log odds ratio.
+**Probabilities, odds and log-odds.** For a probability `p`, the odds are `p / (1 − p)`. A probability of 0.20 therefore corresponds to odds of 1 to 4. The log-odds (logit) are the natural logarithm of the odds. The **intercept** gives the starting log-odds at the reference conditions. The model adds adjustments for that person's characteristics and converts the result to a probability. In parameter names, `log_odds` can describe either a starting value or an adjustment. An adjustment of 0.69 approximately doubles the odds. For an initial probability of 20%, doubling the odds gives a probability of about 33%.
 
 - A probability of 50% corresponds to log-odds of 0.
 - Negative log-odds mean the event is unlikely (log-odds of −2 ≈ 12% probability; −4 ≈ 2%).
@@ -276,7 +260,7 @@ Given the concentration of resistant organisms, broad-spectrum antibiotic use, a
 
 | Factor | Log-odds contribution | Interpretation |
 |--------|----------------------|---------------|
-| Baseline | −10.4 | Daily admission intercept before age, region and clinical adjustments |
+| Baseline | −10.4 | Starting log-odds of admission each day before age, region and clinical adjustments |
 | Age | +0.02 per year | Older patients are progressively more likely to be admitted |
 | Severe symptomatic infection | +8.5 | Severe symptoms increase the chance of admission. Each general episode has its own bacterial-level threshold (§4.2). |
 | Sepsis | +13.0 | Sepsis is a strong driver of admission, producing near-immediate inpatient escalation in most cases |
@@ -284,7 +268,7 @@ Given the concentration of resistant organisms, broad-spectrum antibiotic use, a
 | Regional healthcare access | Varies | Uses the region of residence. |
 
 
-Starting a new course can also lead to admission. The rule distinguishes drugs requiring inpatient management from drugs eligible for outpatient parenteral antimicrobial therapy (OPAT). The latter have a probabilistic admission rule and do not themselves prevent discharge (§6.2).
+Treatment can also lead to admission. Some drugs require hospital care under the model rules. Others can be given by injection or infusion outside hospital. This is called **outpatient parenteral antimicrobial therapy (OPAT)**. Starting one of these drugs can lead to admission with a specified probability. Continuing it does not by itself prevent discharge (§6.2).
 
 A planned single administration for an uncomplicated genital presentation does not trigger admission solely to give the drug. See [§6.2](#sti-plans).
 
@@ -314,7 +298,7 @@ An illness first recorded on day $D$ raises background mortality on days $D$ thr
 
 A mild urinary infection, an asymptomatic infection or residual bacteria after clinical recovery do not, by themselves, prevent discharge. Secondary bloodstream involvement enters this decision through the evidence available to the clinician. This rule is a proxy for clinical stability. It uses the current severity category and site without requiring a measured downward trend.
 
-Once eligible, a patient has a daily discharge probability of 0.28. The earliest discharge is the day after admission. The 30-day fallback applies only when eligible. A patient still ineligible after 30 days remains in hospital until eligibility returns. Losing eligibility cancels the scheduled discharge. The mean wait of about 3.6 eligible days applies to the daily probability alone. Clinical recovery, antibiotic cessation, discharge and complete bacterial clearance can occur on different days.
+Once eligible, a patient has a daily discharge probability of 0.28. The earliest discharge is the day after admission. The rule allowing discharge after 30 days applies only when the person is eligible. A patient still ineligible after 30 days remains in hospital until eligibility returns. Losing eligibility cancels the scheduled discharge. The mean wait of about 3.6 eligible days applies to the daily probability alone. Clinical recovery, antibiotic cessation, discharge and complete bacterial clearance can occur on different days.
 
 For example, a person in hospital with a urinary infection can become eligible for discharge while still taking an oral antibiotic. If symptoms have resolved, a residual level of 0.25 counts towards active infection prevalence but does not prevent discharge. Concurrent sepsis or a drug requiring hospital care would still keep the person in hospital. Hospital status is assessed before the day's ordinary stopping decisions, so stopping the last blocking drug can first allow discharge the next day.
 
@@ -324,7 +308,7 @@ Hospital access varies substantially across regions. The model uses regional mod
 
 | Region | Modifier | Interpretation | Citation / source |
 |--------|----------|---------------|-------------------|
-| Europe | +0.6 | Highest access (universal healthcare systems) | WHO UHC fact sheet, 2025; World Bank, `SH.MED.BEDS.ZS` |
+| Europe | +0.6 | Highest access (universal healthcare systems) | WHO universal health coverage (UHC) fact sheet, 2025; World Bank, `SH.MED.BEDS.ZS` |
 | North America | +0.5 | Good access | WHO UHC fact sheet, 2025; World Bank, `SH.MED.BEDS.ZS` |
 | Oceania | +0.4 | Good access in developed areas | WHO UHC fact sheet, 2025; World Bank, `SH.MED.BEDS.ZS` |
 | Asia | 0.0 | Reference baseline (mixed access) | WHO UHC fact sheet, 2025; World Bank, `SH.MED.BEDS.ZS` |
@@ -334,7 +318,7 @@ Hospital access varies substantially across regions. The model uses regional mod
 
 These modifiers should be read as a qualitative ordering of effective hospital access rather than literal estimates of admission probabilities. The ranking is consistent with broad cross-country differences in service coverage and infrastructure documented by WHO's universal health coverage monitoring framework and the World Bank's hospital-bed indicator, which show persistent between-country variation in effective access to care and inpatient capacity even as global service coverage has improved over time (World Health Organization UHC fact sheet, 2025; World Bank, `SH.MED.BEDS.ZS`).
 
-Negative values mean patients are *less* likely to be admitted — not because they are less sick, but because hospital bed capacity is limited. This matters for AMR because patients who cannot access hospital care may not receive appropriate antibiotics or diagnostics, whereas international sepsis-care programmes have associated better structured in-hospital and ICU bundle delivery with lower hospital mortality (Evans L et al., 2021; Levy MM et al., 2010).
+Negative values mean patients are *less* likely to be admitted — not because they are less sick, but because hospital bed capacity is limited. This matters for AMR because patients who cannot access hospital care may not receive appropriate antibiotics or diagnostics, whereas international sepsis-care programmes have associated better structured delivery of a set of sepsis care measures on hospital wards and in intensive care units (ICUs) with lower hospital mortality (Evans L et al., 2021; Levy MM et al., 2010).
 
 
 **Nosocomial (hospital-acquired) risks:**
@@ -353,7 +337,7 @@ Hospital status enters three distinct logistic calculations. It adds 0.262 to ba
 
 ### 2.5 Travel
 
-Since international travel is a well-established vector for AMR importation — as illustrated by ESBL-producing *E. coli* acquired by European travellers in South and South-East Asia (Arcilla MS et al., 2017) — the framework needs a cross-region mixing mechanism.
+Since international travel is a well-established vector for AMR importation — as illustrated by extended-spectrum beta-lactamase (ESBL)-producing *E. coli* acquired by European travellers in South and South-East Asia (Arcilla MS et al., 2017) — the framework needs a cross-region mixing mechanism.
 
 The framework simulates this by giving each person a daily probability of travelling to another region (`0.0002` per day).  Travel frequency varies by region of origin, reflecting real-world patterns:
 
@@ -373,21 +357,21 @@ These multipliers are intended as a semi-quantitative ranking of cross-region mi
 
 Travel can begin only at home and outside hospital. The model samples a destination other than the person's home region from an origin-specific distribution. The scheduled visit lasts 30 days, counting the departure day as day one. The destination affects acquisition and drug availability while the person is away.
 
-**Age and location during travel.** The acquisition rule uses the effective region on the day of exposure. It applies that region's organism and age adjustments. A visitor and a resident with the same modelled acquisition context therefore use the same acquisition calculation. The engine does not assign a separate traveller-specific hazard on the basis of their origin. Residence continues to determine several other quantities, including the regional terms for sepsis onset and recovery.
+**Age and location during travel.** The acquisition rule uses the region where the person is staying on the day of exposure. It applies that region's organism and age adjustments. A visitor and a resident with the same modelled acquisition context therefore use the same acquisition calculation. A visitor's region of origin does not add a separate risk of acquisition. Residence continues to determine several other quantities, including the regional terms for sepsis onset and recovery.
 
 ---
 
 
 ## 3. Infection Acquisition
 
-This section describes how people in the model acquire bacterial infections. A person can acquire bacteria from three main sources: the community (e.g., food, water, close contacts), the hospital environment (e.g., ventilators, catheters, other patients), or their own body (bacteria they are already carrying asymptomatically can flare into active infection). The model captures all three pathways, but it does so through a deliberately compressed acquisition architecture that preserves the main epidemiological distinctions needed for long-run AMR policy analysis rather than every route-specific exposure mechanism.
+People in the model can acquire bacteria in the community, in hospital or from bacteria they already carry. For each organism the model first determines whether a new infection could occur that day. It then assigns the possible infection a resistance profile and checks whether antibiotics the person is already taking prevent the infection from becoming established.
 
-The production `CurrentDemography` initialisation starts with no active infections, no carriage and an empty circulating-profile library; infections and carriage are introduced by the daily acquisition rules. `SyntheticStress`, which is used for internal stress tests and benchmarks rather than the production scientific trajectory, deliberately pre-seeds infection and carriage records. This distinction matters when interpreting early-run resistance: an empty profile library contributes no sampled profile, although separately configured exogenous floors can still introduce mechanisms.
+At the start of the simulation no one is infected or carrying bacteria. There are therefore no circulating resistance profiles to sample. As the simulation progresses, the daily rules generate infections and carriage. Resistance can also be present in infections from sources outside the local human population (§7.7).
 
 
 ### 3.1 Community acquisition
 
-A person can have concurrent infections with different bacteria. For a given bacterium, any positive infection level blocks a new episode, even while the level is at or below the clinical threshold (§4.2). Only after the old record retires can the same person acquire that organism again. For an eligible pair the following factors enter the daily acquisition calculation.
+A person can have concurrent infections with different bacteria. For a given bacterium, any positive infection level blocks a new episode, even while the level is at or below the clinical threshold (§4.2). The person can acquire that organism again once the infection has cleared. The following factors determine the daily probability of a new infection in an eligible person.
 
 - **Baseline acquisition rate** for the specific bacterium — some bacteria (e.g., *E. coli*) cause infections far more frequently than others (e.g., *L. monocytogenes*)
 - **Region** — infection rates vary by geography due to climate, sanitation, and population density
@@ -412,7 +396,7 @@ For bacterium $b$, the daily probability is the logistic transform of the additi
 
 #### Vaccination
 
-The model stores a vaccination flag for each person and organism. On the first active day of an entering cohort, it uses that year's rollout probability for each available vaccine before acquisition. Protection applies to infection and carriage. The model does not simulate waning, boosters or catch-up campaigns.
+For each organism, the model records whether the person has been vaccinated. On the first active day of an entering cohort, it uses that year's rollout probability for each available vaccine before acquisition. Protection applies to infection and carriage. The model does not simulate waning, boosters or catch-up campaigns.
 
 The vaccine layer currently supports four bacterial vaccines:
 
@@ -428,7 +412,7 @@ Vaccination affects acquisition in two places:
 - **Infection acquisition**: if an individual is vaccinated against bacterium *b*, the model adds `log_odds_vaccinated` for that bacterium to the infection-acquisition log-odds.
 - **Microbiome / carriage acquisition**: the same log-odds adjustment is applied when modelling asymptomatic carriage acquisition.
 
-Each target bacterium has its own `{bacterium}_log_odds_vaccinated` value (table above); the global fallback `log_odds_vaccinated = -2.0` applies only to a bacterium without its own value. The organism-specific effects in the table are model-scale parameters, not direct estimates of clinical vaccine efficacy for a single product, serotype, endpoint, or dosing schedule. This distinction is particularly important because the model represents all *H. influenzae*, rather than Hib alone, and applies the pertussis effect to acquisition even though acellular pertussis vaccination can protect against disease more strongly than against colonisation. Vaccination does **not** directly modify bacterial growth after infection has started, symptom onset, sepsis progression, mortality, treatment choice, or transmission. It is therefore best interpreted as a static reduction in susceptibility rather than a full immune-history or herd-immunity model.
+Each target bacterium has its own `{bacterium}_log_odds_vaccinated` value (table above); the default `log_odds_vaccinated = -2.0` applies only to a bacterium without its own value. The organism-specific effects in the table are model-scale parameters, not direct estimates of clinical vaccine efficacy for a single product, serotype, endpoint, or dosing schedule. This distinction is particularly important because the model represents all *H. influenzae*, rather than Hib alone, and applies the pertussis effect to acquisition even though acellular pertussis vaccination can protect against disease more strongly than against colonisation. Vaccination does **not** directly modify bacterial growth after infection has started, symptom onset, sepsis progression, mortality, treatment choice, or transmission. It is therefore best interpreted as a static reduction in susceptibility rather than a full immune-history or herd-immunity model.
 
 With the specified parameters, vaccination is active rather than dormant: each vaccine has a non-zero target birth-cohort coverage and a rollout duration.
 
@@ -447,7 +431,7 @@ These hospital-acquisition terms are best interpreted as semi-quantitative ranki
 
 EUROBACT-2 illustrates the importance of the denominator. The investigators enrolled adults with hospital-acquired bloodstream infection treated in intensive care ([Tabah A et al., 2023](https://doi.org/10.1007/s00134-022-06944-2)). The distribution of organisms in this cohort describes the mix among severe cases. Estimating the probability of acquisition would also require the total time at risk across all eligible patients, including those who remained uninfected.
 
-For pathogens whose transmission is overwhelmingly sexual or foodborne, the configuration makes hospital acquisition extremely unlikely through large negative hospital log-odds. It does not apply a categorical route override: if one of these rare acquisition draws is accepted while the person is hospitalised, the model records the episode as hospital-acquired and uses the hospital resistance-profile stratum. A diagnosis in hospital is not itself reclassified; the acquisition-setting flag records the person's care setting at the accepted acquisition transition.
+For predominantly sexual or foodborne infections the model assigns a very low probability of acquisition in hospital. If infection does occur during a hospital stay, the model counts it as hospital-acquired and uses the hospital rules for sampling a resistance profile. The setting is determined when the infection begins. An infection acquired in the community and diagnosed after admission remains community-acquired.
 
 
 ### 3.3 Carrier-derived infection
@@ -455,7 +439,7 @@ For pathogens whose transmission is overwhelmingly sexual or foodborne, the conf
 Asymptomatic carriage (see Section 8) can give rise to endogenous infection when commensal organisms transition to an active infection site. This pathway is important for AMR because:
 
 - The carried bacteria may already be resistant (having been selected by previous antibiotic courses)
-- A person who already carries the organism can contribute to the incoming infection profile. This is a separate draw from sampling a circulating profile.
+- If a person already carries the organism, resistance mechanisms in carriage can contribute to the new infection. The model assesses this possibility separately from the selection of a circulating resistance profile.
 
 #### Disruption-associated C. difficile progression
 
@@ -476,14 +460,7 @@ are constrained nonnegative when loaded. Zero disruption, coefficient, or cap
 therefore disables the additional contribution. The defaults are exploratory
 model coefficients; their empirical adequacy has not been established.
 
-The term is evaluated only for the exact *C. difficile* carrier state used by
-the infection acquisition probability. It is added after the ordinary
-same-organism carriage term and before the logistic conversion, using the same
-keyed infection-acquisition draw. The updated disruption reservoir is visible,
-but carriage acquired later in the same daily update is not. This contribution
-does not change carriage acquisition or clearance, other organisms, resistance
-inheritance, treatment, existing-therapy prevention, state shape, or draw
-multiplicity.
+The model applies this adjustment only if the person already carries *C. difficile* when it assesses the chance of infection. It adds the adjustment to the log-odds after accounting for carriage of the same organism and then calculates a single probability of acquisition. The calculation includes today's change in microbiome disruption. Carriage acquired later that day can first affect the calculation tomorrow. The adjustment applies only to infection with *C. difficile*. It does not change the rules for carriage, resistance, treatment or prevention by antibiotics.
 
 <a name="cdi-recurrence"></a>
 
@@ -499,7 +476,7 @@ $$
 
 The extra probability is zero outside this period. This temporary susceptibility represents unobserved factors that can persist after illness. It is an opportunity for renewed infection and cannot force symptoms, a diagnosis or a prescription. Its provisional coefficients are structural assumptions. The ordinary hospital term continues to affect new acquisitions only through the usual equation. The additional opportunity does not require recorded carriage and has its own random draw, independent of the general acquisition sampler.
 
-An existing, clinically recovered record above 0.001 may lose immune control and resume the usual progression. The opportunity cannot create a second owner or replace its resistance profile. Where the original infection has completely cleared, the model offers at most one new acquisition for that organism and person on a given day. A simultaneous ordinary opportunity takes precedence. The same profile sampling, antibiotic prevention, symptom and care rules then apply. A new symptomatic episode ends the current susceptibility window. A later recovery can start another. An episode classified as a new acquisition need not reflect acquisition of a new strain. Spores, strain identity, toxins and direct transmission are outside this representation.
+If the person has recovered clinically but the bacterial level remains above 0.001, loss of immune control can allow the same infection to progress again. This does not start a second episode or replace the resistance profile. Where the original infection has completely cleared, the model offers at most one new acquisition for that organism and person on a given day. A simultaneous ordinary opportunity takes precedence. The usual rules for sampling a resistance profile, prevention by antibiotics, symptom development and care then apply. A new symptomatic episode ends the current susceptibility window. A later recovery can start another. An episode classified as a new acquisition need not reflect acquisition of a new strain. Spores, strain identity, toxins and direct transmission are outside this representation.
 
 #### Inheritance from existing carriage
 
@@ -515,105 +492,105 @@ The first draw applies to the whole candidate. If it succeeds, a separate draw i
 
 ### 3.4 Resistance at acquisition
 
-A draw under §3.1 creates a **candidate**. The model assembles the incoming profile before it knows whether existing therapy will prevent that infection. The source routes below describe simulation categories. They do not trace contacts between named people.
+A **resistance profile** is the combination of acquired resistance mechanisms present together in a strain of a particular bacterium. **Sampling a resistance profile** means choosing one of these combinations at random, with the probabilities described below, for a possible new infection. It does not mean collecting a specimen from a patient. A *candidate* is a possible infection before the model has checked whether current treatment prevents it (§6.8).
 
-![Assembly of a candidate infection profile](../resistance_profile_at_acquisition.svg)
+![How the model assigns a resistance profile to a possible infection](../resistance_profile_at_acquisition.svg)
 
-*Figure 3a. Profile assembly.* The diagram ends before prevention. A candidate that fails the prevention check contributes no accepted infection, even if a profile was sampled. The hospital path also checks its local archive as described below.
+*Figure 3a. Assigning a resistance profile.* The model considers resistance circulating locally, resistance from external sources and carriage in the same person. The diagram ends before the check for prevention by antibiotics. If treatment prevents the infection, it does not contribute to incidence.
 
-**Step 1 — Stored library of circulating resistance profiles and prevalence tracking**
+**Step 1 — Estimate which resistance profiles are circulating locally**
 
-The [profile reservoir](../../src/engine_v3/profile_reservoir.rs) has a separate library for each effective region, current care setting and organism. The model records the opening state of active infections above `INFECTION_EPS` before the day's clinical updates. Each contributes its majority profile, including an empty profile where appropriate. A continuing infection can contribute on successive days. The sample therefore represents infection-days. A new infection can contribute only at a later opening snapshot.
+The model keeps a [sample of circulating resistance profiles](../../src/engine_v3/profile_reservoir.rs) for each organism, region and care setting (hospital or community). We call this sample the **library**. At the start of each day, each active infection with a bacterial level above 0.001 contributes the resistance profile of its predominant strain. This includes strains with no modelled resistance mechanisms. The same infection can contribute on several days, so this sample represents infection-days. A new infection can first contribute on the morning after it begins.
 
-The model gives each fresh observation a keyed random priority and retains the highest priorities across workers, up to 1,000 per stratum. This samples observations across the whole stratum without giving each worker an equal quota.
+For each combination of organism, region and care setting, the model takes a random sample of up to 1,000 observations from that day. Every eligible observation in the group has the same chance of selection.
 
-At refresh, the model stochastically rounds the number of old entries to retain, selects survivors uniformly and fills vacancies from the merged fresh sample. Both retention settings are 0.999. That gives an existing entry a marginal half-life of about 693 refreshes. This describes memory in the library, separate from the duration of carriage in a person.
+At each update, the model retains a randomly selected fraction of the existing observations and fills the remaining places from the day's sample. The expected fraction retained in both settings is 0.999 (99.9%). After about 693 updates, any one entry has a 50% chance of remaining in the library. This describes how long an observation can influence the model. It says nothing about how long a person carries the bacterium.
 
-![Daily refresh of the circulating profile library and its separate archive](../resistance_profile_library_lifecycle.svg)
+![Daily refresh of the sample of circulating resistance profiles and its separate archive](../resistance_profile_library_lifecycle.svg)
 
-*Figure 3b. Library refresh.* Reading from left to right, the day's collection uses opening observations. The archive sees the merged fresh sample before retention can discard any of those entries. Only the current library supplies the prevalence used in prescribing.
+*Figure 3b. Updating the sample of resistance profiles.* The model checks the day's sample for mechanisms it has not seen locally before adding observations to the library. A separate **archive** preserves resistance profiles containing these mechanisms. Only the library contributes to estimates of current resistance used in prescribing.
 
-**Local persistence.** For each region, organism and setting, the model remembers the first complete profile in the merged fresh sample to represent each previously unrecorded mechanism. It stores distinct profiles once. When several first observations coincide, their priority order decides which one is recorded. This also works when the current library is full. The archive can supply a later draw even after all current profiles have disappeared.
+**What the archive contains.** The first time a mechanism appears in the daily sample for a given organism, region and care setting, the model saves the complete resistance profile in which it appeared. If several observations qualify on the same day, their random order determines which resistance profile is saved. Each distinct resistance profile is saved only once. It can contribute to later infections even if it disappears from the circulating sample.
 
-At a profile request, the model consults the archive of the **requested** setting first. For a non-empty archive and enabled sampling, its probability is `min(v / (n + v), cap)`, where `n` counts the active candidates selected under Step 3 before weighting. The defaults are `v = 10` and `cap = 0.10`. A successful draw returns one uniformly chosen distinct archived profile. Otherwise the model tries the current library. The archive itself contributes no entries to current prevalence estimates.
+**When the model uses the archive.** The model first considers the archive for the person's care setting. If it contains entries and archive sampling is enabled, the chance of selecting from it is `min(v / (n + v), cap)`. Here `n` is the number of circulating observations available under step 3 before weighting. The archive has the weight of `v = 10` observations, with a maximum probability of `cap = 0.10` (10%). Each distinct archived resistance profile is equally likely to be chosen. Otherwise the model uses the circulating sample.
 
-Because the stored profile library includes both resistant and susceptible profiles, the **prevalence** of resistance to any given drug can be estimated directly from it: for each stored profile, the model checks whether at least one recorded mechanism would affect that drug, and the resistant fraction across all stored profiles gives the current prevalence estimate. The same stored profile library therefore supplies both the profiles sampled at acquisition and the prevalence estimates used later by prescribing logic (Section 6).
+**Estimating local resistance for prescribing.** For a given antibiotic, the model counts the entries in the circulating sample that have at least one mechanism affecting that drug. Dividing this count by the total number of entries gives the estimated prevalence of resistance. Thus the same sample informs both the resistance profiles of new infections and the choice of treatment (§6).
 
-**Hospital sampling.** Hospital enrichment changes the weights of existing profiles in the active candidate pool. Let `R` and `S` denote counts with and without a represented mechanism, and let `p` be `hospital_resistance_prune_susceptible_percent` divided by 100. When `R > 0`, the probability of selecting a profile with a mechanism is `R / (R + (1 − p)S)`. For 10 such profiles, 90 empty profiles and `p = 0.5`, this is 10/55. The model samples the category directly, then a profile within that category. If all profiles are empty the draw is uniform, including at 100% pruning.
+**Hospital resistance profiles.** Hospital enrichment means giving greater weight to strains carrying a resistance mechanism when choosing among the available resistance profiles. Let `R` and `S` denote counts with and without a represented mechanism, and let `p` be `hospital_resistance_prune_susceptible_percent` divided by 100. When `R > 0`, the probability of selecting a resistance profile with a mechanism is `R / (R + (1 − p)S)`. For 10 resistance profiles with a mechanism, 90 with none and `p = 0.5`, this is 10/55. The model first chooses between these two groups and then selects a resistance profile at random within the group. If no entry has a resistance mechanism, all entries have equal weight even when `p = 1`.
 
-**Step 2 — Community dilution**
+**Step 2 — Choose the source of resistance for community infections**
 
-Clinical samples tend to over-represent resistant strains because susceptible infections are more likely to resolve quickly, generate less urgent microbiology, and be under-sampled in surveillance systems. To account for the fact that many community acquisitions are not drawn from the same resistant pool seen in clinical sampling, the model applies a per-bacterium **community resistance dilution factor** (`community_human_reservoir_profile_probability`). The term "dilution" is therefore a source-mixture shorthand, not a direct multiplier applied to resistance after a strain has been sampled.
+Clinical samples can over-represent resistant strains. Infections with susceptible bacteria may resolve before a specimen is collected, and some community infections arise from food, water or other sources. The model therefore assigns each organism a probability that a community infection will draw its resistance profile from human infections (`community_human_reservoir_profile_probability`).
 
-Operationally, the factor is the probability that a community-acquired infection is treated as coming from the local human circulating profile library. If the random check fails, sampling from that library is skipped and the acquisition enters the exogenous/no-profile path. Static environmental and dynamic ratchet probabilities may add mechanisms on that path; later pathways such as same-person carriage inheritance can also add mechanisms independently. The factor therefore limits how much local human AMR is inherited directly from the profile library. It is not intended to force every non-human source to be susceptible: organisms whose food-chain, wastewater, or human-faecal source already carries substantial resistance are assigned higher human-reservoir values, supported by explicit exogenous probabilities, or both. This dilution step is only applied to community-acquired infections; hospital-acquired infections are always treated as drawing from a human-associated circulating pool.
+This probability determines the source of resistance. For example, a value of 0.30 means that 30% of community infections are expected to follow the human source route in step 3. The remaining 70% follow the external source route in step 4. It does not mean that 30% of infections are resistant. In either case carriage in the same person can also contribute (§3.3). Infections acquired in hospital use the human source route.
 
 The factor is assigned by broad ecological category, reflecting the strength of each organism's link to the circulating human reservoir and to resistant exogenous reservoirs. The categories can overlap. The numerical ranges in the table describe model assumptions. They do not provide direct empirical estimates of the fraction of infections attributable to each source.
 
-| Category | Human-reservoir profile probability | Example bacteria | Interpretation |
+| Category | Probability of using resistance profiles from human infections | Examples | Interpretation |
 |----------|---------------:|------------------|-----------|
 | Environmental or waterborne | 0.30 | *A. baumannii*, *Pseudomonas*, *Stenotrophomonas*, *Burkholderia*, *Legionella*, *V. cholerae* | Community acquisition has a substantial exogenous component |
-| Food-, water-, or mixed exogenous acquisition | 0.30–0.95 | *Campylobacter*, iNTS, *Yersinia*, *Listeria*, *S. Typhi*, *S. Paratyphi*, *Shigella* | Food, water, animal, or other acquisition sources outside the current local human-infection profile library remain important, to differing degrees |
+| Food-, water-, or mixed exogenous acquisition | 0.30–0.95 | *Campylobacter*, invasive non-typhoidal *Salmonella* (iNTS), *Yersinia*, *Listeria*, *S. Typhi*, *S. Paratyphi*, *Shigella* | Food, water, animal, or other acquisition sources outside the sample of resistance profiles from local human infections remain important, to differing degrees |
 | Healthcare-associated | 0.30–0.80 | *C. difficile*, *Enterobacter*, *Citrobacter*, *Serratia*, *Morganella*, *Proteus*, *P. stuartii*, *S. epidermidis*, *K. pneumoniae*, *E. faecium*, *E. faecalis* | Community acquisitions retain a material exogenous component while resistance is amplified in hospitals; the two enterococci use 0.80 in the current configuration |
 | Endogenous flora or human-associated | 0.60–1.00 | *E. coli*, *S. aureus*, *S. pneumoniae*, *B. fragilis*, *H. influenzae* | Community strains substantially reflect recent human ecology |
-| Obligate human pathogen or STI | 1.00 | *N. gonorrhoeae*, *Chlamydia*, *Mycoplasma*, *Treponema*, *Bordetella* | The community source is treated as the human circulating reservoir |
+| Obligate human pathogen or sexually transmitted infection (STI) | 1.00 | *N. gonorrhoeae*, *Chlamydia*, *Mycoplasma*, *Treponema*, *Bordetella* | The community source is treated as the human circulating reservoir |
 
-The global fallback for `community_human_reservoir_profile_probability` is 0.30. Appendix B.3 lists the bacterium-specific values.
+The default value for `community_human_reservoir_profile_probability` is 0.30. Appendix B.3 lists the bacterium-specific values.
 
-**Step 3 — Select one complete profile on the human-reservoir route**
+**Step 3 — Select a complete resistance profile from human infections**
 
-Profiles preserve the co-occurrence of mechanisms within a sampled record. The active pool depends on the requested care setting. Its size enters the archive calculation in Step 1.
+Selecting a resistance profile as a whole preserves combinations of mechanisms observed together. The person's care setting determines which circulating observations are available. Their number also affects the probability of using the archive in step 1.
 
-**Community infection.** Use the local community pool when it has entries. Otherwise use the local hospital pool. After an unsuccessful archive draw, sample the selected pool uniformly.
+**Community infection.** Use the local community sample of resistance profiles. If it is empty, use the local hospital sample. If the archive supplies no resistance profile, each entry in the selected sample has an equal chance of being chosen.
 
-**Hospital infection.** With enrichment enabled, use the hospital pool alone if it contains a profile with a mechanism. Otherwise combine the hospital and community pools, using whichever is available if one is empty. This check depends on current contents and can recur later in a run. Apply the weighting in Step 1 only after an unsuccessful hospital archive draw. With pruning set to zero the ordinary setting-first sampler applies.
+**Hospital infection.** When hospital enrichment applies, the model uses the hospital sample alone if it contains a resistance profile with at least one mechanism. If it contains none, the model combines the hospital and community samples, using whichever is available if one is empty. The choice depends on the contents of the samples on that day. The model applies the weighting in step 1 only if the hospital archive supplies no resistance profile. When the reduction in sampling weight is zero, the model uses the hospital sample first and turns to the community sample if needed.
 
-**Carriage.** Carriage has a separate inheritance gate (§8.2). A hospital carriage request uses ordinary setting-first sampling without hospital enrichment. A sampled profile updates carriage only. A later infection can inherit from that carriage through §3.3.
+**Carriage.** The model separately determines whether a newly carried bacterium inherits a resistance profile (§8.2). For carriage acquired in hospital it uses the hospital sample first, without extra weighting for resistance. The selected resistance profile applies to carriage only. A later infection can inherit mechanisms from that carriage (§3.3).
 
-If neither active pool has an entry and the archive supplies none, this route contributes an empty profile. Subsequent candidate assembly can still use the person's existing carriage.
+If neither sample nor the archive supplies a resistance profile, this source contributes no mechanisms. Carriage of the organism in the same person can still contribute resistance.
 
-**Policy scope.** The model runs the baseline with `counterfactual_resistance_multiplier` fixed at 1.0 and makes no extra sampling draw for this gate.
+**Baseline assumption.** The parameter `counterfactual_resistance_multiplier` equals 1.0, so it leaves these probabilities unchanged.
 
 
 **Step 4 — Alternative community source**
 
-For a community candidate assigned to the exogenous route, the model uses the larger of the two configured contributions for each eligible mechanism (§7.7–7.8). This route is an alternative to sampling a human profile.
+For a community infection assigned to an external source, the model compares two probabilities for each eligible mechanism and uses the higher one (§§7.7–7.8).
 
 $$\text{effective floor} = \max(\text{environmental floor}, \text{ratchet floor})$$
 
-The **environmental floor** is configured only for selected bacteria-mechanism pairs and represents resistance maintained outside the local human circulating pool, for example in agricultural, food-chain, wastewater, or other exogenous reservoirs (see Section 7.7). The **ratchet floor** is dynamic and is derived from stepped historical peak values in the acquiring region's stored community profile library (see Section 7.8). Despite the word “floor,” both values are Bernoulli mechanism-assignment probabilities on each exogenous acquisition. They provide reseeding pressure but do not mathematically guarantee that resistance prevalence across all infections remains above the same percentage.
+The **environmental floor** is a probability specified for particular organisms and mechanisms. It represents resistance from sources such as agriculture, food or wastewater. The **ratchet floor** depends on the highest proportion of local community resistance profiles that contained the mechanism in previous annual assessments. Each probability applies to acquisition from an external source. Neither sets the minimum percentage of all infections that must be resistant.
 
-**Step 5 — Complete the candidate**
+**Step 5 — Include resistance from bacteria the person already carries**
 
-For the model's MDR/RR-TB stratum from 1966, the configured rifampicin rule applies to the prospective profile. A positive setting enables the rule. The value 0.90 is an enable condition in the implementation, not a separate 90% draw. See §5.4 for the scope of this stratum.
+Tuberculosis (TB) and *H. pylori* contribute antibiotic exposure through [separate treatment rules](#external-treatment). The model does not generate new infections with either organism through this sequence.
 
-The model then evaluates the same-person carriage contribution in §3.3. For a drug, the combined model effect of the applicable mechanisms in the full profile is
+The model considers resistance mechanisms in carriage of the same organism (§3.3). For each antibiotic, it then calculates the combined effect of all applicable mechanisms present in the infection, including those found only in a minority of the bacteria.
 
 $$\text{any\_r} = 1 - \prod_{m : \text{mechanism\_any}_m = \text{true}} (1 - e_m)$$
 
-where each term is the applicable enhancement for that drug (§7.2). The symbols in this equation describe logical membership. The program represents the set with a mask and shares derived drug values through a profile identifier ([Appendix D](#d2-state-and-observations)).
+Here `any_r` is the fraction of activity lost through acquired resistance. Each `e_m` is the effect of one applicable mechanism on that drug (§7.2). The product gives the fraction of activity remaining. A value of zero for `any_r` means that no modelled acquired mechanism reduces the drug's activity. The drug may still have little intrinsic activity against that organism (§6.5).
 
 **Step 6 — Prevention and establishment**
 
-Existing treatment is assessed against the completed incoming profile (§6.8). If prevention succeeds, the candidate is discarded. Otherwise the model samples the syndrome, creates the episode and records the accepted acquisition. A profile-sampling event and an accepted acquisition are distinct observations.
+The model assesses current treatment against the completed resistance profile (§6.8). If an antibiotic prevents the infection, no episode begins. Otherwise the model assigns the primary syndrome and counts a new infection. Consequently, the number of resistance profiles sampled can differ from the number of new infections.
 
 #### Resistance appearance and expression summary
 
-The full infection set (`mechanism_any`), majority subset (`mechanism_majority`) and carriage set (`mechanism_microbiome`) are the conceptual labels used in this table. The full infection set determines `any_r`, while the majority subset supplies a profile to the daily sample. The [variable index](#d4-variable-index) explains how these quantities are represented.
+The full infection set (`mechanism_any`), majority subset (`mechanism_majority`) and carriage set (`mechanism_microbiome`) are the conceptual labels used in this table. The full infection set determines `any_r`, while the majority subset supplies a resistance profile to the daily sample. The [variable index](#d4-variable-index) explains how these quantities are represented.
 
 | Pathway | When it runs | What changes in the model | Interpretation |
 |---------|--------------|---------------|----------------|
-| Human-reservoir profile sampling | New infection passes the human-reservoir draw | Records the sampled mechanism profile in `mechanism_any` and `mechanism_majority` | Acquisition of an already-circulating strain genotype |
-| Hospital-enriched profile sampling | Hospital-acquired active infection with hospital enrichment configured | Records a hospital-weighted sampled profile in `mechanism_any` and `mechanism_majority` | Makes already-observed resistant ward profiles more likely to be selected without creating new combinations |
-| Community dilution | Community-acquired infection before profile sampling | Determines whether the acquisition draws from the human circulating profile library at all | A failed draw does not itself add resistance; it sends the acquisition to the exogenous/no-profile path |
+| Sampling a resistance profile from human infections | The model selects the human source route | The sampled mechanisms enter both `mechanism_any` and `mechanism_majority` | The new infection can carry a combination of mechanisms already circulating locally |
+| Sampling a resistance profile in hospital | The infection begins in hospital and extra weighting applies | The selected mechanisms enter both `mechanism_any` and `mechanism_majority` | The weighting favours observed resistance profiles with mechanisms and preserves their combinations |
+| Choice of community source | Before sampling a resistance profile for a community infection | The model chooses between human and external sources | Either source can contribute resistance |
 | Static environmental floors | Community acquisition not sampled from the human reservoir | Records one or more mechanisms as present in `mechanism_any` and `mechanism_majority` | Explicit exogenous reseeding for configured bacteria-mechanism pairs |
-| Dynamic ratchet floors | Same exogenous path, for mechanisms below the configured reversion-rate threshold | Records one or more mechanisms as present in `mechanism_any` and `mechanism_majority` | Uses stepped historical regional cache peaks as exogenous reseeding probabilities; does not impose a hard prevalence bound |
-| Same-person microbiome inheritance | Candidate infection before prevention when the person already carries the same organism | Copies eligible mechanisms from `mechanism_microbiome` into `mechanism_any` only | Carrier-to-infection bridge; copied mechanisms start as active-infection minority mechanisms |
+| Dynamic ratchet floors | Same exogenous path, for mechanisms below the configured reversion-rate threshold | Records one or more mechanisms as present in `mechanism_any` and `mechanism_majority` | Uses the highest recorded regional proportion in the community sample of resistance profiles, rounded down in steps; does not impose a hard prevalence bound |
+| Same-person microbiome inheritance | Candidate infection before prevention when the person already carries the same organism | Copies eligible mechanisms from `mechanism_microbiome` into `mechanism_any` only | These mechanisms are initially present in a minority of bacteria in the infection |
 | De novo infection emergence | Existing active infection under drug pressure | Adds newly emerged mechanisms to `mechanism_any` | Within-host emergence under selection; majority status can follow later under drug pressure |
-| De novo microbiome emergence | Existing carriage with at least one positive-level active drug applicable to an absent mechanism | Gives each eligible mechanism one daily emergence roll and records successful transitions in `mechanism_microbiome` | Carriage-compartment emergence under binary drug pressure without multiplying the daily rate by the number of selecting drugs |
+| New resistance during carriage | A relevant active drug has a positive level | The model considers each absent, eligible mechanism once a day and records it in `mechanism_microbiome` if it emerges | Several relevant drugs do not create additional chances on the same day |
 | Microbiome mechanism reversion | Existing carriage, evaluated independently for each present mechanism when no positive-level active drug is clinically applicable to that bacterium-mechanism pair | Removes successful transitions from `mechanism_microbiome` and recalculates `microbiome_r` | Effective loss of an unselected carriage mechanism; pressure selecting another mechanism does not block the transition |
-| Majority-strain evolution | Existing active infection with at least one active drug applicable to a minority mechanism | Gives each eligible mechanism one daily promotion roll and records successful transitions in `mechanism_majority` | Converts a minority resistant subpopulation into the dominant/circulating strain without multiplying the daily rate by the number of selecting drugs |
-| Infection-microbiome transfer | Existing positive episode and carriage with different profiles, from the first eligible activity day | Copies mechanisms so `mechanism_any` and `mechanism_microbiome` contain the combined profile | Within-host spillover between active infection and carriage |
-| HGT | After the per-bacterium loop, between co-present bacteria | Adds transferable donor mechanisms to each recipient compartment where that organism is present: `mechanism_any` for active infection and `mechanism_microbiome` for carriage | Inter-species mechanism transfer, scaled by context and donor majority/minority status |
+| Majority-strain evolution | Existing active infection with at least one active drug applicable to a minority mechanism | Gives each eligible mechanism one chance per day to become predominant and records successful transitions in `mechanism_majority` | Converts a minority resistant subpopulation into the dominant/circulating strain without multiplying the daily rate by the number of selecting drugs |
+| Infection-microbiome transfer | Existing positive episode and carriage with different resistance profiles, from the first eligible activity day | Copies mechanisms so `mechanism_any` and `mechanism_microbiome` contain the combined resistance profile | Within-host spillover between active infection and carriage |
+| Horizontal gene transfer (HGT) | After the daily changes for each organism, between bacteria in the same person | Adds transferable donor mechanisms to each recipient compartment where that organism is present: `mechanism_any` for active infection and `mechanism_microbiome` for carriage | Inter-species mechanism transfer, scaled by context and donor majority/minority status |
 | Mechanism-to-drug propagation | After mechanism changes | Recalculates `any_r` and/or `microbiome_r` from the mechanisms recorded as present | Drug-level resistance is recalculated according to which mechanisms affect which drugs |
 
 ---
@@ -637,13 +614,13 @@ The model assigns one primary presentation to each accepted infection. The categ
 
 | Syndrome | Index | Clinical scope |
 |---|---|---|
-| UTI | 1 | Lower or upper urinary infection, including pyelonephritis. Symptoms are determined during the episode. |
+| Urinary tract infection (UTI) | 1 | Lower or upper urinary infection, including pyelonephritis. Symptoms are determined during the episode. |
 | Skin/soft tissue | 2 | Cellulitis, impetigo, abscesses and wound infections |
 | Respiratory | 3 | Upper and lower respiratory disease, including pharyngitis, sinusitis, ear infections and pneumonia |
 | Bloodstream | 4 | Primary, line-associated or unknown-source bloodstream infection. Also used for selected systemic presentations of enteric fever and invasive non-typhoidal salmonellosis. |
 | Intra-abdominal | 5 | Abdominal or biliary foci such as peritonitis, intra-abdominal abscess or complicated enteric disease |
 | CNS | 6 | Infection of the central nervous system, principally meningitis. Neurological complications alone do not establish this site. |
-| Gastrointestinal | 7 | Enteritis, diarrhoeal illness and colitis, including severe *C. difficile* colitis |
+| Gastrointestinal (GI) | 7 | Enteritis, diarrhoeal illness and colitis, including severe *C. difficile* colitis |
 | Genital/pelvic | 8 | The clinical proxy for the four sexually transmitted infections and selected pelvic infections |
 | Bone/joint | 9 | Osteomyelitis, septic arthritis and hardware-associated bone or joint infection |
 | Other | 10 | Remaining device-related presentations outside the specified sites |
@@ -656,9 +633,9 @@ The six age groups are under 1, 1–4, 5–17, 18–49, 50–69 and 70 years or 
 
 **Counting sites.** A urinary *E. coli* infection with later bloodstream involvement still counts as a urinary acquisition. Its one bacterial level, resistance profile and primary-site penetration are retained. The primary bloodstream category therefore omits secondary spread. It includes a systemic proxy for some [enteric fever](https://www.cdc.gov/yellow-book/hcp/travel-associated-infections-diseases/typhoid-and-paratyphoid-fever.html) and [invasive non-typhoidal salmonellosis](https://pmc.ncbi.nlm.nih.gov/articles/PMC11573285/). Separate these presentations when comparing with bloodstream surveillance. Invasive non-typhoidal salmonellosis excludes uncomplicated gastroenteritis. All [*C. difficile* colitis](https://www.cdc.gov/c-diff/hcp/clinical-overview/index.html) enters the gastrointestinal category. Severe colitis can still lead to sepsis. The syndrome incidence table counts every accepted infection. Separate daily person counts retain one valid syndrome per person per day even if several organisms are acquired.
 
-**Reading the table.** Entries are percentages conditional on organism and age at acquisition. Each row sums to 100%. A dash denotes zero allocation as a primary site within this model. The [sampler](../../src/engine_v3/syndrome.rs) maps the same uniform 64-bit draw to a roll from 0 through 99,999 and takes the first cumulative weight strictly greater than that roll, in site order 1 to 10. Each unit represents 0.001 percentage points. The [verification notes](../../docs/syndrome_table_verification.md) describe the checks and catalogue identifiers. Site 0 denotes no active syndrome.
+**Reading the table.** For each organism and age group, the ten percentages describe the distribution of new infections across primary sites. Each row sums to 100%. The model [selects one site](../../src/engine_v3/syndrome.rs) at random using those probabilities, to a precision of 0.001 percentage points. A dash means the model never assigns that site as the primary site for that group. Code 0 means there is no active syndrome. The [verification notes](../../docs/syndrome_table_verification.md) describe the checks on these probabilities.
 
-| Organism | Age (years unless specified) | UTI | Skin | Resp. | Blood | Abd. | CNS | GI | Genital | Bone | Other |
+| Organism | Age (years unless specified) | UTI | Skin | Respiratory | Bloodstream | Abdominal | CNS | Gastrointestinal | Genital | Bone | Other |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | *S. aureus* | <18 | 0.2 | 89.28 | 5 | 0.5 | 1 | 0.02 | – | – | 4 | – |
 | *S. aureus* | 18–69 | 1 | 85.45 | 7 | 1 | 1.5 | 0.05 | – | – | 4 | – |
@@ -770,7 +747,7 @@ The model follows a single **bacterial level** for each infection. The scale is 
 
 **Severity.** Each general episode draws one threshold at acquisition and keeps it. Severe symptoms require both symptoms and a level strictly above that threshold. They can be present on the first symptomatic day. Falling to or below the severity threshold removes the severe classification even if symptoms continue. Admission is a separate decision at the next hospital assessment (§2.4).
 
-**Resolution.** In a continuing active episode without sepsis, symptoms resolve at or below half the organism's onset threshold. The person can improve through antibiotic activity or immune control. After drug suppression, a rising level can again permit the usual symptom draw. The new onset replaces the previous onset date and increments the count of recurrences. The acquisition date, bacterium and primary site remain unchanged. Complete clearance ends the episode. Fading below the active threshold follows the separate rule in §4.3.
+**Resolution.** Symptoms can resolve while bacteria remain at the infection site. In a continuing active episode without sepsis, symptoms resolve when the bacterial level falls to or below half the organism's onset threshold. The person can improve through antibiotic activity or immune control. After drug suppression, a rising level can again permit the usual symptom draw. The new onset replaces the previous onset date and increments the count of recurrences. The acquisition date, bacterium and primary site remain unchanged. Complete clearance ends the episode. Fading below the active threshold follows the separate rule in §4.3.
 
 <a name="clinical-example"></a>
 
@@ -810,12 +787,12 @@ Each day, for each eligible active infection that is not already septic, the mod
 
 | Component | Parameter(s) | Current value / pattern | Interpretation |
 |-----------|--------------|-------------------------|----------------|
-| Per-bacterium baseline | `<bacterium>_sepsis_baseline_log_odds` | 38 explicit intercepts. Four organisms use the −10.5 global fallback. | See [Appendix B.3](#b3-bacteria-properties) for values. They describe onset at the reference conditions. |
+| Per-bacterium baseline | `<bacterium>_sepsis_baseline_log_odds` | 38 bacterial categories have their own baseline values. The other four use the default of −10.5. | See [Appendix B.3](#b3-bacteria-properties) for values. They describe onset at the reference conditions. |
 | Bacterial burden | `<bacterium>_log_odds_sepsis_infection_level`; fallback `log_odds_sepsis_infection_level` | Default +0.93 per unit of infection level. Current organism-specific overrides include smaller level effects for *S. epidermidis* (+0.04) and *S. maltophilia* (+0.08). | Higher simulated bacterial burden increases daily sepsis-onset risk. |
 | Duration of infection | `<bacterium>_log_odds_sepsis_infection_duration`; fallback `log_odds_sepsis_infection_duration` | Default +0.005 per day since acquisition. Current organism-specific overrides include *S. epidermidis* (+0.005) and *S. maltophilia* (+0.012). | Longer-standing infections gradually become more dangerous, especially if not brought under control. |
-| Age and bacterium-age interaction | `sepsis_age_log_odds_baseline`, `sepsis_age_log_odds_neonatal`, `sepsis_age_log_odds_pediatric`, `sepsis_age_log_odds_young_adult`, `sepsis_age_log_odds_elderly`, plus `<bacterium>_<age_category>_sepsis_log_odds` | General age terms: baseline 0.0; neonatal (≤28 days) +1.10; pediatric (>28 days to 18 years) +0.18; young adult (>18 to 65 years) 0.0; elderly (>65 years) +0.69. Selected organisms add extra age-specific deltas, e.g. neonatal GBS, neonatal *E. coli*, pediatric pneumococcus/*H. influenzae*/*N. meningitidis*, elderly pneumococcus/*E. coli*/*Klebsiella*/*Pseudomonas*/*Acinetobacter*/VRE/*S. aureus*, and young-adult meningococcus/*S. aureus*. | Captures both general host vulnerability and pathogen-specific age patterns. The model specifies the detailed organism-age terms as assumptions. They do not measure case fatality. |
-| Syndrome / infection site | `log_odds_syndrome_<id>_sepsis` | No-syndrome/unspecified (0): 0.0 by code path. UTI (1): −2.0; skin/soft tissue (2): −1.0; respiratory (3): 0.0; bloodstream (4): +1.5; intra-abdominal (5): +0.8; CNS (6): +1.2; gastrointestinal (7): −0.5; genital (8): −1.5; bone/joint (9): +0.5; other (10): defaults to 0.0 because no explicit sepsis value is configured. | Allows the same bacterium to carry different sepsis risk depending on the clinical syndrome: for example, *E. coli* bacteraemia is very different from uncomplicated lower UTI. |
-| Region | `log_odds_sepsis_onset_region_<region>`; `Region::Home` hard-coded neutral | North America −0.3; Europe −0.3; Oceania −0.3; Asia −0.1; South America −0.1; Africa +0.1; Home 0.0. | Represents broad differences in early recognition, healthcare access, sanitation, treatment delay, and resource availability. The regional modifiers describe model assumptions. They do not measure regional sepsis rates. |
+| Age and bacterium-age interaction | `sepsis_age_log_odds_baseline`, `sepsis_age_log_odds_neonatal`, `sepsis_age_log_odds_pediatric`, `sepsis_age_log_odds_young_adult`, `sepsis_age_log_odds_elderly`, plus `<bacterium>_<age_category>_sepsis_log_odds` | General age terms: baseline 0.0; neonatal (≤28 days) +1.10; pediatric (>28 days to 18 years) +0.18; young adult (>18 to 65 years) 0.0; elderly (>65 years) +0.69. Selected organisms add extra age-specific adjustments, e.g. neonatal group B streptococcus (GBS), neonatal *E. coli*, pediatric pneumococcus/*H. influenzae*/*N. meningitidis*, elderly pneumococcus/*E. coli*/*Klebsiella*/*Pseudomonas*/*Acinetobacter*/vancomycin-resistant enterococci (VRE)/*S. aureus*, and young-adult meningococcus/*S. aureus*. | Captures both general host vulnerability and pathogen-specific age patterns. The model specifies the detailed organism-age terms as assumptions. They do not measure case fatality. |
+| Syndrome / infection site | `log_odds_syndrome_<id>_sepsis` | No-syndrome/unspecified (0): 0.0 (no adjustment). UTI (1): −2.0; skin/soft tissue (2): −1.0; respiratory (3): 0.0; bloodstream (4): +1.5; intra-abdominal (5): +0.8; CNS (6): +1.2; gastrointestinal (7): −0.5; genital (8): −1.5; bone/joint (9): +0.5; other (10): defaults to 0.0 because no explicit sepsis value is configured. | Allows the same bacterium to carry different sepsis risk depending on the clinical syndrome: for example, *E. coli* bacteraemia is very different from uncomplicated lower UTI. |
+| Region | `log_odds_sepsis_onset_region_<region>`; `Region::Home` gives no adjustment | North America −0.3; Europe −0.3; Oceania −0.3; Asia −0.1; South America −0.1; Africa +0.1; Home 0.0. | Represents broad differences in early recognition, healthcare access, sanitation, treatment delay, and resource availability. The regional modifiers describe model assumptions. They do not measure regional sepsis rates. |
 | Immunodeficiency | `log_odds_sepsis_onset_immunosuppressed` | +0.7 if the person currently has an immunodeficiency state; otherwise 0.0. | Immunocompromised people have higher daily risk of progressing from infection to sepsis. |
 | Hospitalisation | `log_odds_sepsis_onset_hospitalized` | +0.5 if the person is currently hospitalised; otherwise 0.0. | Hospitalised people are a higher-risk case mix and often have more severe or device-associated infections. |
 | No current medical care | `log_odds_sepsis_onset_not_under_care` | +1.0 outside hospital without an assessment for this episode today. | The proxy is provisional. A previous consultation or an antibiotic for another condition alone gives no continuing benefit. |
@@ -826,13 +803,13 @@ For a general episode the model substitutes the bloodstream term whenever blood 
 
 **Sepsis recovery.** After mortality, each surviving septic infection is considered separately. If its level is at or below `INFECTION_EPS`, sepsis clears without a recovery draw. Otherwise, once sepsis has lasted at least one day, that infection receives the daily logistic recovery draw. Recovery log-odds are the sum of a 0.0 baseline, infection level × −0.3, +0.8 in hospital, an age term (infant −0.5, child +0.4, adult 0.0, older adult −0.7), −1.0 for immunodeficiency, and a home-region term: North America +0.4, Europe +0.4, Oceania +0.3, Asia +0.1, South America +0.1, Africa −0.7, or Home 0.0. The regional term uses the person's home region, including while travel changes the current region. Appendix B.5 lists these regional coefficients. It does not establish independent validation of each coefficient.
 
-**Sepsis at the active-to-lingering boundary.** When a septic infection falls from strictly above `INFECTION_EPS` to a positive level at or below it during the later level update, its physical episode remains owned. Symptom, diagnostic and other active clinical memberships are stripped, but the sepsis flag and its counters remain through the end-of-step stocks and the next hospital evaluation. A sparse pending-clear list then clears the lingering flag at the start of the next sepsis-onset stage, before new onset draws, treatment and mortality. Physical zero, immune clearance and death still remove the state immediately through canonical retirement. An ordinary rebound occurs after that early clear and must earn sepsis again through the onset rule. The post-mortality low-level clear remains a defensive guard for stale or seeded inconsistent state.
+**When a septic infection falls below the threshold for active infection.** If the bacterial level falls from above 0.001 to a positive value at or below 0.001, the episode continues as a fading infection. The model clears the symptoms and diagnostic findings for that episode. It still counts the person as having sepsis at the end of the day and at the next assessment of hospital care. At the start of step 4 the next day, it ends sepsis for that infection before assessing new sepsis, treatment or mortality. If the bacterial level returns above the threshold, sepsis can recur only through the usual onset rules. Complete clearance or death ends the infection and any associated sepsis immediately.
 
-Testing reads each organism before its own later level update. The carried sepsis flag preserves the person's testing context when a level fades. The clinical observer reconciles surviving episodes after the level update. An owned low-level infection can still receive a recalculated treatment effect even when it contributes no active-infection activity observation. This is why an output of zero need not mean the progression rule ignored the episode.
+Testing for each infection takes place before its bacterial level changes that day. The order of events also matters for interpreting treatment. Antibiotics can still act on a fading infection even though the daily activity totals include only active infections. A zero in those totals therefore need not mean that treatment had no effect on the person's remaining bacteria.
 
 <a name="sepsis-episodes"></a>
 
-**How to count sepsis.** The clinical flag clears immediately on recovery. Two consecutive clear days separate episodes. The day on which the flag clears is the first clear day. This is a provisional modelling convention for daily updates. On every eligible day the full onset rule still runs. If sepsis returns, the model restores the active flag and reassesses treatment and care immediately.
+**How to count sepsis.** The day on which a person recovers from sepsis for a particular infection counts as the first day free of sepsis for that infection. Two consecutive days free of sepsis separate episodes. This is a modelling convention for counting episodes. The model still assesses the risk of onset on every eligible day. If sepsis returns, it prompts immediate reassessment of care and treatment.
 
 | Example for one continuing infection | Clinical state | Episode accounting |
 |---|---|---|
@@ -844,16 +821,16 @@ Testing reads each organism before its own later level update. The carried sepsi
 
 The **person-level** headline (`sepsis_episode_onset_people_count`, B07) counts the first transition from zero to one septic infection and subsequent transitions after two clear days across all organisms. A different bacterium becoming septic during ongoing sepsis or after just one clear day cannot create an additional person-level onset. The **organism-level** counts (S10, B21 and B22) follow each infection independently. A different bacterium or a newly acquired infection starts its own treatment history. Definitive infection clearance ends that organism's follow-up. In the table below, the codes refer to output column groups (§C.3).
 
-**Two clocks.** For the same continuing infection, the sepsis mortality calculation uses calendar days since the original onset, including a brief gap. Sepsis mortality applies only while that infection is septic and active. The minimum time before another recovery draw uses uninterrupted days in the current septic spell. The daily prevalence series and infection journeys show the actual clinical flags, including any clear day between spells.
+**Which duration matters?** For the same continuing infection, the sepsis mortality calculation uses calendar days since the original onset, including a brief gap. Sepsis mortality applies only while that infection is septic and active. The minimum time before the next opportunity for recovery uses uninterrupted days in the current septic spell. The daily prevalence series and infection journeys show whether sepsis was present on each day, including days free of sepsis between spells.
 
-**Recording effective therapy.** Panel A of Figure 10 records the current antibiotic context at the original organism onset. For Panel B, therapy already effective at onset is counted first. For survivors, step 10 then checks the resistance-adjusted activity of currently prescribed drugs, using the existing threshold of at least 0.5 for the individual bacterium–drug pair. Only the first qualifying observation counts. It remains recorded if step 11 clears the infection that same day. The delay is measured from the original onset and the result is attributed to that onset day. On a death day step 10 does not run. The observer uses the last available activity and current prescriptions before removal. A pending recovery at the end of follow-up without observed effective treatment or definitive clearance is censored. Supplementary Figure S5 also credits activity applied before clearance, once identification and targeted initiation have been recorded.
+**Recording effective therapy.** Panel A of Figure 10 records the current antibiotic context at the original organism onset. For Panel B, therapy already effective at onset is counted first. For survivors, step 10 then checks the resistance-adjusted activity of currently prescribed drugs, using the existing threshold of at least 0.5 for the individual bacterium–drug pair. Only the first qualifying observation counts. It remains recorded if step 11 clears the infection that same day. The delay is measured from the original onset and the result is attributed to that onset day. On a death day step 10 does not run. For a person who dies, the analysis uses the last available measure of activity and the drugs prescribed at death. A pending recovery at the end of follow-up without observed effective treatment or definitive clearance is censored. Supplementary Figure S5 also credits activity applied before clearance, once identification and targeted initiation have been recorded.
 
 | Question | Observation |
 |---|---|
 | How many people entered a sepsis episode today? | Person-level onsets (B07), used for the annualised headline in paper Figure 1. |
 | Which organisms had new onsets? | Supplementary Figure S8 counts each organism's episodes. Another onset in the same infection requires two clear days. |
-| How many people have sepsis at the end of the day? | End-of-step flags (B06), including the temporary carry described above. |
-| What treatment was present at onset? | The organism episode observer (B21–B22) uses the onset day for context and subsequent delay or outcome. |
+| How many people have sepsis at the end of the day? | B06 counts people recorded as having sepsis, including the brief period described above when an infection fades. |
+| What treatment was present at onset? | B21–B22 record treatment at the onset of each organism's sepsis episode and relate subsequent delays and outcomes to that day. |
 
 **Comparison with hospital surveillance.** In US hospitals, sepsis incidence rose over time when investigators used diagnosis codes but showed no significant trend when they used clinical evidence of presumed infection with acute organ dysfunction ([Rhee C et al., 2017](https://doi.org/10.1001/jama.2017.13836)). A comparison with Figure 1 therefore needs both a case definition and a counting rule. A hospital admission with two separate onsets can contribute twice to the model count and only once to a count of admissions with sepsis.
 
@@ -862,18 +839,18 @@ The **person-level** headline (`sepsis_episode_onset_people_count`, B07) counts 
 
 This part of the model contains two related but distinct processes:
 
-**When carriage is updated.** Ordinary carriage acquisition, clearance, mechanism emergence and mechanism reversion for a bacterium are evaluated only on days when the person has no infection episode of that bacterium. An episode means an infection record with a positive level, including a fading level at or below `INFECTION_EPS`. While an episode exists, this carriage work and its scheduling are suspended. The carriage acquisition date is unchanged, so elapsed carriage duration still includes the suspended days. When the episode retires (level exactly zero, or an immune-clearance event), surviving carriage resumes ordinary updates from the following day; there is no ordinary carriage draw on the retirement day itself. Two processes can still change carriage mechanisms during an episode: the infection–carriage exchange (Section 8.2) and HGT (Section 9). Drug-assisted infection resolution has its own carriage-clearance draw, described below. On a day without an episode, carriage acquisition is evaluated before ordinary clearance, so a new carriage episode can clear on the day it is acquired. The [simulation code](../../src/engine_v3/genotype_epoch.rs) implements these rules in `infection_episode_blocks_carriage` and `resume_carriage_after_infection_episode`.
+**When carriage is updated.** Ordinary carriage acquisition, clearance, mechanism emergence and mechanism reversion for a bacterium are evaluated only on days when the person has no infection episode of that bacterium. An episode means an infection record with a positive level, including a fading level at or below `INFECTION_EPS`. While an episode exists, the model suspends these routine changes in carriage. The carriage acquisition date is unchanged, so elapsed carriage duration still includes the suspended days. When the episode ends (level exactly zero, or an immune-clearance event), surviving carriage resumes ordinary updates from the following day; there is no ordinary carriage draw on the day the infection ends. Two processes can still change carriage mechanisms during an episode: the infection–carriage exchange (Section 8.2) and HGT (Section 9). Drug-assisted infection resolution has its own carriage-clearance draw, described below. On a day without an episode, carriage acquisition is evaluated before ordinary clearance, so a new carriage episode can clear on the day it is acquired.
 
 - **Microbiome or carriage clearance**: `default_microbiome_clearance_probability_per_day` = 0.01 is the default daily chance of losing asymptomatic carriage from the microbiome reservoir, with bacteria-specific overrides for organisms that are known to persist much longer or clear more quickly. This baseline 1% per-day clearance corresponds to an average carriage duration of ~100 days before spontaneous clearance, though many pathogens are configured with longer duration times.
 - **Duration penalty on carriage clearance**: `carriage_duration_log_odds_coefficient` = −0.01 per day, capped by `carriage_duration_max_log_odds_effect` = −2.0, applies to microbiome carriage. The rationale is that long-established colonization becomes harder to dislodge because organisms have had time to occupy a stable niche, form biofilms, and adapt to the host environment (Trampuz A et al., 2005), reflecting that a bacterium that has been carried for 200 days is substantially harder to clear spontaneously than one only acquired 1 day ago.
 - **Antibiotic effect on ordinary carriage clearance**: on an eligible carriage-update day, each drug whose current level exceeds 0.1 has an effective activity of potency × level × (1 − carriage resistance `microbiome_r` / `max_resistance_level`). Each such activity above 0.1 adds `antibiotic_clearance_log_odds_per_unit_activity` = 0.5 log-odds per unit to the daily carriage-clearance log-odds. Syndrome penetration and infection-compartment resistance are not used.
-- **Drug-assisted carriage clearance**: when an infection episode retires through drug action and the person also carries the same bacterium, `microbiome_clearance_probability_on_drug_treatment` = 0.80 is the probability of also clearing that carriage in one separate draw. A resolution counts as drug-assisted only when all of the following hold:
+- **Drug-assisted carriage clearance**: when an infection ends through drug action and the person also carries the same bacterium, `microbiome_clearance_probability_on_drug_treatment` = 0.80 is the probability of also clearing that carriage in one separate draw. A resolution counts as drug-assisted only when all of the following hold:
   - there was no immune-clearance event;
   - the previous infection level was above 0 and the new level is 0 or below;
-  - the adjusted antibiotic effect exceeds 1e-6. The effect before clamping is `A × min(L, 1)` except in the bounded low-level branch of §4.2, where it is `L + (A − 1)`. The journey logger reports the same adjusted reduction.
+  - the adjusted antibiotic effect exceeds 1e-6. The effect before applying the limits on bacterial level is `A × min(L, 1)` except in the low-level calculation of §4.2, where it is `L + (A − 1)`. The journey logger reports the same adjusted reduction.
 
   A successful draw clears carriage presence, the carriage acquisition date, the carriage mechanisms and `microbiome_r`, and counts as a carriage clearance on that day. Otherwise carriage resumes ordinary updates from the next day. The 0.80 is therefore a conditional probability per drug-assisted resolution in a carrier of the same bacterium. It does not mean that 80% of all treated infections clear carriage. Immune-clearance resolutions, and resolutions whose final drug effect is 1e-6 or less, get no extra carriage draw.
-- **Carriage reporting.** The reporting split for new carriage uses the exposure snapshot above 0.1. The clearance split uses current treatment membership. These two counts can classify residual drug exposure differently. See [the reporting reference](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences).
+- **Carriage reporting.** When reporting new carriage, the model counts a person as exposed if the drug level exceeds 0.1 at the time of observation. For clearance, exposure means that the person is still taking the drug. These two counts can classify residual drug exposure differently. See [the reporting reference](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences).
 
 **Immune action before control.** The daily draw uses the bacterial level at the start of step 11. The usual probability `p` is the logistic transform of the base, organism, age and immunodeficiency terms plus `clearance_level_log_odds_per_unit × max(level, 0)` (coefficient −0.3 by default) and `0.25 × d`, where `d` is the number of completed daily updates since acquisition. The ordinary duration term has no cap. Syndrome 9 uses the bounded term below. An immune event may establish control or clear the infection completely.
 
@@ -881,7 +858,7 @@ The model assigns a higher propensity for early immune control once per episode.
 
 **Effect of a successful draw.** The model first computes the tentative level after growth and drug activity. For an uncontrolled general episode, if that level is above the symptom-resolution threshold and the threshold exceeds 0.001, the level falls to the threshold and the episode comes under immune control. Otherwise the event clears the episode. A drug-induced zero stays zero. Once under control, the infection has no baseline growth. Outside the bone and joint exception, each subsequent day has a 0.25 chance of complete immune clearance, independent of when control began. Drug activity can still clear the infection.
 
-Physical resolution occurs only when the updated level reaches exact zero or the immune event produces complete clearance. A positive level at or below `INFECTION_EPS` is instead a retained low-level episode: the physical owner and progression state remain, ordinary same-pair reacquisition stays blocked, and the episode may later grow above the active threshold again. On the down-crossing, active clinical, symptom and diagnostic state is removed; sepsis follows the next-onset-stage clear in Section 4.3. A rebound must earn those states again through the ordinary rules. This infection process is not controlled by `default_microbiome_clearance_probability_per_day`.
+**Clearance and recurrence.** An infection ends when the bacterial level reaches exactly zero or the immune response clears the infection. If the level remains positive but is at or below 0.001 (`INFECTION_EPS`), the same episode continues. The person cannot acquire a second infection with that organism while this episode persists. Symptoms and diagnostic findings clear as the level falls into this range. Section 4.3 describes when sepsis ends. If the level rises again, the usual rules determine whether symptoms and sepsis recur. The parameter `default_microbiome_clearance_probability_per_day` concerns clearance of carriage, a separate process.
 
 Clinical studies can observe a different sequence of events. In a trial of treatment for *C. difficile* infection, initial clinical cure rates were similar between groups, yet recurrence was less frequent after fidaxomicin than after vancomycin ([Louie TJ et al., 2011](https://doi.org/10.1056/NEJMoa0910812)). Symptoms alone cannot distinguish a retained episode that becomes active again from a new acquisition after clearance.
 
@@ -889,7 +866,7 @@ Clinical studies can observe a different sequence of events. In a trial of treat
 
 #### Provisional clinical settings
 
-These values are compiled in [course.rs](../../src/engine_v3/genotype_epoch/course.rs). [Appendix B](#b12-complete-amr-configuration-inventory) lists the separate configuration inputs. The probabilities below are provisional modelling assumptions.
+The [clinical course rules](../../src/engine_v3/genotype_epoch/course.rs) specify the values below. [Appendix B](#b12-complete-amr-configuration-inventory) lists the separate configuration inputs. The probabilities below are provisional modelling assumptions.
 
 | Decision | Working value | Unit and timing |
 |---|---|---|
@@ -960,7 +937,7 @@ Each day the probability of spontaneous clearance is the reciprocal of the mean 
 
 The model separates bacterial identification from antimicrobial susceptibility testing (AST). It represents the delay before identification, an opportunity to request AST, and the time until the panel is ready. These are daily model events. They do not capture the full range of laboratory turnaround times.
 
-We do not attempt to reproduce the full heterogeneity of specimen quality, breakpoint revision, platform-specific AST performance, MIC levels, or local reporting conventions; instead we include the parts of the laboratory pathway most likely to alter prescribing and therefore policy-relevant resistance dynamics.
+The model focuses on the aspects of testing that can alter prescribing. It simplifies variation in specimen quality, laboratory methods, the minimum inhibitory concentration (MIC) and local reporting practices. A breakpoint is a threshold used to interpret a susceptibility test. The model does not reproduce every change in these thresholds.
 
 The FAST randomised trial in Gram-negative bacteraemia illustrates why the time to a treatment change and the time to effective therapy are separate outcomes. Rapid testing shortened the median time to escalation or de-escalation by 14 hours. Across the trial population, investigators found no difference in median time to effective therapy or improvement in the primary 30-day outcome ([Banerjee R et al., 2026](https://doi.org/10.1001/jama.2026.5487)). Changes within a day can be difficult to detect at the model's daily resolution.
 
@@ -995,7 +972,7 @@ A successful identification draw records the organism immediately. There is no s
 | **Reporting error** | `test_r_error_probability` | 2% per drug result | At panel completion an error replaces a value below `INFECTION_EPS` with 0.25 and any other value with zero. Without an error the panel retains the value sampled at test order. |
 
 
-For each identified infection the AST state is unrequested, pending or ready. An all-zero panel can be ready. Ordering the test fixes the underlying susceptibility profile. Reporting errors are applied once at completion. Treatment during the waiting period can affect the patient, but cannot change the specimen. The order day approximates sampling because there is no separate specimen collection process. Selection uses only reported results already available when the decision is made. Today's testing follows today's treatment decisions.
+For each identified infection, susceptibility testing may be unrequested, pending or complete. The set of test results is called a panel. A completed panel can show no detected resistance to any tested drug. Ordering the test fixes the underlying susceptibility profile. Reporting errors are applied once at completion. Treatment during the waiting period can affect the patient, but cannot change the specimen. The order day approximates sampling because there is no separate specimen collection process. Selection uses only reported results already available when the decision is made. Today's testing follows today's treatment decisions.
 
 **Results after recovery.** An outstanding test survives clearance or loss of the active infection record. The model retains the specimen, order day and a reference to the source episode and the courses linked at its last active observation. This includes any replacements introduced during the wait. A late result does not create an active infection, enter the active testing stocks or transfer to a subsequent episode. Death ends follow-up.
 
@@ -1005,7 +982,9 @@ This is a simplified representation of review of outstanding results. The probab
 
 For example, the reliability of susceptibility results for *Stenotrophomonas maltophilia* varies with the drug and testing method ([Rhoads DD, 2021](https://doi.org/10.1128/JCM.01094-21)). The common 2% error probability simplifies this variation. It should not be interpreted as a measured error rate for each organism–drug pair.
 
-The schema-18 daily identified and resistance-tested output stocks (S50-S51) observe living, born persons' active infection records after the day's rules. An identification or AST result produced during step `t` is included in row `t` if the infection remains active at that observation. S51 counts result-ready panels, not panels merely ordered. These are output observations: model rules continue to read the live diagnostic state and the model-driving resistance-profile journal remains pre-rule. Diagnostic-cascade event counts are separate episode flows: a completed AST panel on a fading day can be recorded before the episode closes, and a targeted start uses a genuinely new course and the identified-active bacterium set at selection. See the reporting reference for those boundaries.
+**Counting infections and tests.** Columns S50 and S51 count active infections in people alive at the end of each day. S50 counts infections for which the bacterium has been identified. S51 counts infections for which susceptibility results are available. A test order alone does not count as a result. If a result becomes available on day `t`, the infection contributes to that day's count only if it is still active at the end of the day. The [sample of circulating resistance profiles](#34-resistance-at-acquisition) uses the beginning of the day.
+
+The **diagnostic cascade** follows each infection through successive stages of testing and treatment. It counts events as they occur. A completed test can therefore enter the cascade even if the infection fades later that day. A targeted treatment start requires a new course and an identified, active infection at the time the drug is chosen.
 
 **Interpreting diagnostics in the paper.** The calibration summary pools active infection-days over the window. It divides the identified and result-ready totals by the matching organism-specific infection-day total. Coinfections contribute a day for each organism. A separate percentage describes results available among identified infection-days. The external H. pylori and TB treatment streams are excluded.
 
@@ -1051,10 +1030,10 @@ As with the admission and travel modifiers above, these testing multipliers shou
 
 ### 5.4 Serious resistance marker drugs
 
-The model uses an organism-specific marker drug to classify serious resistance. The [Rust marker lookup](../../src/engine_v3/testing.rs) assigns at most one marker to each organism. Organisms absent from the table have no marker. Two observations use this mapping.
+The model uses an organism-specific marker drug to classify serious resistance. The [marker drug list](../../src/engine_v3/testing.rs) assigns at most one marker to each organism. Organisms absent from the table have no marker. Two observations use this mapping.
 
 1. **Acquisition burden outputs.** The daily acquisition outputs `infection_acquisition_people_serious_r_marker_eligible_count` and `infection_acquisition_people_with_serious_r_count` (B17) classify each accepted infection acquisition from the stored modelled resistance value for the marker drug at acquisition. Diagnostic testing is not involved.
-2. **Care input.** When a completed AST panel reports the marker drug as resistant (after the reporting-error model of Section 5.2), the infection carries a serious-resistance flag. While the flag is present, `hospitalization_log_odds_serious_resistance_test_positive` (+2.0) is added to the daily hospital-admission log-odds (Section 2.4).
+2. **Care input.** When a completed AST panel reports the marker drug as resistant (after the reporting-error model of Section 5.2), the model records serious resistance for that infection. While this finding applies, `hospitalization_log_odds_serious_resistance_test_positive` (+2.0) is added to the daily hospital-admission log-odds (Section 2.4).
 
 The marker is not a clinical breakpoint system and not a complete MDR/XDR or priority-pathogen taxonomy.
 
@@ -1073,9 +1052,9 @@ The marker is not a clinical breakpoint system and not a complete MDR/XDR or pri
 | *L. monocytogenes* | `ampicillin` |
 
 
-**Python analysis.** The hospital and community marker comparison excludes the two inactive organisms. The displayed hospital-to-community reference ratio for any resistance provides context only.
+**Comparing care settings.** The hospital and community marker comparison excludes the two inactive organisms. The displayed hospital-to-community reference ratio for any resistance provides context only.
 
-**MDR-TB terminology.** Clinically, MDR-TB means resistance to at least rifampicin and isoniazid. Rifampicin-resistant TB (RR-TB) is defined by rifampicin resistance, and WHO groups the two as MDR/RR-TB for treatment (World Health Organization drug-resistant TB treatment guidelines, 2020).
+**MDR-TB terminology.** Multidrug-resistant tuberculosis (MDR-TB) means resistance to at least rifampicin and isoniazid. Rifampicin-resistant TB (RR-TB) is defined by rifampicin resistance, and WHO groups the two as MDR/RR-TB for treatment (World Health Organization drug-resistant TB treatment guidelines, 2020).
 
 ---
 
@@ -1091,11 +1070,13 @@ At each review the model can leave treatment unchanged, remove a drug from one i
 
 ### 6.1 Treatment initiation — deciding to start antibiotics
 
-**Consultation history and today's assessment.** For each general episode, step 4 first checks whether symptoms or sepsis are present. A hospitalised person receives an assessment for each such episode. In the community the first-contact draw uses 0.20 for ordinary symptoms and 0.80 for severe symptoms or sepsis. The first consultation sets a flag that remains true until the episode ends. This includes an inpatient's first assessment. The flag alone does not establish current supportive care.
+A consultation or reassessment can end without a prescription. The model distinguishes the decision to request [diagnostic tests](#52-the-testing-process) from whether to start treatment and [which drug to prescribe](#62-drug-selection-choosing-which-antibiotic-to-use). For inpatients, [eligibility for discharge](#discharge-eligibility) depends on continuing care needs and the drugs being given.
+
+**Consultation history and today's assessment.** For each general episode, step 4 first checks whether symptoms or sepsis are present. A hospitalised person receives an assessment for each such episode. In the community, the daily probability of a first consultation is 20% for ordinary symptoms and 80% for severe symptoms or sepsis. The model records whether a first consultation has taken place during the episode, including an inpatient's first assessment. A past consultation alone does not establish that a person is receiving supportive care today.
 
 **Reasons to reassess.** After first contact the model checks for a pending review or persistent symptoms. A new symptom onset, progression to severe symptoms, new sepsis, bacterial identification, evidence of bloodstream involvement or a completed AST result can trigger review. The person must still have symptoms or sepsis at assessment. Persistent symptoms prompt reassessment 4, 7, 10 and then every three elapsed days after their latest onset. A new sepsis event can prompt urgent assessment in step 4 itself, using the same first-contact draw if the person has yet to consult. The model keeps no date of last consultation.
 
-**From an opportunity to a prescription.** In the community, a symptomatic or septic general episode needs an assessment today or, before first contact, a successful 0.05 access draw for this candidate. Hospitalised patients have access without this additional draw. The two deferred organisms retain their direct access routes. Access alone does not trigger an automatic daily change of treatment.
+**From an opportunity to a prescription.** In the community, a person with a symptomatic or septic infection usually needs an assessment that day to be considered for treatment. Before the first consultation, there is also a 5% chance of access without an assessment for each eligible decision. Hospitalised patients have access without this additional requirement. [Treatment for tuberculosis and *H. pylori*](#external-treatment) follows separate rules. Access alone does not lead to a daily change of treatment.
 
 For a treated episode, the default is to continue. A first consultation or new information can reopen the treatment decision. The model distinguishes a routine assessment of stable illness from a review prompted by deterioration, recurrence, identification or an AST result. An episode under restart monitoring cannot ordinarily restart on the day of stopping unless there is a new reason to review treatment or sepsis is present. A background or prophylactic course can begin when there is no symptomatic or septic illness and the person has no current drug.
 
@@ -1129,7 +1110,7 @@ For a treated episode, the default is to continue. A first consultation or new i
 | `syndrome_5_initiation_multiplier` (intra-abdominal) | 10.0 | +2.30 | Severe abdominal infection usually requires prompt systemic treatment |
 | `syndrome_6_initiation_multiplier` (CNS) | 14.0 | +2.64 | Meningitis or brain abscess should trigger urgent antibiotics |
 | `syndrome_7_initiation_multiplier` (GI) | 8.0 | +2.08 | Severe diarrhoeal illness and dehydration drive presentation |
-| `syndrome_8_initiation_multiplier` (genital/pelvic) | 12.0 | +2.48 | STI/PID syndromes often have guideline-driven treatment |
+| `syndrome_8_initiation_multiplier` (genital/pelvic) | 12.0 | +2.48 | STI or pelvic inflammatory disease (PID) syndromes often have guideline-driven treatment |
 | `syndrome_9_initiation_multiplier` (bone/joint) | 4.0 | +1.39 | Important but often less immediately explosive |
 | `syndrome_10_initiation_multiplier` (other) | 4.0 | +1.39 | Modest boost for recognised infectious presentations |
 
@@ -1177,25 +1158,25 @@ When several relevant organisms are identified, a ready panel can exclude a drug
 
 **Drug scoring algorithm:**
 
-For each candidate drug, the model calculates a score based on several factors. The final candidate scores are converted into weighted probabilities rather than choosing the single highest-scoring drug every time. The config parameter `drug_selection_temperature` is best read as a **prescribing-variability setting**. With the baseline value of **0.55**, the model usually selects one of the highest-scoring drugs, but it can still choose another clinically plausible option. Smaller values reduce this variability; larger values make prescribing more dispersed across available options.
+For each candidate drug, the model calculates a score based on several factors. The final candidate scores are converted into weighted probabilities rather than choosing the single highest-scoring drug every time. The parameter `drug_selection_temperature` is best read as a **prescribing-variability setting**. With the baseline value of **0.55**, the model usually selects one of the highest-scoring drugs, but it can still choose another clinically plausible option. Smaller values reduce this variability; larger values make prescribing more dispersed across available options.
 
-The live implementation also records the **context** in which a course starts. This is important for interpreting drug-use outputs:
+**Reason for starting a course.** The model records the clinical information available when treatment begins.
 
-- An unidentified symptomatic or septic illness is treated empirically. The model uses visible syndrome templates or, for sepsis without a visible site, a systemic template.
+- **Empirical treatment** starts before the organism is identified. The choice of drug depends on the clinical syndrome. When sepsis occurs without an identifiable focus, the model uses the prescribing preferences for systemic infection.
 - A new course selected for an identified symptomatic or septic infection is recorded as `Targeted`. Identification alone is sufficient. Results arriving later leave the original course category unchanged.
-- An immunodeficient person without symptomatic infection or sepsis enters a small `Prophylaxis` pool rather than the general empiric pool.
+- **Prophylaxis** aims to prevent illness. For an immunodeficient person without symptoms or sepsis, the model considers a restricted list of preventive drugs (`Prophylaxis`).
 - A person without symptoms or sepsis who has an active modelled infection and no prophylaxis indication can receive a background prescription. The model records `OtherActiveAsymptomaticModelledBacterialInfection` and uses syndrome 0. An unobserved infection site does not direct the choice.
 - A start with **no active modelled bacterial infection** and no prophylaxis indication is recorded as `OtherNoActiveModelledInfection` and uses syndrome 0 as a background prescribing template.
 
 Syndrome 0 is therefore not an eleventh clinical infection syndrome. It is a background / off-model prescribing distribution for situations such as diagnostic uncertainty, viral-like illness, non-modelled infections, dental or procedural use, self-medication, and pharmacy supply without prescription. Its per-drug scores are relative weights, not probabilities. They shape drug choice only after the model has already sampled a start-any-antibiotic event, and they still pass through the usual era, regional availability, allergy, age contraindication, reserve-drug, and compartment/niche-drug restrictions. The current syndrome 0 template strongly favours common community oral agents and assigns trace scores to hospital-only, reserve, and novel agents so these do not compete meaningfully in no-active-infection starts.
 
-**Historical empiric syndrome-era scores.** Empiric prescribing templates can also have time-varying syndrome-drug overrides of the form `syndrome_<id>_empiric_drug_<drug>_score_before_<YYYY>`. These are used only in the empiric branch, before organism identification. They allow the model to represent historical syndromic prescribing practice without giving the clinician hidden knowledge of the true organism. For example, genital/STI syndrome prescribing can favour sulfonamides, penicillin, tetracyclines, fluoroquinolones, cephalosporins, or azithromycin in the eras when those drugs were used empirically for urethritis/cervicitis/PID or suspected gonorrhoea. The same syntax can be used for other syndromes in future if their empiric guideline history needs to vary by era.
+**Prescribing preferences in different periods.** Before the organism is identified, the choice of antibiotic can depend on both the syndrome and the year. Values named `syndrome_<id>_empiric_drug_<drug>_score_before_<YYYY>` specify how strongly the prescriber favours each drug before the year shown. For example, preferences for genital infections reflect changes in empirical treatment of urethritis, cervicitis, pelvic inflammatory disease and suspected gonorrhoea over time. The prescriber has no access to the identity of the organism until it has been reported.
 
-**Single-agent choices and gastrointestinal illness.** Sepsis without a visible focus uses the empirical bloodstream scores. These are shared with primary bloodstream presentations. The provisional scores for amikacin, gentamicin and tobramycin are 4, 4 and 2, with 35 for ceftriaxone. These reflect selection as an individual drug. They do not encode how often an agent appears within a combination regimen. For example, the [WHO AWaRe summary](https://pmc.ncbi.nlm.nih.gov/articles/PMC10042089/) describes aminoglycosides as components of empirical adult sepsis combinations. The model retains separate options for infection with a visible focus.
+**Single-agent choices and gastrointestinal illness.** Sepsis without a visible focus uses the empirical bloodstream scores. These are shared with primary bloodstream presentations. The provisional scores for amikacin, gentamicin and tobramycin are 4, 4 and 2, with 35 for ceftriaxone. These reflect selection as an individual drug. They do not encode how often an agent appears within a combination regimen. For example, the [WHO Access, Watch and Reserve (AWaRe) summary](https://pmc.ncbi.nlm.nih.gov/articles/PMC10042089/) describes aminoglycosides as components of empirical adult sepsis combinations. The model retains separate options for infection with a visible focus.
 
 For gastrointestinal illness the weights favour azithromycin and ciprofloxacin over cefalexin, cefuroxime and penicillin G. This affects selection after the decision to treat. No syndrome weight uses the hidden cause of an individual infection. The scores are provisional and require comparison with age- and region-specific prescribing, including inappropriate use. [Infectious diarrhoea guidance](https://www.idsociety.org/practice-guideline/infectious-diarrhea/) and [observed prescribing in the VIDA study](https://pmc.ncbi.nlm.nih.gov/articles/PMC10116514/) address different populations and questions.
 
-These syndrome-era scores are separate from drug-bacterium `initiation_multiplier_before_<YYYY>` values. Syndrome-era scores answer "what was commonly chosen empirically for this clinical syndrome before microbiology results?"; drug-bacterium multipliers answer "once a bacterium is identified, how strongly does prescribing favour this drug-organism pair?". Drug introduction dates and regional availability gates still apply to both pathways, so an era score cannot make a drug available before it exists in the simulation.
+These syndrome-era scores are separate from drug-bacterium `initiation_multiplier_before_<YYYY>` values. Syndrome-era scores answer "what was commonly chosen empirically for this clinical syndrome before microbiology results?"; drug-bacterium multipliers answer "once a bacterium is identified, how strongly does prescribing favour this drug-organism pair?". Drug introduction dates and regional availability restrictions still apply to both pathways, so an era score cannot make a drug available before it exists in the simulation.
 
 | Scoring factor | Empiric phase | Targeted phase | What it captures |
 |---------------|---------------|----------------|-----------------|
@@ -1216,9 +1197,9 @@ These syndrome-era scores are separate from drug-bacterium `initiation_multiplie
 
 - **Nitrofurantoin.** The person must have a symptomatic urinary tract infection (UTI), no other observed symptomatic syndrome and no sepsis. Multiple visible UTI episodes can qualify. The model excludes asymptomatic infections, infections at or below the observation threshold, records with syndrome zero and other unobserved infections when determining the set of visible syndromes. The same rule applies to empirical and targeted prescribing, including replacement after failure and restarting. This simplification prevents separate nitrofurantoin treatment of a UTI alongside treatment for another visible syndrome. Syndrome 1 also groups lower, upper and complicated UTIs together. Nitrofurantoin's renal concentration and low systemic bioavailability support its role in lower UTI (Brunton LL et al., 2018).
 
-- **Fosfomycin** follows the same restriction to isolated symptomatic UTI. Its modeled oral lower-UTI role includes situations where prior cultures or resistance history would make ESBL-active oral cover attractive (e.g., ESBL-producing *E. coli* UTI where oral options are limited). Passing the niche gate does not bypass availability, age, allergy, reported resistance, potency, surveillance, toxicity, trigger exclusions, scoring, or the weighted draw. Both drugs remain excluded from sepsis and undifferentiated/no-syndrome starts (Gupta K et al., 2011).
+- **Fosfomycin** follows the same restriction to isolated symptomatic UTI. Its modeled oral lower-UTI role includes situations where prior cultures or resistance history would make ESBL-active oral cover attractive (e.g., ESBL-producing *E. coli* UTI where oral options are limited). Meeting the restriction on infection site does not bypass availability, age, allergy, reported resistance, potency, surveillance, toxicity, trigger exclusions, scoring, or the weighted draw. Both drugs remain excluded from sepsis and undifferentiated/no-syndrome starts (Gupta K et al., 2011).
 
-- **Severity at the urinary treatment decision.** For a severe urinary indication, multiply the empirical scores of both local agents by `drug_selection_multiplier_local_uti_severe_community` (0.03) outside hospital or `drug_selection_multiplier_local_uti_severe_inpatient` (0.01) in hospital, before applying the selection temperature. The multiplier does not apply to identified treatment or to severity in an unrelated infection. Sepsis and evidence of blood involvement still override local eligibility. The severe flag is a proxy for concern about upper tract disease. It does not diagnose pyelonephritis. [NICE evidence on renal tissue exposure](https://www.nice.org.uk/guidance/ng111/chapter/Summary-of-the-evidence) informs the direction of this adjustment. The numerical weights are provisional.
+- **Severity at the urinary treatment decision.** For a severe urinary indication, multiply the empirical scores of both local agents by `drug_selection_multiplier_local_uti_severe_community` (0.03) outside hospital or `drug_selection_multiplier_local_uti_severe_inpatient` (0.01) in hospital, before applying the selection temperature. The multiplier does not apply to identified treatment or to severity in an unrelated infection. Sepsis and evidence of blood involvement still override local eligibility. The indicator of severe symptoms is a proxy for concern about upper tract disease. It does not diagnose pyelonephritis. [NICE evidence on renal tissue exposure](https://www.nice.org.uk/guidance/ng111/chapter/Summary-of-the-evidence) informs the direction of this adjustment. The numerical weights are provisional.
 
 For example, urinary symptoms with unrecognised secondary blood involvement can still present as a UTI alone. Once the clinician has evidence of blood involvement, the symptomatic presentation includes both urinary and bloodstream syndromes. This removes eligibility for the two local UTI drugs. The recorded evidence can outlast blood involvement. The primary syndrome and site-specific drug penetration stay urinary.
 
@@ -1234,15 +1215,15 @@ The randomised trial comparing nitrofurantoin and fosfomycin in women with uncom
 
 The [frequency calculation](../../src/engine_v3/treatment/empiric.rs) counts the first symptom onset of each infection once, using its primary syndrome, current region and hospital or community setting at onset. It includes symptomatic infections without clinical contact or testing. It excludes symptom recurrences, asymptomatic carriage and infections that never develop ordinary symptoms. Assignment of an organism to the aggregate counts uses the simulated cause. A clinician making an empirical decision has no access to the individual patient's unidentified cause.
 
-At the end of each 365-day model year, counts from all workers determine the cause frequencies used throughout the next year. For each syndrome, use the first of these groups with at least 30 presentations.
+At the end of each 365-day model year, the model uses the year's presentations to estimate how often each bacterium caused each syndrome. These proportions guide prescribing throughout the following year. For each syndrome the model uses the first group below with at least 30 presentations.
 
 1. The current region and care setting.
 2. The same care setting across all regions.
 3. All regions and both settings combined.
 
-Before the first update, or if even the pooled sample is too small, there is no empirical resistance penalty or resistance-based justification for escalation. A run starting partway through a year uses the observed portion at its first year end. The minimum of 30 and annual update interval are provisional modelling choices. Pooling changes only the cause frequencies. The organism-specific resistance prevalences still come from the existing profile reservoir for the patient's current region and setting.
+Before the first update, or if even the pooled sample is too small, there is no empirical resistance penalty or resistance-based justification for escalation. A run starting partway through a year uses the observed portion at its first year end. The minimum of 30 and annual update interval are provisional modelling choices. Pooling changes only the cause frequencies. The organism-specific resistance prevalences still come from the sample of circulating resistance profiles for the patient's current region and setting.
 
-For each drug, multiply each cause's frequency by its current regional resistance prevalence and sum across causes. For example, if two organisms cause 99% and 1% of presentations and their resistance prevalences are 5% and 100%, the weighted value is 5.95%. The resulting score is below the first penalty threshold. A missing local profile or absence of an applicable acquired resistance mechanism contributes zero under the existing reservoir rule. Intrinsic potency remains separate. This index cannot establish that the drug is active against every cause.
+For each drug, multiply each cause's frequency by its current regional resistance prevalence and sum across causes. For example, if two organisms cause 99% and 1% of presentations and their resistance prevalences are 5% and 100%, the weighted value is 5.95%. The resulting score is below the first penalty threshold. A missing local resistance profile or absence of an applicable acquired resistance mechanism contributes zero in this calculation. Intrinsic potency remains separate. This index cannot establish that the drug is active against every cause.
 
 For several visible syndromes, calculate each syndrome's weighted value separately and use the highest. Sepsis without a visible focus uses the primary systemic presentation mix. Background use and prophylaxis have no syndrome-based penalty. After identification, pending susceptibility results, the model retains the organism-specific rules and the strongest applicable penalty among identified organisms. Once all identified results are available, reported AST replaces the regional penalty. A reported resistant result excludes that drug even when another panel is pending.
 
@@ -1259,7 +1240,7 @@ The syndrome scoring tables below are therefore stylised prescribing-preference 
 
 #### Linking antibiotic courses to indications
 
-The [regimen rules](../../src/engine_v3/genotype_epoch/regimen.rs) distinguish the infections that prompted a prescription from all the bacteria exposed to that drug. Each infection records its current intended drugs in `treatment_drugs`. This is a compact set of drug identifiers. A prescription can serve several clinical indications. A background or prophylactic prescription can have no linked infection. Antibiotic activity against an infection and exposure of the microbiome still depend on all drugs in the body.
+The [regimen rules](../../src/engine_v3/genotype_epoch/regimen.rs) distinguish the infections that prompted a prescription from all the bacteria exposed to that drug. Each infection records its current intended drugs in `treatment_drugs`. A prescription can serve several clinical indications. A background or prophylactic prescription can have no linked infection. Antibiotic activity against an infection and exposure of the microbiome still depend on all drugs in the body.
 
 The visible clinical presentation remains person-wide for site restrictions. Identification, AST and failure history for drug selection are restricted to the indications under review. A new routine drug normally replaces the previous drugs for those indications, except that combination treatment can continue in sepsis. The model preserves a shared drug if another episode still needs it. Selecting an existing drug can link it to a new indication without resetting its own start date or the treatment clocks of other episodes.
 
@@ -1344,7 +1325,7 @@ For the syphilis exception, one administration contributes one drug-day. The res
 
 #### Response, failure and restart
 
-**Treatment-response reference.** A genuine treatment change for an infection records its current bacterial level, starts the response clock at zero, opens a new assessment and draws the response multiplier. This includes a first course, a different regimen, a restart or the first assignment of an existing drug to this infection. Unchanged therapy keeps the start date, current drug level, response multiplier, baseline, elapsed days and assessment flag. The treatment context used for reporting stays the one recorded at the original drug start.
+**Treatment-response reference.** A genuine treatment change for an infection records its current bacterial level, begins a new period for assessing response and assigns a response multiplier at random. This includes a first course, a different regimen, a restart or the first assignment of an existing drug to this infection. Unchanged therapy keeps the start date, current drug level, response multiplier, baseline, elapsed days and the record of whether response has been assessed. The treatment context used for reporting stays the one recorded at the original drug start.
 
 For example, an episode starting treatment at level 4 is assessed against that reference even if the same antibiotic was selected again two days later. If the person remains ill at level 3, the reduction is only 25%. If symptoms and sepsis have resolved, that level comparison alone cannot declare clinical failure.
 
@@ -1356,7 +1337,7 @@ The assessment day counts completed infection updates. A start in step 6 of day 
 
 **Assessment and response.** With the current settings the usual check is on day 4. Respiratory, bloodstream, intra-abdominal and CNS syndromes use day 3. The minimum is six days for bone or joint infection. A level at least 50% of the reference level constitutes failure. The model records the failure against that person and organism. The 14-day memory can survive clearance and become relevant again if the same organism is active.
 
-All failures established at an accessible assessment are recorded before selecting one response for the person. If several episodes fail together, a need for replacement takes priority over stopping without second-line therapy. The selector excludes current and recently used drugs when attempting a failure switch. A switch affects the failing indications together. Drugs needed by another illness can remain in use. If no suitable replacement is available, or sharing prevents a slot being freed at the three-drug limit, the existing regimen is preserved.
+All failures established at an accessible assessment are recorded before selecting one response for the person. If several episodes fail together, a need for replacement takes priority over stopping without second-line therapy. The selector excludes current and recently used drugs when attempting a failure switch. A switch affects the failing indications together. Drugs needed by another illness can remain in use. If no suitable replacement is available, or all three current drugs are still needed for other infections, the existing regimen is preserved.
 
 **Restart.** When the last linked drug stops through ordinary cessation or toxicity and the infection remains present, the model records the day, drug and level. With the window enabled, days 1 through 5 after stopping are eligible. An unrelated course can continue. A new treatment link to this infection closes the window.
 
@@ -1402,7 +1383,7 @@ Section 07 of [the configuration](../../inputs/amr-config.toml) lists empiric sc
 | vancomycin | 0.3 |
 | linezolid | 0.3 |
 
-These are scores before availability, age, syndrome restrictions, regional access, resistance surveillance, targeted-therapy modifiers, reserve-drug gates, toxicity avoidance, and the final weighted probabilistic draw are applied.
+These are scores before availability, age, syndrome restrictions, regional access, resistance surveillance, targeted-therapy modifiers, restrictions on reserve drugs, toxicity avoidance, and the final weighted probabilistic draw are applied.
 
 #### Species-specific and time-varying prescribing multipliers
 
@@ -1412,11 +1393,11 @@ Conceptually, bacterium-drug potency answers "can this drug work against this or
 
 In the targeted-selection code, each candidate drug receives the largest applicable drug-bacterium initiation multiplier across the identified infections relevant to the current decision. That maximum is multiplied into the candidate drug score after potency checks and organism-specific guideline heuristics. The maximum is used rather than multiplying all identified organisms together, so polymicrobial infections do not automatically create very large score inflation. The default for any drug-organism pair with no explicit entry is 1.0, meaning no modification.
 
-Multipliers greater than 1 boost a drug's score for that organism; values less than 1 suppress it. Very small values such as 0.01 make a drug very unlikely to be chosen unless other logic has already hard-blocked it. A high initiation multiplier cannot by itself make an unavailable drug available, rescue a drug with insufficient intrinsic potency, override a known resistant susceptibility result, or bypass hard-coded niche/reserve-drug restrictions. It is a prescribing-preference term, not a biological efficacy term.
+Multipliers greater than 1 boost a drug's score for that organism; values less than 1 suppress it. Very small values such as 0.01 make a drug very unlikely to be chosen among the eligible drugs. A high initiation multiplier cannot by itself make an unavailable drug available, rescue a drug with insufficient intrinsic potency, override a known resistant susceptibility result, or bypass restrictions on drugs reserved for particular indications. It is a prescribing-preference term, not a biological efficacy term.
 
 **Time-varying era overrides.** For many organisms the preferred drug changed substantially during the simulation period — not because of drug licensing (that is handled separately by `DRUG_INTRODUCTION_DATES`) but because of guideline shifts driven by accumulating clinical evidence or emerging resistance. The model encodes this using `_before_YYYY` suffix keys, such as `drug_ciprofloxacin_for_bacteria_neisseria_gonorrhoeae_initiation_multiplier_before_2007`. For a given drug-organism pair, the code uses the smallest cutoff year that is still later than the current simulation year; if no cutoff applies, the base multiplier is used. This allows a single config to describe a continuous temporal arc without adding time-step logic to the core prescribing loop.
 
-Selected era changes currently encoded are shown below. The changes specify relative prescribing weights. They do not estimate probabilities or treatment effects. The numerical weights and cut-off years are deliberately coarse global model inputs. Drug-introduction gates still apply, so an earlier-era multiplier cannot make a drug available before its configured introduction day.
+Selected era changes currently encoded are shown below. The changes specify relative prescribing weights. They do not estimate probabilities or treatment effects. The numerical weights and cut-off years are deliberately coarse global model inputs. Drug introduction dates still apply, so an earlier-era multiplier cannot make a drug available before its configured introduction day.
 
 | Organism | Drug | Earlier-era multiplier(s) | Encoded era or cut-off | Current base multiplier | Historical rationale |
 |---|---|---:|---|---:|---|
@@ -1436,11 +1417,11 @@ Selected era changes currently encoded are shown below. The changes specify rela
 | *Shigella* spp. | ciprofloxacin | 14.0 | before 2010, after introduction | 4.0 | Replaced older resistant regimens as a widely recommended first-line treatment; subsequent resistance reduced its reliability |
 | *Shigella* spp. | azithromycin | 6.0 | before 2010, after introduction | 10.0 | Alternative for resistant infection; the post-2010 increase is a modelled shift rather than a universal guideline date |
 | *Campylobacter jejuni* | ciprofloxacin | 10.0 | before 2010, after introduction | 4.0 | Fluoroquinolones were used for severe or empirically treated bacterial diarrhoea, but resistance increasingly limited empiric use; macrolides remain preferred when treatment is indicated |
-| *E. faecalis* / *E. faecium* | vancomycin | 0.3 | before 1985 | 4.0 / 5.0 | Low early weight followed by increased hospital glycopeptide use as MRSA became more prevalent; the resulting selection context contributed to VRE emergence |
+| *E. faecalis* / *E. faecium* | vancomycin | 0.3 | before 1985 | 4.0 / 5.0 | Low early weight followed by increased hospital glycopeptide use as meticillin-resistant *S. aureus* (MRSA) became more prevalent; the resulting selection context contributed to VRE emergence |
 | *C. difficile* | metronidazole | 12.0 | before 2017, after drug introduction | 5.0 | Historically a principal treatment after *C. difficile* was implicated in antibiotic-associated colitis in the late 1970s; the 2017 IDSA/SHEA update moved routine initial treatment toward oral vancomycin or fidaxomicin |
 | *C. difficile* | vancomycin (oral) | 4.0 | before 2017, after drug introduction | 10.0 | The treatment pattern reflects use for severe or refractory disease before 2017 and the subsequent recommendation for initial episodes |
 | *S. aureus* | ciprofloxacin | 10.0 | before 2000, after introduction | 2.0 | Early enthusiasm included possible MRSA treatment, but resistance emerged rapidly; the high historical weight is not a claim of universal guideline endorsement |
-| *M. genitalium* | doxycycline | 8.0 | before 1991 | 1.5 | Represents empirical treatment of non-gonococcal urethritis before organism-specific PCR detection; doxycycline monotherapy has limited microbiological cure but remains useful for reducing organism load before another agent |
+| *M. genitalium* | doxycycline | 8.0 | before 1991 | 1.5 | Represents empirical treatment of non-gonococcal urethritis before detection by organism-specific polymerase chain reaction (PCR); doxycycline monotherapy has limited microbiological cure but remains useful for reducing organism load before another agent |
 | *T. pallidum* | erythromycin / azithromycin / clarithromycin | 3.0 / 3.5 / 1.5 | before 2010 | 0.75 / 0.5 / 0.25 | Historical oral alternatives when penicillin was avoided or unavailable; use fell after macrolide treatment failures and 23S-rRNA resistance mutations were documented |
 | *E. coli* | `nalidixic_acid` | 7.0 | before 1990, after introduction | 0.0 | Represents documented historical urinary-tract use and associated early quinolone selection pressure |
 | *Shigella* spp. | `nalidixic_acid` | 12.0 | before 1990, after introduction | 0.0 | Represents historical dysentery use; the 1990 cut-off is an earlier coarse model transition than WHO's eventual withdrawal of nalidixic acid |
@@ -1466,7 +1447,7 @@ For recognised CDI, oral vancomycin, fidaxomicin and metronidazole are preferred
 
 Fidaxomicin retains its reserve classification for reporting. It is restricted to identified CDI and receives a provisional access weight of 0.5 in place of the stacked general reserve penalties of 0.02 and 0.35. Regional availability, introduction dates, other selection weights and the configured CDI preferences still apply. This captures heterogeneity in practice. [NICE NG199](https://www.nice.org.uk/guidance/ng199/chapter/Recommendations) and [IDSA/SHEA](https://www.idsociety.org/practice-guideline/clostridioides-difficile-2021-focused-update/) differ in their treatment preferences. This model does not represent individual treatment advice.
 
-The model uses one drug identity for vancomycin. A sparse oral-course record allows concurrent systemic use. An oral course alone does not induce admission for parenteral treatment or add systemic toxicity. Simultaneous routes count once in the general drug-day totals, with separate disruption contributions. The same route rule applies to prevention before syndrome allocation and to activity against active infection. Oral vancomycin and fidaxomicin can act on CDI, with no ordinary systemic treatment or prevention. IV vancomycin alone cannot treat or prevent CDI. These are simplified indication-based rules. See the product information for [vancomycin](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=ae6efaaf-37eb-4510-ba71-5f3dc3abdbd3) and [fidaxomicin](https://www.dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=70769fe5-5505-4de7-837b-02eb6de09a5a).
+The model uses one drug identity for vancomycin. A separate record of oral treatment allows concurrent systemic use. An oral course alone does not induce admission for parenteral treatment or add systemic toxicity. Simultaneous routes count once in the general drug-day totals, with separate disruption contributions. The same route rule applies to prevention before syndrome allocation and to activity against active infection. Oral vancomycin and fidaxomicin can act on CDI, with no ordinary systemic treatment or prevention. Intravenous (IV) vancomycin alone cannot treat or prevent CDI. These are simplified indication-based rules. See the product information for [vancomycin](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=ae6efaaf-37eb-4510-ba71-5f3dc3abdbd3) and [fidaxomicin](https://www.dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=70769fe5-5505-4de7-837b-02eb6de09a5a).
 
 **Interpreting scores.** The ten clinical templates use 0.01 as the threshold for the ineffective empirical choice penalty. For example, gastrointestinal scores of 0.70 for azithromycin and 0.72 for ciprofloxacin retain their relative weights. The threshold for background prescribing (site 0) and for identifying strong ordinary alternatives when considering reserve drugs remains strictly above 1. The age, allergy, regional availability, toxicity and reported resistance restrictions apply throughout.
 
@@ -1480,7 +1461,7 @@ The [prescribing rule](../../src/engine_v3/treatment.rs) and the [analysis](../.
 
 Recent toxicity excludes the drug from empirical and targeted selection, including a failure switch or restart, throughout the configured avoidance period (§6.7). Earlier reported AST results are applied consistently to new choices and to current therapy for the affected clinical indication. Treatment review does not require a change to the regimen.
 
-**Community selection and placement.** In ordinary community illness (§6.1) a hospital-managed or outpatient parenteral therapy (OPAT) candidate receives the provisional multiplier 0.20 before the temperature transformation. This changes relative selection probabilities, without forbidding escalation. The same distinction applies to routine, failure and restart scoring. The existing preference for a still-eligible previous drug at restart remains. The model treats [cefuroxime](https://www.medicines.org.uk/emc/product/3811/smpc) as oral in this context. It receives no parenteral penalty or admission trial there. Other contexts retain its OPAT rule. This proxy uses one drug identity. It does not create separate route-specific dose or potency values. Oral treatment for CDI and existing single-administration exceptions retain their own rules.
+**Choice of antibiotic and hospital admission.** In ordinary community illness (§6.1) a hospital-managed or outpatient parenteral therapy (OPAT) candidate receives the provisional multiplier 0.20 before the scores are converted to prescribing probabilities. This changes relative selection probabilities, without forbidding escalation. The same distinction applies to routine, failure and restart scoring. The existing preference for a still-eligible previous drug at restart remains. The model treats [cefuroxime](https://www.medicines.org.uk/emc/product/3811/smpc) as oral in this context. In this setting the model neither reduces its prescribing weight for requiring an injection nor considers admission solely to give it. Other contexts retain its OPAT rule. This proxy uses one drug identity. It does not create separate route-specific dose or potency values. Oral treatment for CDI and existing single-administration exceptions retain their own rules.
 
 [Linezolid](https://www.medicines.org.uk/emc/product/10239/smpc) and [tedizolid](https://www.ema.europa.eu/en/medicines/human/EPAR/sivextro) have oral formulations. Their hospital restriction for ordinary prescribing represents a simplifying access assumption, independent of formulation. External TB treatment retains its separate rules.
 
@@ -1570,7 +1551,7 @@ Illustrative `spectrum_breadth` values:
 
 Since tissue penetration determines whether an antibiotic achieves adequate site concentrations, the model assigns penetration coefficients for each drug–syndrome pair. The pharmacokinetic distinctions most relevant to AMR involve:
 
-- **CNS (meningitis):** The blood-brain barrier normally blocks most antibiotics, but bacterial meningitis causes substantial BBB inflammation that increases drug permeability. The penetration coefficients for CNS syndrome therefore reflect the *inflamed* BBB state rather than healthy-CNS values. Even so, drugs with very poor lipid solubility, large molecular weight, or active efflux transport (particularly aminoglycosides, polymyxins, and lipopeptides) remain inadequate at the site, while agents such as ceftriaxone, metronidazole, chloramphenicol, and linezolid achieve therapeutic CSF levels under these conditions.
+- **CNS (meningitis):** The blood–brain barrier (BBB) normally blocks most antibiotics, but bacterial meningitis causes substantial BBB inflammation that increases drug permeability. The penetration coefficients for CNS syndrome therefore reflect the *inflamed* BBB state rather than healthy-CNS values. Even so, drugs with very poor lipid solubility, large molecular weight, or active efflux transport (particularly aminoglycosides, polymyxins, and lipopeptides) remain inadequate at the site, while agents such as ceftriaxone, metronidazole, chloramphenicol, and linezolid achieve therapeutic CSF levels under these conditions.
 - **Bone/joint:** Drugs must penetrate dense, poorly vascularised tissue. `rifamycins` and `fq` agents penetrate well; `ag_group1` and `ag_group2` do not.
 - **Bloodstream:** By definition, any IV drug achieves full levels here (penetration = 1.0 for all drugs).
 
@@ -1619,7 +1600,7 @@ Potency is a dimensionless model input between 0 and 1. It summarises baseline a
 
 **Evidence for baseline activity.** Natural susceptibility studies provide a useful check on differences between organisms. Examples include *E. coli* and *Shigella* ([Stock I and Wiedemann B, 1999](https://doi.org/10.1016/S0732-8893%2898%2900146-1)), *Klebsiella* species ([Stock I and Wiedemann B, 2001](https://doi.org/10.1099/0022-1317-50-5-396)), the *Enterobacter cloacae* complex ([Stock I et al., 2001](https://doi.org/10.1016/S0924-8579%2801%2900463-0)) and *Proteus* species ([Stock I, 2003](https://doi.org/10.1179/joc.2003.15.1.12)). They describe susceptibility distributions in collections of isolates. The percentage susceptible in routine surveillance also reflects acquired resistance, so using it directly as `potency_when_no_r` could count the effect of acquired resistance twice.
 
-The [applicability lookup](../../src/rules/mod.rs) first checks the host group. For an eligible host it uses an explicit organism-specific or general override where configured. Otherwise the default rule excludes an acquired effect for a pair below the 0.15 potency threshold. Applicability of a drug effect and storage of a mechanism for the organism are separate questions.
+The [rules for resistance effects](../../src/rules/mod.rs) first check which bacterial group the organism belongs to. For eligible bacteria, a specific exception takes precedence over the default rule. Otherwise the default rule excludes an acquired effect for a pair below the 0.15 potency threshold. Applicability of a drug effect and storage of a mechanism for the organism are separate questions.
 
 Prescribing preference signals are represented through the `initiation_multiplier` parameter (e.g., fidaxomicin for *C. difficile* receives `initiation_multiplier = 1.05`).
 
@@ -1717,9 +1698,9 @@ Toxicity can cause two outcomes:
 
 ### 6.8 Antibiotic infection prevention
 
-**Intended requirement.** Patients who are already receiving an effective antibiotic are partially protected against acquiring new infections (Bratzler DW et al., 2013). Each current antibiotic that is effective against the incoming organism independently has probability `antibiotic_infection_prevention_efficacy = 0.7` of preventing establishment. Current therapy does not protect an incoming organism that is resistant to it.
+**Prevention by current treatment.** Patients who are already receiving an effective antibiotic are partially protected against acquiring new infections (Bratzler DW et al., 2013). Each current antibiotic that is effective against the incoming organism independently has probability `antibiotic_infection_prevention_efficacy = 0.7` of preventing establishment. Current therapy does not protect an incoming organism that is resistant to it.
 
-**Implemented event law.** The code first lets a prospective acquisition pass the incidence draw and assembles its complete incoming resistance-mechanism profile. For each positive-level current drug course it calculates effective activity as baseline bacterium-drug potency × current drug level × $(1-r)$, where $r$ is the incoming profile's resistance level normalised to the configured maximum. If no current drug has activity strictly greater than 0.5, prevention probability is zero and no prevention draw is evaluated. Each qualifying current drug receives an independent, canonically drug-keyed draw with probability 0.7. For $k$ qualifying drugs the probability that at least one draw prevents the prospective infection is $1-(1-0.7)^k$: 0, 0.7, 0.91 and 0.973 for $k=0,1,2,3$. Stopped courses with residual level do not qualify, and partial resistance can move a drug across the strict activity threshold. Syndrome penetration is absent because this gate precedes syndrome assignment.
+**Calculating the probability of prevention.** The model first determines whether a new infection would occur in the absence of prevention. It then assigns the incoming bacteria a resistance profile. For each positive-level current drug course it calculates effective activity as baseline bacterium-drug potency × current drug level × $(1-r)$, where $r$ is the incoming strain's resistance level normalised to the configured maximum. If no current drug has activity strictly greater than 0.5, prevention probability is zero and no prevention draw is evaluated. Each qualifying drug independently has a 70% chance of preventing the infection. For $k$ qualifying drugs the probability that at least one draw prevents the prospective infection is $1-(1-0.7)^k$: 0, 0.7, 0.91 and 0.973 for $k=0,1,2,3$. Stopped courses with residual level do not qualify, and partial resistance can move a drug across the strict activity threshold. The model assigns the infection site after this check, so penetration at the site does not enter the calculation.
 
 The [intestinal treatment rule](#cdi-treatment) first excludes exposures that cannot act on the prospective infection. Prevention is evaluated before syndrome assignment and episode incorporation, so at most one prevented outcome is recorded and a prevented candidate creates no infection episode or accepted acquisition-incidence event. The global coefficient of 0.7 is a modelling assumption.
 
@@ -1741,7 +1722,7 @@ The model represents **treatment exposure** for three indications. A person may 
 
 Setting `external_treatment_enabled` to zero suppresses these courses. It leaves both reserved categories inactive.
 
-The [external prescribing rules](../../src/engine_v3/treatment/external.rs) incorporate access through these initiation rates. Ordinary formulary availability, symptom status, consultation and AST do not gate a second time. A proposed course is skipped if a component has not yet been introduced or is subject to toxicity avoidance.
+The [external prescribing rules](../../src/engine_v3/treatment/external.rs) incorporate access through these initiation rates. The model does not apply a second set of requirements for local drug availability, symptoms, consultation or susceptibility testing. A proposed course is skipped if a component has not yet been introduced or is subject to toxicity avoidance.
 
 **Modelled components.** Some components of real treatment are outside the antibiotic inventory. In particular a single recorded TB drug represents only the modelled part of treatment.
 
@@ -1761,21 +1742,21 @@ The [external prescribing rules](../../src/engine_v3/treatment/external.rs) inco
 
 ## 7. Resistance Dynamics
 
-This section describes how the model represents the biology of resistance emergence and spread. The model tracks resistance at the level of individual **mechanisms**. This matters because the same phenotype (e.g., "carbapenem-resistant *K. pneumoniae*") can arise from very different mechanisms (KPC, NDM, OXA-48), each with different implications for treatment, spread, and even which novel drugs might still work.
+Different resistance mechanisms can produce the same observable pattern of susceptibility (the **phenotype**). For example, resistance to carbapenems in *K. pneumoniae* can arise through several enzymes, including KPC, NDM and OXA-48. The distinction matters because the mechanism can affect susceptibility to other drugs.
 
-**Mechanism-centred architecture.** The model stores an infection's full mechanism set, its majority subset and the separate carriage profile. Drug effects are derived from these sets. Section 3.4 describes how the [circulating profile library](../../src/engine_v3/profile_reservoir.rs) separates current prevalence from historical observations. [Appendix D](#d2-state-and-observations) describes the corresponding records.
+**Three resistance profiles.** For each person and organism the model distinguishes the mechanisms present anywhere in the infection (`mechanism_any`), the subset present in the predominant strain (`mechanism_majority`) and those present in carriage (`mechanism_microbiome`). A mechanism present only in a minority of infecting bacteria contributes to the first set. Only the second set supplies the [sample of circulating resistance profiles](#34-resistance-at-acquisition). [Appendix D](#d2-state-and-observations) lists the corresponding variables.
 
-The architecture is primarily mechanism-by-mechanism for **de novo** emergence under active drug pressure.
+**De novo** means that a mechanism arises during an episode in the simulated person. The model considers each mechanism separately.
 
 
 ### 7.1 Resistance mechanisms
 
 The model explicitly tracks **46** distinct resistance mechanisms. Each mechanism represents a specific biological pathway: an enzyme that destroys the drug, a mutation that changes the drug's target, a pump that ejects the drug from the cell, or a barrier that prevents the drug entering.
 
-The table below lists every mechanism, the drugs it affects, and which bacteria can acquire it. It is intended as a reference table. The last two columns distinguish the broad bacterial-group masks from the **final** acquisition eligibility after the exact per-host rules are applied (for example, OmpK35/36 loss is modelled only in *Klebsiella pneumoniae*, OprD loss only in *Pseudomonas aeruginosa*, and ErmB/Cfr/TetM are excluded for *Helicobacter pylori*). The key point is that each mechanism has a defined scope: ESBL enzymes (rows 1–3) relate to `pen`, `c1_2g`, `c3g`, `c4g`, and related monobactam-active entries but not `carb_group1`/`carb_group2`, while KPC and NDM/VIM (rows 6–7) compromise the carbapenem classes as well, for example.
+The table lists the drugs affected by each mechanism. The last two columns show the broad groups of bacteria that can carry it and the organisms eligible after applying species-specific rules (for example, OmpK35/36 loss is modelled only in *Klebsiella pneumoniae*, OprD loss only in *Pseudomonas aeruginosa*, and ErmB/Cfr/TetM are excluded for *Helicobacter pylori*). The drugs affected vary by mechanism. Extended-spectrum beta-lactamases (ESBLs) (rows 1–3) relate to `pen`, `c1_2g`, `c3g`, `c4g`, and related monobactam-active entries but not `carb_group1`/`carb_group2`, while KPC and NDM/VIM (rows 6–7) compromise the carbapenem classes as well.
 
 
-  | Mechanism | Variable name | Description | Explicit Drugs Affected | Bacterial groups (pre-override) | Final acquisition hosts |
+  | Mechanism | Variable name | Description | Drugs affected | Broad groups of bacteria | Eligible bacteria after applying exceptions |
   |-----------|--------------|-------------|-------------------------|-------------------------------|-------------------------|
    | ESBL CTX-M | `enzyme_esbl_ctx_m` | Extended-spectrum β-lactamase | `penicillin_g`, `ampicillin`, `amoxicillin`, `piperacillin`, `ticarcillin`, `cephalexin`, `cefazolin`, `cefuroxime`, `ceftriaxone`, `ceftazidime`, `cefepime`, `ceftaroline`, `aztreonam`, `flucloxacillin`, `cefixime` | Enterobacterales, Nonfermenters, Enteric Pathogens, Fastidious, Anaerobes | as groups |
    | ESBL TEM | `enzyme_esbl_tem` | Extended-spectrum β-lactamase | `penicillin_g`, `ampicillin`, `amoxicillin`, `piperacillin`, `ticarcillin`, `cephalexin`, `cefazolin`, `cefuroxime`, `ceftriaxone`, `ceftazidime`, `cefepime`, `ceftaroline`, `aztreonam`, `flucloxacillin`, `cefixime` | Enterobacterales, Nonfermenters, Enteric Pathogens, Fastidious, Anaerobes | as groups |
@@ -1827,7 +1808,7 @@ The table below lists every mechanism, the drugs it affects, and which bacteria 
 
 ### 7.2 Mechanism–drug-class enhancement multipliers
 
-Each mechanism a bacteria has **reduces** drug efficacy by a specific amount. The "enhancement multiplier" (0.0–1.0) represents by **how much** a drug's effectiveness is reduced:
+The model uses an **enhancement multiplier** between 0 and 1 for each relevant mechanism and drug class. It measures the fraction of drug activity lost through that mechanism. A larger multiplier means greater resistance and less activity against the organism.
 
 - **0.0** = the mechanism has no effect on this drug (e.g., a tetracycline efflux pump does nothing against meropenem)
 - **0.95** = the mechanism eliminates 95% of the drug's activity (e.g., NDM metallo-β-lactamase virtually destroys carbapenem efficacy)
@@ -1936,16 +1917,16 @@ The additional terms do distinct jobs:
 | `multi_drug_penalty_factor` | Suppression of emergence when two or more relevant drugs are active and the candidate mechanism covers only part of the regimen |
 | `run_pathway_infection_de_novo_multiplier` / `counterfactual_resistance_multiplier` | Run-level or scenario-level scaling applied without changing the organism-specific baseline table |
 
-**Site-level exposure rule.** The drug-exposure terms above are evaluated at the standardized site level `x = level x penetration / initial_level` (clamped to [0, 10]; `x = 0` whenever the level, the normalization level, or the syndrome penetration is non-positive), so a drug that does not reach the infection site exerts no selection. The selection-window factor is `F(x) = 0` for `x <= 0`, and otherwise the Gaussian window multiplied by the continuous low-exposure gate `x/(x + 0.05)` normalised by its value at the peak and clamped to [0, 1]. Consequently the factor declines continuously toward zero as `x -> 0+` (there is no discontinuous distant-exposure floor at small positive exposure), peaks at exactly 1.0 at `x = 0.5`, and is identical to the unmodified Gaussian window on the whole region `x >= 0.5` (the clamped gate saturates there).
+**Site-level exposure rule.** The drug-exposure terms above are evaluated at the standardized site level `x = level x penetration / initial_level` (limited to the range 0 to 10, with `x = 0` whenever the level, the normalization level, or the syndrome penetration is non-positive), so a drug that does not reach the infection site exerts no selection. The selection-window factor is `F(x) = 0` for `x <= 0`, and otherwise the Gaussian window multiplied by the factor that reduces selection at low exposure, `x/(x + 0.05)` normalised by its value at the peak and limited to the range 0 to 1. Consequently the factor declines continuously toward zero as `x -> 0+` (there is no discontinuous distant-exposure floor at small positive exposure), peaks at exactly 1.0 at `x = 0.5`, and is identical to the unmodified Gaussian window on the whole region `x >= 0.5` (the additional factor equals 1 throughout that range).
 
-A drug contributes to the combination penalty when its remaining activity at the site, `potency × x × (1 − normalised resistance)`, reaches 0.15. For minority-to-majority promotion and blocking reversion in an infection, the threshold is `potency × x ≥ 0.05`. Both thresholds are inclusive. A drug with zero site exposure can do neither. The model derives resistance to each drug from the genotype profile and stores no independent residual resistance once all mechanisms have gone. The configuration specifies the low-exposure half-saturation (`resistance_emergence_low_exposure_half_saturation`, 0.05), the combination threshold (`resistance_combination_minimum_site_effective_activity`, 0.15) and the local selection threshold (`resistance_local_selection_minimum_site_activity`, 0.05). These constants define the model rules.
+A drug contributes to the combination penalty when its remaining activity at the site, `potency × x × (1 − normalised resistance)`, reaches 0.15. For minority-to-majority promotion and blocking reversion in an infection, the threshold is `potency × x ≥ 0.05`. Both thresholds are inclusive. A drug with zero site exposure can do neither. The model derives resistance to each drug from the resistance profile and stores no independent residual resistance once all mechanisms have gone. The configuration specifies the low-exposure half-saturation (`resistance_emergence_low_exposure_half_saturation`, 0.05), the combination threshold (`resistance_combination_minimum_site_effective_activity`, 0.15) and the local selection threshold (`resistance_local_selection_minimum_site_activity`, 0.05). These constants define the model rules.
 
 
-**Minority-to-majority evolution.** A mechanism newly present in `mechanism_any` but not yet in `mechanism_majority` receives one daily promotion attempt with probability `majority_r_evolution_rate_per_day_when_drug_present` (default 0.18) whenever at least one applicable drug reaches the site-pressure threshold (`potency x x >= 0.05`; a drug with zero effective site exposure neither promotes nor blocks). Concurrent applicable drugs do not create additional attempts. A successful transition affects the dominant profile contributed to the circulating-strain cache and the mechanism's HGT donor strength; it does not change the already mechanism-derived `any_r` value.
+**Minority-to-majority evolution.** A mechanism newly present in `mechanism_any` but not yet in `mechanism_majority` receives one daily promotion attempt with probability `majority_r_evolution_rate_per_day_when_drug_present` (default 0.18) whenever at least one applicable drug reaches the site-pressure threshold (`potency x x >= 0.05`; a drug with zero effective site exposure neither promotes nor blocks). Concurrent applicable drugs do not create additional attempts. If the mechanism becomes part of the predominant strain, it contributes to the sample of circulating resistance profiles and changes the likelihood of transfer to another bacterium (§9). The value of `any_r` already includes the mechanism and therefore stays the same.
 
 Population realism is distributed across three parts of the model: organism-specific infection acquisition parameters determine how often each pathogen appears, organism-specific mechanism baselines determine which resistance pathways are plausible and how readily they arise, and within-host modifiers determine whether the ecological conditions for emergence are present on a given day.
 
-**Microbiome pathway.** While a bacterium is carried, each absent applicable mechanism receives one daily emergence attempt whenever at least one active drug has a positive current level and is applicable to that bacterium-mechanism pair. Concurrent applicable drugs do not create additional attempts. The probability uses the same organism-mechanism baseline table with counterfactual scaling, but it does not use the infection-burden, concentration-window, or multidrug-penalty terms described above. Drug pressure acts as a binary trigger in this pathway.
+**Microbiome pathway.** While a bacterium is carried, each absent applicable mechanism receives one daily emergence attempt whenever at least one active drug has a positive current level and is applicable to that bacterium-mechanism pair. Concurrent applicable drugs do not create additional attempts. The probability uses the same organism-mechanism baseline table with counterfactual scaling, but it does not use the infection-burden, concentration-window, or multidrug-penalty terms described above. Here the presence of a relevant drug matters, irrespective of how far its level exceeds zero.
 
 These parameters should therefore be read as **effective emergence hazards** rather than literal mutation-rate measurements. The organism-mechanism parameters reflect assumptions about biology and treatment ecology as well as the intended targets. There is no separate incidence-band layer.
 
@@ -1954,9 +1935,11 @@ These parameters should therefore be read as **effective emergence hazards** rat
 
 ### 7.4 Resistance reversion and fitness costs
 
-Since fitness costs mean resistant bacteria often replicate more slowly than susceptible competitors in the absence of antibiotic pressure (Andersson DI & Hughes D, 2010), resistance can gradually decline when drug use is reduced. The model assigns each mechanism a daily **reversion rate**, used as an effective probability of removing the mechanism from carriage or demoting it from the dominant active-infection strain when no selecting antibiotic is present. Higher rates represent faster effective turnover; lower rates represent greater persistence. This is a compressed population/within-host approximation rather than a literal genetic back-mutation rate. In the rules engine, per-mechanism reversion rates are scaled by `run_pathway_reversion_rate_multiplier` (default 1.0) and, outside hospital, by a community reversion multiplier (global value 0.1, with bacterium-specific values for four bacteria; Section 7.4.1).
+Since fitness costs mean resistant bacteria often replicate more slowly than susceptible competitors in the absence of antibiotic pressure (Andersson DI & Hughes D, 2010), resistance can gradually decline when drug use is reduced. The model assigns each mechanism a daily **reversion rate**, used as an effective probability of removing the mechanism from carriage or demoting it from the dominant active-infection strain when no selecting antibiotic is present. Higher rates represent faster effective turnover; lower rates represent greater persistence. This rule summarises the loss of resistance from a population of bacteria without assuming that the genetic change itself is reversed. The model multiplies each daily rate by `run_pathway_reversion_rate_multiplier` (default 1.0) and, outside hospital, by a community reversion multiplier (global value 0.1, with bacterium-specific values for four bacteria; Section 7.4.1).
 
-Reversion operates in **both** compartments, but not in exactly the same way. In the active infection, fitness-cost loss removes a mechanism from `mechanism_majority`, so it no longer contributes to majority-strain surveillance or seeding of newly acquired infections; `mechanism_any` is retained for the currently infected individual. In the microbiome compartment, reversion removes the mechanism from `mechanism_microbiome`, after which `microbiome_r` is re-derived from the updated carriage flags. In each compartment, a mechanism can only revert on a given day if no antibiotic with selective pressure for that mechanism is currently present. Carriage mechanisms are evaluated independently, so a drug selecting one mechanism does not preserve unrelated mechanisms. Both compartments use the same cached bacterium-drug-mechanism applicability predicate, but their drug triggers differ under the site-level rule of Section 7.3: the active infection shields a majority mechanism only while an applicable drug keeps infection-site pressure `potency x x >= 0.05`, while carriage keeps the plain positive-level binary trigger. The cached predicate starts from the molecular mechanism-to-drug map, applies any explicit overrides, and excludes pairs whose susceptible-organism potency is below the model's non-negligible threshold unless explicitly retained. A class-mapped but intrinsically inactive drug therefore does not preserve a mechanism that provides no additional modelled advantage.
+**What is lost depends on where the bacteria are.** In an active infection, a mechanism can cease to predominate. It then leaves `mechanism_majority` while remaining in `mechanism_any` for that episode. In carriage, the mechanism leaves `mechanism_microbiome` and the model recalculates resistance to each drug (`microbiome_r`).
+
+**When can a mechanism be lost?** Each day the model checks each mechanism separately. Selection by a drug can prevent loss of the mechanism it favours. For an infection, the pressure at the infection site must reach the threshold in §7.3 (`potency × x ≥ 0.05`). For carriage, any positive level of a relevant active drug suffices. In both settings, the model checks the drug class, exceptions for particular organisms or drugs and the minimum potency rule (§6.5).
 
 Key patterns:
 - **Most stable:** Single point mutations (e.g., *gyrA* fluoroquinolone resistance, reversion 0.0001/day) — the mutation barely affects the bacterium's fitness, so it persists for years even without ciprofloxacin pressure
@@ -2029,7 +2012,7 @@ The baseline reversion rates above are model-wide effective values, used unchang
 
 2. **Absence of the hospital ecological niche.** MDR hospital-adapted clones (e.g., OXA-23/40/58 *A. baumannii* international clones, VRE *E. faecium* clonal complex 17, MDR *Stenotrophomonas* lineages) are ecologically distinct from their community congeners. They are disproportionately maintained by healthcare exposure, devices, high antibiotic pressure, and repeated admissions rather than by stable community transmission for most people. Community-dwelling individuals who are not recent hospital discharges are therefore less likely to provide the conditions that maintain these clones (Magill SS et al., 2018; Bassetti M et al., 2018; Brooke JS, 2012; Werner G et al., 2008).
 
-3. **Consequence for resistance pool dynamics.** If the same effective turnover is applied in hospital and community settings, discharged patients can repeatedly seed resistant majority/carriage profiles into the community cache and reduce the intended hospital-community contrast. The multiplier represents that change of setting. Its value is an assumption about turnover and does not measure the rate of genetic reversion.
+3. **Consequence for resistance pool dynamics.** If the same effective turnover is applied in hospital and community settings, discharged patients can repeatedly contribute resistance profiles to the community sample and reduce the intended hospital-community contrast. The multiplier represents that change of setting. Its value is an assumption about turnover and does not measure the rate of genetic reversion.
 
 To address this, the model assigns a per-bacterium `{bacterium}_community_mechanism_reversion_multiplier`, falling back to the global `community_mechanism_reversion_multiplier` (0.1) for bacteria without their own value. It multiplies the reversion probability for **every mechanism** of that bacterium when the individual is not currently hospitalised and no active drug selects for that mechanism. On the active-infection side a successful event removes the mechanism from `mechanism_majority` but leaves minority persistence in `mechanism_any`; in carriage it removes the mechanism from `mechanism_microbiome`. The parameter therefore represents effective setting-specific loss from transmissible/dominant or carriage states, not necessarily loss of every resistant cell or literal reversal of the underlying determinant.
 
@@ -2038,7 +2021,7 @@ The following organisms are assigned community multipliers above 1:
 | Organism | Community multiplier | Effect relative to the same mechanism's base/hospital rate | Rationale |
 |---|---:|---:|---|
 | *Acinetobacter baumannii* | 3.0 | 3× faster | Strongly healthcare-associated MDR ecology; the multiplier gives faster effective community turnover of predominantly healthcare-associated resistance-mechanism profiles |
-| *Stenotrophomonas maltophilia* | 3.0 | 3× faster | Predominantly healthcare/device-associated infection ecology; the multiplier limits persistent community seeding by hospital-adapted profiles |
+| *Stenotrophomonas maltophilia* | 3.0 | 3× faster | Predominantly healthcare/device-associated infection ecology; the multiplier limits persistent community seeding by hospital-associated resistance profiles |
 | *Enterococcus faecium* | 1.5 | 1.5× faster | VRE is strongly hospital/LTCF concentrated; the multiplier maintains a hospital-community contrast for hospital-adapted lineages |
 
 Relative to the ordinary 0.1 community multiplier these values are 30 and 15 times larger; relative to the same mechanism's hospital/base rate they are three and 1.5 times larger. For example, KPC (base rate 0.001/day) reverts at 0.003/day in community *A. baumannii* when no selecting drug is present, against 0.0001/day for the same mechanism in a bacterium that uses the global multiplier. The values apply to all mechanisms for the listed bacterium, not only carbapenemases or VanA/VanB. They should therefore be interpreted as model approximations for loss of hospital-adapted resistant populations from community-transmissible states, not as direct estimates of genetic determinant loss.
@@ -2052,19 +2035,19 @@ A bacterium-specific multiplier can also be set **below the global value** to sl
 
 ### 7.5 Resistance floors
 
-At finite simulated population sizes, uncommon infections and mechanisms may contribute very few active infection-days and retained profiles. The model represents resistance persistence through emergence, carriage, horizontal gene transfer, profile sampling, the local archive of mechanisms, environmental or other exogenous sources (§7.7) and the dynamic ratchet (§7.8).
+A rare mechanism may be present in very few simulated infections. Even if it persists in the wider population, a sample from those infections may contain no examples of it. A **resistance floor** is a minimum probability of assigning a mechanism in specified circumstances. It does not set a lower limit on the percentage of infections that are resistant. Sections 7.7 and 7.8 distinguish probabilities set from external evidence or assumptions from those based on the simulated history of resistance.
 
 **Details for specific example bacteria**
 
-Stenotrophomonas maltophilia. Intrinsic non-susceptibility to carbapenems, unprotected penicillins, 1st/2nd-generation cephalosporins, macrolides, and most aminoglycosides is encoded directly as near-zero potency values (`potency_when_no_r` ≤ 0.05). Acquired resistance to TMP-SMX, fluoroquinolones, and tetracyclines is generated and maintained through the standard emergence, carriage, HGT, profile-transmission, ratchet, and explicit exogenous pathways where applicable.
+Stenotrophomonas maltophilia. Intrinsic non-susceptibility to carbapenems, unprotected penicillins, 1st/2nd-generation cephalosporins, macrolides, and most aminoglycosides is encoded directly as near-zero potency values (`potency_when_no_r` ≤ 0.05). Acquired resistance to TMP-SMX, fluoroquinolones, and tetracyclines is generated and maintained through the standard emergence, carriage, HGT, sampling of resistance profiles, ratchet, and explicit exogenous pathways where applicable.
 
 
-Enterococcus faecium. VRE clonal lineages (CC17) are globally disseminated hospital-adapted strains. Glycopeptide resistance is maintained through the standard selection, carriage, HGT, profile-transmission, and other explicit persistence pathways.
+Enterococcus faecium. VRE clonal lineages (CC17) are globally disseminated hospital-adapted strains. Glycopeptide resistance is maintained through the standard selection, carriage, HGT, sampling of resistance profiles, and other explicit persistence pathways.
 
 
 ### 7.6 Mechanism-derived cross-drug effects
 
-The mechanism-to-drug map described in Section 7.1 is the sole source of cross-drug resistance effects. Whenever `mechanism_any` or `mechanism_microbiome` changes through acquisition, inheritance, transfer, de novo emergence, or carriage-side reversion, the model updates `any_r` and/or `microbiome_r` for every drug to which the changed mechanism profile is applicable. Infection-side promotion and fitness-cost reversion change only `mechanism_majority`; they affect predominant-profile surveillance, inheritance and donor strength without changing `mechanism_any`, so they do not change `any_r`. Multiple applicable mechanisms combine on the susceptible fraction, with mechanism- and drug-class-specific enhancement values determining the resulting resistance magnitude.
+One mechanism may affect several antibiotics (§7.1). After a change to the mechanisms in an infection (`mechanism_any`) or in carriage (`mechanism_microbiome`), the model recalculates the corresponding resistance values (`any_r` and `microbiome_r`) for the affected drugs. A change confined to the predominant strain (`mechanism_majority`) affects the resistance profiles that can be sampled and the probability of transfer. The combined effect on drug activity depends on the fraction of activity remaining after each mechanism (§3.4).
 
 The model does not subsequently equalise resistance within broad or manually configured drug groups. This preserves clinically important distinctions within a class. Examples include VanB affecting vancomycin but not teicoplanin or dalbavancin; a primary GyrA mutation affecting ciprofloxacin and ofloxacin without automatically conferring the secondary-mutation phenotype for levofloxacin or moxifloxacin; TetA/B/C efflux affecting tetracycline and doxycycline but not automatically minocycline; and ESBL effects differing between third- and fourth-generation cephalosporins. Class-wide effects remain possible where they are explicitly encoded for the responsible mechanism.
 
@@ -2075,13 +2058,13 @@ Drug-level resistance therefore always has a recorded mechanism basis. Potency s
 
 ### 7.7 Environmental and Exogenous Mechanism Floors
 
-The model includes a dedicated family of **environmental / exogenous mechanism floors** that apply only to the non-human fraction of community acquisition. These remain active and are distinct from the universal acquisition reseeding guard whose removal is recorded in Section 7.5.
+An **exogenous source** is a source outside the local population of people whose resistance profiles the model samples. For community infections assigned to this route, each specified mechanism has a probability of being present at acquisition.
 
 **What they represent.** The environmental floors are used when resistance can be maintained outside the local human circulating pool. In the classic case, this means agricultural, food-chain, wastewater, or other exogenous reservoirs that keep resistance present even when direct human treatment of that bacterium is weak. In the baseline simulation they also cover a small number of explicitly modelled non-agricultural exogenous pathways, most notably the rifampicin `rpoB` floors discussed below.
 
-**Where they act.** Each community active-infection acquisition is split by `community_human_reservoir_profile_probability` into a human-circulating fraction and an exogenous fraction. If the infection is drawn from the exogenous fraction, the model rolls each mechanism independently against the configured floor probability for that bacteria-mechanism pair. The model applies these probabilities when an active infection is acquired. Carriage acquisition has a separate rule for sampling a resistance profile (§8).
+**Where they act.** Each community active-infection acquisition is split by `community_human_reservoir_profile_probability` into a human-circulating fraction and an exogenous fraction. If the infection is drawn from the exogenous fraction, the model considers each mechanism independently, using its specified probability for that organism. The model applies these probabilities when an active infection is acquired. Carriage acquisition has a separate rule for sampling a resistance profile (§8).
 
-Despite the parameter name, a configured value is therefore a Bernoulli mechanism-assignment probability on an exogenous active-infection acquisition, not a guaranteed lower bound on prevalence in infections, carriage, or the population. The resulting prevalence also depends on how often acquisition follows the exogenous path, the competing human-cache pathway, subsequent transmission and selection, and mechanism loss.
+The probability applies only to an infection acquired from the specified source. The proportion of all infections with that mechanism also depends on how often such infections occur, the resistance profiles sampled from people, subsequent selection and loss of mechanisms.
 
 **How they are configured.** These floors use the keys:
 
@@ -2098,17 +2081,17 @@ Era-specific `_before_{YYYY}` overrides allow the exogenous reservoir to change 
 2. Globally circulating MDR-plasmid support in *Shigella* spp., where the exogenous fraction helps preserve historically established resistant clone backbones.
 3. A broader `rpoB` block representing rifampicin-associated bystander or exogenous maintenance pathways for a wider set of organisms, including several Enterobacterales and selected respiratory or enteric pathogens.
 
-These terms represent sources of resistance outside the sampled local human population. They allow resistance to persist when local profiles alone would provide little opportunity for reintroduction.
+These terms represent sources of resistance outside the sampled local human population. They allow resistance to persist when local resistance profiles alone would provide little opportunity for reintroduction.
 
 ---
 
 ### 7.8 Dynamic ratchet floor
 
-**Motivation.** Even with long retention of previously observed profiles, a finite stored profile library can under-represent historically established resistance after current selection pressure falls. The ratchet preserves a coarse memory of high previously sampled cache prevalence and uses that memory to support later exogenous acquisition of mechanisms with sufficiently low configured reversion rates.
+**Why use a historical peak?** A sample of circulating resistance profiles can lose a rare mechanism by chance. The model keeps a record of how common certain persistent mechanisms have been in the community. This record can influence the resistance profiles of later infections acquired from external sources.
 
-**Design principle.** The dynamic ratchet uses *the simulation's own sampled history*. Within each region, it records the highest annually sampled community prevalence of each mechanism in the retained profile cache, rounds that peak down to a 10-percentage-point step, and uses the result as a mechanism-assignment probability on subsequent exogenous acquisitions in the same region. It does not prevent active-infection, carriage, or population prevalence from falling below the recorded percentage. The biological motivation is that low-effective-cost mechanisms can remain available for reseeding through persistent lineages, co-selection, HGT, and reservoirs after use of the originally selecting drug declines. Integron-borne *sul1* and gonococcal *gyrA* mutations are motivating examples, but the implemented ratchet is a deliberately simplified population-level approximation of those processes.
+**What the ratchet means.** The highest recorded proportion can rise but cannot fall. The proportion in the community can still decrease. For each eligible mechanism, the model rounds the historical peak down to the nearest 10 percentage points when calculating the probability of assigning it to a new infection from an external source in the same region. The biological motivation is that low-effective-cost mechanisms can remain available for reseeding through persistent lineages, co-selection, HGT, and reservoirs after use of the originally selecting drug declines. Integron-borne *sul1* and gonococcal *gyrA* mutations are motivating examples, but the implemented ratchet is a deliberately simplified population-level approximation of those processes.
 
-**Implementation.** Once per simulated year, after that day's profile-cache update, the model computes the marginal cache prevalence of each (bacteria, mechanism) pair separately in every region's retained community-profile stratum. Hospital profiles are excluded because the ratchet acts only on exogenous community acquisitions. A region × bacterium stratum must hold at least 100 retained community profiles before that annual observation can increase its permanent peak. Evidence from different regions is never pooled to meet this threshold, and below it the existing peak is left unchanged. Every retained entry in a qualifying regional stratum contributes equally to this statistic. The `peak_mechanism_prevalence[region][bacteria][mechanism]` table is updated upward-only from qualifying annual snapshots: once a regional sampled peak has been recorded, it is not allowed to fall. Exogenous acquisition reads only the peak of the region where the acquisition occurs, so another region's history never contributes. Genuinely global importation must be represented by an explicit static exogenous probability (Section 7.7), not inferred from another region's history. The [profile reservoir](../../src/engine_v3/profile_reservoir.rs) stores the table in `ProfileReservoirExchange::peak_mechanism_prevalence` and updates it with `update_peak_marginal_prevalences`.
+**Annual calculation.** After updating the community sample of resistance profiles, the model checks each organism in each region once a year. It counts the proportion of entries containing each mechanism, giving every entry equal weight. It excludes hospital observations. At least 100 community observations of that organism in that region are required to update the peak. A smaller sample leaves the peak unchanged. There is no pooling across regions. The model uses the peak from the region where the infection begins. Section 7.7 describes the separate assumptions for sources beyond the region. See the [rules for recording regional peaks](../../src/engine_v3/profile_reservoir.rs).
 
 In the exogenous acquisition path (`!from_human_reservoir`), the effective floor for each mechanism is:
 
@@ -2118,9 +2101,9 @@ where:
 
 $$\text{ratchet\_floor} = \begin{cases} 0 & \text{if reversion\_rate} > 0.001 \text{ /day and mechanism is not RpoB} \\ \lfloor \text{peak\_prev} / 0.10 \rfloor \times 0.10 & \text{otherwise} \end{cases}$$
 
-capped at 0.50. Here `ratchet_floor` is a probability in the exogenous assignment loop. For example, a recorded regional peak of 12% yields a 10% assignment probability and a peak of 23% yields a 20% probability in that region. The per-region 100-profile evidence threshold prevents a handful of retained profiles from establishing permanent memory. Annual sampling and 10-point steps further reduce sensitivity to small fluctuations, but they do not eliminate sampling noise; because the peak is upward-only, a qualifying sampled threshold crossing has a lasting effect.
+capped at 0.50. Here `ratchet_floor` is a probability in the calculation for infections from external sources. For example, a recorded regional peak of 12% yields a 10% assignment probability and a peak of 23% yields a 20% probability in that region. The minimum sample size, annual assessment and rounding reduce the influence of random variation. A chance increase that crosses a threshold can still have a lasting effect.
 
-**Eligibility gate — base reversion rate ≤ 0.001/day, plus RpoB.** The ratchet applies to mechanisms whose configured base reversion rate is at most 0.001/day. `MutationRpoB` is retained as an explicit historical-persistence exception at 0.002/day. This is an acquisition-path eligibility rule; it deliberately uses the mechanism's base rate rather than the bacterium- and run-specific effective rate used by the separate reversion pathway. Seven active mechanisms above the threshold are excluded: NDM/VIM, MCR-1, polymyxin regulatory mutation, LiaFSR/Cls, ErmB, VanA, and VanB.
+**Which mechanisms qualify?** The ratchet applies to mechanisms whose configured base reversion rate is at most 0.001/day. `MutationRpoB` is retained as an explicit historical-persistence exception at 0.002/day. Eligibility depends on the mechanism's base rate rather than the bacterium- and run-specific effective rate used by the separate reversion pathway. Seven active mechanisms above the threshold are excluded: NDM/VIM, MCR-1, polymyxin regulatory mutation, LiaFSR/Cls, ErmB, VanA, and VanB.
 
 | Mechanism | Reversion rate | Ratchet-eligible y/n |
 |-----------|---------------|-----------------------------------|
@@ -2144,9 +2127,9 @@ capped at 0.50. Here `ratchet_floor` is a probability in the exogenous assignmen
 | VanA/VanB | 0.002/day | no |
 | RpoB | 0.002/day | yes — explicit exception |
 
-In conceptual terms, a static environmental floor is a configured exogenous reseeding probability, whereas the ratchet is a history-derived exogenous reseeding probability based on prior cache prevalence.
+The environmental probability is specified for the organism, mechanism and period. The ratchet probability comes from the region's own simulated history of resistance.
 
-**Relationship to static floors.** Era-specific static environmental probabilities can provide exogenous seeding during configured historical periods, including periods when the finite profile cache might otherwise build a resistant reservoir slowly. The ratchet has no universal takeover date. At each eligible exogenous acquisition, the model uses the larger of the static and ratchet probabilities. For example, if a *Shigella* mechanism has a current static probability of 0.45 and a recorded cache peak that produces a ratchet probability of 0.40, the effective assignment probability remains 0.45. Neither value implies 45% or 40% total resistance prevalence.
+**Relationship to static floors.** Era-specific static environmental probabilities can provide exogenous seeding during configured historical periods, including periods when the local sample of resistance profiles might otherwise build a resistant reservoir slowly. The ratchet has no universal takeover date. At each eligible exogenous acquisition, the model uses the larger of the static and ratchet probabilities. For example, if a *Shigella* mechanism has a current static probability of 0.45 and a recorded regional peak that produces a ratchet probability of 0.40, the effective assignment probability remains 0.45. Neither value implies 45% or 40% total resistance prevalence.
 
 **Diagnostic switch.** `run_pathway_ratchet_enabled` is 1.0 by default and preserves the ratchet behavior described above. Setting it to 0.0 disables only the dynamic ratchet contribution for component-ablation runs; static environmental floors remain active.
 
@@ -2155,7 +2138,7 @@ In conceptual terms, a static environmental floor is a configured exogenous rese
 1. **Persistence.** The dynamic ratchet represents the history of a mechanism in the region after the selection pressure that favoured it has declined.
 2. **External sources.** Environmental probabilities represent repeated introduction from sources outside the local human population, including agriculture, food, wastewater and travel.
 3. **Antibiotic exposure.** Some antibiotic use occurs outside the treatment of the simulated infections. For example, [external treatment](#external-treatment) includes rifampicin for drug-sensitive tuberculosis.
-4. **Co-selection.** Resistance mechanisms may occur together in a lineage or on the same mobile genetic element. The model represents such associations through sampled profiles, horizontal gene transfer, exogenous sources and selection. It distinguishes acquisition of a strain carrying several mechanisms from emergence of resistance within an individual.
+4. **Co-selection.** Resistance mechanisms may occur together in a lineage or on the same mobile genetic element. The model represents such associations through sampled resistance profiles, horizontal gene transfer, exogenous sources and selection. It distinguishes acquisition of a strain carrying several mechanisms from emergence of resistance within an individual.
 
 Several of these explanations may be consistent with the same observed prevalence. Prevalence alone cannot identify the contribution of each pathway.
 
@@ -2185,7 +2168,7 @@ These compartment assignments are simplified ecological defaults rather than a f
 
 ### 8.2 Resistance in the microbiome
 
-Carriage stores a separate profile for each occupied person–organism pair. Its derived drug values are called `microbiome_r` here. Clearing the record removes its contribution without clearing the person's infection profile. The full infection set, majority subset and carriage profile can differ (§3.4).
+For each organism a person carries, the model records a separate resistance profile. It uses that resistance profile to calculate resistance to each drug in carriage (`microbiome_r`). Clearing carriage leaves the resistance profile of any infection with the same organism intact. The mechanisms in carriage can differ from those in the infection as a whole and in its predominant strain (§3.4).
 
 SCOUT-CAP provides an example of a different measure of resistance. Among children with pneumonia who had responded to initial therapy, the shorter-course group had fewer resistance genes per prokaryotic cell in the subset with oropharyngeal samples ([Williams DJ et al., 2022](https://doi.org/10.1001/jamapediatrics.2021.5547)). This community-wide measure can change when the mix of species changes. It cannot be read directly as the probability that a particular carried species is resistant.
 
@@ -2193,11 +2176,11 @@ Ordinary carriage updates pause during a positive infection episode of the same 
 
 | Process | Parameter | Value | Effect |
 |---------|-----------|-------|---------------|
-| Resistance seeding on acquisition | `run_pathway_microbiome_acquisition_multiplier` | 1.0 (neutral) | When a person acquires a new carriage episode, the colonising strain inherits the circulating resistance profile (sampled from the stored profile library, just as for infection acquisition — see Section 3.4), gated by this neutral run-level control times `counterfactual_resistance_multiplier`, with the per-bacterium community dilution factor applied to non-hospital acquisitions. The community dilution factors reflect evidence on colonisation efficiency (Arcilla MS et al., 2017 and Buelow E et al., 2017). |
+| Resistance seeding on acquisition | `run_pathway_microbiome_acquisition_multiplier` | 1.0 (neutral) | When carriage begins, the model can assign a circulating resistance profile sampled as in §3.4. This probability depends on the product of the multiplier in this row and `counterfactual_resistance_multiplier`. Outside hospital the model also applies the organism-specific probability of sampling from the human population. The community dilution factors reflect evidence on colonisation efficiency (Arcilla MS et al., 2017 and Buelow E et al., 2017). |
 | Established colonies harder to clear | `carriage_duration_log_odds_coefficient` | −0.01/day (caps at −2.0) | The longer a resistant strain has been carried, the harder it is to eradicate — mature colonies are ~7× harder to clear than newly acquired ones |
-| Mechanism-level reversion | `run_pathway_reversion_rate_multiplier` | 1.0 | Per-mechanism reversion operates in the microbiome compartment using the same rates, pathway multiplier, and potency-filtered applicability predicate as in the infection compartment (Section 7.4). Each mechanism can only revert when no positive-level active drug is clinically applicable to that bacterium-mechanism pair; selection for another mechanism does not block reversion. |
+| Mechanism-level reversion | `run_pathway_reversion_rate_multiplier` | 1.0 | Per-mechanism reversion operates in the microbiome compartment using the same rates, pathway multiplier, and rules for which drugs have sufficient activity to select for a mechanism as in the infection compartment (Section 7.4). Each mechanism can only revert when no positive-level active drug is clinically applicable to that bacterium-mechanism pair; selection for another mechanism does not block reversion. |
 | De-novo emergence under treatment | (baseline table only) | — | When at least one positive-level active drug applies to an absent carriage mechanism, that mechanism receives one daily emergence attempt via the microbiome pathway (Section 7.3), scaled only by the counterfactual branch multiplier. Concurrent applicable drugs do not add attempts. Emergence writes directly to `mechanism_microbiome`; transfer into infection occurs through the separate bridge pathways below. |
-| Carrier contribution to a candidate | `carrier_resistance_inheritance_probability` | 0.50 | One whole-profile gate precedes the individual inheritance draws (§3.3). This happens before prevention and acceptance. |
+| Carrier contribution to a candidate | `carrier_resistance_inheritance_probability` | 0.50 | The model first decides whether the carriage resistance profile can contribute to a possible infection. It then considers each mechanism separately (§3.3). Both decisions precede the check for prevention by current treatment. |
 | Infection and carriage exchange | `microbiome_resistance_transfer_probability_per_day` | 0.0001 | The existing episode and carriage record can exchange information when their sets differ. This includes retained positive episodes. A newly accepted infection first reaches this step on a later day. |
 | HGT into the microbiome | (see Section 9) | — | When a horizontal gene transfer event fires, the mechanism is written only to recipient compartments where that bacterium is present: `mechanism_microbiome` for carriage and `mechanism_any` for active infection |
 
@@ -2206,12 +2189,12 @@ Ordinary carriage updates pause during a positive infection episode of the same 
 
 Horizontal gene transfer (HGT) — the interspecies sharing of resistance determinants, as seen when the same ESBL plasmids appear across *E. coli*, *Klebsiella*, and *Proteus*  — is a major driver of resistance spread and is modelled explicitly.
 
-The HGT layer is necessarily schematic. We preserve the major ecological compatibilities and the main amplifiers of transfer risk, but we do not attempt plasmid-by-plasmid reconstruction, incompatibility typing, or ward-level contact-network modelling. At the scale of the present model, that additional detail would be difficult to support empirically and would add substantial runtime and calibration burden without clearly improving the policy comparisons of interest.
+The model groups organisms by their capacity to exchange genetic material. It does not follow individual plasmids or reconstruct contacts between people on a ward.
 
 
 ### 9.1 Transfer compatibility
 
-Not all bacteria can exchange genes equally. Transfer compatibility is not represented as a single species-to-species lookup table. Instead, each bacterium group is assigned to a **plasmid pool**, and the baseline pairwise HGT hazard is generated from that pool structure before the Section 9.2 multipliers are applied.
+A **plasmid pool** is a group of bacteria assumed to have similar opportunities to exchange plasmids. The groups of the donor and recipient determine the baseline rate of horizontal gene transfer (HGT). Section 9.2 describes the factors that modify this rate.
 
 The pool mapping is:
 
@@ -2237,11 +2220,11 @@ Section 12 of [the configuration](../../inputs/amr-config.toml) lists the resolv
 
 ### 9.2 The HGT process
 
-Each day, after the per-bacterium updates, the model evaluates potential gene transfer events among bacteria present in the same person, whether as active infection, asymptomatic carriage, or both. The model evaluates HGT separately for each resistance mechanism, allowing different plasmids or chromosomal determinants (for example KPC and *mcr-1*) to transfer independently rather than as a single all-or-nothing package. Donor eligibility is determined from the compartments in which the organism is actually present: `mechanism_any` supplies active-infection mechanisms and `mechanism_microbiome` supplies carriage mechanisms. Bacteria do not restrict donation only to the dominant active-infection strain; minority active-infection mechanisms and carriage mechanisms can also donate, but they receive the configured minority-donor multiplier because carriage has no separate majority-mechanism flag.
+Each day the model considers transfer of resistance mechanisms between bacteria in the same person. It considers each mechanism separately. The donor can be present in an infection (`mechanism_any`), in carriage (`mechanism_microbiome`) or in both. A mechanism present only in a minority of the infecting bacteria or only in carriage can also be transferred. The model applies the reduced probability shown below in those cases. It does not distinguish predominant and minority strains in carriage.
 
-When an HGT event occurs, the transferred mechanism is recorded in each compartment where the recipient organism is present: `mechanism_any` for an active infection and `mechanism_microbiome` for asymptomatic carriage. If the recipient is present in both, both records are updated. A carriage-only transfer does not create phantom active-infection mechanism state. All HGT rates are scaled by the run-level `run_pathway_hgt_multiplier` (default 1.0) and by `counterfactual_resistance_multiplier`.
+When an HGT event occurs, the transferred mechanism is recorded in each compartment where the recipient organism is present: `mechanism_any` for an active infection and `mechanism_microbiome` for asymptomatic carriage. If the recipient is present in both, both records are updated. If the recipient is present only in carriage, the transfer affects only its carriage resistance profile. All HGT rates are scaled by the run-level `run_pathway_hgt_multiplier` (default 1.0) and by `counterfactual_resistance_multiplier`.
 
-| Step | Parameter | Value | Clinical parallel |
+| Step | Parameter | Value | Clinical interpretation |
 |------|-----------|-------|-------------------|
 | Run-level HGT scaling | `run_pathway_hgt_multiplier` | 1.0 | Scales all HGT rates up or down uniformly |
 | Base pairwise transfer rate | `hgt_prob_{donor}_to_{recipient}` matrix (defaults from Section 9.1) | `0.0` to `1e-3` | Baseline compatibility hazard determined by plasmid-pool ecology and donor-recipient pairing before context multipliers are applied |
@@ -2250,7 +2233,7 @@ When an HGT event occurs, the transferred mechanism is recorded in each compartm
 | Co-infection baseline | hgt_coinfection_multiplier | 1.25 (×1.25) | Active multi-pathogen infections slightly increase the probability of genetic collision. |
 | Microbiome-only penalty | hgt_microbiome_only_penalty | 0.65 (×0.65) | Asymptomatic carriage interactions are less frequent than active infection environments. |
 | Gut compartment boost | hgt_gut_compartment_multiplier | 2.0 (×2.0) | The gut has higher bacterial density and provides more conjugation opportunities compared to skin or respiratory tracts. |
-| Minority donor penalty | hgt_minority_donor_multiplier | 0.20 (×0.20) | If an active-infection donor carries the mechanism outside its dominant strain, or if the mechanism is supplied only by carriage where no majority flag exists, its probability of successful conjugation is penalized by 80%. |
+| Minority donor penalty | hgt_minority_donor_multiplier | 0.20 (×0.20) | If an active-infection donor carries the mechanism outside its dominant strain, or if the mechanism is supplied only by carriage where the model does not distinguish a predominant strain, its probability of successful conjugation is penalized by 80%. |
 
 `microbiome_resistance_transfer_probability_per_day` is a separate parameter used for within-host infection↔microbiome mechanism exchange (Section 8.2), not for inter-species HGT.
 
@@ -2281,7 +2264,7 @@ An additive change of one unit in log-odds multiplies the odds by the base of th
 
 **Additional risk during serious underlying illness.** Let $p_0$ be the daily probability from the table above. During the [illness window](#serious-illness), an independent daily risk $r$ applies to survivors of the ordinary background check. The combined daily probability of background death, conditional on surviving the infection and toxicity checks, is $p_0 + (1-p_0)r$. Both routes record the same background cause. Outside the window the probability is $p_0$.
 
-The provisional value $r=0.002$ gives an isolated 30-day risk of $1-(1-0.002)^{30}$, approximately 5.83%, for a person with serious illness. This calculation excludes all other causes and the ordinary background risk. Someone discharged after four days still faces the additional risk for 26 further days. The hospital log-odds adjustment applies only during the stay.
+The provisional value $r=0.002$ gives an isolated 30-day risk of $1-(1-0.002)^{30}$, approximately 5.83%, for a person with serious illness. This calculation excludes all other causes and the ordinary background risk. Neither symptom resolution nor clearance of the infection ends this period of increased risk. Someone discharged after four days still faces the additional risk for 26 further days. The hospital log-odds adjustment applies only during the stay.
 
 **Calibration and interpretation.** All four inputs for serious underlying illness are working assumptions. Admission is the first opportunity to observe serious illness, so a change in who is admitted can change who enters this group. Check overall mortality by age alongside inpatient deaths to assess overlap with the ordinary background and hospital terms. The proportion entering the group and the magnitude of the added risk cannot be inferred separately from the total death count alone.
 
@@ -2318,50 +2301,50 @@ Recovery is assessed separately for each surviving septic infection (§4.3). The
 
 The table below gives the intercepts for the **onset** rule in §4.3. They affect entry into the septic state. The separate mortality adjustments in §10.2.1 apply after entry. [Appendix B.3](#b3-bacteria-properties) reports the same onset values alongside the acquisition settings.
 
-| Bacterium | Sepsis-onset baseline log-odds | Configuration status |
+| Bacterium | Sepsis-onset baseline log-odds | Source of the baseline value |
 |-----------|-------------------------------:|----------------------|
-| *Acinetobacter baumannii* | -1.2 | Explicit override |
-| *Citrobacter* spp. | -4.8 | Explicit override |
-| *Enterobacter* spp. | -1.3 | Explicit override |
-| *Enterococcus faecalis* | -0.8 | Explicit override |
-| *Enterococcus faecium* | -0.8 | Explicit override |
-| *Escherichia coli* | -9.0 | Explicit override |
-| *Klebsiella pneumoniae* | -5.5 | Explicit override |
-| *Morganella* spp. | -5.9 | Explicit override |
-| *Proteus* spp. | -5.0 | Explicit override |
-| *Serratia* spp. | -1.5 | Explicit override |
-| *Providencia stuartii* | -10.5 | Global fallback; no organism override |
-| *Pseudomonas aeruginosa* | -1.3 | Explicit override |
-| *Stenotrophomonas maltophilia* | -6.1 | Explicit override |
-| *Staphylococcus aureus* | -7.4 | Explicit override |
-| *Staphylococcus epidermidis* | -6.1 | Explicit override |
-| *Streptococcus pneumoniae* | -8.0 | Explicit override |
-| *Salmonella enterica* serovar Typhi | -5.5 | Explicit override |
-| *Salmonella enterica* serovar Paratyphi A | -7.9 | Explicit override |
-| Invasive non-typhoidal *Salmonella* spp. | -6.5 | Explicit override |
-| *Shigella* spp. | -24.0 | Explicit override |
+| *Acinetobacter baumannii* | -1.2 | Organism-specific value |
+| *Citrobacter* spp. | -4.8 | Organism-specific value |
+| *Enterobacter* spp. | -1.3 | Organism-specific value |
+| *Enterococcus faecalis* | -0.8 | Organism-specific value |
+| *Enterococcus faecium* | -0.8 | Organism-specific value |
+| *Escherichia coli* | -9.0 | Organism-specific value |
+| *Klebsiella pneumoniae* | -5.5 | Organism-specific value |
+| *Morganella* spp. | -5.9 | Organism-specific value |
+| *Proteus* spp. | -5.0 | Organism-specific value |
+| *Serratia* spp. | -1.5 | Organism-specific value |
+| *Providencia stuartii* | -10.5 | Default for organisms without a specific value |
+| *Pseudomonas aeruginosa* | -1.3 | Organism-specific value |
+| *Stenotrophomonas maltophilia* | -6.1 | Organism-specific value |
+| *Staphylococcus aureus* | -7.4 | Organism-specific value |
+| *Staphylococcus epidermidis* | -6.1 | Organism-specific value |
+| *Streptococcus pneumoniae* | -8.0 | Organism-specific value |
+| *Salmonella enterica* serovar Typhi | -5.5 | Organism-specific value |
+| *Salmonella enterica* serovar Paratyphi A | -7.9 | Organism-specific value |
+| Invasive non-typhoidal *Salmonella* spp. | -6.5 | Organism-specific value |
+| *Shigella* spp. | -24.0 | Organism-specific value |
 | *Neisseria gonorrhoeae* | -50.0 | Applies only if disseminated. The ordinary local episode is excluded (§4.5). |
-| *Streptococcus pyogenes* | -4.5 | Explicit override |
-| *Streptococcus agalactiae* | -2.1 | Explicit override |
-| *Haemophilus influenzae* | -10.0 | Explicit override |
+| *Streptococcus pyogenes* | -4.5 | Organism-specific value |
+| *Streptococcus agalactiae* | -2.1 | Organism-specific value |
+| *Haemophilus influenzae* | -10.0 | Organism-specific value |
 | *Chlamydia trachomatis* | -17.1 | Retained configuration value. Localised STI episodes do not enter this calculation (§4.5). |
 | *Mycoplasma genitalium* | -10.5 | Retained configuration value. Localised STI episodes do not enter this calculation (§4.5). |
-| *Vibrio cholerae* | -5.0 | Explicit override |
-| *Neisseria meningitidis* | -3.2 | Explicit override |
-| *Listeria monocytogenes* | -5.4 | Explicit override |
-| *Clostridioides difficile* | -8.6 | Explicit override |
-| *Bacteroides fragilis* | -10.5 | Global fallback; no organism override |
-| *Campylobacter jejuni* | -19.0 | Explicit override |
-| *Enterobacter cloacae* | -2.2 | Explicit override |
-| *Yersinia enterocolitica* | -7.6 | Explicit override |
-| *Moraxella catarrhalis* | -12.5 | Explicit override |
+| *Vibrio cholerae* | -5.0 | Organism-specific value |
+| *Neisseria meningitidis* | -3.2 | Organism-specific value |
+| *Listeria monocytogenes* | -5.4 | Organism-specific value |
+| *Clostridioides difficile* | -8.6 | Organism-specific value |
+| *Bacteroides fragilis* | -10.5 | Default for organisms without a specific value |
+| *Campylobacter jejuni* | -19.0 | Organism-specific value |
+| *Enterobacter cloacae* | -2.2 | Organism-specific value |
+| *Yersinia enterocolitica* | -7.6 | Organism-specific value |
+| *Moraxella catarrhalis* | -12.5 | Organism-specific value |
 | *Treponema pallidum* | -9.1 | Retained configuration value. Localised STI episodes do not enter this calculation (§4.5). |
-| *Bordetella pertussis* | -6.5 | Explicit override |
-| *Mycoplasma pneumoniae* | -16.0 | Explicit override |
-| *Legionella pneumophila* | -7.0 | Explicit override |
-| *Burkholderia cepacia* complex | -10.5 | Global fallback; no organism override |
+| *Bordetella pertussis* | -6.5 | Organism-specific value |
+| *Mycoplasma pneumoniae* | -16.0 | Organism-specific value |
+| *Legionella pneumophila* | -7.0 | Organism-specific value |
+| *Burkholderia cepacia* complex | -10.5 | Default for organisms without a specific value |
 
-Section 08 of [the configuration](../../inputs/amr-config.toml) lists the organism-specific sepsis settings. Rows marked as using the global fallback inherit `sepsis_baseline_log_odds = -10.5` because no organism-specific override is configured. These settings are provisional modelling assumptions. They cannot be interpreted as direct empirical onset probabilities, portable organism virulence rankings or case-fatality estimates.
+Section 08 of [the configuration](../../inputs/amr-config.toml) lists the organism-specific sepsis settings. Organisms without a specific value use `sepsis_baseline_log_odds = -10.5`. These settings are provisional modelling assumptions. They cannot be interpreted as direct empirical onset probabilities, portable organism virulence rankings or case-fatality estimates.
 
 
 ### 10.2.1 Per-organism sepsis case-fatality adjustment
@@ -2487,18 +2470,18 @@ We retain **published uncertainty intervals** where applicable. A **review-infor
 | Outcome | Reference estimate or comparison | Main sources | Basis | Important caveat |
 |--------------|-------------------------------|----------------|----------------------------------------------|------------------|
 | Infection deaths | 7.7 million per year (95% uncertainty interval 5.7–10.2 million) | Ikuta KS et al., 2022 | GBD 2019 estimate for 33 pathogens | The model covers a different set of organisms. H. pylori and TB have no direct infection mortality in the model. |
-| People on antibiotics on an average day | 100–170 million, sensitivity analysis | Klein et al. (2024), WHO DDD methodology | Provisional modelling assumption | The model counts each treated person once. Dose and sales coverage limit conversion from 17 DDD per 1,000 inhabitants per day. |
+| People on antibiotics on an average day | 100–170 million, sensitivity analysis | Klein et al. (2024), WHO defined daily dose (DDD) methodology | Provisional modelling assumption | The model counts each treated person once. Dose and sales coverage limit conversion from 17 DDD per 1,000 inhabitants per day. |
 | Days with new bacterial infection | 35 per 100 person-years (15–65) | Organism estimates in Figure 13 | Provisional scale check | Multiple simultaneous acquisitions count once. The evidence overlaps with Figure 13. |
 | Incident bacterial sepsis | 70 million episodes per year (50–100 million) | GBD 2021 Global Sepsis Collaborators, 2025 (PMID 41135560) | Provisional modelling assumption | The published estimate covers all causes. The bacterial subset and its range are assumptions for this model. |
 | Per-bacteria infection incidence | All acquisitions and symptomatic illness per 100 person-years | Figure 13 and the clinical comparisons below | Mixed evidence and judgement | Some organisms have only an indirect estimate of how many infections occur. |
 | Per-bacteria mortality | Associated deaths per year | GBD 2023, GBD 2019 and disease-specific studies | Published or derived estimates and provisional assumptions | Deaths during concurrent infections may contribute to several rows. |
 | Carriage prevalence | 35 review-informed estimates and a descriptive Legionella row | Studies listed in §12.1 | All-age estimates with judgement ranges | Percentage of living person-days with each organism in the carriage compartment. |
 | Drug-class shares | 28 descriptive groups, five WHO comparisons and AWaRe | WHO GLASS 2022, Fig. 9 and WHO AWaRe 2025 | Plausibility | Compare shares of current antibiotic-days with DDD shares over matched groups. See §12.1. |
-| Resistance by organism and drug | Infection prevalence and mean resistance level among positives | Resistance estimates and their source register | Mixed references and model assumptions | The two components have separate eligibility flags. A missing estimate is distinct from an explicit zero assumption. |
+| Resistance by organism and drug | Infection prevalence and mean resistance level among positives | Resistance estimates and their source register | Mixed references and model assumptions | The two measures have separate criteria for inclusion. A missing estimate is distinct from an explicit zero assumption. |
 
-The resistance reference dataset contains 1,161 prevalence pairs and 1,043 conditional resistance pairs before restricting the analysis to active organisms and available observations. Each component has its own eligibility flag, so a numeric value alone does not imply inclusion. The [evidence review](../../data/RESISTANCE_TARGETS_V2_REVIEW.md) identifies 15 withdrawn prevalence estimates and three explicit zero priors. A withdrawn estimate is missing. A zero prior can contribute to an eligible comparison.
+The resistance reference dataset contains 1,161 prevalence pairs and 1,043 conditional resistance pairs before restricting the analysis to active organisms and available observations. The analysis can exclude an estimate even when a number is available. The [evidence review](../../data/RESISTANCE_TARGETS_V2_REVIEW.md) identifies 15 withdrawn prevalence estimates and three explicit zero priors. A withdrawn estimate is missing. A zero prior can contribute to an eligible comparison.
 
-The [reference manifest](../../data/v3/v3_summary_references_v2.json) identifies the data files. The [register of 158 ranges](../../data/v3/calibration_target_ranges_v1.csv) documents the estimates, their sources and the basis for their bounds. The [report guide](../../docs/V3_REPORTS.md#reference-sets-and-reporting-windows) describes how the reference sets relate to the reporting windows.
+The [list of reference files](../../data/v3/v3_summary_references_v2.json) identifies the data files. The [register of 158 ranges](../../data/v3/calibration_target_ranges_v1.csv) documents the estimates, their sources and the basis for their bounds. The [report guide](../../docs/V3_REPORTS.md#reference-sets-and-reporting-windows) describes how the reference sets relate to the reporting windows.
 
 #### Calibration review for the framework paper
 
@@ -2514,7 +2497,7 @@ We aim for broad agreement across the principal figures. For each figure we exam
 
 We consider the findings across all domains together, taking into account missing data, overlap between sources and discrepancies that the available evidence cannot explain.
 
-The 50 million population slots include people born during the simulation. Rates use observed person-time at risk. Repeating a simulation with different seeds can quantify stochastic variation for a given parameter set. Evaluating uncertainty in the parameters would require additional sets. Observations used to choose parameter values cannot also provide independent validation.
+The 50 million simulated people include those born during the study period. Rates use observed person-time at risk. Repeating the simulation with the same parameter values and new random draws allows us to assess variation due to chance. Evaluating uncertainty in the parameters would require additional sets. Observations used to choose parameter values cannot also provide independent validation.
 
 The [review of headline measures](../../docs/calibration/v3/Stage_5A_i.html) and the [review of incidence and care](../../docs/calibration/v3/Stage_5A_ii.html) illustrate the importance of denominators. For example, a rate of 99.6 deaths per 100,000 corresponds to 8.17 million deaths in a population of 8.2 billion. The GBD 2019 count of 7.7 million refers to the population in that year. Interpreting differences between counts also requires attention to the causes and organisms included. For incidence, a person contributes at most once on each day with a new acquisition and can contribute on several days in a year.
 
@@ -2530,7 +2513,7 @@ For several opportunistic organisms, the incidence estimates are weak checks on 
 
 **Clinical comparisons in the Figure 13 footnotes.** Some study estimates cover selected ages, illness or invasive disease. Prefer the more closely matched clinical comparisons where available. Estimates derived from the same evidence are related. For the intestinal comparisons, count each new gastrointestinal episode with symptoms once. In the WHO-supported diarrhoeal analysis, Table 3 gives 426.4 million Shigella illnesses and 291.4 million Campylobacter illnesses globally in 2021. The estimates cover all routes. The latter group is broader than the model's C. jejuni category. The four diarrhoeal E. coli estimates sum to 418.0 million illnesses. That sum is a sensitivity comparison. We use 2–12 per 100 as a judgement range for this sum. The separately estimated components do not provide a joint statistical interval. The estimate of 3.2 per 100 covers enterotoxigenic *E. coli* (ETEC) alone. It cannot constrain all E. coli disease. Check urinary infections separately against the GBD 2021 all-cause estimate of 449 million and examine the E. coli share in comparable clinical settings.
 
-For each syndrome, record the fraction of acquisitions becoming symptomatic, then measure severity, consultation and linked treatment among symptomatic episodes. For new admissions use symptomatic community acquisitions. These are overlapping observations. Antibiotics may precede consultation, and hospital care can begin before a first assessment. The model's severe symptom flag is a threshold on bacterial level. Human studies often define severity using dehydration, symptoms or healthcare use. Country-level admission studies and trial comparisons remain external checks. The supporting links below distinguish those studies from sources used to set the reference estimates.
+For each syndrome, record the fraction of acquisitions becoming symptomatic, then measure severity, consultation and linked treatment among symptomatic episodes. For new admissions use symptomatic community acquisitions. These are overlapping observations. Antibiotics may precede consultation, and hospital care can begin before a first assessment. The model's indicator of severe symptoms is a threshold on bacterial level. Human studies often define severity using dehydration, symptoms or healthcare use. Country-level admission studies and trial comparisons remain external checks. The supporting links below distinguish those studies from sources used to set the reference estimates.
 
 #### Clinical plausibility checks
 
@@ -2547,11 +2530,11 @@ The [clinical checks](../../amr_simulation_output_analysis/clinical_checks.py) u
 | First admission during Shigella illness | 10% | 20% |
 | First admission during C. jejuni illness | 5% | 15% |
 
-Sepsis screens pool primary urinary, skin and soft-tissue, and respiratory infections within each organism, including episodes with no ordinary symptoms. The first review uses an optional matched journey sample with an observed decision on day 1. It precedes that day's prescribing, mortality and recovery. The model assesses sepsis before adding new acquisitions. A closing daily state can therefore miss a brief episode. The ordinary snapshot supports the ever-septic check only. Zero sepsis in at least 100,000 acquisitions across all sites prompts review of organism scope. Death from sepsis refers to the person and can occur during several simultaneous infections.
+Sepsis screens pool primary urinary, skin and soft-tissue, and respiratory infections within each organism, including episodes with no ordinary symptoms. The first review uses an optional matched journey sample with an observed decision on day 1. It precedes that day's prescribing, mortality and recovery. The model assesses sepsis before adding new acquisitions. A closing daily state can therefore miss a brief episode. The routine summary shows whether sepsis occurred at any time in the episode. Establishing whether it was present at the first review requires the individual journey. Zero sepsis in at least 100,000 acquisitions across all sites prompts review of organism scope. Death from sepsis refers to the person and can occur during several simultaneous infections.
 
 Apply percentage screens only with at least 1,000 eligible observations. Check smaller groups separately. Admission uses symptomatic episodes acquired outside hospital. The same admission can coincide with several infections. For urinary, Shigella and Campylobacter illness, a clinical incidence below half the lower bound together with admission over twice the upper bound raises a linked mild-disease concern. Review group A streptococcal respiratory illness separately. See the syndrome definitions and study populations below.
 
-**Supplementary review by organism and primary syndrome.** We examine all observed combinations. Divide symptomatic episodes by living person-years and multiply by 100 to measure symptomatic incidence. Use symptomatic episodes for the percentages ever severe, ever septic, seen for care, prescribed an antibiotic for the episode or dying from any cause during the episode. Sepsis can occur without an ordinary symptom flag. The all-acquisition screens above remain separate. We highlight combinations where at least half of 1,000 or more eligible episodes have severe symptoms, sepsis or admission in urinary, skin and soft-tissue, respiratory or gastrointestinal disease.
+**Supplementary review by organism and primary syndrome.** We examine all observed combinations. Divide symptomatic episodes by living person-years and multiply by 100 to measure symptomatic incidence. Use symptomatic episodes for the percentages ever severe, ever septic, seen for care, prescribed an antibiotic for the episode or dying from any cause during the episode. Sepsis can occur without an record of symptoms. The all-acquisition screens above remain separate. We highlight combinations where at least half of 1,000 or more eligible episodes have severe symptoms, sepsis or admission in urinary, skin and soft-tissue, respiratory or gastrointestinal disease.
 
 The admission percentage uses symptomatic episodes acquired outside hospital. To assess population burden, divide the number of such episodes with a first admission by **all living person-years** and multiply by 1,000. We report the ordinary and treatment-triggered rates separately. The drug share divides treatment-triggered entries by the sum of the two routes for the same episodes. One hospital entry can appear against more than one active episode, and the admission can be for a different indication. Figure 16 counts distinct entries separately. A change in the admission percentage can reflect a change in the number of mild episodes even when the population burden rises.
 
@@ -2565,7 +2548,7 @@ Figure 1 includes all indications. For volume comparisons divide the sum of anti
 
 The 2023 worldwide sales estimate of 17 DDD per 1,000 inhabitants per day implies 139.4 million daily DDDs at 8.2 billion people. Under matching product coverage and complete use, divide 139.4 by concurrent drugs per treated day and assumed DDD per drug-day (0.8, 1, 1.2 or 1.4) to obtain millions of daily users. Figure 1 places a grey bar at 135 million, the midpoint of the 100–170 million sensitivity range. Both this range and the 12–21 drug-days per 1,000 person-days range are rounded illustrative scenarios. The model reports actual overlap. Neither range has a specified statistical coverage probability.
 
-Figure 3 shows all 28 exposure groups alongside review-informed estimates and plausible ranges from the [target register](../../data/v3/calibration_target_ranges_v1.csv). For rifamycins we use 3% (1–7%). Multiplying 8.2 million annual TB notifications by roughly 180 potential treatment days and dividing by 365 gives about four million daily users. With 12–21 non-rifampicin drug-days per 1,000 people per day, this places the share near 3%. We allow for other indications, treatment coverage, regimen and dose, and rescale the other 27 shares proportionally to sum to 97%. The footnotes give the separate WHO GLASS and AWaRe comparisons. They exclude rifampicin and use the five matched ATC subgroups for GLASS. Median DDD shares across reporting countries and territories (interquartile ranges) are J01CA 17.9% (9.3–23.6), J01CR 13.4% (7.8–28.0), J01FA 14.7% (10.2–19.3), J01MA 8.5% (4.7–12.1) and J01AA 7.7% (4.8–12.5). The comparison excludes nalidixic acid from fluoroquinolones and narrow-spectrum penicillins from J01CA. All five use the same denominator. The groups do not exhaust it.
+Figure 3 shows all 28 exposure groups alongside review-informed estimates and plausible ranges from the [target register](../../data/v3/calibration_target_ranges_v1.csv). For rifamycins we use 3% (1–7%). Multiplying 8.2 million annual TB notifications by roughly 180 potential treatment days and dividing by 365 gives about four million daily users. With 12–21 non-rifampicin drug-days per 1,000 people per day, this places the share near 3%. We allow for other indications, treatment coverage, regimen and dose, and rescale the other 27 shares proportionally to sum to 97%. The footnotes give the separate WHO GLASS and AWaRe comparisons. They exclude rifampicin and use the five matched subgroups of the Anatomical Therapeutic Chemical (ATC) classification for GLASS. Median DDD shares across reporting countries and territories (interquartile ranges) are J01CA 17.9% (9.3–23.6), J01CR 13.4% (7.8–28.0), J01FA 14.7% (10.2–19.3), J01MA 8.5% (4.7–12.1) and J01AA 7.7% (4.8–12.5). The comparison excludes nalidixic acid from fluoroquinolones and narrow-spectrum penicillins from J01CA. All five use the same denominator. The groups do not exhaust it.
 
 WHO AWaRe reporting is independent of the model's prescribing reserve rule. Oral fosfomycin is Watch. Minocycline is Watch orally and Reserve by injection, so its unresolved route is shown separately. Furazolidone is unmapped. Both remain in the non-rifampicin denominator. The 57% Access use reported by WHO is contextual. The 70% policy objective has no role in fitting.
 
@@ -2577,7 +2560,7 @@ The GBD 2023 enteric study estimates 76,700 deaths due to invasive non-typhoidal
 
 #### Resistance in active infections · Figures 2i, 2ii and 2iii
 
-The three main figures describe active infection-days over 2022–2025. For each organism and antibiotic, divide the sum of daily counts with positive stored `any_r` by the sum of active infection counts and multiply by 100. Positivity uses the value recorded on the CSV resistance grid. Days contribute regardless of symptoms, clinical contact, testing or antibiotic use. Longer infections have greater weight. Minority mechanisms can contribute.
+The three main figures describe active infection-days over 2022–2025. For each organism and antibiotic, divide the sum of daily counts with positive stored `any_r` by the sum of active infection counts and multiply by 100. The analysis checks whether the resistance value is positive after rounding to the precision used in the output file. Days contribute regardless of symptoms, clinical contact, testing or antibiotic use. Longer infections have greater weight. Minority mechanisms can contribute.
 
 Eligibility uses intrinsic potency without acquired resistance of **at least 0.15**, including exactly 0.15. All eligible drugs with observations contribute equally within a class and each run contributes equally. Rifampicin can appear for active bacterial categories. Retapamulin, H. pylori and MDR-TB remain excluded. A missing observation is distinct from zero resistance. The three parts group Gram-positive, enteric Gram-negative and other bacteria respectively.
 
@@ -2622,7 +2605,7 @@ The table gives review-informed prevalence estimates for 20 organisms. The [refe
 | *Neisseria meningitidis* | 10% | 3–20% |
 | *Clostridioides difficile* | 5% | 1–15% |
 
-**Supplementary Figure S2.** Panel A reports the fraction of each organism's carrier-days with a positive stored effect against at least one drug, using end-of-day counts. Panel B includes every eligible organism–drug pair with measured carriage, even without observed infection. Panel C compares only pairs with both carrier-days and infection-days. Within each class the two sides use their respective person-day denominators. One person-day can contribute to several drug pairs. Low-potency exclusions follow the reference flags. Runs are summarised separately before taking medians.
+**Supplementary Figure S2.** Panel A reports the fraction of each organism's carrier-days with a positive stored effect against at least one drug, using end-of-day counts. Panel B includes every eligible organism–drug pair with measured carriage, even without observed infection. Panel C compares only pairs with both carrier-days and infection-days. Within each class the two sides use their respective person-day denominators. One person-day can contribute to several drug pairs. The reference data indicate which combinations to exclude because of low potency. Runs are summarised separately before taking medians.
 
 Drug-specific resistant carriage is recorded at the beginning of the day. The preceding close supplies the corresponding carrier and living population counts. If the first opening is unavailable, both numerator and denominator omit that day. Panel D divides marker-positive days by all living person-days, including non-carriers. The estimates are for all ages and settings. They are indirect comparisons because population screening, anatomical sampling and laboratory breakpoints differ from any positive stored effect in the model.
 
@@ -2653,7 +2636,7 @@ The separate summary estimate of the population carrying any resistant organism 
 
 The annual admission rate divides all entries by the sum of living person-days divided by 365. At 8.2 billion people, 110 per 1,000 corresponds to 902 million admissions per year. Occupancy divides hospital person-days by living person-days. At 0.18% this corresponds to about 14.8 million inpatients on an average day. Admission frequency and duration together determine occupancy. These are related plausibility checks. Global utilisation estimates for 2016 and 2019 were about 100 and 120 admissions per 1,000 on an age-standardised basis. The model rate is crude. The OECD acute-care average stay was 6.5 days in 2023. Differences in admission definitions, coverage, age and geography limit comparability.
 
-Hospital days per admission approximate mean stay. The numerator uses starting hospital status among day-end survivors, consistent with inpatient antibiotic reporting. Stays crossing the observation boundaries, same-day events and deaths can affect the ratio. Empty denominators are unavailable. Inpatient antibiotic comparisons draw on Global PPS and ECDC surveys of broader antimicrobial use.
+Hospital days per admission approximate mean stay. The numerator uses starting hospital status among day-end survivors, consistent with inpatient antibiotic reporting. Stays crossing the observation boundaries, same-day events and deaths can affect the ratio. Empty denominators are unavailable. Inpatient antibiotic comparisons draw on the Global Point Prevalence Survey (Global-PPS) and ECDC surveys of broader antimicrobial use.
 
 **Hospital acquisition and subsequent admission.** Figure 16 counts new infections acquired during 2022–2025. The first column gives the percentage acquired while the person was in hospital, including episodes that never became symptomatic. A later admission does not change an episode’s acquisition setting. Follow-up ends at clearance, death or the window boundary. Severity is the fraction of all symptomatic episodes ever crossing the severe symptom threshold while symptomatic. Admission is the fraction of symptomatic episodes acquired outside hospital with a subsequent admission during the episode. A single entry can be associated with several overlapping infections. The summary splits first admissions by route. Its prior-severity percentage asks how many admissions followed a severe day, with admissions as the denominator. It cannot establish the chance of admission among severe cases.
 
@@ -2725,9 +2708,9 @@ The sources below accompany the figure footnotes. They inform the reference esti
 
 ### 12.2 Structural and interpretation limitations
 
-1. **Abstract drug levels**: Antibiotic concentrations are modelled as dimensionless units rather than true pharmacokinetic concentrations (mg/L). This allows the model to capture the *relative* dynamics of drug accumulation and clearance, but it means model values cannot be compared directly with MIC breakpoints, therapeutic drug monitoring results, or compartment-specific pharmacokinetic measurements from clinical microbiology or pharmacology practice. In particular, the model does not implement pharmacokinetic/pharmacodynamic (PK/PD) target-attainment analysis — it does not compute AUC/MIC or T>MIC indices, nor does it model the Cmax and distribution volume differences between patient subgroups (e.g., critically ill patients with altered volumes of distribution, or renal impairment affecting aminoglycoside and vancomycin clearance). Full mechanistic PK/PD frameworks can generate organism-specific probability-of-target-attainment curves and inform optimal dosing regimens (Nielsen EI & Friberg LE, 2013), which is beyond the scope of this policy-comparison model. The practical consequence is that the model's drug-level dynamics can reproduce the broad direction of resistance selection associated with sub-therapeutic exposure, but cannot support dosing-optimisation analyses or precisely model regimens where PK/PD target attainment drives clinical outcome.
+1. **Abstract drug levels**: Antibiotic concentrations are modelled as dimensionless units rather than true pharmacokinetic concentrations (mg/L). This allows the model to capture the *relative* dynamics of drug accumulation and clearance, but it means model values cannot be compared directly with MIC breakpoints, therapeutic drug monitoring results, or compartment-specific pharmacokinetic measurements from clinical microbiology or pharmacology practice. In particular, the model does not implement pharmacokinetic/pharmacodynamic (PK/PD) target-attainment analysis — it does not calculate the ratio of the area under the concentration–time curve to the minimum inhibitory concentration (AUC/MIC) or the time above that concentration (T>MIC). It also omits differences in peak concentration (Cmax) and volume of distribution between patient subgroups (e.g., critically ill patients with altered volumes of distribution, or renal impairment affecting aminoglycoside and vancomycin clearance). Full mechanistic PK/PD frameworks can generate organism-specific probability-of-target-attainment curves and inform optimal dosing regimens (Nielsen EI & Friberg LE, 2013), which is beyond the scope of this policy-comparison model. The practical consequence is that the model's drug-level dynamics can reproduce the broad direction of resistance selection associated with sub-therapeutic exposure, but cannot support dosing-optimisation analyses or precisely model regimens where PK/PD target attainment drives clinical outcome.
 
-2. **No explicit strain competition**: Within the microbiome, resistant and susceptible strains do not explicitly compete for ecological resources. The model therefore cannot represent scenarios in which clonal replacement, compensatory evolution, or near-cost-free resistance leads to durable dominance of resistant strains in the absence of ongoing antibiotic selection. That said, the model does capture several distinct mechanisms by which antibiotic use promotes resistance in the microbiome: (i) a *microbiome disruption reservoir* that accumulates while drugs are active and decays with a configurable half-life (`antibiotic_disruption_decay_half_life_days`), raising future colonisation risk; (ii) *de novo resistance emergence* in the microbiome, where each absent applicable mechanism receives one daily attempt under binary positive-level drug pressure, scaled only by the counterfactual branch multiplier; (iii) *selective maintenance* of existing resistance — mechanisms only revert when no selecting drug is active, so ongoing treatment blocks loss of resistance; (iv) daily bidirectional *infection–microbiome resistance spillover* governed by `microbiome_resistance_transfer_probability_per_day`; and (v) *horizontal gene transfer amplified by antibiotic pressure* through `hgt_antibiotic_pressure_multiplier`. Together these five pathways mean that antibiotic exposure promotes and sustains microbiome resistance through multiple complementary routes, even though the model does not track explicit clonal competition between resistant and susceptible lineages.
+2. **No explicit strain competition**: Within the microbiome, resistant and susceptible strains do not explicitly compete for ecological resources. The model therefore cannot represent scenarios in which clonal replacement, compensatory evolution, or near-cost-free resistance leads to durable dominance of resistant strains in the absence of ongoing antibiotic selection. That said, the model does capture several distinct mechanisms by which antibiotic use promotes resistance in the microbiome: (i) a *microbiome disruption reservoir* that accumulates while drugs are active and decays with a configurable half-life (`antibiotic_disruption_decay_half_life_days`), raising future colonisation risk; (ii) *de novo resistance emergence* in the microbiome, where each absent applicable mechanism receives one daily attempt when a relevant active drug has a positive level, scaled only by the counterfactual branch multiplier; (iii) *selective maintenance* of existing resistance — mechanisms only revert when no selecting drug is active, so ongoing treatment blocks loss of resistance; (iv) daily bidirectional *infection–microbiome resistance spillover* governed by `microbiome_resistance_transfer_probability_per_day`; and (v) *horizontal gene transfer amplified by antibiotic pressure* through `hgt_antibiotic_pressure_multiplier`. Together these five pathways mean that antibiotic exposure promotes and sustains microbiome resistance through multiple complementary routes, even though the model does not track explicit clonal competition between resistant and susceptible lineages.
 
 3. **No within-host spatial structure**: Infections are treated as homogeneous within a body compartment. Biofilm formation, abscess walling-off, source control, and planktonic-versus-sessile distinctions are not modelled. The model therefore cannot reproduce the full treatment implications of deep-seated infection architecture, even though such structure is often decisive in real clinical microbiology and infectious diseases practice.
 
@@ -2735,7 +2718,7 @@ The sources below accompany the figure footnotes. They inform the reference esti
 
 5. **Broad regional groupings**: The model uses continental-level regions (e.g., "Europe", "Africa") rather than country-level or hospital-level variation. Antibiotic consumption patterns, testing capacity, pathogen mix, and resistance rates can vary dramatically between countries and institutions within the same region. The regional layer should therefore be read as a coarse structuring device for global comparisons, not as a substitute for country-specific or centre-specific epidemiology.
 
-6. **No person-to-person transmission network.** The acquisition equation uses organism, host and setting inputs. It has no direct contact term or hospital-census multiplier. More patients in hospital can contribute more inpatient person-days at risk even when individual daily probabilities stay constant. The shared profile libraries can change the resistance composition of incoming infections. The model cannot attribute episodes to specific contacts or directly measure interruption of transmission chains.
+6. **No person-to-person transmission network.** The acquisition equation uses organism, host and setting inputs. It has no direct contact term or hospital-census multiplier. More patients in hospital can contribute more inpatient person-days at risk even when individual daily probabilities stay constant. The shared samples of resistance profiles can change the resistance composition of incoming infections. The model cannot attribute episodes to specific contacts or directly measure interruption of transmission chains.
 
 7. **Simplified acquisition history.** Most organisms have constant baseline log-odds. The common sanitation adjustment declines from +0.2 in 1930 to zero in 1950. Selected organisms have additional calendar multipliers (§3.1). Age, location, vaccination and carriage can still change an individual's probability over time. H. pylori is represented through eradication prescribing alone. Its episodes can clear through the same general rules as other infections.
 
@@ -2747,9 +2730,9 @@ The sources below accompany the figure footnotes. They inform the reference esti
 
 11. **Interpretation of model coefficients.** Some emergence coefficients exceed one. These are inputs to the probability calculations in §7.3. Reading them as observed daily probabilities would be incorrect. Their values can reflect the model's simplified representation of exposure, circulation and historical conditions.
 
-12. **No systematic screening of asymptomatic infections.** Identification requires symptoms or sepsis and the timing, access and availability conditions in §5.3. The diagnostic cascade requires symptomatic eligibility. Sepsis without the ordinary symptom flag can therefore produce an identification outside that denominator.
+12. **No systematic screening of asymptomatic infections.** Identification requires symptoms or sepsis and the timing, access and availability conditions in §5.3. The diagnostic cascade requires symptomatic eligibility. Sepsis without the record of symptoms can therefore produce an identification outside that denominator.
 
-13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. For schema 17, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
+13. **Resistance effects and clinical observations.** A positive `any_r` is a modelled acquired effect. Low intrinsic activity is recorded separately in the potency matrix. A positive effect on an infection-day does not establish laboratory resistance in a sampled isolate. In the daily results, positive counts and resistance sums use the same surviving active records and reporting precision. Comparisons with surveillance should account for the different units, case mix and selection for testing. See [resistance and MIC reporting](../../docs/v3_full_output_reporting_reference.md#resistance-and-mic-reporting).
 
 14. **Clinical course and calibration.** The clinical rules use provisional values. The age-specific site allocations in §4.1 require calibration checks, especially for the combined urinary and diarrhoeal burden of *E. coli*, invasive disease in young infants and the severity of respiratory presentations. Some sources measure symptomatic illness or diagnosed cases, whereas the simulation counts acquisitions that may never produce symptoms. Interpret both the source and the denominator when comparing rates. The paper presents the fit achieved with one parameter set. Repeating a run with different seeds assesses stochastic variability. Later policy comparisons will require evaluation across plausible parameter sets.
 
@@ -2758,15 +2741,73 @@ The sources below accompany the figure footnotes. They inform the reference esti
 ---
 
 
+## Terms and abbreviations
+
+The meanings below refer to this model. [Appendix A](#appendix-a-bacteria-drugs-mechanisms-and-enums) lists the organisms and drug classes. [Appendix D](#appendix-d-individual-level-variable-dictionary) gives the rules for individual people and infections.
+
+### How to read a simulated infection
+
+| Term | Meaning |
+|---|---|
+| Acquisition | The start of a new infection. An acquisition can occur without symptoms and may never come to medical attention. |
+| Carriage | Presence of a bacterium without illness at the site of carriage. Carriage and infection with the same organism can coexist. |
+| Bacterial level | A measure of the amount of bacteria at the infection site, expressed in model units. The level can rise or fall each day. It is separate from the severity of symptoms. |
+| Clinical recovery | Symptoms and any accompanying sepsis have resolved. Bacteria can remain present. |
+| Clearance | The infecting bacteria have gone from the modelled infection site. Carriage can persist. |
+| Indication | The reason for prescribing a drug. One antibiotic can treat more than one infection, and another infection may be exposed to it incidentally. |
+| Empirical and targeted treatment | Treatment is empirical if the cause is unknown when the drug is selected. Targeted treatment uses the identity of the organism. Susceptibility results may still be pending. |
+| Potency, exposure and activity | Potency is the drug's baseline effect against the organism without acquired resistance. Exposure describes how much drug reaches the site. Activity combines these with the effects of acquired resistance. |
+| Resistance profile | The combination of acquired mechanisms present together. Sampling a resistance profile means selecting such a combination for a possible new infection or for carriage. A laboratory susceptibility result is a separate observation. |
+| Predominant and minority strains | A mechanism may be present in the predominant strain or only in a minority of bacteria. The model records these situations separately. |
+| Reversion | A mechanism ceases to be predominant in an infection or is lost from carriage. This need not involve a genetic mutation back to susceptibility. |
+
+### Interpreting probabilities and outcomes
+
+| Term | Meaning |
+|---|---|
+| Daily step | One simulated day. Earlier events can affect later decisions that day. A result that arrives after a decision can first be used when the decision is reconsidered. |
+| Random draw | A choice made by chance using the probabilities for that person or episode on that day. A daily probability applies again only if the person remains eligible. |
+| Baseline and adjustment | The baseline describes the starting conditions. An adjustment changes the calculation for a particular person, infection, region or period. |
+| Log-odds and intercept | Log-odds express probability on a scale where the model can add effects. The intercept is the starting value before adjustments. See [§2.3](#23-immunodeficiency). |
+| Hazard | A rate of occurrence among people or episodes still at risk. Where a rule converts a hazard to a daily probability, the two numbers have different meanings. |
+| Weight and multiplier | A weight expresses how likely a choice is relative to other options. A multiplier of 1 leaves the quantity it multiplies unchanged. Doubling a weight need not double the final probability. |
+| Person-days, infection-days and antibiotic-days | A person with two active infections who is taking three antibiotics for one day contributes one person-day, two infection-days and three antibiotic-days. |
+| Incidence and prevalence | Incidence counts new episodes during a period relative to the time at risk. Prevalence describes the proportion affected at a particular time or across days. Longer episodes contribute more days to prevalence. |
+| Censoring | Observation ends before the outcome is known. For example, an infection still present on the last simulated day has an unknown time to clearance. |
+
+### Clinical abbreviations and data sources
+
+| Abbreviation | Meaning |
+|---|---|
+| AMR | Antimicrobial resistance |
+| AST | Antimicrobial susceptibility testing. A panel is the set of results for the antibiotics tested against an organism. |
+| MIC | Minimum inhibitory concentration, the lowest concentration that prevents visible growth under the test conditions |
+| IV, IM and OPAT | Intravenous, intramuscular and outpatient parenteral antimicrobial therapy |
+| UTI, GI and CNS | Urinary tract infection, gastrointestinal and central nervous system |
+| CDI | *Clostridioides difficile* infection |
+| STI and PID | Sexually transmitted infection and pelvic inflammatory disease |
+| TB, MDR-TB and RR-TB | Tuberculosis, multidrug-resistant tuberculosis and rifampicin-resistant tuberculosis |
+| MRSA, VRE and ESBL | Meticillin-resistant *Staphylococcus aureus*, vancomycin-resistant enterococci and extended-spectrum beta-lactamase |
+| HGT | Horizontal gene transfer, the transfer of genetic material between bacteria |
+| DDD | Defined daily dose, a standard unit for comparing drug consumption. A DDD need not equal the dose taken by an individual patient. |
+| ATC and AWaRe | Anatomical Therapeutic Chemical classification and the WHO Access, Watch and Reserve grouping of antibiotics |
+| WHO GLASS | World Health Organization Global Antimicrobial Resistance and Use Surveillance System |
+| ECDC and EARS-Net | European Centre for Disease Prevention and Control and the European Antimicrobial Resistance Surveillance Network |
+| CDC | US Centers for Disease Control and Prevention |
+| GBD and GRAM | Global Burden of Disease study and Global Research on Antimicrobial Resistance project |
+| PPS | Point prevalence survey, which records the proportion affected or treated at a specified time |
+
+---
+
 <a name="appendix-a-bacteria-drugs-mechanisms-and-enums"></a>
 
-## Appendix A — Bacteria, Drugs, Mechanisms and Enums
+## Appendix A — Bacteria, antibiotics, resistance mechanisms and model categories
 
 The catalogue has 42 positions in a fixed order. The *H. pylori* and MDR-TB positions are reserved. The model represents [antibiotic treatment for these conditions](#external-treatment) separately. The disease parameters for these positions in Appendix B are inactive.
 
-This appendix indexes the model's organisms, drugs and mechanisms. [Appendix D](#appendix-d-individual-level-variable-dictionary) describes how the engine stores and updates individual observations.
+This appendix indexes the model's organisms, drugs and mechanisms. [Appendix D](#appendix-d-individual-level-variable-dictionary) describes how the model stores and updates individual observations.
 
-The appendix is implementation-facing. Names, groupings, and enum labels are the simulation's internal vocabulary for representing major clinical categories; they are not meant to imply that every organism, drug, or ecological niche is exhaustively or uniquely represented by a single real-world classification scheme. They are included so that readers can see exactly how clinically familiar categories were operationalised inside a policy-scale simulation.
+The lists below show how the model groups organisms, antibiotics and resistance mechanisms. Some groups combine several species or drugs. The labels in `fixed-width type` identify entries in the code and data files. An enumeration (enum) is a fixed list of possible values, such as the age groups in A.5.
 
 
 ### A.1 Bacteria (42 species)
@@ -2889,9 +2930,13 @@ There are 61 prescribable drugs. Retapamulin occupies a reserved position. These
 | colistin | Polymyxins |
 
 
-### A.3 Drug Classes (39 internal classes, mirroring the live `DrugClass` enum)
+<a name="a3-drug-classes-39-internal-classes-mirroring-the-live-drugclass-enum"></a>
 
-| Code | Enum variant | Meaning | Canonical drugs |
+### A.3 Drug classes
+
+The model uses 39 classes. Each short code corresponds to a class name in the program (`DrugClass`). BLI means beta-lactamase inhibitor.
+
+| Code | Class name in the program | Meaning | Canonical drugs |
 |------|--------------|---------|-----------------|
 | `pen` | `Penicillins` | Penicillins | `penicillin_g`, `ampicillin`, `amoxicillin`, `piperacillin`, `ticarcillin`, `flucloxacillin` |
 | `bli` | `BliCombinations` | Beta-lactam/beta-lactamase inhibitor combinations | `amoxicillin_clavulanate`, `ticarcillin_clavulanate` |
@@ -2939,7 +2984,9 @@ There are 61 prescribable drugs. Retapamulin occupies a reserved position. These
 See [Section 7.1](#71-resistance-mechanisms) for the full table.
 
 
-### A.5 Enumerations
+<a name="a5-enumerations"></a>
+
+### A.5 Categories and codes
 
 
 #### BacteriaGroup (10 groups)
@@ -2965,24 +3012,24 @@ See [Section 7.1](#71-resistance-mechanisms) for the full table.
 
 #### Person and episode categories
 
-The [population module](../../src/simulation/population.rs) defines the following Rust enums. Use the explicit order in the [field mapping](../../docs/v1_current_v3_full_field_mapping.tsv) when interpreting output vectors.
+The [population module](../../src/simulation/population.rs) defines the following categories. When a results column gives several numbers in one cell, the [column guide](../../docs/v1_current_v3_full_field_mapping.tsv) specifies their order.
 
-| Type | Variants |
+| Characteristic | Possible values |
 |---|---|
 | `AgeCategory` | `Prenatal`, `Age0To1`, `Age1To5`, `Age5To18`, `Age18To50`, `Age50To70`, `Age70Plus` |
 | `Region` | `NorthAmerica`, `SouthAmerica`, `Africa`, `Asia`, `Europe`, `Oceania`, `Home`. The last value refers to residence. |
 
-Other categories are stored as flags, integer codes or observation records. The following names describe how the program represents them.
+For other characteristics the model uses yes or no indicators, numerical codes or records of observations. The following table explains how to interpret them.
 
 | Concept | Representation |
 |---|---|
 | Immune status | `IMMUNODEFICIENCY_NONE` (0), `IMMUNODEFICIENCY_TEMPORARY` (1), `IMMUNODEFICIENCY_CHRONIC` (2) |
-| Care setting | Hospital membership in `CarePopulation`. Acquisition setting is a separate infection flag. |
+| Care setting | `CarePopulation` records whether a person is in hospital today. Each infection also records whether the person was in hospital when that infection began. |
 | Death cause | No cause (0), background (1), sepsis (2), non-sepsis infection (3), drug toxicity (4). These numbers encode the outcome. See §10.1 for the decision order. |
 | Treatment context | `TreatmentUseContext` records `None`, `Empiric`, `Targeted`, `Prophylaxis`, `OtherNoActiveModelledInfection` or `OtherActiveAsymptomaticModelledInfection`. Optional prophylaxis telemetry also reserves `Other`. |
 | Course action | `TreatmentStartOutcome` distinguishes `Started`, `Refreshed` and `AtCapacity`. The retained `Refreshed` label denotes unchanged continuation. Only a genuine new course can count as a targeted start in the diagnostic cascade. |
 | Resistance source and resolution | Acquisition, prevention, clearance and death have separate events or counters. The model has no general per-drug `ResistanceAcquisitionType` history or persistent `InfectionResolutionType` per infection. |
-| Carriage resistance | An occupied carriage record references a profile. The model derives a value for each drug. Categorical reporting fields do not imply a stored `MicrobiomeResistanceLevel` enum. |
+| Carriage resistance | When the person carries an organism, the model uses its resistance profile to derive a value for each drug. The categories in the reports are calculated from these values. There is no separately stored `MicrobiomeResistanceLevel` category. |
 
 ---
 
@@ -2991,11 +3038,11 @@ Other categories are stored as flags, integer codes or observation records. The 
 
 ## Appendix B — Parameter Reference
 
-These tables show selected defaults resolved by Rust from [the committed configuration](../../inputs/amr-config.toml) when this appendix was generated. For an individual run use its saved inputs and effective configuration. The [refresh instructions](README.md#refresh-appendix-b) describe how to update these tables.
+The tables give the settings used by the model with the [supplied input file](../../inputs/amr-config.toml). For a particular simulation, check the inputs and settings saved with that run. The [instructions for reproducing the tables](README.md#refresh-appendix-b) explain how to generate this appendix.
 
 ### B.1 Global Scalar Parameters
 
-Scalar parameters that govern cross-cutting model behaviour. Grouped thematically; each row gives the parameter name and its default value.
+A scalar is a single number. These tables group the model-wide settings by topic and give the exact name and default value of each parameter. In the parameter names, `prob` means probability, `mult` means multiplier and `log_odds` refers to the natural logarithm of the odds.
 
 See: [§6.1 Treatment initiation](#61-treatment-initiation-deciding-to-start-antibiotics), [§6.2 Drug selection](#62-drug-selection-choosing-which-antibiotic-to-use), [§6.3 Drug pharmacokinetics](#63-drug-pharmacokinetics), [§6.7 Drug toxicity](#67-drug-toxicity), [§2.4 Hospitalisation](#24-hospitalisation), [§2.5 Travel](#25-travel), [§4.3 Sepsis](#43-sepsis), [§7.3 Resistance emergence](#73-resistance-emergence), [§7.4 Resistance reversion](#74-resistance-reversion-and-fitness-costs), [§8 Microbiome and Carriage](#8-microbiome-and-carriage), [§9 Horizontal Gene Transfer](#9-horizontal-gene-transfer-hgt), [§10 Mortality](#10-mortality).
 
@@ -3255,11 +3302,11 @@ See: [§6.1 Treatment initiation](#61-treatment-initiation-deciding-to-start-ant
 
 ### B.2 Drug Properties
 
-Properties of the 62 catalogue entries. Retapamulin is retained for indexing only (§6.2). The introduction time step is measured in days from 1 January 1930. The class codes come from the simulation's drug catalogue and are defined in [Appendix A.3](#a3-drug-classes-39-internal-classes-mirroring-the-live-drugclass-enum).
+Properties of the 62 catalogue entries. Retapamulin is retained for indexing only (§6.2). The day of introduction is counted from 1 January 1930. The class codes come from the simulation's drug catalogue and are defined in [Appendix A.3](#a3-drug-classes).
 
 See: [§6.3 Drug pharmacokinetics](#63-drug-pharmacokinetics), [§6.5 Drug potency matrix](#65-drug-potency-matrix), [§6.6 Drug availability](#66-drug-availability-by-region-and-era), [§6.7 Drug toxicity](#67-drug-toxicity), [§6.8 Antibiotic infection prevention](#68-antibiotic-infection-prevention).
 
-| Drug | Class code | Intro (days) | Init level | t½ (days) | 2× dose mult | Spectrum | Tox hazard | Tox t½ (days) | Microbiome disrupt |
+| Drug | Class code | Day introduced | Initial drug level | Half-life (days) | Double-dose multiplier | Spectrum | Toxicity death hazard per unit of drug level | Toxicity half-life (days) | Microbiome disruption |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sulfanilamide | sulf | 2555 | 10 | 0.45 | 2 | 3 | 0 | 1.5 | 0.3 |
 | penicillin_g | pen | 3555 | 10 | 0.04 | 2 | 2 | 5e-10 | 1.5 | 0.3 |
@@ -3330,7 +3377,7 @@ Per-bacteria parameters governing acquisition, growth, symptom onset, and clinic
 
 See: [§3.1 Community acquisition](#31-community-acquisition), [§4.2 Infection dynamics](#42-infection-dynamics), [§4.3 Sepsis](#43-sepsis), [§4.4 Natural clearance](#44-natural-clearance-and-microbiome-dynamics), [§8.1 Carriage compartments](#81-carriage-compartments).
 
-| Bacteria | Acq log-odds | Init level | Δ level/day | Max level | Microb clr/day | Microb vs inf | Drug cess prob | Sx threshold | Sx delay (d) | Sepsis onset log-odds | Mech-less rev rate | Community human-profile probability | Hosp prune % |
+| Bacteria | Baseline acquisition log-odds | Initial bacterial level | Daily change in level | Maximum level | Daily carriage clearance probability | Carriage vs infection log-odds adjustment | Daily probability of stopping treatment | Symptom onset threshold | Delay to symptoms (days) | Sepsis onset log-odds | Reversion rate without a mechanism (inactive) | Probability of sampling a human resistance profile in the community | Reduction in sampling weight for susceptible hospital strains (%) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | acinetobacter_baumannii | -18 | 0.01 | 0.55 | 5 | 0.1 | 8 | 0.0075 | 0.5 | 1 | -4 | 4e-4 | 0.3 | 75 |
 | citrobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.08 | 9.8 | 0.0045 | 0.5 | 1 | -4.8 | 4e-4 | 0.35 | 65 |
@@ -3381,7 +3428,7 @@ The matrix gives dimensionless baseline activity and the prescribing preference 
 
 See: [§6.5 Drug potency matrix](#65-drug-potency-matrix), [§6.2 Drug selection](#62-drug-selection-choosing-which-antibiotic-to-use).
 
-| Bacteria | Drug | Potency (no R) | Init multiplier |
+| Bacteria | Drug | Potency without acquired resistance | Prescribing preference multiplier |
 | --- | ---: | ---: | ---: |
 | acinetobacter_baumannii | sulfanilamide | 0.1 | 0.02 |
 | acinetobacter_baumannii | penicillin_g | 0.05 | 0.01 |
@@ -5647,13 +5694,13 @@ See: [§6.5 Drug potency matrix](#65-drug-potency-matrix), [§6.2 Drug selection
 
 ### B.5 Regional Parameters
 
-Region-level scalars (applicable to all bacteria) and the per-region per-bacteria acquisition log-odds adjustments.
+The first table gives adjustments that apply to all organisms in a region. The second gives additional adjustments to the log-odds of acquiring each organism in each region.
 
 See: [§2.5 Travel](#25-travel), [§3.1 Community acquisition](#31-community-acquisition).
 
-#### Region Scalars
+#### Regional adjustments for all organisms
 
-| Region | Travel mult | Cessation mult | Mortality log-odds | Sepsis recovery log-odds | Sepsis mort mult | Testing mult | Abx init log-odds | Hosp log-odds |
+| Region | Travel multiplier | Treatment stopping multiplier | Mortality log-odds | Sepsis recovery log-odds | Sepsis mortality multiplier | Testing multiplier | Log-odds of starting antibiotics | Hospital admission log-odds |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | north_america | 3 | 0.85 | 0 | 0.4 | 0.7 | 1.1 | 0 | 0.5 |
 | south_america | 0.8 | 1.1 | 0.3 | 0.1 | 1 | 0.6 | -0.6 | -0.2 |
@@ -10063,7 +10110,7 @@ See: [§9.1 Transfer compatibility](#91-transfer-compatibility), [§9.2 The HGT 
 
 The [configuration file](../../inputs/amr-config.toml) contains **12,253 entries** across **237 named sections** and the top-level `format_version` key. Use the links below or search for the exact key with **Ctrl+F**.
 
-Each table shows the values as written in the TOML file, including trailing zeros. Underscores group digits. For a specific simulation, check its saved inputs and effective run settings. A missing override can inherit a default, whereas an explicit zero is a supplied value.
+TOML is the text format of the settings file. The tables preserve all digits, including trailing zeros. Underscores group digits. For a specific simulation, check its saved inputs and effective run settings. If an optional setting is omitted, the model can use a default. An explicit zero is a supplied value.
 
 | Go to | Entries |
 | --- | ---: |
@@ -10098,8 +10145,8 @@ The top-level format version is separate from the settings in `[run]`.
 | --- | ---: | --- |
 | `population_size` | `50000000` | Number of people represented over the run, including future births. |
 | `time_steps` | `35040` | Number of simulated days from the start of 1930. Each year has 365 days. |
-| `base_seed` | `"random"` | Starting random seed. The random option chooses a fresh seed for each new run. |
-| `workers` | `"auto"` | Number of workers sharing the population. The auto option uses the available CPU allocation. |
+| `base_seed` | `"random"` | Starting number for the sequence of random numbers. The random option selects a fresh starting number for each run. |
+| `workers` | `"auto"` | Computing setting selected automatically for a standard run. |
 
 [Back to the inventory](#b12-complete-amr-configuration-inventory)
 
@@ -10129,7 +10176,7 @@ Log-odds terms enter the indicated calculation additively. An intercept gives th
 | `chronic_immunosuppression_onset_rate_per_day` | `6e-5` | Chronic component of the daily onset probability. Age determines the chance that a new episode is chronic. |
 | `chronic_immunosuppression_recovery_rate_per_day` | `0.0012` | Daily probability of leaving chronic immune suppression. |
 | `immunosuppression_startup_seed_fraction` | `0.05` | Fraction used to assign immune suppression at initialisation, before choosing temporary or chronic status. |
-| `temporary_immunosuppression_onset_rate_per_day` | `5e-5` | Temporary component of the daily onset probability. The two onset rates are added before the age-specific type draw. |
+| `temporary_immunosuppression_onset_rate_per_day` | `5e-5` | Temporary component of the daily onset probability. The two onset rates are added before the age-dependent choice between temporary and chronic immunodeficiency. |
 | `temporary_immunosuppression_recovery_rate_per_day` | `0.01` | Daily probability of leaving temporary immune suppression. |
 
 ##### `[parameters.hospital_and_travel]`
@@ -10223,7 +10270,7 @@ Log-odds terms enter the indicated calculation additively. An intercept gives th
 | `sepsis_death_log_odds_early_phase` | `0.8` | Extra death log-odds at sepsis onset. The effect tapers linearly during the early phase. |
 | `sepsis_death_log_odds_immunosuppressed` | `1.5` | Sepsis death log-odds added during immune suppression. |
 | `sepsis_death_log_odds_not_under_care` | `1.4` | Extra log-odds for sepsis death without a current care signal across the person’s septic episodes (§10.2). |
-| `sepsis_minimum_duration_days` | `1.0` | Minimum days with sepsis before a recovery draw for an infection that remains active. |
+| `sepsis_minimum_duration_days` | `1.0` | Minimum days with sepsis before recovery from sepsis is possible while the infection remains active. |
 | `sepsis_recovery_base_log_odds_per_day` | `-0.0` | Intercept for the daily chance that sepsis resolves in a surviving infection episode. |
 | `sepsis_recovery_log_odds_age_adult` | `0.0` | Log-odds adjustment for recovery from sepsis in the adult group. |
 | `sepsis_recovery_log_odds_age_child` | `0.4` | Log-odds adjustment for recovery from sepsis in the child group. |
@@ -10399,9 +10446,9 @@ Infection level is a model measure of burden. Carriage, active infection and sep
 | `bacteria_growth_age_multiplier_elderly` | `1.2` | Factor on the daily change in infection level in the elderly group. |
 | `bacteria_growth_age_multiplier_infant` | `1.3` | Factor on the daily change in infection level in the infant group. |
 | `bacteria_growth_immunodeficiency_multiplier` | `1.5` | Factor on the daily change in infection level in people with immune deficiency. |
-| `clearance_immunodeficient_log_odds` | `-0.69` | Adjustment for immunodeficiency in the usual immune draw before control. |
-| `clearance_level_log_odds_per_unit` | `-0.3` | Change in log-odds per level unit for the usual immune draw before control. |
-| `default_clearance_base_log_odds` | `-4.2` | Intercept for the usual immune draw before control. An event can lead to control or complete clearance. |
+| `clearance_immunodeficient_log_odds` | `-0.69` | Adjustment for immunodeficiency in the chance of an immune response before control is established. |
+| `clearance_level_log_odds_per_unit` | `-0.3` | Change in log-odds per level unit for the chance of an immune response before control is established. |
+| `default_clearance_base_log_odds` | `-4.2` | Baseline log-odds of an immune response before control is established. An event can lead to control or complete clearance. |
 | `drug_activity_slow_clearance_multiplier` | `0.2` | Factor on the treatment response for an episode assigned a slow response. |
 | `drug_activity_slow_clearance_probability` | `0.25` | Probability of a slow response when the model assigns a treatment response. |
 | `drug_activity_to_bacteria_level_multiplier` | `0.75` | Converts combined antibiotic activity to a reduction in infection level before episode adjustments. |
@@ -10428,9 +10475,9 @@ Infection level is a model measure of burden. Carriage, active infection and sep
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
 | `community_mechanism_reversion_multiplier` | `0.1` | Default factor on modelled resistance loss in the community. |
-| `community_profile_cache_retention` | `0.999` | Retention fraction for earlier observations when refreshing the community profile sample. |
-| `hospital_profile_cache_retention` | `0.999` | Retention fraction for earlier observations when refreshing the hospital profile sample. |
-| `hospital_resistance_prune_susceptible_percent` | `50.0` | Default percentage reduction in sampling weight for susceptible hospital profiles when resistant profiles are available. |
+| `community_profile_cache_retention` | `0.999` | Fraction of the community sample of resistance profiles retained at each update. |
+| `hospital_profile_cache_retention` | `0.999` | Fraction of the hospital sample of resistance profiles retained at each update. |
+| `hospital_resistance_prune_susceptible_percent` | `50.0` | Percentage reduction in the weight given to hospital strains without a recorded resistance mechanism when strains with a mechanism are available. |
 
 ##### `[parameters.pathways]`
 
@@ -10447,9 +10494,9 @@ Infection level is a model measure of burden. Carriage, active infection and sep
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
 | `carrier_resistance_inheritance_probability` | `0.5` | Probability of checking a new infection for resistance inherited from same-organism carriage. |
-| `local_mechanism_persistence_enabled` | `1.0` | Switch for including previously observed local profiles in the sampling calculation. |
-| `local_mechanism_persistence_max_sampling_probability` | `0.1` | Upper limit on the probability of drawing from retained local profiles. |
-| `local_mechanism_persistence_virtual_profile_mass` | `10.0` | Weight of the local archive in units of equivalent profile observations. |
+| `local_mechanism_persistence_enabled` | `1.0` | Whether to allow selection from the archive of local resistance profiles. |
+| `local_mechanism_persistence_max_sampling_probability` | `0.1` | Maximum probability of selecting a resistance profile from the local archive. |
+| `local_mechanism_persistence_virtual_profile_mass` | `10.0` | Weight given to the local archive, expressed as an equivalent number of observations of resistance profiles. |
 | `majority_r_evolution_rate_per_day_when_drug_present` | `0.18` | Daily probability term for a recorded minority mechanism to become a majority during exposure. |
 | `max_resistance_level` | `1.0` | Reference maximum used to normalise model resistance when calculating drug activity. |
 | `mdr_tb_early_antibiotic_era_multiplier` | `0.0` | Factor on modelled MDR-TB acquisition probability from 1944 through 1965. |
@@ -11781,11 +11828,11 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `acinetobacter_baumannii_acquisition_log_odds_baseline` | `-18.0` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `acinetobacter_baumannii_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `acinetobacter_baumannii_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `acinetobacter_baumannii_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `acinetobacter_baumannii_community_mechanism_reversion_multiplier` | `3.0` | Organism-specific factor on modelled resistance loss in the community. |
 | `acinetobacter_baumannii_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `acinetobacter_baumannii_elderly_sepsis_log_odds` | `0.405` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
-| `acinetobacter_baumannii_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `acinetobacter_baumannii_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `acinetobacter_baumannii_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `acinetobacter_baumannii_log_odds_elderly` | `1.5` | Replaces the default acquisition age term for the elderly group. |
 | `acinetobacter_baumannii_log_odds_hospital_acquired` | `5.6` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -11808,7 +11855,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `bacteroides_fragilis_acquisition_log_odds_baseline` | `-15.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `bacteroides_fragilis_base_bacteria_level_change` | `0.42` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `bacteroides_fragilis_community_human_reservoir_profile_probability` | `0.65` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `bacteroides_fragilis_community_human_reservoir_profile_probability` | `0.65` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `bacteroides_fragilis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `bacteroides_fragilis_log_odds_hospital_acquired` | `5.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `bacteroides_fragilis_log_odds_microbiome_vs_infection` | `9.9` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -11825,7 +11872,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `bordetella_pertussis_acquisition_log_odds_baseline` | `-12.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `bordetella_pertussis_base_bacteria_level_change` | `0.42` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `bordetella_pertussis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `bordetella_pertussis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `bordetella_pertussis_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `bordetella_pertussis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `bordetella_pertussis_log_odds_hospital_acquired` | `3.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -11845,9 +11892,9 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `burkholderia_cepacia_complex_acquisition_log_odds_baseline` | `-17.7` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `burkholderia_cepacia_complex_base_bacteria_level_change` | `0.45` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `burkholderia_cepacia_complex_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `burkholderia_cepacia_complex_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `burkholderia_cepacia_complex_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
-| `burkholderia_cepacia_complex_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `burkholderia_cepacia_complex_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `burkholderia_cepacia_complex_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `burkholderia_cepacia_complex_log_odds_hospital_acquired` | `5.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `burkholderia_cepacia_complex_log_odds_microbiome_vs_infection` | `0.5` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -11861,9 +11908,9 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `campylobacter_jejuni_acquisition_log_odds_baseline` | `-12.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `campylobacter_jejuni_base_bacteria_level_change` | `0.52` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `campylobacter_jejuni_community_human_reservoir_profile_probability` | `0.9` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `campylobacter_jejuni_community_human_reservoir_profile_probability` | `0.9` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `campylobacter_jejuni_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
-| `campylobacter_jejuni_hospital_resistance_prune_susceptible_percent` | `25.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `campylobacter_jejuni_hospital_resistance_prune_susceptible_percent` | `25.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `campylobacter_jejuni_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `campylobacter_jejuni_log_odds_elderly` | `0.5` | Replaces the default acquisition age term for the elderly group. |
 | `campylobacter_jejuni_log_odds_hospital_acquired` | `-7.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -11887,7 +11934,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `chlamydia_trachomatis_acquisition_log_odds_baseline` | `-13.0` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `chlamydia_trachomatis_base_bacteria_level_change` | `0.25` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `chlamydia_trachomatis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `chlamydia_trachomatis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `chlamydia_trachomatis_drug_cessation_probability` | `0.007` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `chlamydia_trachomatis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `chlamydia_trachomatis_log_odds_elderly` | `-1.0` | Replaces the default acquisition age term for the elderly group. |
@@ -11912,8 +11959,8 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `citrobacter_spp._acquisition_log_odds_baseline` | `-16.3` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `citrobacter_spp._base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `citrobacter_spp._community_human_reservoir_profile_probability` | `0.35` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `citrobacter_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `citrobacter_spp._community_human_reservoir_profile_probability` | `0.35` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `citrobacter_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `citrobacter_spp._initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `citrobacter_spp._log_odds_hospital_acquired` | `4.6` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `citrobacter_spp._log_odds_microbiome_vs_infection` | `9.8` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -11929,9 +11976,9 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `clostridioides_difficile_acquisition_log_odds_baseline` | `-15.9` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `clostridioides_difficile_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `clostridioides_difficile_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `clostridioides_difficile_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `clostridioides_difficile_drug_cessation_probability` | `0.005` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
-| `clostridioides_difficile_hospital_resistance_prune_susceptible_percent` | `55.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `clostridioides_difficile_hospital_resistance_prune_susceptible_percent` | `55.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `clostridioides_difficile_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `clostridioides_difficile_log_odds_elderly` | `2.0` | Replaces the default acquisition age term for the elderly group. |
 | `clostridioides_difficile_log_odds_hospital_acquired` | `5.3` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -11954,8 +12001,8 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `enterobacter_cloacae_acquisition_log_odds_baseline` | `-17.3` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `enterobacter_cloacae_base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `enterobacter_cloacae_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `enterobacter_cloacae_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `enterobacter_cloacae_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `enterobacter_cloacae_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `enterobacter_cloacae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `enterobacter_cloacae_log_odds_hospital_acquired` | `6.8` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `enterobacter_cloacae_log_odds_microbiome_vs_infection` | `10.5` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -11971,8 +12018,8 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `enterobacter_spp._acquisition_log_odds_baseline` | `-16.3` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `enterobacter_spp._base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `enterobacter_spp._community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `enterobacter_spp._hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `enterobacter_spp._community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `enterobacter_spp._hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `enterobacter_spp._initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `enterobacter_spp._log_odds_hospital_acquired` | `5.2` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `enterobacter_spp._log_odds_microbiome_vs_infection` | `10.6` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -11989,9 +12036,9 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `enterococcus_faecalis_acquisition_log_odds_baseline` | `-17.2` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `enterococcus_faecalis_base_bacteria_level_change` | `0.48` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `enterococcus_faecalis_community_human_reservoir_profile_probability` | `0.8` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `enterococcus_faecalis_community_human_reservoir_profile_probability` | `0.8` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `enterococcus_faecalis_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
-| `enterococcus_faecalis_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `enterococcus_faecalis_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `enterococcus_faecalis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `enterococcus_faecalis_log_odds_hospital_acquired` | `5.3` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `enterococcus_faecalis_log_odds_microbiome_vs_infection` | `11.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12009,11 +12056,11 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `enterococcus_faecium_acquisition_log_odds_baseline` | `-17.5` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `enterococcus_faecium_base_bacteria_level_change` | `0.48` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `enterococcus_faecium_community_human_reservoir_profile_probability` | `0.8` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `enterococcus_faecium_community_human_reservoir_profile_probability` | `0.8` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `enterococcus_faecium_community_mechanism_reversion_multiplier` | `1.5` | Organism-specific factor on modelled resistance loss in the community. |
 | `enterococcus_faecium_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `enterococcus_faecium_elderly_sepsis_log_odds` | `0.336` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
-| `enterococcus_faecium_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `enterococcus_faecium_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `enterococcus_faecium_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `enterococcus_faecium_log_odds_hospital_acquired` | `6.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `enterococcus_faecium_log_odds_microbiome_vs_infection` | `8.5` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12030,7 +12077,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `escherichia_coli_acquisition_log_odds_baseline` | `-11.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `escherichia_coli_base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `escherichia_coli_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `escherichia_coli_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `escherichia_coli_drug_cessation_probability` | `0.025` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `escherichia_coli_elderly_sepsis_log_odds` | `0.223` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
 | `escherichia_coli_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
@@ -12061,7 +12108,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `haemophilus_influenzae_asia_log_odds_preschool` | `2.0` | Replaces the Asia acquisition age term for the preschool group for this organism. |
 | `haemophilus_influenzae_asia_log_odds_school` | `1.2` | Replaces the Asia acquisition age term for the school group for this organism. |
 | `haemophilus_influenzae_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `haemophilus_influenzae_community_human_reservoir_profile_probability` | `0.65` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `haemophilus_influenzae_community_human_reservoir_profile_probability` | `0.65` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `haemophilus_influenzae_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `haemophilus_influenzae_europe_log_odds_infant` | `1.5` | Replaces the Europe acquisition age term for the infant group for this organism. |
 | `haemophilus_influenzae_europe_log_odds_preschool` | `0.8` | Replaces the Europe acquisition age term for the preschool group for this organism. |
@@ -12092,7 +12139,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `helicobacter_pylori_acquisition_log_odds_baseline` | `-13.2` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `helicobacter_pylori_base_bacteria_level_change` | `0.2` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `helicobacter_pylori_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `helicobacter_pylori_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `helicobacter_pylori_drug_cessation_probability` | `0.005` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `helicobacter_pylori_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `helicobacter_pylori_log_odds_elderly` | `1.8` | Replaces the default acquisition age term for the elderly group. |
@@ -12118,8 +12165,8 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `invasive_non-typhoidal_salmonella_spp._acquisition_log_odds_baseline` | `-17.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `invasive_non-typhoidal_salmonella_spp._base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `invasive_non-typhoidal_salmonella_spp._community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `invasive_non-typhoidal_salmonella_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `invasive_non-typhoidal_salmonella_spp._community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `invasive_non-typhoidal_salmonella_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `invasive_non-typhoidal_salmonella_spp._initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `invasive_non-typhoidal_salmonella_spp._log_odds_hospital_acquired` | `3.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `invasive_non-typhoidal_salmonella_spp._log_odds_microbiome_vs_infection` | `3.2` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12135,10 +12182,10 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `klebsiella_pneumoniae_acquisition_log_odds_baseline` | `-14.9` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `klebsiella_pneumoniae_base_bacteria_level_change` | `0.52` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `klebsiella_pneumoniae_community_human_reservoir_profile_probability` | `0.45` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `klebsiella_pneumoniae_community_human_reservoir_profile_probability` | `0.45` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `klebsiella_pneumoniae_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `klebsiella_pneumoniae_elderly_sepsis_log_odds` | `0.405` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
-| `klebsiella_pneumoniae_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `klebsiella_pneumoniae_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `klebsiella_pneumoniae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `klebsiella_pneumoniae_log_odds_hospital_acquired` | `5.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `klebsiella_pneumoniae_log_odds_microbiome_vs_infection` | `7.4` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12154,7 +12201,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `legionella_pneumophila_acquisition_log_odds_baseline` | `-15.5` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `legionella_pneumophila_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `legionella_pneumophila_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `legionella_pneumophila_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `legionella_pneumophila_drug_cessation_probability` | `0.0085` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `legionella_pneumophila_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `legionella_pneumophila_log_odds_hospital_acquired` | `3.7` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -12170,7 +12217,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `listeria_monocytogenes_acquisition_log_odds_baseline` | `-19.7` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `listeria_monocytogenes_base_bacteria_level_change` | `0.25` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `listeria_monocytogenes_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `listeria_monocytogenes_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `listeria_monocytogenes_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `listeria_monocytogenes_log_odds_elderly` | `1.5` | Replaces the default acquisition age term for the elderly group. |
 | `listeria_monocytogenes_log_odds_hospital_acquired` | `2.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -12194,7 +12241,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `mdr_mycobacterium_tuberculosis_acquisition_log_odds_baseline` | `-16.5` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `mdr_mycobacterium_tuberculosis_background_drug_effectiveness` | `0.8` | Background activity term in the MDR-TB combination rule, scaled by calendar era. |
 | `mdr_mycobacterium_tuberculosis_base_bacteria_level_change` | `0.15` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `mdr_mycobacterium_tuberculosis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `mdr_mycobacterium_tuberculosis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `mdr_mycobacterium_tuberculosis_drug_cessation_probability` | `0.0006` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `mdr_mycobacterium_tuberculosis_guaranteed_rifampicin_resistance` | `0.9` | A positive value enables the model’s defining rifampicin resistance rule for MDR-TB from 1966. |
 | `mdr_mycobacterium_tuberculosis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
@@ -12215,7 +12262,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `moraxella_catarrhalis_acquisition_log_odds_baseline` | `-14.6` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `moraxella_catarrhalis_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `moraxella_catarrhalis_community_human_reservoir_profile_probability` | `0.6` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `moraxella_catarrhalis_community_human_reservoir_profile_probability` | `0.6` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `moraxella_catarrhalis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `moraxella_catarrhalis_log_odds_elderly` | `1.2` | Replaces the default acquisition age term for the elderly group. |
 | `moraxella_catarrhalis_log_odds_hospital_acquired` | `3.6` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -12238,8 +12285,8 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `morganella_spp._acquisition_log_odds_baseline` | `-17.2` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `morganella_spp._base_bacteria_level_change` | `0.48` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `morganella_spp._community_human_reservoir_profile_probability` | `0.35` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `morganella_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `morganella_spp._community_human_reservoir_profile_probability` | `0.35` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `morganella_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `morganella_spp._initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `morganella_spp._log_odds_hospital_acquired` | `5.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `morganella_spp._log_odds_microbiome_vs_infection` | `10.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12255,7 +12302,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `mycoplasma_genitalium_acquisition_log_odds_baseline` | `-12.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `mycoplasma_genitalium_base_bacteria_level_change` | `0.28` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `mycoplasma_genitalium_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `mycoplasma_genitalium_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `mycoplasma_genitalium_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `mycoplasma_genitalium_log_odds_hospital_acquired` | `-8.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `mycoplasma_genitalium_log_odds_microbiome_vs_infection` | `4.7` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12272,7 +12319,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `mycoplasma_pneumoniae_acquisition_log_odds_baseline` | `-11.8` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `mycoplasma_pneumoniae_base_bacteria_level_change` | `0.35` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `mycoplasma_pneumoniae_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `mycoplasma_pneumoniae_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `mycoplasma_pneumoniae_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `mycoplasma_pneumoniae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `mycoplasma_pneumoniae_log_odds_hospital_acquired` | `2.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -12289,7 +12336,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `neisseria_gonorrhoeae_acquisition_log_odds_baseline` | `-13.8` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `neisseria_gonorrhoeae_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `neisseria_gonorrhoeae_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `neisseria_gonorrhoeae_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `neisseria_gonorrhoeae_community_mechanism_reversion_multiplier` | `0.01` | Organism-specific factor on modelled resistance loss in the community. |
 | `neisseria_gonorrhoeae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `neisseria_gonorrhoeae_log_odds_elderly` | `-0.8` | Replaces the default acquisition age term for the elderly group. |
@@ -12323,7 +12370,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `neisseria_meningitidis_africa_log_odds_school` | `1.5` | Replaces the Africa acquisition age term for the school group for this organism. |
 | `neisseria_meningitidis_africa_log_odds_young_adult` | `1.9` | Replaces the Africa acquisition age term for the young adult group for this organism. |
 | `neisseria_meningitidis_base_bacteria_level_change` | `0.65` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `neisseria_meningitidis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `neisseria_meningitidis_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `neisseria_meningitidis_drug_cessation_probability` | `0.01` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `neisseria_meningitidis_europe_log_odds_infant` | `1.2` | Replaces the Europe acquisition age term for the infant group for this organism. |
 | `neisseria_meningitidis_europe_log_odds_young_adult` | `0.6` | Replaces the Europe acquisition age term for the young adult group for this organism. |
@@ -12355,8 +12402,8 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `p_stuartii_acquisition_log_odds_baseline` | `-17.5` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `p_stuartii_base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `p_stuartii_community_human_reservoir_profile_probability` | `0.35` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `p_stuartii_hospital_resistance_prune_susceptible_percent` | `65.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `p_stuartii_community_human_reservoir_profile_probability` | `0.35` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `p_stuartii_hospital_resistance_prune_susceptible_percent` | `65.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `p_stuartii_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `p_stuartii_log_odds_hospital_acquired` | `6.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `p_stuartii_log_odds_microbiome_vs_infection` | `8.7` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12372,8 +12419,8 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `proteus_spp._acquisition_log_odds_baseline` | `-16.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `proteus_spp._base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `proteus_spp._community_human_reservoir_profile_probability` | `0.35` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `proteus_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `proteus_spp._community_human_reservoir_profile_probability` | `0.35` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `proteus_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `proteus_spp._initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `proteus_spp._log_odds_hospital_acquired` | `4.4` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `proteus_spp._log_odds_microbiome_vs_infection` | `8.5` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12389,10 +12436,10 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `pseudomonas_aeruginosa_acquisition_log_odds_baseline` | `-16.0` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `pseudomonas_aeruginosa_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `pseudomonas_aeruginosa_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `pseudomonas_aeruginosa_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `pseudomonas_aeruginosa_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `pseudomonas_aeruginosa_elderly_sepsis_log_odds` | `0.56` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
-| `pseudomonas_aeruginosa_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `pseudomonas_aeruginosa_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `pseudomonas_aeruginosa_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `pseudomonas_aeruginosa_log_odds_hospital_acquired` | `4.6` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `pseudomonas_aeruginosa_log_odds_microbiome_vs_infection` | `7.7` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12410,8 +12457,8 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `salmonella_enterica_serovar_paratyphi_a_acquisition_log_odds_baseline` | `-16.1` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `salmonella_enterica_serovar_paratyphi_a_base_bacteria_level_change` | `0.45` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `salmonella_enterica_serovar_paratyphi_a_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `salmonella_enterica_serovar_paratyphi_a_hospital_resistance_prune_susceptible_percent` | `20.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `salmonella_enterica_serovar_paratyphi_a_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `salmonella_enterica_serovar_paratyphi_a_hospital_resistance_prune_susceptible_percent` | `20.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `salmonella_enterica_serovar_paratyphi_a_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `salmonella_enterica_serovar_paratyphi_a_log_odds_hospital_acquired` | `2.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `salmonella_enterica_serovar_paratyphi_a_log_odds_microbiome_vs_infection` | `-1.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12440,10 +12487,10 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `salmonella_enterica_serovar_typhi_asia_log_odds_school` | `2.5` | Replaces the Asia acquisition age term for the school group for this organism. |
 | `salmonella_enterica_serovar_typhi_asia_log_odds_young_adult` | `1.8` | Replaces the Asia acquisition age term for the young adult group for this organism. |
 | `salmonella_enterica_serovar_typhi_base_bacteria_level_change` | `0.45` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `salmonella_enterica_serovar_typhi_community_human_reservoir_profile_probability` | `0.95` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `salmonella_enterica_serovar_typhi_community_human_reservoir_profile_probability` | `0.95` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `salmonella_enterica_serovar_typhi_europe_log_odds_middle_age` | `0.6` | Replaces the Europe acquisition age term for the middle age group for this organism. |
 | `salmonella_enterica_serovar_typhi_europe_log_odds_young_adult` | `0.8` | Replaces the Europe acquisition age term for the young adult group for this organism. |
-| `salmonella_enterica_serovar_typhi_hospital_resistance_prune_susceptible_percent` | `20.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `salmonella_enterica_serovar_typhi_hospital_resistance_prune_susceptible_percent` | `20.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `salmonella_enterica_serovar_typhi_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `salmonella_enterica_serovar_typhi_log_odds_elderly` | `0.8` | Replaces the default acquisition age term for the elderly group. |
 | `salmonella_enterica_serovar_typhi_log_odds_hospital_acquired` | `3.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -12468,8 +12515,8 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `serratia_spp._acquisition_log_odds_baseline` | `-17.3` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `serratia_spp._base_bacteria_level_change` | `0.48` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `serratia_spp._community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `serratia_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `serratia_spp._community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `serratia_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `serratia_spp._initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `serratia_spp._log_odds_hospital_acquired` | `5.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `serratia_spp._log_odds_microbiome_vs_infection` | `10.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12497,13 +12544,13 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `shigella_spp._asia_log_odds_school` | `2.2` | Replaces the Asia acquisition age term for the school group for this organism. |
 | `shigella_spp._asia_log_odds_young_adult` | `0.8` | Replaces the Asia acquisition age term for the young adult group for this organism. |
 | `shigella_spp._base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `shigella_spp._community_human_reservoir_profile_probability` | `0.72` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `shigella_spp._community_human_reservoir_profile_probability` | `0.72` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `shigella_spp._europe_log_odds_infant` | `-0.5` | Replaces the Europe acquisition age term for the infant group for this organism. |
 | `shigella_spp._europe_log_odds_middle_age` | `0.3` | Replaces the Europe acquisition age term for the middle age group for this organism. |
 | `shigella_spp._europe_log_odds_preschool` | `0.2` | Replaces the Europe acquisition age term for the preschool group for this organism. |
 | `shigella_spp._europe_log_odds_school` | `-0.2` | Replaces the Europe acquisition age term for the school group for this organism. |
 | `shigella_spp._europe_log_odds_young_adult` | `0.5` | Replaces the Europe acquisition age term for the young adult group for this organism. |
-| `shigella_spp._hospital_resistance_prune_susceptible_percent` | `25.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `shigella_spp._hospital_resistance_prune_susceptible_percent` | `25.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `shigella_spp._initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `shigella_spp._log_odds_elderly` | `0.5` | Replaces the default acquisition age term for the elderly group. |
 | `shigella_spp._log_odds_hospital_acquired` | `2.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -12527,10 +12574,10 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `staphylococcus_aureus_acquisition_log_odds_baseline` | `-12.9` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `staphylococcus_aureus_base_bacteria_level_change` | `0.6` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `staphylococcus_aureus_community_human_reservoir_profile_probability` | `0.8` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `staphylococcus_aureus_community_human_reservoir_profile_probability` | `0.8` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `staphylococcus_aureus_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `staphylococcus_aureus_elderly_sepsis_log_odds` | `0.47` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
-| `staphylococcus_aureus_hospital_resistance_prune_susceptible_percent` | `65.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `staphylococcus_aureus_hospital_resistance_prune_susceptible_percent` | `65.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `staphylococcus_aureus_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `staphylococcus_aureus_log_odds_hospital_acquired` | `4.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `staphylococcus_aureus_log_odds_microbiome_vs_infection` | `7.1` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12550,8 +12597,8 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `staphylococcus_epidermidis_acquisition_log_odds_baseline` | `-16.7` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `staphylococcus_epidermidis_base_bacteria_level_change` | `0.35` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `staphylococcus_epidermidis_community_human_reservoir_profile_probability` | `0.5` | Probability that a community infection draws its profile from the model’s human reservoir. |
-| `staphylococcus_epidermidis_hospital_resistance_prune_susceptible_percent` | `65.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `staphylococcus_epidermidis_community_human_reservoir_profile_probability` | `0.5` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `staphylococcus_epidermidis_hospital_resistance_prune_susceptible_percent` | `65.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `staphylococcus_epidermidis_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `staphylococcus_epidermidis_log_odds_hospital_acquired` | `6.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `staphylococcus_epidermidis_log_odds_microbiome_vs_infection` | `13.5` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12571,9 +12618,9 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `stenotrophomonas_maltophilia_acquisition_log_odds_baseline` | `-18.0` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `stenotrophomonas_maltophilia_base_bacteria_level_change` | `0.45` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `stenotrophomonas_maltophilia_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `stenotrophomonas_maltophilia_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `stenotrophomonas_maltophilia_community_mechanism_reversion_multiplier` | `3.0` | Organism-specific factor on modelled resistance loss in the community. |
-| `stenotrophomonas_maltophilia_hospital_resistance_prune_susceptible_percent` | `75.0` | Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism. |
+| `stenotrophomonas_maltophilia_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `stenotrophomonas_maltophilia_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `stenotrophomonas_maltophilia_log_odds_hospital_acquired` | `6.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `stenotrophomonas_maltophilia_log_odds_microbiome_vs_infection` | `7.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -12593,7 +12640,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `streptococcus_agalactiae_acquisition_log_odds_baseline` | `-15.9` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `streptococcus_agalactiae_base_bacteria_level_change` | `0.52` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `streptococcus_agalactiae_community_human_reservoir_profile_probability` | `0.6` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `streptococcus_agalactiae_community_human_reservoir_profile_probability` | `0.6` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `streptococcus_agalactiae_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `streptococcus_agalactiae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `streptococcus_agalactiae_log_odds_hospital_acquired` | `4.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -12612,7 +12659,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `streptococcus_pneumoniae_acquisition_log_odds_baseline` | `-12.4` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `streptococcus_pneumoniae_base_bacteria_level_change` | `0.6` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `streptococcus_pneumoniae_community_human_reservoir_profile_probability` | `0.95` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `streptococcus_pneumoniae_community_human_reservoir_profile_probability` | `0.95` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `streptococcus_pneumoniae_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `streptococcus_pneumoniae_elderly_sepsis_log_odds` | `0.693` | Extra sepsis onset log-odds for this organism after age 65, added to the general age term. |
 | `streptococcus_pneumoniae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
@@ -12639,7 +12686,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `streptococcus_pyogenes_acquisition_log_odds_baseline` | `-14.4` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `streptococcus_pyogenes_base_bacteria_level_change` | `0.7` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `streptococcus_pyogenes_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `streptococcus_pyogenes_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `streptococcus_pyogenes_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `streptococcus_pyogenes_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `streptococcus_pyogenes_log_odds_hospital_acquired` | `3.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -12658,7 +12705,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `treponema_pallidum_acquisition_log_odds_baseline` | `-12.7` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `treponema_pallidum_base_bacteria_level_change` | `0.18` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `treponema_pallidum_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `treponema_pallidum_community_human_reservoir_profile_probability` | `1.0` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `treponema_pallidum_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `treponema_pallidum_log_odds_elderly` | `-2.2` | Replaces the default acquisition age term for the elderly group. |
 | `treponema_pallidum_log_odds_hospital_acquired` | `-9.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
@@ -12694,7 +12741,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `vibrio_cholerae_asia_log_odds_school` | `2.2` | Replaces the Asia acquisition age term for the school group for this organism. |
 | `vibrio_cholerae_asia_log_odds_young_adult` | `1.5` | Replaces the Asia acquisition age term for the young adult group for this organism. |
 | `vibrio_cholerae_base_bacteria_level_change` | `0.7` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `vibrio_cholerae_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `vibrio_cholerae_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `vibrio_cholerae_drug_cessation_probability` | `0.025` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `vibrio_cholerae_europe_log_odds_middle_age` | `-0.8` | Replaces the Europe acquisition age term for the middle age group for this organism. |
 | `vibrio_cholerae_europe_log_odds_young_adult` | `-1.0` | Replaces the Europe acquisition age term for the young adult group for this organism. |
@@ -12717,7 +12764,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | --- | ---: | --- |
 | `yersinia_enterocolitica_acquisition_log_odds_baseline` | `-16.6` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `yersinia_enterocolitica_base_bacteria_level_change` | `0.45` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `yersinia_enterocolitica_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection draws its profile from the model’s human reservoir. |
+| `yersinia_enterocolitica_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `yersinia_enterocolitica_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `yersinia_enterocolitica_log_odds_hospital_acquired` | `2.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `yersinia_enterocolitica_log_odds_microbiome_vs_infection` | `5.5` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
@@ -18659,362 +18706,362 @@ The class codes are listed in Appendix A.3. An explicit class value takes preced
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_ag_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_ag_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_anti_mrsa_ceph` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_bli` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_bli_anti_pseudomonal` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_bli_sulbactam` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_c3g` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_c3g_bli` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_c4g` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_chl` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_fq` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_glycylcyclines` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_lincosamides` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_mls` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_ag_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_ag_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_anti_mrsa_ceph` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_bli` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_bli_anti_pseudomonal` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_bli_sulbactam` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_c3g` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_c3g_bli` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_c4g` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_chl` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_fq` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_glycylcyclines` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_lincosamides` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_mls` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_efflux_acrab_tolc_enhancement_multiplier` | `0.3` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_pen` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_siderophore_ceph` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_acrab_tolc_enhancement_tet` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mexxy_oprm_enhancement_ag_group1` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mexxy_oprm_enhancement_ag_group2` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mexxy_oprm_enhancement_anti_mrsa_ceph` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mexxy_oprm_enhancement_c4g` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mexxy_oprm_enhancement_carb_group1` | `0.05` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mexxy_oprm_enhancement_carb_group2` | `0.05` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mexxy_oprm_enhancement_fq` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_pen` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_siderophore_ceph` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_acrab_tolc_enhancement_tet` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mexxy_oprm_enhancement_ag_group1` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mexxy_oprm_enhancement_ag_group2` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mexxy_oprm_enhancement_anti_mrsa_ceph` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mexxy_oprm_enhancement_c4g` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mexxy_oprm_enhancement_carb_group1` | `0.05` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mexxy_oprm_enhancement_carb_group2` | `0.05` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mexxy_oprm_enhancement_fq` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_efflux_mexxy_oprm_enhancement_multiplier` | `0.3` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_efflux_mexxy_oprm_enhancement_siderophore_ceph` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_ag_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_ag_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_anti_mrsa_ceph` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_azt_avi` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_bli` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_bli_anti_pseudomonal` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_bli_sulbactam` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_c1_2g` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_c3g` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_c3g_bli` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_c4g` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_carb_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_carb_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_cft_avi` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_chl` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_fq` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_glyc` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_glycylcyclines` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_lincosamides` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_lipoglycopeptides` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_mer_vab` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_mls` | `0.5` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_mono` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_efflux_mexxy_oprm_enhancement_siderophore_ceph` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_ag_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_ag_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_anti_mrsa_ceph` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_azt_avi` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_bli` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_bli_anti_pseudomonal` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_bli_sulbactam` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_c1_2g` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_c3g` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_c3g_bli` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_c4g` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_carb_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_carb_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_cft_avi` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_chl` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_fq` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_glyc` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_glycylcyclines` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_lincosamides` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_lipoglycopeptides` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_mer_vab` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_mls` | `0.5` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_mono` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_efflux_mtr_cde_enhancement_multiplier` | `0.4` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_oxa` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_pen` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_poly` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_siderophore_ceph` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_sulf` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_efflux_mtr_cde_enhancement_tet` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_oxa` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_pen` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_poly` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_siderophore_ceph` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_sulf` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_efflux_mtr_cde_enhancement_tet` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_efflux_tet_abc_enhancement_multiplier` | `0.7` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_16s_rrmt_enhancement_ag_group1` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_16s_rrmt_enhancement_ag_group2` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_16s_rrmt_enhancement_ag_group1` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_16s_rrmt_enhancement_ag_group2` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_16s_rrmt_enhancement_multiplier` | `0.95` | Default contribution of this mechanism to the simulated resistance score where it applies. |
 | `resistance_mechanism_enzyme_aac_aph_enhancement_multiplier` | `0.85` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_anti_mrsa_ceph` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_azt_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_bli` | `0.6` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_bli_anti_pseudomonal` | `0.6` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_bli_sulbactam` | `0.6` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_c1_2g` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_c3g` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_c3g_bli` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_c4g` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_carb_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_carb_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_cft_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_mer_vab` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_mono` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_anti_mrsa_ceph` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_azt_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_bli` | `0.6` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_bli_anti_pseudomonal` | `0.6` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_bli_sulbactam` | `0.6` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_c1_2g` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_c3g` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_c3g_bli` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_c4g` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_carb_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_carb_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_cft_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_mer_vab` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_mono` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_ampc_cmy_enhancement_multiplier` | `0.7` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_pen` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_cmy_enhancement_siderophore_ceph` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_anti_mrsa_ceph` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_azt_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_bli` | `0.55` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_bli_anti_pseudomonal` | `0.55` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_bli_sulbactam` | `0.55` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_c1_2g` | `0.75` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_c3g` | `0.75` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_c3g_bli` | `0.75` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_c4g` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_carb_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_carb_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_cft_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_mer_vab` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_mono` | `0.75` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_pen` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_cmy_enhancement_siderophore_ceph` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_anti_mrsa_ceph` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_azt_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_bli` | `0.55` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_bli_anti_pseudomonal` | `0.55` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_bli_sulbactam` | `0.55` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_c1_2g` | `0.75` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_c3g` | `0.75` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_c3g_bli` | `0.75` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_c4g` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_carb_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_carb_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_cft_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_mer_vab` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_mono` | `0.75` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_ampc_dha_enhancement_multiplier` | `0.7` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_pen` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ampc_dha_enhancement_siderophore_ceph` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_bla_z_enhancement_bli` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_bla_z_enhancement_bli_anti_pseudomonal` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_bla_z_enhancement_bli_sulbactam` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_pen` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ampc_dha_enhancement_siderophore_ceph` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_bla_z_enhancement_bli` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_bla_z_enhancement_bli_anti_pseudomonal` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_bla_z_enhancement_bli_sulbactam` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_bla_z_enhancement_multiplier` | `0.0` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_bla_z_enhancement_pen` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_cat_enhancement_chl` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_bla_z_enhancement_pen` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_cat_enhancement_chl` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_cat_enhancement_multiplier` | `0.9` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_anti_mrsa_ceph` | `0.35` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_azt_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_bli` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_bli_anti_pseudomonal` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_bli_sulbactam` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_c1_2g` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_c3g` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_c3g_bli` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_c4g` | `0.35` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_carb_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_carb_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_cft_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_mer_vab` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_mono` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_anti_mrsa_ceph` | `0.35` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_azt_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_bli` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_bli_anti_pseudomonal` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_bli_sulbactam` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_c1_2g` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_c3g` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_c3g_bli` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_c4g` | `0.35` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_carb_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_carb_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_cft_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_mer_vab` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_mono` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_multiplier` | `0.8` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_pen` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_siderophore_ceph` | `0.35` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_anti_mrsa_ceph` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_azt_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_bli` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_bli_anti_pseudomonal` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_bli_sulbactam` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_c1_2g` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_c3g` | `0.65` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_c3g_bli` | `0.65` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_c4g` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_carb_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_carb_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_cft_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_mer_vab` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_mono` | `0.55` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_pen` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_ctx_m_enhancement_siderophore_ceph` | `0.35` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_anti_mrsa_ceph` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_azt_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_bli` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_bli_anti_pseudomonal` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_bli_sulbactam` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_c1_2g` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_c3g` | `0.65` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_c3g_bli` | `0.65` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_c4g` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_carb_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_carb_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_cft_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_mer_vab` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_mono` | `0.55` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_esbl_shv_enhancement_multiplier` | `0.6` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_pen` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_shv_enhancement_siderophore_ceph` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_anti_mrsa_ceph` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_azt_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_bli` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_bli_anti_pseudomonal` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_bli_sulbactam` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_c1_2g` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_c3g` | `0.65` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_c3g_bli` | `0.65` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_c4g` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_carb_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_carb_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_cft_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_mer_vab` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_mono` | `0.6` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_pen` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_shv_enhancement_siderophore_ceph` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_anti_mrsa_ceph` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_azt_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_bli` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_bli_anti_pseudomonal` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_bli_sulbactam` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_c1_2g` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_c3g` | `0.65` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_c3g_bli` | `0.65` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_c4g` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_carb_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_carb_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_cft_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_mer_vab` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_mono` | `0.6` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_esbl_tem_enhancement_multiplier` | `0.6` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_pen` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_esbl_tem_enhancement_siderophore_ceph` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_pen` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_esbl_tem_enhancement_siderophore_ceph` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_fos_enhancement_multiplier` | `0.8` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_kpc_enhancement_anti_mrsa_ceph` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_azt_avi` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_bli` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_bli_anti_pseudomonal` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_bli_sulbactam` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_c1_2g` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_c3g` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_c3g_bli` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_c4g` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_carb_group1` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_carb_group2` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_cft_avi` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_mer_vab` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_mono` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_anti_mrsa_ceph` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_azt_avi` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_bli` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_bli_anti_pseudomonal` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_bli_sulbactam` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_c1_2g` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_c3g` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_c3g_bli` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_c4g` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_carb_group1` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_carb_group2` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_cft_avi` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_mer_vab` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_mono` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_kpc_enhancement_multiplier` | `0.95` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_kpc_enhancement_pen` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_kpc_enhancement_siderophore_ceph` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_pen` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_kpc_enhancement_siderophore_ceph` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_mph_a_enhancement_multiplier` | `0.85` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_enhancement_bli` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_enhancement_bli_anti_pseudomonal` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_enhancement_bli_sulbactam` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_enhancement_bli` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_enhancement_bli_anti_pseudomonal` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_enhancement_bli_sulbactam` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_enhancement_multiplier` | `0.0` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_enhancement_pen` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_anti_mrsa_ceph` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_azt_avi` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_bli` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_bli_anti_pseudomonal` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_bli_sulbactam` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_c1_2g` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_c3g` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_c3g_bli` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_c4g` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_carb_group1` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_carb_group2` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_cft_avi` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_mer_vab` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_mono` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_enhancement_pen` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_anti_mrsa_ceph` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_azt_avi` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_bli` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_bli_anti_pseudomonal` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_bli_sulbactam` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_c1_2g` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_c3g` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_c3g_bli` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_c4g` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_carb_group1` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_carb_group2` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_cft_avi` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_mer_vab` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_mono` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_ndm_vim_enhancement_multiplier` | `0.95` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_pen` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_ndm_vim_enhancement_siderophore_ceph` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_anti_mrsa_ceph` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_azt_avi` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_bli` | `0.5` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_bli_anti_pseudomonal` | `0.5` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_bli_sulbactam` | `0.5` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_c1_2g` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_c3g` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_c3g_bli` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_c4g` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_carb_group1` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_carb_group2` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_cft_avi` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_mer_vab` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_mono` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_pen` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_ndm_vim_enhancement_siderophore_ceph` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_anti_mrsa_ceph` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_azt_avi` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_bli` | `0.5` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_bli_anti_pseudomonal` | `0.5` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_bli_sulbactam` | `0.5` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_c1_2g` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_c3g` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_c3g_bli` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_c4g` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_carb_group1` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_carb_group2` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_cft_avi` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_mer_vab` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_mono` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_oxa_48_enhancement_multiplier` | `0.6` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_pen` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_enzyme_oxa_48_enhancement_siderophore_ceph` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_pen` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_enzyme_oxa_48_enhancement_siderophore_ceph` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_enzyme_oxa_acinetobacter_enhancement_multiplier` | `0.8` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_global_efflux_pump_enhancement_ag_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_ag_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_anti_mrsa_ceph` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_bli` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_bli_anti_pseudomonal` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_bli_sulbactam` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_c3g` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_c3g_bli` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_c4g` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_chl` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_fq` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_glycylcyclines` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_lincosamides` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_mls` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_ag_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_ag_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_anti_mrsa_ceph` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_bli` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_bli_anti_pseudomonal` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_bli_sulbactam` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_c3g` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_c3g_bli` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_c4g` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_chl` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_fq` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_glycylcyclines` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_lincosamides` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_mls` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_global_efflux_pump_enhancement_multiplier` | `0.2` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_global_efflux_pump_enhancement_pen` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_siderophore_ceph` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_global_efflux_pump_enhancement_tet` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_pen` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_siderophore_ceph` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_global_efflux_pump_enhancement_tet` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_modification_mcr_1_enhancement_multiplier` | `0.85` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_modification_mcr_1_enhancement_poly` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_modification_mcr_1_enhancement_poly` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_mutation_16s_rrna_tetracycline_enhancement_multiplier` | `0.0` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_mutation_16s_rrna_tetracycline_enhancement_tet` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_mutation_16s_rrna_tetracycline_enhancement_tet` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_mutation_23s_rrna_enhancement_multiplier` | `0.8` | Default contribution of this mechanism to the simulated resistance score where it applies. |
 | `resistance_mechanism_mutation_23s_rrna_oxazolidinone_enhancement_multiplier` | `0.85` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_mutation_23s_rrna_oxazolidinone_enhancement_oxa` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_anti_mrsa_ceph` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_azt_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_bli` | `0.6` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_bli_anti_pseudomonal` | `0.6` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_bli_sulbactam` | `0.6` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_c1_2g` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_c3g` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_c3g_bli` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_c4g` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_carb_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_carb_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_cft_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_mer_vab` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_mono` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_mutation_23s_rrna_oxazolidinone_enhancement_oxa` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_anti_mrsa_ceph` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_azt_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_bli` | `0.6` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_bli_anti_pseudomonal` | `0.6` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_bli_sulbactam` | `0.6` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_c1_2g` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_c3g` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_c3g_bli` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_c4g` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_carb_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_carb_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_cft_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_mer_vab` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_mono` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_mutation_ampc_derepression_enhancement_multiplier` | `0.75` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_pen` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_ampc_derepression_enhancement_siderophore_ceph` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_pen` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_ampc_derepression_enhancement_siderophore_ceph` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_mutation_folate_pathway_enhancement_multiplier` | `0.85` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_mutation_folate_pathway_enhancement_sulf` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_gyra_parc_secondary_enhancement_fq` | `0.95` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_mutation_folate_pathway_enhancement_sulf` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_gyra_parc_secondary_enhancement_fq` | `0.95` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_mutation_gyra_parc_secondary_enhancement_multiplier` | `0.0` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_mutation_gyra_primary_enhancement_fq` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_mutation_gyra_primary_enhancement_fq` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_mutation_gyra_primary_enhancement_multiplier` | `0.0` | Default contribution of this mechanism to the simulated resistance score where it applies. |
 | `resistance_mechanism_mutation_liafsr_cls_enhancement_multiplier` | `0.75` | Default contribution of this mechanism to the simulated resistance score where it applies. |
 | `resistance_mechanism_mutation_mpr_f_enhancement_multiplier` | `0.6` | Default contribution of this mechanism to the simulated resistance score where it applies. |
 | `resistance_mechanism_mutation_nitroreductase_enhancement_multiplier` | `0.7` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_ag_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_ag_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_anti_mrsa_ceph` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_azt_avi` | `0.5` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_bli` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_bli_anti_pseudomonal` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_bli_sulbactam` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_c1_2g` | `0.6` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_c3g` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_c3g_bli` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_c4g` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_carb_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_carb_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_cft_avi` | `0.1` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_chl` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_fq` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_glyc` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_glycylcyclines` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_lincosamides` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_lipoglycopeptides` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_mer_vab` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_mls` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_mono` | `0.5` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_ag_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_ag_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_anti_mrsa_ceph` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_azt_avi` | `0.5` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_bli` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_bli_anti_pseudomonal` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_bli_sulbactam` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_c1_2g` | `0.6` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_c3g` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_c3g_bli` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_c4g` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_carb_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_carb_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_cft_avi` | `0.1` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_chl` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_fq` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_glyc` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_glycylcyclines` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_lincosamides` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_lipoglycopeptides` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_mer_vab` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_mls` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_mono` | `0.5` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_mutation_pbp_mosaic_enhancement_multiplier` | `0.5` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_oxa` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_pen` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_poly` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_siderophore_ceph` | `0.15` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_sulf` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_mutation_pbp_mosaic_enhancement_tet` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_oxa` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_pen` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_poly` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_siderophore_ceph` | `0.15` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_sulf` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_mutation_pbp_mosaic_enhancement_tet` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_mutation_polymyxin_regulatory_enhancement_multiplier` | `0.9` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_mutation_polymyxin_regulatory_enhancement_poly` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_mutation_polymyxin_regulatory_enhancement_poly` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_mutation_rpo_b_enhancement_multiplier` | `0.95` | Default contribution of this mechanism to the simulated resistance score where it applies. |
 | `resistance_mechanism_mutation_siderophore_uptake_enhancement_multiplier` | `0.0` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_mutation_siderophore_uptake_enhancement_siderophore_ceph` | `0.6` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_ag_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_ag_group2` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_anti_mrsa_ceph` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_azt_avi` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_bli` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_bli_anti_pseudomonal` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_bli_sulbactam` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_c3g` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_c3g_bli` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_c4g` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_carb_group1` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_carb_group2` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_cft_avi` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_fq` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_mer_vab` | `0.25` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_mono` | `0.4` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_mutation_siderophore_uptake_enhancement_siderophore_ceph` | `0.6` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_ag_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_ag_group2` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_anti_mrsa_ceph` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_azt_avi` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_bli` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_bli_anti_pseudomonal` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_bli_sulbactam` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_c3g` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_c3g_bli` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_c4g` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_carb_group1` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_carb_group2` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_cft_avi` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_fq` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_mer_vab` | `0.25` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_mono` | `0.4` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_porin_loss_ompk35_36_enhancement_multiplier` | `0.0` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_pen` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_ompk35_36_enhancement_siderophore_ceph` | `0.3` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_oprd_enhancement_carb_group1` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_oprd_enhancement_carb_group2` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_porin_loss_oprd_enhancement_mer_vab` | `0.8` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_pen` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_ompk35_36_enhancement_siderophore_ceph` | `0.3` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_oprd_enhancement_carb_group1` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_oprd_enhancement_carb_group2` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_porin_loss_oprd_enhancement_mer_vab` | `0.8` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_porin_loss_oprd_enhancement_multiplier` | `0.0` | Default contribution of this mechanism to the simulated resistance score where it applies. |
 | `resistance_mechanism_protection_fus_b_enhancement_multiplier` | `0.7` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_protection_qnr_enhancement_fq` | `0.2` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_protection_qnr_enhancement_fq` | `0.2` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_protection_qnr_enhancement_multiplier` | `0.0` | Default contribution of this mechanism to the simulated resistance score where it applies. |
 | `resistance_mechanism_protection_tet_m_enhancement_multiplier` | `0.9` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_target_site_cfr_enhancement_chl` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_cfr_enhancement_lincosamides` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_cfr_enhancement_mls` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_target_site_cfr_enhancement_chl` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_cfr_enhancement_lincosamides` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_cfr_enhancement_mls` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_target_site_cfr_enhancement_multiplier` | `0.95` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_target_site_cfr_enhancement_oxa` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_erm_b_enhancement_lincosamides` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_erm_b_enhancement_mls` | `0.9` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_target_site_cfr_enhancement_oxa` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_erm_b_enhancement_lincosamides` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_erm_b_enhancement_mls` | `0.9` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_target_site_erm_b_enhancement_multiplier` | `0.9` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_target_site_erm_b_enhancement_streptogramins` | `0.0` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_anti_mrsa_ceph` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_azt_avi` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_bli` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_bli_anti_pseudomonal` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_bli_sulbactam` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_c1_2g` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_c3g` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_c3g_bli` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_c4g` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_carb_group1` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_carb_group2` | `0.85` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_cft_avi` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_mer_vab` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_target_site_erm_b_enhancement_streptogramins` | `0.0` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_anti_mrsa_ceph` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_azt_avi` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_bli` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_bli_anti_pseudomonal` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_bli_sulbactam` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_c1_2g` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_c3g` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_c3g_bli` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_c4g` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_carb_group1` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_carb_group2` | `0.85` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_cft_avi` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_mer_vab` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_target_site_pbp2a_meca_enhancement_multiplier` | `0.99` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_pen` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_pbp2a_meca_enhancement_siderophore_ceph` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_van_a_enhancement_glyc` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_van_a_enhancement_lipoglycopeptides` | `0.99` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_pen` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_pbp2a_meca_enhancement_siderophore_ceph` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_van_a_enhancement_glyc` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_van_a_enhancement_lipoglycopeptides` | `0.99` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_target_site_van_a_enhancement_multiplier` | `0.99` | Default contribution of this mechanism to the simulated resistance score where it applies. |
-| `resistance_mechanism_target_site_van_b_enhancement_glyc` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
-| `resistance_mechanism_target_site_van_b_enhancement_lipoglycopeptides` | `0.7` | Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3). |
+| `resistance_mechanism_target_site_van_b_enhancement_glyc` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
+| `resistance_mechanism_target_site_van_b_enhancement_lipoglycopeptides` | `0.7` | Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3). |
 | `resistance_mechanism_target_site_van_b_enhancement_multiplier` | `0.99` | Default contribution of this mechanism to the simulated resistance score where it applies. |
 
 ##### `[parameters.mechanism_reversion]`
@@ -19065,7 +19112,7 @@ The class codes are listed in Appendix A.3. An explicit class value takes preced
 
 #### B.12.12 Organisms and mechanisms
 
-The values describe simulated events and profile assignments. The model also applies eligibility and context rules. See [Section 7](#7-resistance-dynamics).
+The values describe simulated events and how resistance profiles are assigned. The model also applies eligibility and context rules. See [Section 7](#7-resistance-dynamics).
 
 ##### `[parameters.mechanisms_acinetobacter_baumannii]`
 
@@ -19285,9 +19332,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_campylobacter_jejuni_mechanism_enzyme_ampc_dha_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_enzyme_bla_z_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_enzyme_cat_emergence_rate` | `0.000_001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_campylobacter_jejuni_mechanism_enzyme_cat_environmental_floor` | `0.06` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_campylobacter_jejuni_mechanism_enzyme_cat_environmental_floor_before_1970` | `0.0` | Lower bound used for the non-human source in the profile model before 1970. |
-| `bacteria_campylobacter_jejuni_mechanism_enzyme_cat_environmental_floor_before_1990` | `0.03` | Lower bound used for the non-human source in the profile model before 1990. |
+| `bacteria_campylobacter_jejuni_mechanism_enzyme_cat_environmental_floor` | `0.06` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_campylobacter_jejuni_mechanism_enzyme_cat_environmental_floor_before_1970` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1970. |
+| `bacteria_campylobacter_jejuni_mechanism_enzyme_cat_environmental_floor_before_1990` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
 | `bacteria_campylobacter_jejuni_mechanism_enzyme_esbl_ctx_m_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_enzyme_esbl_shv_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_enzyme_esbl_tem_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19302,19 +19349,19 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_campylobacter_jejuni_mechanism_modification_mcr_1_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_mutation_16s_rrna_tetracycline_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_mutation_23s_rrna_emergence_rate` | `0.003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_campylobacter_jejuni_mechanism_mutation_23s_rrna_environmental_floor` | `0.08` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_campylobacter_jejuni_mechanism_mutation_23s_rrna_environmental_floor_before_1980` | `0.0` | Lower bound used for the non-human source in the profile model before 1980. |
-| `bacteria_campylobacter_jejuni_mechanism_mutation_23s_rrna_environmental_floor_before_2000` | `0.03` | Lower bound used for the non-human source in the profile model before 2000. |
+| `bacteria_campylobacter_jejuni_mechanism_mutation_23s_rrna_environmental_floor` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_campylobacter_jejuni_mechanism_mutation_23s_rrna_environmental_floor_before_1980` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1980. |
+| `bacteria_campylobacter_jejuni_mechanism_mutation_23s_rrna_environmental_floor_before_2000` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2000. |
 | `bacteria_campylobacter_jejuni_mechanism_mutation_23s_rrna_oxazolidinone_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_mutation_ampc_derepression_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_mutation_folate_pathway_emergence_rate` | `0.3` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_parc_secondary_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_environmental_floor` | `0.55` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_environmental_floor_before_1963` | `0.0` | Lower bound used for the non-human source in the profile model before 1963. |
-| `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_environmental_floor_before_1987` | `0.01` | Lower bound used for the non-human source in the profile model before 1987. |
-| `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_environmental_floor_before_1995` | `0.12` | Lower bound used for the non-human source in the profile model before 1995. |
-| `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_environmental_floor_before_2005` | `0.35` | Lower bound used for the non-human source in the profile model before 2005. |
+| `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_environmental_floor` | `0.55` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_environmental_floor_before_1963` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1963. |
+| `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_environmental_floor_before_1987` | `0.01` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1987. |
+| `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_environmental_floor_before_1995` | `0.12` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1995. |
+| `bacteria_campylobacter_jejuni_mechanism_mutation_gyra_primary_environmental_floor_before_2005` | `0.35` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2005. |
 | `bacteria_campylobacter_jejuni_mechanism_mutation_liafsr_cls_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_mutation_mpr_f_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_mutation_nitroreductase_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19327,10 +19374,10 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_campylobacter_jejuni_mechanism_protection_fus_b_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_protection_qnr_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_protection_tet_m_emergence_rate` | `0.8` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_campylobacter_jejuni_mechanism_protection_tet_m_environmental_floor` | `0.5` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_campylobacter_jejuni_mechanism_protection_tet_m_environmental_floor_before_1955` | `0.0` | Lower bound used for the non-human source in the profile model before 1955. |
-| `bacteria_campylobacter_jejuni_mechanism_protection_tet_m_environmental_floor_before_1970` | `0.06` | Lower bound used for the non-human source in the profile model before 1970. |
-| `bacteria_campylobacter_jejuni_mechanism_protection_tet_m_environmental_floor_before_1990` | `0.3` | Lower bound used for the non-human source in the profile model before 1990. |
+| `bacteria_campylobacter_jejuni_mechanism_protection_tet_m_environmental_floor` | `0.5` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_campylobacter_jejuni_mechanism_protection_tet_m_environmental_floor_before_1955` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1955. |
+| `bacteria_campylobacter_jejuni_mechanism_protection_tet_m_environmental_floor_before_1970` | `0.06` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1970. |
+| `bacteria_campylobacter_jejuni_mechanism_protection_tet_m_environmental_floor_before_1990` | `0.3` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
 | `bacteria_campylobacter_jejuni_mechanism_target_site_cfr_emergence_rate` | `0.003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_target_site_erm_b_emergence_rate` | `0.003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_campylobacter_jejuni_mechanism_target_site_pbp2a_meca_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19427,9 +19474,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_citrobacter_spp._mechanism_mutation_pbp_mosaic_emergence_rate` | `0.1` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_citrobacter_spp._mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_citrobacter_spp._mechanism_mutation_rpo_b_emergence_rate` | `0.003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_citrobacter_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.08` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_citrobacter_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_citrobacter_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_citrobacter_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_citrobacter_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_citrobacter_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_citrobacter_spp._mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_citrobacter_spp._mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_citrobacter_spp._mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19532,9 +19579,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_enterobacter_cloacae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.2` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_enterobacter_cloacae_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_enterobacter_cloacae_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_cloacae_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19586,9 +19633,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_enterobacter_spp._mechanism_mutation_pbp_mosaic_emergence_rate` | `0.005` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_spp._mechanism_mutation_polymyxin_regulatory_emergence_rate` | `5.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_spp._mechanism_mutation_rpo_b_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_enterobacter_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_enterobacter_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_enterobacter_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_enterobacter_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_enterobacter_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_enterobacter_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_enterobacter_spp._mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_spp._mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_enterobacter_spp._mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19711,43 +19758,43 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_escherichia_coli_mechanism_efflux_mexxy_oprm_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_efflux_mtr_cde_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_efflux_tet_abc_emergence_rate` | `0.0025` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_efflux_tet_abc_environmental_floor` | `0.35` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_efflux_tet_abc_environmental_floor_before_1955` | `0.0` | Lower bound used for the non-human source in the profile model before 1955. |
-| `bacteria_escherichia_coli_mechanism_efflux_tet_abc_environmental_floor_before_1970` | `0.05` | Lower bound used for the non-human source in the profile model before 1970. |
-| `bacteria_escherichia_coli_mechanism_efflux_tet_abc_environmental_floor_before_1990` | `0.17` | Lower bound used for the non-human source in the profile model before 1990. |
+| `bacteria_escherichia_coli_mechanism_efflux_tet_abc_environmental_floor` | `0.35` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_efflux_tet_abc_environmental_floor_before_1955` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1955. |
+| `bacteria_escherichia_coli_mechanism_efflux_tet_abc_environmental_floor_before_1970` | `0.05` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1970. |
+| `bacteria_escherichia_coli_mechanism_efflux_tet_abc_environmental_floor_before_1990` | `0.17` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
 | `bacteria_escherichia_coli_mechanism_enzyme_16s_rrmt_emergence_rate` | `0.0015` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_enzyme_aac_aph_emergence_rate` | `0.0015` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_enzyme_aac_aph_environmental_floor` | `0.12` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_enzyme_aac_aph_environmental_floor_before_1960` | `0.0` | Lower bound used for the non-human source in the profile model before 1960. |
-| `bacteria_escherichia_coli_mechanism_enzyme_aac_aph_environmental_floor_before_1975` | `0.01` | Lower bound used for the non-human source in the profile model before 1975. |
-| `bacteria_escherichia_coli_mechanism_enzyme_aac_aph_environmental_floor_before_1995` | `0.06` | Lower bound used for the non-human source in the profile model before 1995. |
+| `bacteria_escherichia_coli_mechanism_enzyme_aac_aph_environmental_floor` | `0.12` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_enzyme_aac_aph_environmental_floor_before_1960` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1960. |
+| `bacteria_escherichia_coli_mechanism_enzyme_aac_aph_environmental_floor_before_1975` | `0.01` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1975. |
+| `bacteria_escherichia_coli_mechanism_enzyme_aac_aph_environmental_floor_before_1995` | `0.06` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1995. |
 | `bacteria_escherichia_coli_mechanism_enzyme_ampc_cmy_emergence_rate` | `0.000_001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_enzyme_ampc_cmy_environmental_floor` | `0.06` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_enzyme_ampc_cmy_environmental_floor_before_1990` | `0.0` | Lower bound used for the non-human source in the profile model before 1990. |
-| `bacteria_escherichia_coli_mechanism_enzyme_ampc_cmy_environmental_floor_before_2005` | `0.02` | Lower bound used for the non-human source in the profile model before 2005. |
+| `bacteria_escherichia_coli_mechanism_enzyme_ampc_cmy_environmental_floor` | `0.06` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_enzyme_ampc_cmy_environmental_floor_before_1990` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
+| `bacteria_escherichia_coli_mechanism_enzyme_ampc_cmy_environmental_floor_before_2005` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2005. |
 | `bacteria_escherichia_coli_mechanism_enzyme_ampc_dha_emergence_rate` | `0.000_001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_enzyme_ampc_dha_environmental_floor` | `0.03` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_enzyme_ampc_dha_environmental_floor_before_1990` | `0.0` | Lower bound used for the non-human source in the profile model before 1990. |
-| `bacteria_escherichia_coli_mechanism_enzyme_ampc_dha_environmental_floor_before_2000` | `0.01` | Lower bound used for the non-human source in the profile model before 2000. |
+| `bacteria_escherichia_coli_mechanism_enzyme_ampc_dha_environmental_floor` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_enzyme_ampc_dha_environmental_floor_before_1990` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
+| `bacteria_escherichia_coli_mechanism_enzyme_ampc_dha_environmental_floor_before_2000` | `0.01` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2000. |
 | `bacteria_escherichia_coli_mechanism_enzyme_bla_z_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_enzyme_cat_emergence_rate` | `0.000_000_01` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_enzyme_cat_environmental_floor` | `0.1` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_enzyme_cat_environmental_floor_before_1950` | `0.0` | Lower bound used for the non-human source in the profile model before 1950. |
-| `bacteria_escherichia_coli_mechanism_enzyme_cat_environmental_floor_before_1970` | `0.02` | Lower bound used for the non-human source in the profile model before 1970. |
-| `bacteria_escherichia_coli_mechanism_enzyme_cat_environmental_floor_before_1990` | `0.06` | Lower bound used for the non-human source in the profile model before 1990. |
+| `bacteria_escherichia_coli_mechanism_enzyme_cat_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_enzyme_cat_environmental_floor_before_1950` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1950. |
+| `bacteria_escherichia_coli_mechanism_enzyme_cat_environmental_floor_before_1970` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1970. |
+| `bacteria_escherichia_coli_mechanism_enzyme_cat_environmental_floor_before_1990` | `0.06` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
 | `bacteria_escherichia_coli_mechanism_enzyme_esbl_ctx_m_emergence_rate` | `0.002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_enzyme_esbl_ctx_m_environmental_floor` | `0.12` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_enzyme_esbl_ctx_m_environmental_floor_before_1985` | `0.0` | Lower bound used for the non-human source in the profile model before 1985. |
-| `bacteria_escherichia_coli_mechanism_enzyme_esbl_ctx_m_environmental_floor_before_2000` | `0.01` | Lower bound used for the non-human source in the profile model before 2000. |
-| `bacteria_escherichia_coli_mechanism_enzyme_esbl_ctx_m_environmental_floor_before_2010` | `0.05` | Lower bound used for the non-human source in the profile model before 2010. |
+| `bacteria_escherichia_coli_mechanism_enzyme_esbl_ctx_m_environmental_floor` | `0.12` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_enzyme_esbl_ctx_m_environmental_floor_before_1985` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
+| `bacteria_escherichia_coli_mechanism_enzyme_esbl_ctx_m_environmental_floor_before_2000` | `0.01` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2000. |
+| `bacteria_escherichia_coli_mechanism_enzyme_esbl_ctx_m_environmental_floor_before_2010` | `0.05` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2010. |
 | `bacteria_escherichia_coli_mechanism_enzyme_esbl_shv_emergence_rate` | `0.002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_enzyme_esbl_shv_environmental_floor` | `0.05` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_enzyme_esbl_shv_environmental_floor_before_1985` | `0.0` | Lower bound used for the non-human source in the profile model before 1985. |
-| `bacteria_escherichia_coli_mechanism_enzyme_esbl_shv_environmental_floor_before_2000` | `0.02` | Lower bound used for the non-human source in the profile model before 2000. |
+| `bacteria_escherichia_coli_mechanism_enzyme_esbl_shv_environmental_floor` | `0.05` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_enzyme_esbl_shv_environmental_floor_before_1985` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
+| `bacteria_escherichia_coli_mechanism_enzyme_esbl_shv_environmental_floor_before_2000` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2000. |
 | `bacteria_escherichia_coli_mechanism_enzyme_esbl_tem_emergence_rate` | `0.002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_enzyme_esbl_tem_environmental_floor` | `0.08` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_enzyme_esbl_tem_environmental_floor_before_1985` | `0.0` | Lower bound used for the non-human source in the profile model before 1985. |
-| `bacteria_escherichia_coli_mechanism_enzyme_esbl_tem_environmental_floor_before_2000` | `0.03` | Lower bound used for the non-human source in the profile model before 2000. |
+| `bacteria_escherichia_coli_mechanism_enzyme_esbl_tem_environmental_floor` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_enzyme_esbl_tem_environmental_floor_before_1985` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
+| `bacteria_escherichia_coli_mechanism_enzyme_esbl_tem_environmental_floor_before_2000` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2000. |
 | `bacteria_escherichia_coli_mechanism_enzyme_fos_emergence_rate` | `2.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_enzyme_kpc_emergence_rate` | `0.000_000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_enzyme_mph_a_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19757,48 +19804,48 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_escherichia_coli_mechanism_enzyme_oxa_acinetobacter_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_global_efflux_pump_emergence_rate` | `0.3` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_modification_mcr_1_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_modification_mcr_1_environmental_floor` | `0.05` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_modification_mcr_1_environmental_floor_before_2012` | `0.0` | Lower bound used for the non-human source in the profile model before 2012. |
-| `bacteria_escherichia_coli_mechanism_modification_mcr_1_environmental_floor_before_2016` | `0.01` | Lower bound used for the non-human source in the profile model before 2016. |
+| `bacteria_escherichia_coli_mechanism_modification_mcr_1_environmental_floor` | `0.05` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_modification_mcr_1_environmental_floor_before_2012` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2012. |
+| `bacteria_escherichia_coli_mechanism_modification_mcr_1_environmental_floor_before_2016` | `0.01` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2016. |
 | `bacteria_escherichia_coli_mechanism_mutation_16s_rrna_tetracycline_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_mutation_23s_rrna_emergence_rate` | `0.01` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_mutation_23s_rrna_oxazolidinone_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_mutation_ampc_derepression_emergence_rate` | `0.000_001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_mutation_folate_pathway_emergence_rate` | `0.07` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_mutation_folate_pathway_environmental_floor` | `0.25` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_mutation_folate_pathway_environmental_floor_before_1945` | `0.0` | Lower bound used for the non-human source in the profile model before 1945. |
-| `bacteria_escherichia_coli_mechanism_mutation_folate_pathway_environmental_floor_before_1965` | `0.04` | Lower bound used for the non-human source in the profile model before 1965. |
-| `bacteria_escherichia_coli_mechanism_mutation_folate_pathway_environmental_floor_before_1985` | `0.14` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_escherichia_coli_mechanism_mutation_folate_pathway_environmental_floor` | `0.25` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_mutation_folate_pathway_environmental_floor_before_1945` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1945. |
+| `bacteria_escherichia_coli_mechanism_mutation_folate_pathway_environmental_floor_before_1965` | `0.04` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1965. |
+| `bacteria_escherichia_coli_mechanism_mutation_folate_pathway_environmental_floor_before_1985` | `0.14` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_escherichia_coli_mechanism_mutation_gyra_parc_secondary_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_mutation_gyra_parc_secondary_environmental_floor` | `0.1` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_mutation_gyra_parc_secondary_environmental_floor_before_1987` | `0.0` | Lower bound used for the non-human source in the profile model before 1987. |
-| `bacteria_escherichia_coli_mechanism_mutation_gyra_parc_secondary_environmental_floor_before_1995` | `0.01` | Lower bound used for the non-human source in the profile model before 1995. |
-| `bacteria_escherichia_coli_mechanism_mutation_gyra_parc_secondary_environmental_floor_before_2005` | `0.04` | Lower bound used for the non-human source in the profile model before 2005. |
+| `bacteria_escherichia_coli_mechanism_mutation_gyra_parc_secondary_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_mutation_gyra_parc_secondary_environmental_floor_before_1987` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1987. |
+| `bacteria_escherichia_coli_mechanism_mutation_gyra_parc_secondary_environmental_floor_before_1995` | `0.01` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1995. |
+| `bacteria_escherichia_coli_mechanism_mutation_gyra_parc_secondary_environmental_floor_before_2005` | `0.04` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2005. |
 | `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_environmental_floor` | `0.35` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_environmental_floor_before_1963` | `0.0` | Lower bound used for the non-human source in the profile model before 1963. |
-| `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_environmental_floor_before_1987` | `0.01` | Lower bound used for the non-human source in the profile model before 1987. |
-| `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_environmental_floor_before_1995` | `0.08` | Lower bound used for the non-human source in the profile model before 1995. |
-| `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_environmental_floor_before_2005` | `0.2` | Lower bound used for the non-human source in the profile model before 2005. |
+| `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_environmental_floor` | `0.35` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_environmental_floor_before_1963` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1963. |
+| `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_environmental_floor_before_1987` | `0.01` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1987. |
+| `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_environmental_floor_before_1995` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1995. |
+| `bacteria_escherichia_coli_mechanism_mutation_gyra_primary_environmental_floor_before_2005` | `0.2` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2005. |
 | `bacteria_escherichia_coli_mechanism_mutation_liafsr_cls_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_mutation_mpr_f_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_mutation_nitroreductase_emergence_rate` | `0.3` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.000_001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_mutation_rpo_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_mutation_rpo_b_environmental_floor` | `0.08` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_escherichia_coli_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_escherichia_coli_mechanism_mutation_rpo_b_environmental_floor` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_escherichia_coli_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_escherichia_coli_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_protection_fus_b_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_protection_qnr_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_protection_tet_m_emergence_rate` | `0.0025` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_escherichia_coli_mechanism_protection_tet_m_environmental_floor` | `0.5` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_escherichia_coli_mechanism_protection_tet_m_environmental_floor_before_1955` | `0.0` | Lower bound used for the non-human source in the profile model before 1955. |
-| `bacteria_escherichia_coli_mechanism_protection_tet_m_environmental_floor_before_1970` | `0.08` | Lower bound used for the non-human source in the profile model before 1970. |
-| `bacteria_escherichia_coli_mechanism_protection_tet_m_environmental_floor_before_1990` | `0.28` | Lower bound used for the non-human source in the profile model before 1990. |
+| `bacteria_escherichia_coli_mechanism_protection_tet_m_environmental_floor` | `0.5` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_escherichia_coli_mechanism_protection_tet_m_environmental_floor_before_1955` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1955. |
+| `bacteria_escherichia_coli_mechanism_protection_tet_m_environmental_floor_before_1970` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1970. |
+| `bacteria_escherichia_coli_mechanism_protection_tet_m_environmental_floor_before_1990` | `0.28` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
 | `bacteria_escherichia_coli_mechanism_target_site_cfr_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_target_site_erm_b_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_escherichia_coli_mechanism_target_site_pbp2a_meca_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19844,8 +19891,8 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_haemophilus_influenzae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_mutation_rpo_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_haemophilus_influenzae_mechanism_mutation_rpo_b_environmental_floor` | `0.05` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_haemophilus_influenzae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
+| `bacteria_haemophilus_influenzae_mechanism_mutation_rpo_b_environmental_floor` | `0.05` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_haemophilus_influenzae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
 | `bacteria_haemophilus_influenzae_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_haemophilus_influenzae_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19919,22 +19966,22 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_efflux_tet_abc_emergence_rate` | `0.005` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_16s_rrmt_emergence_rate` | `0.0005` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_aac_aph_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_aac_aph_environmental_floor` | `0.18` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1960` | `0.0` | Lower bound used for the non-human source in the profile model before 1960. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1975` | `0.02` | Lower bound used for the non-human source in the profile model before 1975. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1995` | `0.08` | Lower bound used for the non-human source in the profile model before 1995. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_aac_aph_environmental_floor` | `0.18` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1960` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1960. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1975` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1975. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1995` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1995. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_ampc_cmy_emergence_rate` | `0.002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_ampc_dha_emergence_rate` | `0.002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_bla_z_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_cat_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_cat_environmental_floor` | `0.12` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_cat_environmental_floor_before_1950` | `0.0` | Lower bound used for the non-human source in the profile model before 1950. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_cat_environmental_floor_before_1970` | `0.02` | Lower bound used for the non-human source in the profile model before 1970. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_cat_environmental_floor_before_1990` | `0.08` | Lower bound used for the non-human source in the profile model before 1990. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_cat_environmental_floor` | `0.12` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_cat_environmental_floor_before_1950` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1950. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_cat_environmental_floor_before_1970` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1970. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_cat_environmental_floor_before_1990` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_esbl_ctx_m_emergence_rate` | `0.035` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_esbl_ctx_m_environmental_floor` | `0.05` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_esbl_ctx_m_environmental_floor_before_2000` | `0.0` | Lower bound used for the non-human source in the profile model before 2000. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_esbl_ctx_m_environmental_floor_before_2010` | `0.01` | Lower bound used for the non-human source in the profile model before 2010. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_esbl_ctx_m_environmental_floor` | `0.05` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_esbl_ctx_m_environmental_floor_before_2000` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2000. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_esbl_ctx_m_environmental_floor_before_2010` | `0.01` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2010. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_esbl_shv_emergence_rate` | `0.035` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_esbl_tem_emergence_rate` | `0.035` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_enzyme_fos_emergence_rate` | `0.001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -19951,35 +19998,35 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_23s_rrna_oxazolidinone_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_ampc_derepression_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_folate_pathway_emergence_rate` | `0.000_000_001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_folate_pathway_environmental_floor` | `0.22` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1945` | `0.0` | Lower bound used for the non-human source in the profile model before 1945. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1965` | `0.02` | Lower bound used for the non-human source in the profile model before 1965. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1990` | `0.1` | Lower bound used for the non-human source in the profile model before 1990. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_folate_pathway_environmental_floor` | `0.22` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1945` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1945. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1965` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1965. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1990` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_gyra_parc_secondary_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_gyra_primary_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_gyra_primary_environmental_floor` | `0.2` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_1963` | `0.0` | Lower bound used for the non-human source in the profile model before 1963. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_1993` | `0.02` | Lower bound used for the non-human source in the profile model before 1993. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_2005` | `0.1` | Lower bound used for the non-human source in the profile model before 2005. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_gyra_primary_environmental_floor` | `0.2` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_1963` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1963. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_1993` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1993. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_2005` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2005. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_liafsr_cls_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_mpr_f_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_nitroreductase_emergence_rate` | `0.001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_pbp_mosaic_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_polymyxin_regulatory_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_rpo_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_fus_b_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_qnr_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_tet_m_emergence_rate` | `0.003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_tet_m_environmental_floor` | `0.25` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_tet_m_environmental_floor_before_1955` | `0.0` | Lower bound used for the non-human source in the profile model before 1955. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_tet_m_environmental_floor_before_1970` | `0.03` | Lower bound used for the non-human source in the profile model before 1970. |
-| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_tet_m_environmental_floor_before_1990` | `0.12` | Lower bound used for the non-human source in the profile model before 1990. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_tet_m_environmental_floor` | `0.25` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_tet_m_environmental_floor_before_1955` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1955. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_tet_m_environmental_floor_before_1970` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1970. |
+| `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_protection_tet_m_environmental_floor_before_1990` | `0.12` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_target_site_cfr_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_target_site_erm_b_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_invasive_non-typhoidal_salmonella_spp._mechanism_target_site_pbp2a_meca_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20025,9 +20072,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_klebsiella_pneumoniae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_klebsiella_pneumoniae_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_klebsiella_pneumoniae_mechanism_mutation_rpo_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_klebsiella_pneumoniae_mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_klebsiella_pneumoniae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_klebsiella_pneumoniae_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_klebsiella_pneumoniae_mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_klebsiella_pneumoniae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_klebsiella_pneumoniae_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_klebsiella_pneumoniae_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_klebsiella_pneumoniae_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.000_000_001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_klebsiella_pneumoniae_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20130,8 +20177,8 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_listeria_monocytogenes_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_listeria_monocytogenes_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_listeria_monocytogenes_mechanism_mutation_rpo_b_emergence_rate` | `0.05` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_listeria_monocytogenes_mechanism_mutation_rpo_b_environmental_floor` | `0.04` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_listeria_monocytogenes_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
+| `bacteria_listeria_monocytogenes_mechanism_mutation_rpo_b_environmental_floor` | `0.04` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_listeria_monocytogenes_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
 | `bacteria_listeria_monocytogenes_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_listeria_monocytogenes_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_listeria_monocytogenes_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20234,8 +20281,8 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_moraxella_catarrhalis_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.000_000_000_05` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_moraxella_catarrhalis_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_moraxella_catarrhalis_mechanism_mutation_rpo_b_emergence_rate` | `0.0002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_moraxella_catarrhalis_mechanism_mutation_rpo_b_environmental_floor` | `0.04` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_moraxella_catarrhalis_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
+| `bacteria_moraxella_catarrhalis_mechanism_mutation_rpo_b_environmental_floor` | `0.04` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_moraxella_catarrhalis_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
 | `bacteria_moraxella_catarrhalis_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_moraxella_catarrhalis_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_moraxella_catarrhalis_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20287,9 +20334,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_morganella_spp._mechanism_mutation_pbp_mosaic_emergence_rate` | `0.001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_morganella_spp._mechanism_mutation_polymyxin_regulatory_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_morganella_spp._mechanism_mutation_rpo_b_emergence_rate` | `0.1` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_morganella_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_morganella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_morganella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_morganella_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_morganella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_morganella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_morganella_spp._mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_morganella_spp._mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_morganella_spp._mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20596,9 +20643,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_proteus_spp._mechanism_mutation_pbp_mosaic_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_proteus_spp._mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_proteus_spp._mechanism_mutation_rpo_b_emergence_rate` | `0.001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_proteus_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.08` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_proteus_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_proteus_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_proteus_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_proteus_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_proteus_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_proteus_spp._mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_proteus_spp._mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_proteus_spp._mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20701,9 +20748,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.000_06` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_mutation_rpo_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_salmonella_enterica_serovar_paratyphi_a_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20755,9 +20802,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_salmonella_enterica_serovar_typhi_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_salmonella_enterica_serovar_typhi_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_salmonella_enterica_serovar_typhi_mechanism_mutation_rpo_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_salmonella_enterica_serovar_typhi_mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_salmonella_enterica_serovar_typhi_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_salmonella_enterica_serovar_typhi_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_salmonella_enterica_serovar_typhi_mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_salmonella_enterica_serovar_typhi_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_salmonella_enterica_serovar_typhi_mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_salmonella_enterica_serovar_typhi_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0002` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_salmonella_enterica_serovar_typhi_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_salmonella_enterica_serovar_typhi_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20809,9 +20856,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_serratia_spp._mechanism_mutation_pbp_mosaic_emergence_rate` | `0.02` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_serratia_spp._mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_serratia_spp._mechanism_mutation_rpo_b_emergence_rate` | `0.004` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_serratia_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_serratia_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_serratia_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_serratia_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_serratia_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_serratia_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.03` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_serratia_spp._mechanism_mutation_siderophore_uptake_emergence_rate` | `0.001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_serratia_spp._mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_serratia_spp._mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20832,34 +20879,34 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_shigella_spp._mechanism_efflux_mexxy_oprm_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_efflux_mtr_cde_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_efflux_tet_abc_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_shigella_spp._mechanism_efflux_tet_abc_environmental_floor` | `0.22` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_shigella_spp._mechanism_efflux_tet_abc_environmental_floor_before_1955` | `0.0` | Lower bound used for the non-human source in the profile model before 1955. |
-| `bacteria_shigella_spp._mechanism_efflux_tet_abc_environmental_floor_before_1975` | `0.06` | Lower bound used for the non-human source in the profile model before 1975. |
-| `bacteria_shigella_spp._mechanism_efflux_tet_abc_environmental_floor_before_1995` | `0.15` | Lower bound used for the non-human source in the profile model before 1995. |
+| `bacteria_shigella_spp._mechanism_efflux_tet_abc_environmental_floor` | `0.22` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_shigella_spp._mechanism_efflux_tet_abc_environmental_floor_before_1955` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1955. |
+| `bacteria_shigella_spp._mechanism_efflux_tet_abc_environmental_floor_before_1975` | `0.06` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1975. |
+| `bacteria_shigella_spp._mechanism_efflux_tet_abc_environmental_floor_before_1995` | `0.15` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1995. |
 | `bacteria_shigella_spp._mechanism_enzyme_16s_rrmt_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_aac_aph_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_shigella_spp._mechanism_enzyme_aac_aph_environmental_floor` | `0.22` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_shigella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1943` | `0.0` | Lower bound used for the non-human source in the profile model before 1943. |
-| `bacteria_shigella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1975` | `0.04` | Lower bound used for the non-human source in the profile model before 1975. |
-| `bacteria_shigella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1995` | `0.14` | Lower bound used for the non-human source in the profile model before 1995. |
+| `bacteria_shigella_spp._mechanism_enzyme_aac_aph_environmental_floor` | `0.22` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_shigella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1943` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1943. |
+| `bacteria_shigella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1975` | `0.04` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1975. |
+| `bacteria_shigella_spp._mechanism_enzyme_aac_aph_environmental_floor_before_1995` | `0.14` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1995. |
 | `bacteria_shigella_spp._mechanism_enzyme_ampc_cmy_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_ampc_dha_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_bla_z_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_cat_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_shigella_spp._mechanism_enzyme_cat_environmental_floor` | `0.28` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_shigella_spp._mechanism_enzyme_cat_environmental_floor_before_1950` | `0.0` | Lower bound used for the non-human source in the profile model before 1950. |
-| `bacteria_shigella_spp._mechanism_enzyme_cat_environmental_floor_before_1975` | `0.08` | Lower bound used for the non-human source in the profile model before 1975. |
-| `bacteria_shigella_spp._mechanism_enzyme_cat_environmental_floor_before_1995` | `0.2` | Lower bound used for the non-human source in the profile model before 1995. |
+| `bacteria_shigella_spp._mechanism_enzyme_cat_environmental_floor` | `0.28` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_shigella_spp._mechanism_enzyme_cat_environmental_floor_before_1950` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1950. |
+| `bacteria_shigella_spp._mechanism_enzyme_cat_environmental_floor_before_1975` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1975. |
+| `bacteria_shigella_spp._mechanism_enzyme_cat_environmental_floor_before_1995` | `0.2` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1995. |
 | `bacteria_shigella_spp._mechanism_enzyme_esbl_ctx_m_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_esbl_shv_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_esbl_tem_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_fos_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_kpc_emergence_rate` | `0.000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_mph_a_emergence_rate` | `3.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_shigella_spp._mechanism_enzyme_mph_a_environmental_floor` | `0.22` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_shigella_spp._mechanism_enzyme_mph_a_environmental_floor_before_1991` | `0.0` | Lower bound used for the non-human source in the profile model before 1991. |
-| `bacteria_shigella_spp._mechanism_enzyme_mph_a_environmental_floor_before_2005` | `0.02` | Lower bound used for the non-human source in the profile model before 2005. |
-| `bacteria_shigella_spp._mechanism_enzyme_mph_a_environmental_floor_before_2015` | `0.1` | Lower bound used for the non-human source in the profile model before 2015. |
+| `bacteria_shigella_spp._mechanism_enzyme_mph_a_environmental_floor` | `0.22` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_shigella_spp._mechanism_enzyme_mph_a_environmental_floor_before_1991` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1991. |
+| `bacteria_shigella_spp._mechanism_enzyme_mph_a_environmental_floor_before_2005` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2005. |
+| `bacteria_shigella_spp._mechanism_enzyme_mph_a_environmental_floor_before_2015` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2015. |
 | `bacteria_shigella_spp._mechanism_enzyme_narrow_spectrum_gram_negative_penicillinase_emergence_rate` | `0.15` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_ndm_vim_emergence_rate` | `0.000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_enzyme_oxa_48_emergence_rate` | `0.000_03` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -20871,40 +20918,40 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_shigella_spp._mechanism_mutation_23s_rrna_oxazolidinone_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_mutation_ampc_derepression_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_mutation_folate_pathway_emergence_rate` | `0.1` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_shigella_spp._mechanism_mutation_folate_pathway_environmental_floor` | `0.26` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_shigella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1938` | `0.0` | Lower bound used for the non-human source in the profile model before 1938. |
-| `bacteria_shigella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1975` | `0.08` | Lower bound used for the non-human source in the profile model before 1975. |
-| `bacteria_shigella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1995` | `0.18` | Lower bound used for the non-human source in the profile model before 1995. |
+| `bacteria_shigella_spp._mechanism_mutation_folate_pathway_environmental_floor` | `0.26` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_shigella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1938` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1938. |
+| `bacteria_shigella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1975` | `0.08` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1975. |
+| `bacteria_shigella_spp._mechanism_mutation_folate_pathway_environmental_floor_before_1995` | `0.18` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1995. |
 | `bacteria_shigella_spp._mechanism_mutation_gyra_parc_secondary_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_mutation_gyra_primary_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_shigella_spp._mechanism_mutation_gyra_primary_environmental_floor` | `0.45` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_shigella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_1963` | `0.0` | Lower bound used for the non-human source in the profile model before 1963. |
-| `bacteria_shigella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_1990` | `0.02` | Lower bound used for the non-human source in the profile model before 1990. |
-| `bacteria_shigella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_2000` | `0.1` | Lower bound used for the non-human source in the profile model before 2000. |
-| `bacteria_shigella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_2010` | `0.3` | Lower bound used for the non-human source in the profile model before 2010. |
+| `bacteria_shigella_spp._mechanism_mutation_gyra_primary_environmental_floor` | `0.45` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_shigella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_1963` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1963. |
+| `bacteria_shigella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_1990` | `0.02` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
+| `bacteria_shigella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_2000` | `0.1` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2000. |
+| `bacteria_shigella_spp._mechanism_mutation_gyra_primary_environmental_floor_before_2010` | `0.3` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2010. |
 | `bacteria_shigella_spp._mechanism_mutation_liafsr_cls_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_mutation_mpr_f_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_mutation_nitroreductase_emergence_rate` | `0.3` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_mutation_pbp_mosaic_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_mutation_polymyxin_regulatory_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_shigella_spp._mechanism_mutation_polymyxin_regulatory_environmental_floor` | `0.16` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_shigella_spp._mechanism_mutation_polymyxin_regulatory_environmental_floor_before_1945` | `0.0` | Lower bound used for the non-human source in the profile model before 1945. |
-| `bacteria_shigella_spp._mechanism_mutation_polymyxin_regulatory_environmental_floor_before_1990` | `0.01` | Lower bound used for the non-human source in the profile model before 1990. |
-| `bacteria_shigella_spp._mechanism_mutation_polymyxin_regulatory_environmental_floor_before_2010` | `0.06` | Lower bound used for the non-human source in the profile model before 2010. |
+| `bacteria_shigella_spp._mechanism_mutation_polymyxin_regulatory_environmental_floor` | `0.16` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_shigella_spp._mechanism_mutation_polymyxin_regulatory_environmental_floor_before_1945` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1945. |
+| `bacteria_shigella_spp._mechanism_mutation_polymyxin_regulatory_environmental_floor_before_1990` | `0.01` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1990. |
+| `bacteria_shigella_spp._mechanism_mutation_polymyxin_regulatory_environmental_floor_before_2010` | `0.06` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 2010. |
 | `bacteria_shigella_spp._mechanism_mutation_rpo_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_shigella_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.12` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_shigella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_shigella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.04` | Lower bound used for the non-human source in the profile model before 1985. |
+| `bacteria_shigella_spp._mechanism_mutation_rpo_b_environmental_floor` | `0.12` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_shigella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_shigella_spp._mechanism_mutation_rpo_b_environmental_floor_before_1985` | `0.04` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1985. |
 | `bacteria_shigella_spp._mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0001` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_protection_fus_b_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_protection_qnr_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_protection_tet_m_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_shigella_spp._mechanism_protection_tet_m_environmental_floor` | `0.22` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_shigella_spp._mechanism_protection_tet_m_environmental_floor_before_1955` | `0.0` | Lower bound used for the non-human source in the profile model before 1955. |
-| `bacteria_shigella_spp._mechanism_protection_tet_m_environmental_floor_before_1975` | `0.06` | Lower bound used for the non-human source in the profile model before 1975. |
-| `bacteria_shigella_spp._mechanism_protection_tet_m_environmental_floor_before_1995` | `0.15` | Lower bound used for the non-human source in the profile model before 1995. |
+| `bacteria_shigella_spp._mechanism_protection_tet_m_environmental_floor` | `0.22` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_shigella_spp._mechanism_protection_tet_m_environmental_floor_before_1955` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1955. |
+| `bacteria_shigella_spp._mechanism_protection_tet_m_environmental_floor_before_1975` | `0.06` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1975. |
+| `bacteria_shigella_spp._mechanism_protection_tet_m_environmental_floor_before_1995` | `0.15` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1995. |
 | `bacteria_shigella_spp._mechanism_target_site_cfr_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_target_site_erm_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_shigella_spp._mechanism_target_site_pbp2a_meca_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -21154,9 +21201,9 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_streptococcus_pneumoniae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.000_000_008` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_streptococcus_pneumoniae_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_streptococcus_pneumoniae_mechanism_mutation_rpo_b_emergence_rate` | `30.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_streptococcus_pneumoniae_mechanism_mutation_rpo_b_environmental_floor` | `0.06` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_streptococcus_pneumoniae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
-| `bacteria_streptococcus_pneumoniae_mechanism_mutation_rpo_b_environmental_floor_before_1975` | `0.01` | Lower bound used for the non-human source in the profile model before 1975. |
+| `bacteria_streptococcus_pneumoniae_mechanism_mutation_rpo_b_environmental_floor` | `0.06` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_streptococcus_pneumoniae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
+| `bacteria_streptococcus_pneumoniae_mechanism_mutation_rpo_b_environmental_floor_before_1975` | `0.01` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1975. |
 | `bacteria_streptococcus_pneumoniae_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_streptococcus_pneumoniae_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_streptococcus_pneumoniae_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -21310,8 +21357,8 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_vibrio_cholerae_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_vibrio_cholerae_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `1.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_vibrio_cholerae_mechanism_mutation_rpo_b_emergence_rate` | `0.1` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_vibrio_cholerae_mechanism_mutation_rpo_b_environmental_floor` | `0.04` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_vibrio_cholerae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
+| `bacteria_vibrio_cholerae_mechanism_mutation_rpo_b_environmental_floor` | `0.04` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_vibrio_cholerae_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
 | `bacteria_vibrio_cholerae_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_vibrio_cholerae_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_vibrio_cholerae_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -21363,8 +21410,8 @@ The values describe simulated events and profile assignments. The model also app
 | `bacteria_yersinia_enterocolitica_mechanism_mutation_pbp_mosaic_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_yersinia_enterocolitica_mechanism_mutation_polymyxin_regulatory_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_yersinia_enterocolitica_mechanism_mutation_rpo_b_emergence_rate` | `0.01` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
-| `bacteria_yersinia_enterocolitica_mechanism_mutation_rpo_b_environmental_floor` | `0.04` | Lower bound used for the non-human source in the profile model unless an earlier period applies. |
-| `bacteria_yersinia_enterocolitica_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Lower bound used for the non-human source in the profile model before 1968. |
+| `bacteria_yersinia_enterocolitica_mechanism_mutation_rpo_b_environmental_floor` | `0.04` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile unless an earlier period applies. |
+| `bacteria_yersinia_enterocolitica_mechanism_mutation_rpo_b_environmental_floor_before_1968` | `0.0` | Minimum probability of assigning this mechanism from an external source when selecting a resistance profile before 1968. |
 | `bacteria_yersinia_enterocolitica_mechanism_mutation_siderophore_uptake_emergence_rate` | `0.0003` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_yersinia_enterocolitica_mechanism_porin_loss_ompk35_36_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
 | `bacteria_yersinia_enterocolitica_mechanism_porin_loss_oprd_emergence_rate` | `0.0` | Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context. |
@@ -23613,7 +23660,7 @@ These read-only entries either have no effect in the baseline simulation or appl
 
 <a name="appendix-c-output-specification"></a>
 
-The [reporting reference](../../docs/v3_full_output_reporting_reference.md) and [ordered field mapping](../../docs/v1_current_v3_full_field_mapping.tsv) give the definitions, units and observation times for individual columns. To reproduce an analysis, record the source code, inputs, run identifier, simulated period and reference data.
+The [reporting reference](../../docs/v3_full_output_reporting_reference.md) explains what the simulation counts. The [column guide](../../docs/v1_current_v3_full_field_mapping.tsv) lists the unit of each measure and the point in the simulated day when it is recorded. To reproduce an analysis, keep the source code, inputs, run identifier, simulated period and reference data.
 
 
 ### C.1 Output File
@@ -23626,9 +23673,9 @@ regional_resistance_<id>.csv
 run_manifest_<id>.json
 ```
 
-The main CSV contains daily measures for the simulated population. The companion CSV reports resistance by region. The run manifest identifies the files, including the JSON record of the effective configuration. For [standalone analysis](../../README.md#reports-from-a-job-runner-raw-zip), keep the complete output archive with the source code and inputs used for the run.
+The two files of comma-separated values (CSV) can be read as tables. The main table gives daily population measures. The second reports resistance by region. The run manifest is a record of how the simulation was run and which files it produced. It lists the file containing the settings actually used. Both records use JSON, a text format that pairs names with values. For [standalone analysis](../../README.md#reports-from-a-job-runner-raw-zip), keep the complete output archive with the source code and inputs.
 
-For standalone runs, the input record is `amr-config_<id>.toml` for the supplied configuration or `amr-run-settings_<id>.json` for a run with overrides. The manifest records the effective random seed and number of workers.
+For a standalone simulation, `amr-config_<id>.toml` records the supplied settings. If the user selects different settings for that run, `amr-run-settings_<id>.json` records them instead. The manifest includes the seed, the starting number used for random draws in that run.
 
 
 ### C.2 Row Structure
@@ -23637,7 +23684,7 @@ Each row represents one completed model step. `time_step` starts at zero. `time_
 
 The main CSV contains one row per simulated day. A full run of 35,040 days begins at step 0. The 2022–2025 calibration window covers the last 1,460 days, steps 33,580 to 35,039 inclusive. Missing days are never inserted as zero rows.
 
-A row combines counts taken at the start of the day, events counted during the day and counts taken at the end of the day. The counts of the parallel workers are added together. Results that follow a testing or sepsis episode are added to the row of the day on which that episode began. Past-year totals are calculated from the retained daily rows. The field mapping gives the timing and unit of each column. One row per day does not mean that every value counts different people at the end of the day.
+A row combines counts at the start of the day, events during the day and counts at the end of the day. It assigns follow-up outcomes for a testing or sepsis episode to the day that episode began, even if the outcome occurs later. Past-year totals use the available daily rows. When interpreting a column, check both the timing and the unit of observation. One person with two infections can contribute two episodes to an infection count.
 
 The field mapping and the reporting reference mark some points of the day with short codes. These codes are unrelated to the section numbers of Appendix D.
 
@@ -23646,10 +23693,10 @@ The field mapping and the reporting reference mark some points of the day with s
 | D01 | Start of the day, before any rule |
 | D17 | First part of step 11 of the day (§1.1), with testing and the chance of immune clearance |
 | D18 | Second part of step 11, in which the main strain can lose mechanisms, the infection level changes and the episode can fade or end |
-| D22 | Adding together the counts of the parallel workers |
+| D22 | Calculating totals for the whole simulated population |
 | D24 | Calculating past-year totals |
 
-Within a file, `simulation_summary_schema_version`, `policy_option`, `run_id` and `time_step` identify each row. The output uses schema 18, policy option 0 and one run identifier per file. The policy field identifies the baseline scenario. Each file describes one trajectory.
+Within a file, `simulation_summary_schema_version`, `policy_option`, `run_id` and `time_step` identify each row. The file layout (schema 18) uses policy option 0 and one identifier for the entire run. The policy field identifies the baseline scenario. Each file describes one trajectory.
 
 
 ### C.3 Column Categories
@@ -23657,32 +23704,32 @@ Within a file, `simulation_summary_schema_version`, `policy_option`, `run_id` an
 
 Codes such as B07 and S89 name groups of related columns. They are the `record_id` values in the last column of the [field mapping](../../docs/v1_current_v3_full_field_mapping.tsv). B codes are used within the first 89 columns and S codes for the groups after them.
 
-The main file starts with 89 base columns (including `diagnostic_cascade_collection_enabled`), followed by families S02-S98 and the regional-resistance collection flag and block. It contains scalar integer and floating cells plus 32 semicolon-delimited 42-bacterium vector cells. The table groups columns by what they measure and when.
+The main file starts with 89 columns, including `diagnostic_cascade_collection_enabled`. These are followed by groups S02–S98, an indicator of whether regional resistance data were collected and the corresponding measurements. Most cells contain one number. In 32 columns each cell contains a list of 42 numbers separated by semicolons, one for each bacterial category in [Appendix A.1](#a1-bacteria-42-species). Such a list is called a vector.
 
 | Class | Examples | Reporting unit |
 |---|---|---|
 | Identity | `time_step`, `simulation_summary_schema_version`, `policy_option`, `run_id`, `time_in_years` | run/row identity |
-| Living stocks | population, hospital, infection, carriage, sepsis, treatment, age, region | field-specific distinct people or person-bacterium/drug memberships |
-| Daily flows | acquisitions, treatment starts/stops, testing stages, resolutions, deaths | field-specific people, records, accepted events, or courses during the row's step |
-| Context planes | carrier/community/hospital, syndrome, age, region, treatment context | counts at the mapping record's frozen observation boundary |
-| Activity/resistance/MIC | applied/potential activity, positive counts, any-R sums, MIC sums, mechanism counts | raw counts or sums; `*_sum` fields are not implicit means |
-| Rolling windows | acquisition and cause-specific death `*_past_year` fields | current retained row plus at most 364 prior retained rows |
+| Counts at a particular time | Living population, people in hospital, active infections, carriage, sepsis and treatment by age or region | Depending on the column, each person counts once, once per bacterium or once per drug |
+| Events during a day | Acquisitions, treatment starts and stops, stages of testing, recoveries and deaths | People, records, events or courses during that day, as specified for each column |
+| Counts by subgroup | Carriage, community or hospital setting, syndrome, age, region and treatment context | Each subgroup is defined at the observation time given in the column guide |
+| Drug activity, resistance and minimum inhibitory concentration (MIC) | Actual or potential activity, counts with resistance, sums of `any_r` or MIC and counts of mechanisms | Divide a total in a `*_sum` column by its corresponding denominator to obtain a mean |
+| Totals over the preceding year | Acquisitions and cause-specific deaths in `*_past_year` fields | The current day and up to 364 preceding days |
 
-Mortality cause totals are mutually exclusive daily person flows. In schema 18, the sepsis and non-sepsis infection cells in regional and region-by-age death partitions use the headline model-contributor scope; background and toxicity cells retain their broad cause scope. Thus those two regional infection-cause sums reconcile with the corresponding S98 headline counts, rather than with every broadly attributed infection death. Organism, syndrome, acquisition-context and similar death planes are contextual attributions and can contain multiple cells for one person when more than one active infection record qualifies. They must not be summed as a distinct-person total; §10 and the reporting reference describe the accounting boundary.
+**Counting deaths.** Each person who dies contributes once to a daily cause-of-death total. For sepsis and other infection deaths, the regional tables and the tables by region and age use the same inclusion criteria as the main infection mortality totals (S98). The sums therefore agree. The categories for background mortality and drug toxicity include all deaths assigned to those causes. A different question is how many deaths occurred during infections with particular organisms or syndromes. A person with concurrent infections may appear in several of those groups. Summing across them can count the same death more than once (§10).
 
 The only ratio family is S89, the 30 region-by-age proportions. Its denominator is the living population of the corresponding region across the five age groups. An empty region emits `0.000000`; otherwise values use six decimal places. Other rates or means must be derived downstream with an explicit denominator.
 
 
 **30-day case fatality (Figure 15).** For each of the 23 resistance groups in
-[WHO BPPL 2024, Annex 2, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43),
-the main comparison starts at the first AST order for an identified infection.
+[WHO Bacterial Priority Pathogens List (BPPL) 2024, Annex 2, Table A2.1](https://iris.who.int/bitstream/handle/10665/376776/9789240093461-eng.pdf#page=43),
+the main comparison starts at the first request for antimicrobial susceptibility testing (AST) for an identified infection.
 The order approximates specimen collection. Orders in 2022–2025 qualify even if
 acquisition was earlier. Both groups exclude the last 30 order days of 2025.
 
-The sampled profile is fixed at ordering. A positive AST value for the listed
+The resistance profile used for the test is fixed when it is ordered. A positive AST value for the listed
 marker defines resistance. A negative result defines susceptibility. To avoid
-selecting only patients who survive to receive the result, the observer uses
-the same deterministic reporting error as the laboratory would apply on
+selecting only patients who survive to receive the result, the analysis applies
+the same reporting error that the simulated laboratory would apply on
 the scheduled reporting day, even when death intervenes. The result stays
 unavailable for clinical decisions until the usual laboratory process reports it.
 
@@ -23736,11 +23783,11 @@ Figure 13 compares rates per 100 person-years. The chart shows organism-level es
 
 Figure 16 divides hospital acquisitions and symptomatic episodes separately by all acquisitions. Severity, clinical contact, treatment, sepsis and death use symptomatic episodes. Admission uses symptomatic community acquisitions. An inpatient acquisition cannot count as a new admission. The summary also reports all-episode totals, including sepsis in the absence of symptoms. Admission and death are associated observations, potentially shared across concurrent infections. Mild cases, consultation and prescribing can overlap. Episodes still open have incomplete follow-up.
 
-**Syndrome and bloodstream observations.** The ten daily event counts use the primary site at acquisition, including all organisms acquired on the same day. The [bloodstream window](../../docs/v3_full_output_reporting_reference.md#bloodstream-window) follows infections acquired during 2022–2025 to clearance, death or the end of 2025. Site 4 contributes immediately. For other sites, only the first occurrence of bloodstream involvement contributes, including dissemination recorded by the STI pathway. The clinical evidence flag and sepsis status do not determine inclusion. Infections already present at the start are excluded. Follow-up for late acquisitions is shorter.
+**Syndrome and bloodstream observations.** The ten daily event counts use the primary site at acquisition, including all organisms acquired on the same day. The [bloodstream window](../../docs/v3_full_output_reporting_reference.md#bloodstream-window) follows infections acquired during 2022–2025 to clearance, death or the end of 2025. Site 4 contributes immediately. For other sites, only the first occurrence of bloodstream involvement contributes, including dissemination recorded by the STI pathway. These counts include bloodstream involvement even when it goes unrecognised by the clinician or occurs without sepsis. Infections already present at the start are excluded. Follow-up for late acquisitions is shorter.
 
 For each organism the calibration summary reports primary, secondary and total infections involving blood per 100,000 person-years. It also reports the contribution of each source to all bloodstream cases and the fraction of infections at each source that spread. For example, if two of 78 urinary infections involve blood and there are four bloodstream cases in total, 2.56% of urinary infections spread and 50% of bloodstream cases have a urinary source. This example illustrates the denominators only.
 
-**STI observations.** The [four observation vectors](../../docs/v3_full_output_reporting_reference.md#sti-window) summarise 2022–2025 on the last day of that window. Earlier rows contain zero vectors. An acquisition is counted once. Symptom, treatment, identification and susceptibility percentages use acquisitions in the window followed to clearance, death or the end of 2025. They are observed proportions with incomplete follow-up for recent acquisitions. Prevalence pools four year-end counts among living people aged 15–49 by sex.
+**STI observations.** The [four lists of measurements](../../docs/v3_full_output_reporting_reference.md#sti-window) summarise 2022–2025 on the last day of that window. All entries in these lists are zero on preceding days. An acquisition is counted once. Symptom, treatment, identification and susceptibility percentages use acquisitions in the window followed to clearance, death or the end of 2025. They are observed proportions with incomplete follow-up for recent acquisitions. Prevalence pools four year-end counts among living people aged 15–49 by sex.
 
 The calibration summary reports starts linked to each organism, continuing treatment days by drug, incidental exposure and the distribution of completed course lengths. A drug shared across two infections has one physical exposure and can be linked to both. A course may continue after clearance. Counts of incidental exposure cover active episodes only. Death associations include episodes beginning before the window. The reported causes are person-level causes and cannot establish which organism caused a given death.
 
@@ -23752,20 +23799,20 @@ For symptomatic recoveries and the subset that never became severe or septic, th
 
 ### C.4 Total Column Count
 
-The main CSV layout is schema version 18 with exactly **64,880 columns** and header-line SHA-256 `851308f970219dd05e1c13027d83a5afb3a0b029bbd7125136a548fab9c977d9`. Expanding all semicolon vectors yields **80,221 numeric elements on the complete window row (67,218 on other rows)**. The [reporting reference](../../docs/v3_full_output_reporting_reference.md) links to the ordered header and the field mapping that define the columns.
+The main CSV has **64,880 columns**. Counting each number in the semicolon-separated lists gives **80,221 numeric elements on the row that reports the complete observation period (67,218 on other rows)**. The [reporting reference](../../docs/v3_full_output_reporting_reference.md) links to the ordered header and the field mapping that define the columns.
 
 The [eight inpatient and serious illness fields](../../docs/v3_full_output_reporting_reference.md#hospitalisation-and-serious-underlying-illness) count people once per day. To estimate the background death rate per 1,000 infected inpatient-days, divide the total of `deaths_background_in_hospital_with_active_infection` by the total of `in_hospital_with_active_infection` over the same days and multiply by 1,000. Leave the rate undefined if the denominator is zero. The denominator is measured immediately before mortality and includes any active organism, wherever acquired. A death after discharge can still contribute to `deaths_with_serious_underlying_illness`.
 
-Every row contains every column. The file uses no blanks, `NA`, nulls or sentinel values. A non-finite value or missing or misaligned required data prevents the file from being written. The diagnostic and regional collection flags both equal 1. The file contains 60,595 measured or derived columns, including S03 and S35–S38, and 4,285 columns fixed at zero. A fixed zero, an observed zero and a zero assigned for an empty denominator in S89 have different meanings. Regional resistance summarises active records by home region after the daily rules have been applied. It uses the same reporting grid as the global and care-setting measures. Reporting leaves the underlying resistance state intact.
+Every row contains every column. No cell is blank or uses `NA` or a special number to indicate missing data. A non-finite value or missing or misaligned required data prevents the file from being written. A value of 1 for both collection indicators means diagnostic and regional data were collected. The file contains 60,595 measured or derived columns, including S03 and S35–S38, and 4,285 columns fixed at zero. A fixed zero, an observed zero and a zero assigned for an empty denominator in S89 have different meanings. Regional resistance summarises active records by home region after the daily rules have been applied. It uses the same rounding intervals as the global and care-setting measures. Reporting leaves the underlying resistance state intact.
 
 **Interpreting fixed zeros.** An internal event can affect the trajectory even when its CSV column is fixed at zero. For example, the count of drugs currently used by a person enters the prescribing rules, but the B27 columns for one, two or three or more drugs are placeholders. Similarly, the follow-up store tracks the drug-use check described in Appendix D even though the S71–S80 block is unmeasured. Check the [field classifications](../../docs/v3_full_output_reporting_reference.md#zeros-missingness-and-deliberate-differences) before interpreting a zero.
 
 
 ### C.5 Infection Journey Logs
 
-**Optional individual observations.** The [infection journey logger](../../README.md#optional-v3-infection-journeys) samples individual episodes during a simulation. The viewer uses the separate journey CSV to generate a self-contained HTML page. The aggregate summary lacks the individual observations needed to reconstruct a journey.
+**Optional individual observations.** The [infection journey logger](../../README.md#optional-v3-infection-journeys) samples individual episodes during a simulation. For each day, the viewer shows the underlying infection alongside the information available to the prescriber and the treatment decisions made. It generates a self-contained HTML page from the separate journey CSV. The daily population totals alone cannot reconstruct an individual's journey.
 
-**Selection.** The default window covers acquisitions in the last four model years, or the entire run if shorter. Each accepted acquisition in scope gets a reproducible random priority using the run seed, global simulated person identifier, bacterium and acquisition day. Each worker retains its lowest priorities. The combined sample takes the lowest priorities across all workers, up to 100 by default. This does not consume model random draws. Eligibility is determined at acquisition, before duration, treatment or outcome are known. The same person can contribute several episodes. Filtering by bacterium or primary syndrome before sampling changes the eligible population.
+**Selecting episodes.** The model takes a random sample of up to 100 new infections by default. Each eligible infection has the same chance of inclusion. The sampling period covers the final four model years or the entire run if shorter. Eligibility is determined on the day of acquisition, before the duration, treatment or outcome is known. One person can contribute several episodes. Restricting the sample to an organism or primary syndrome changes the population it represents. Recording journeys does not affect the simulated course of illness.
 
 **Reading a journey.** Day 0 is acquisition day. Each record follows one bacterium and primary syndrome in one person. Its identity survives a fall into the fading band, a return of symptoms and a change in blood involvement. A new acquisition after complete clearance receives a new identifier if sampled. The default maximum is 60 infection days. A record still positive when observation stops is censored.
 
@@ -23774,20 +23821,20 @@ Every row contains every column. The file uses no blanks, `NA`, nulls or sentine
 | Bacterial level and symptoms | The viewer plots the closing level after step 11. The daily detail gives the earlier level, immune-event probability and drug reduction. A successful immune event can lead to control or clearance. |
 | Consultation, sepsis and diagnosis | Contact is assessed in step 4. Sepsis reflects the status after the day's recovery check and before episode removal. Diagnostic results include the reported AST panel and its realised errors. A result arriving on a clearance day can appear here even when the aggregate cascade excludes it. Prescribing decisions precede those results. |
 | Treatment | Rows show all the person's current antibiotics, including courses for other conditions. A plus sign marks the recorded start. The reduction in bacterial level is specific to the episode and can include residual drug after treatment stops. |
-| Clearance | The logger records the model's clearance classification at retirement. Drug-assisted clearance alone cannot establish whether a course was necessary. Follow-up includes up to seven additional days of person-level observations, with clinical fields left empty. A late laboratory report and an associated drug stop can still be recorded. |
+| Clearance | When an infection ends, the journey record shows whether the model attributed clearance to treatment or the immune response. Drug-assisted clearance alone cannot establish whether a course was necessary. Follow-up includes up to seven additional days of person-level observations, with clinical fields left empty. A late laboratory report and an associated drug stop can still be recorded. |
 | Death | The person’s recorded cause of death ends observation. A death before the day's progression uses the last available level. Death during follow-up leaves the original clearance outcome intact. |
 
-**Information available at the prescribing decision.** The observer takes a snapshot after sepsis onset and before step 5. The fields ending in `_at_review` describe symptoms, severity, sepsis, hospital status, identification, AST and the drugs already linked to this episode. `reported_positive_at_review` uses the stored AST panel available at that point. This snapshot records the information available even if there is no consultation or prescription. It is blank on acquisition day, because acquisition follows prescribing, and after clearance. Later test results in `ast` and `reported_positive_drugs` cannot explain an earlier decision on the same day. The order is a modelling convention within each fixed daily step. Assess the response at the next eligible decision, allowing for intervening clinical recovery, clearance or death. For policies that change time to identification or AST, consider whether rounding to daily steps systematically affects comparisons. When the bacterial level falls into the fading band, the model can retire the diagnostic record after observation. The following day's snapshot therefore takes precedence over the preceding day's closing result.
+**Information available at the prescribing decision.** The journey records the clinical information available after the check for sepsis onset and before step 5. The fields ending in `_at_review` describe symptoms, severity, sepsis, hospital status, identification, AST and the drugs already linked to this episode. `reported_positive_at_review` uses the stored AST panel available at that point. These fields are recorded even if there is no consultation or prescription. They are blank on acquisition day, because acquisition follows prescribing, and after clearance. Later test results in `ast` and `reported_positive_drugs` cannot explain an earlier decision on the same day. The order is a modelling convention within each fixed daily step. Assess the response at the next eligible decision, allowing for intervening clinical recovery, clearance or death. For policies that change time to identification or AST, consider whether rounding to daily steps systematically affects comparisons. When the bacterial level falls into the fading band, the model can remove the diagnostic record after observation. The information available at the next day's review therefore takes precedence over the preceding day's closing result.
 
-The observer keeps the following distinctions in both output modes. It leaves the ordinary model's treatment-context tracking setting unchanged.
+The journey record preserves the following distinctions in both output modes. It leaves the ordinary model's treatment-context tracking setting unchanged.
 
 | Field | Interpretation |
 |---|---|
-| `current_drugs` | All the person's current antibiotics with levels, initial treatment context, any external indications and physical start day. A drug can already be in use when the infection starts. |
+| `current_drugs` | All the person's current antibiotics with levels, initial treatment context, any external indications and the day treatment with each drug began. A drug can already be in use when the infection starts. |
 | `course_origins` | Model organisms that prompted the original ordinary prescription, where present. A shared drug can have several indications. An original organism name alone cannot identify an episode after reacquisition. |
 | `linked_at_review`, `linked_drugs` | Courses linked to the sampled episode before prescribing and at the later observation. A link can end while the person continues the drug for another reason. Following clearance only person-level exposures are shown. |
 | `treatment_events` | Successful selections and link removals for this episode, in order. Selections distinguish starting an ordinary course, linking an existing drug and continuing an existing link. The recorded trigger distinguishes routine selection, switching after failure and restarting. A routine selection can follow new diagnostic information without establishing that the result caused the choice. |
-| `treatment_failure` | A recorded failure followed by switching, withdrawal or no change. An empty field means the snapshot does not apply. |
+| `treatment_failure` | A recorded failure followed by switching, withdrawal or no change. An empty field means the observation does not apply. |
 
 **Admission and access to reassessment.** The optional journey file records `admission_reason` as `ordinary` for the usual illness or background admission process, `hospital_drug` for a required placement, `opat` for a successful probabilistic placement and `none` otherwise. The two drug routes also supply `admission_drug`. A person-level transition may appear in several concurrent journeys. Deduplicate by simulation, person and day before counting observed admissions. An ordinary admission can precede acquisition on the same day. The `failure_access` field records inpatient assessment, contact today, a scheduled review after earlier contact, access without consultation or deferral. It is blank if no assessment was due.
 
@@ -23798,9 +23845,9 @@ The observer keeps the following distinctions in both output modes. It leaves th
 | Observation | How to read the journey file |
 |---|---|
 | Drug properties | Day 0 stores `drug_properties` once per episode as `drug:intrinsic potency:site penetration` for each drug seen in the episode. The list is retrospective. Potency is the drug–organism value in the absence of acquired resistance. |
-| Exposure and activity | Each `drug_activity` entry contains the drug name, level, `any_r`, retained potency, activity without resistance, actual activity and status, in that order. Colons separate values and the vertical bar separates drugs. A residual level can act after the course ends. A deferred exposure on acquisition day or an excluded route contributes zero to both activity columns. The observer uses the full-precision activity calculation, before the response multiplier. |
-| Mechanisms | `mechanism_any` includes the `mechanism_majority` subset at the activity step. Day 0 shows the incoming state before deferred activity. `microbiome_present` distinguishes absence of the organism from carriage with no recorded mechanisms in `mechanism_microbiome`. For a surviving episode, `mechanism_any_end` and `mechanism_majority_end` include subsequent changes through the transfer step. A split cell shows both observations. First detection does not establish where a mechanism arose. |
-| Level update | `baseline_change` is the underlying daily change. `growth_applied` is zero under established immune control. `total_activity` is the engine total, including any combination adjustment. The engine applies `response_multiplier` and its low-level rule to obtain `drug_reduction`. `level_before_immune` is the bounded intermediate value. `immune_event` records the main draw and `control_change` records the clinical transition or clearance. The special STI and bone/joint rules can change control independently of that draw. |
+| Exposure and activity | Each `drug_activity` entry contains the drug name, level, `any_r`, retained potency, activity without resistance, actual activity and status, in that order. Colons separate values and the vertical bar separates drugs. A residual level can act after the course ends. Both activity columns show zero on acquisition day, when the first treatment effect on the established infection is still pending, or for a route that cannot act on that infection. The values are calculated before rounding and before applying the episode's response multiplier. |
+| Mechanisms | `mechanism_any` includes the `mechanism_majority` subset at the activity step. Day 0 shows the resistance mechanisms present at acquisition, before the first calculation of drug activity against the established infection. `microbiome_present` distinguishes absence of the organism from carriage with no recorded mechanisms in `mechanism_microbiome`. For a surviving episode, `mechanism_any_end` and `mechanism_majority_end` include subsequent changes through the transfer step. A split cell shows both observations. First detection does not establish where a mechanism arose. |
+| Level update | `baseline_change` is the underlying daily change. `growth_applied` is zero under established immune control. `total_activity` is the combined activity of the drugs, including any combination adjustment. The model applies `response_multiplier` and its low-level rule to obtain `drug_reduction`. `level_before_immune` is the bacterial level after growth and drug effects, within the allowed limits and before immune action. `immune_event` records the main draw and `control_change` records the clinical transition or clearance. The special STI and bone/joint rules can change control independently of that draw. |
 | Treatment clock | `review_start_level` and `review_due_day` describe the course before care. `level_at_treatment_start` and `failure_due_day` describe the course at the activity update. Due days are relative to acquisition, including when a check is overdue. A blank due day indicates no pending check. Clinical eligibility and access still govern assessment. |
 
 No infection update is inferred after clearance or when death precedes progression. The optional plots use the same day index as the clinical observations. The viewer never infers an AST result from a simulated mechanism.
@@ -23809,7 +23856,7 @@ Link removals distinguish the ordinary stopping rule with or without a continuin
 
 In the viewer, teal drug markers indicate a current episode link and grey indicates other exposure. Purple marks an external component without a current episode link. Select a day to inspect the treatment context and any overlapping indications. The viewer allows inspection of a random sample, a subset selected by clinical features or an illustrative individual case. Use the unfiltered sampling frame and account for censoring when interpreting frequencies. Individual plots cannot establish a treatment effect.
 
-**Clinical course summaries.** [Appendix D](#course-observations) describes counters held in each worker's Rust run report. The worker summaries are separate from the acquisition cohort in the main CSV. The published syndrome counts use the primary site. The daily files alone cannot give the proportion who recovered after mild symptoms without antibiotic exposure, the duration of residual infection or the number of repeated episodes of secondary spread within one infection. The bloodstream window records the first spread only.
+**Clinical course summaries.** [Appendix D](#course-observations) describes summaries by episode, which are recorded separately from the cohort of new infections in the main CSV. The published syndrome counts use the primary site. The daily files alone cannot give the proportion who recovered after mild symptoms without antibiotic exposure, the duration of residual infection or the number of repeated episodes of secondary spread within one infection. The bloodstream window records the first spread only.
 
 ---
 
@@ -23831,7 +23878,7 @@ This appendix lists what the model records about each person in a standard run, 
 
 The tables use these conventions:
 
-- **Program names.** The last column gives the name used in the program. It helps to find a quantity in the linked source files. Other readers can ignore it. In these names, *mask* means a set, such as the drugs a person is taking, and *anchor* means a reference day.
+- **Variable names.** The final column gives the corresponding name in the model for readers who want to look up a calculation. A yes or no indicator records whether a condition applies on that day.
 - **Repeated quantities.** Some quantities have one value for each person. Others have a separate value for each infection, bacterium or drug. The text above each table explains this.
 - **Missing and zero.** A missing value, a measured zero and an output column that is always zero mean different things (§C.4). Day 0 is a valid date.
 - **Observations.** Some records are kept only for the results and never affect a person. They can remain after an episode has ended or a person has died. [Appendix C](#appendix-c-output-specification) describes the output files. [The field mapping](../../docs/v1_current_v3_full_field_mapping.tsv) gives the unit and timing of each column.
@@ -23844,13 +23891,13 @@ A person can have infections with several bacteria at the same time, but only on
 
 #### Person, time and location
 
-Each quantity has one value for each person. Vaccination has one for each person and bacterium. The program divides the people among parallel workers. The source files are the [main program](../../src/engine_v3/genotype_epoch.rs), the [initial population](../../src/engine_v3/demography.rs), [life events](../../src/engine_v3/lifecycle.rs) and [care](../../src/engine_v3/care.rs).
+Each quantity has one value for each person. Vaccination has one for each person and bacterium. The rules for [population characteristics](../../src/engine_v3/demography.rs), [life events](../../src/engine_v3/lifecycle.rs) and [care](../../src/engine_v3/care.rs) determine how these values change.
 
 | Quantity | Meaning | When it is set and changes | Program name |
 |---|---|---|---|
-| Identity | The person's place in the whole simulated population. It does not appear in the daily results. | Set when the population is created and never changes. | `global_start` plus the position within one worker |
+| Identity | A unique number distinguishes each person throughout the simulation. The daily population totals omit these numbers. | Assigned once when the population is created. | Person identifier |
 | Life state | Whether the person is alive. If not, the person may not be born yet or may have died. The day of death tells the two apart. | Set at the start of the run, at birth in step 12 and at death in step 8. | `alive_by_person` |
-| Age | Age in days. A value below zero counts the days until birth. | Drawn together with the home region when the population is created. It rises by one day in step 2. The program stores the age on a reference day and adds the days since then. | `age_days_at_anchor_by_person`, `age_anchor_day` |
+| Age | Age in days. A value below zero counts the days until birth. | Drawn together with the home region when the population is created. It rises by one day in step 2. | `age_days_at_anchor_by_person`, `age_anchor_day` |
 | Age group | The age bands used by the rules. The bands in the results are different (§2.2). | Changes when the person reaches the next band. | `AgeTransitionScheduler` |
 | Day and cause of death | The single cause is sepsis, drug toxicity, infection without sepsis or background (§10). | Set in step 8. A missing day means that the person has not died. | `death_day_by_person`, `death_cause_by_person` |
 | Sex | Male or female. It affects the background risk of death (§10.1). | Drawn once, with equal probability. | `male_by_person` |
@@ -23880,14 +23927,14 @@ These quantities have one value for each infection, except the counts, which hav
 | Number of active infections | All active episodes with a bacterial level above 0.001, including asymptomatic and residual episodes. | Changes when an episode crosses this threshold. | `active_above_eps_infections_by_person` |
 | Active infections in the results | Active infections in the general clinical reporting scope. | With both external categories inactive this includes all 40 explicit organisms. | `active_clinical_infections_by_person` |
 | Infections with symptoms | Current ordinary and severe symptoms, with an episode-specific severity threshold (§4.2). | Clinical recovery can precede clearance. Recurrence updates the symptom-onset day. | `symptomatic_infections_by_person`, `severe_symptomatic_infections_by_person` |
-| Sepsis | Current septic infections of this person and consecutive septic days per infection. | Clinical recovery clears the flag. A return restarts the minimum time before another recovery draw. | `sepsis_duration_days`, `sepsis_infections_by_person` |
+| Sepsis | Current septic infections of this person and consecutive septic days per infection. | Recovery ends the current period of sepsis. If sepsis returns, the minimum time before another opportunity for recovery starts again. | `sepsis_duration_days`, `sepsis_infections_by_person` |
 | Start of the sepsis episode | Original onset day for a continuing infection. | Maintained through one clear day to time mortality and classify a return (§4.3). | `sepsis_episode_start` |
-| Recent person-level recovery | Day on which the person's last active sepsis flag cleared. | A sparse record lets the headline count recognise one-day gaps across bacteria. | `recent_sepsis_recoveries` |
+| Recent person-level recovery | Day on which the person became free of sepsis from all infections. | The model uses this date to recognise one-day gaps when counting sepsis episodes per person. | `recent_sepsis_recoveries` |
 | Sepsis about to end | Septic infections that have faded. | Noted in step 11. The sepsis ends at the start of step 4 on the next day, after a check that the infection is still fading. | `pending_lingering_sepsis_clears` |
 | Identification | Whether a test has identified the bacterium. A missing value means that it has not been identified. It does not mean a negative test. | Can be set in step 11. Removed when the infection fades or ends. | `diagnostic_slot`, `identified_infections_by_person` |
 | Susceptibility test (AST) | The day of the order, the result and its reporting errors. A result without any resistance is still a result. | The order fixes the susceptibility profile. The report becomes available in step 11 after the specified delay. A pending test survives clearance and remains specific to the original episode. | `DiagnosticStore.initiated_day`, `sampled_profile`, `result_profile`, `result_error_mask` |
 | Outstanding AST and review after recovery | A pending specimen and its linked courses at clearance, or a newly reported drug requiring review. | The next prescribing step can stop a flagged continuing course after recovery. No infection is recreated. | [`late_ast::Followup`](../../src/engine_v3/genotype_epoch/late_ast.rs) |
-| Reported serious resistance | The number of infections with a positive reported result for the marker drug (§5.4). Resistance to the marker drug when the infection begins is a separate observation. | Changes when an active result is completed or removed. A result after clearance cannot add a serious-resistance flag. | `serious_resistance_infections_by_person` |
+| Reported serious resistance | The number of infections with a positive reported result for the marker drug (§5.4). Resistance to the marker drug when the infection begins is a separate observation. | Changes when an active result is completed or removed. A result reported after clearance cannot increase this count. | `serious_resistance_infections_by_person` |
 
 <a name="episode-dictionary"></a>
 
@@ -23905,14 +23952,14 @@ The following eight variables belong to an individual infection. A person with t
 | `early_immune_control_propensity` | Yes or no | Fixed for ordinary episodes. STIs use their own single presentation draw (§4.5). |
 | `immune_controlled` | Initially no for ordinary infections | Suppresses baseline growth. Also marks silent established STI infection, including from acquisition. |
 | `most_recent_symptom_onset_day` | Unset | Records the model day on each onset, including recurrence. Day zero is valid. Resolution leaves the date in place. |
-| `severe_symptom_threshold` | A level drawn at acquisition | Fixed. Current symptoms and level determine whether the severe flag is set. |
+| `severe_symptom_threshold` | A level drawn at acquisition | Fixed. Current symptoms and level determine whether symptoms count as severe. |
 | `has_sought_medical_attention` | No | First assessment, including inpatient assessment, sets it to yes for the rest of this episode. |
 | `review_after` | Day zero by default | Earliest routine repeat after planned treatment. New clinical evidence or sepsis can prompt earlier review. |
 
 
-**Clinical treatment review.** The daily flag `treatment_review` indicates that a first consultation or a new clinical reason allows a treated episode to enter routine drug selection. An ordinary inpatient or scheduled assessment can occur without that permission. The separate `review_due` flag carries information to a later assessment. The treatment links in the next table persist across days.
+**Clinical treatment review.** The daily indicator `treatment_review` records whether a first consultation or new clinical information allows routine reconsideration of antibiotics for an infection already being treated. An ordinary inpatient or scheduled assessment can take place without reopening that decision. The next table describes how a request for later review differs from an assessment today.
 
-**Daily events and pending review.** `contact` distinguishes no contact, first consultation and reassessment. The next daily contact check clears the previous event. A separate flag, `review_due`, carries a request for reassessment between daily steps. It is cleared at contact or when ordinary symptoms resolve in a continuing active episode. The model keeps no date of last attendance.
+**Daily events and pending review.** `contact` distinguishes no contact, first consultation and reassessment. The next daily contact check clears the previous event. A separate indicator, `review_due`, carries a request for reassessment between daily steps. It is cleared at contact or when ordinary symptoms resolve in a continuing active episode. The model keeps no date of last attendance.
 
 | Clinical question | How the program answers it |
 |---|---|
@@ -23920,7 +23967,7 @@ The following eight variables belong to an individual infection. A person with t
 | How long have current symptoms lasted? | While symptomatic, subtract the most recent onset day from today. Elapsed time is zero on the day of onset. The cumulative observation below counts that day as one symptomatic day. |
 | Is the infection residual after clinical recovery? | The level is positive, an onset date exists and neither symptoms nor sepsis is present. |
 | Is illness mild or moderate today? | Symptoms are present without severe symptoms or sepsis. An episode can still become severe later. |
-| Is the severe flag set? | Symptoms are present and the level exceeds the episode threshold. The program retains this flag and updates the person's severe-infection count. |
+| Are symptoms severe? | The person has symptoms and the bacterial level exceeds the episode's severity threshold. The model counts each infection that meets both conditions. |
 | Was there a consultation or reassessment today? | Read today's `contact` event for this episode. |
 | Is there a supportive-care signal? | Check hospital status and today's relevant contact. Onset is assessed per episode. Mortality is assessed once per person across septic episodes (§10.2). |
 
@@ -23936,18 +23983,18 @@ Current drugs, drug levels and toxicity are recorded for each person and drug. T
 | Drugs in the body and their levels | The current drugs, and stopped drugs that have not yet left the body. A level below 0.001 counts as zero. | A new course sets the level in step 6. Levels change every day in step 5. | `active_mask_by_person`, `record_level` |
 | Course start date | Day on which the current course actually started. The last start is also retained for recent-use decisions. | Set on a genuine start. Unchanged continuation keeps both dates. Stopping clears only the current date. | `record_current_start_day`, `record_last_start_day` |
 | Recorded course category | Targeted, empiric, prophylaxis or one of the two other categories (§6.2). This label is for reporting. | Set at course start when recording is enabled. Continuing the same drug retains the label. | `record_context` |
-| Intended treatment of this infection | The current drugs prescribed for this episode. Each drug has one bit in the set. This information drives the treatment rules independently of reporting. | Updated on assignment, switch or stopping. Cleared with the episode. The same drug can be linked to another concurrent infection. | `course[record].treatment_drugs` |
+| Intended treatment of this infection | The current drugs prescribed for this episode. A yes or no indicator for each drug records whether it is prescribed for this infection. This information drives the treatment rules independently of reporting. | Updated on assignment, switch or stopping. Cleared with the episode. The same drug can be linked to another concurrent infection. | `course[record].treatment_drugs` |
 | Need for hospital care | Whether a current drug prevents discharge. Some drugs can lead to admission without preventing discharge (§6.2). | Updated when a drug starts or stops. | `discharge_blocking_drugs_by_person` |
 | Reference for the response | The level at the start of the current treatment period and the completed treatment days. | Set for the affected infection on a new treatment link. Continues if another component stops. Removed when the last link ends. | `level_at_treatment_start`, `days_on_treatment` |
 | Strength of the response and failure assessment | Response multiplier and whether the model has checked this treatment period. | A new link sets the multiplier and opens one assessment. Continuing the same treatment preserves both. | `response_multiplier`, `treatment_failure_assessed` |
 | Latest treatment failure | The day of the latest failure for each person and bacterium. | Set in step 6 and kept after the infection ends. It affects prescribing only while the same bacterium is active and the failure is recent (§6.2). | `TreatmentFailureHistory.entry_bacteria`, `entry_day` |
-| Stopped drug | The date, level, last stopped component and assessment flag. | When an ordinary or toxicity stop removes the final linked drug, check for the first qualifying return during days 1–5. A new link for this infection closes the window. | `drug_stopped_with_infection_day`, `level_at_drug_cessation`, `stopped_drug`, `restart_window_assessed` |
+| Stopped drug | The date of stopping, the bacterial level that day, the last drug stopped and whether restarting has been assessed. | When an ordinary or toxicity stop removes the final linked drug, check for the first qualifying return during days 1–5. A new link for this infection closes the window. | `drug_stopped_with_infection_day`, `level_at_drug_cessation`, `stopped_drug`, `restart_window_assessed` |
 | Drug effect | The combined effect of all drugs in the body on the infection. | Calculated in step 10, from the day after the infection began. | `antibiotic_effect` |
 | Accumulated toxicity | The toxicity built up by each drug. | In step 7 it falls with time and rises with the drug level. It returns to zero if toxicity stops the drug. | `record_toxicity_reservoir`, `record_toxicity_anchor_day` |
 | Drugs avoided after toxicity | Drugs that toxicity has stopped. Selection excludes them for a set time (§6.7). | A drug is added in step 7 and removed when the set time is over. | `record_toxicity_stop_day`, `toxicity_avoid_mask_by_person` |
 | Follow-up after infection | Whether any antibiotic was started from the day the infection began until a check, seven days later by default. The result is pending until the check, then yes or no. | Planned when the infection begins and checked in step 12 if the person is alive. A new infection with the same bacterium replaces a check that is still due. The result is not measured in the main CSV (§C.4). | [`PostInfectionEvaluationStore`](../../src/engine_v3/post_infection.rs) |
 
-#### Carriage and profile state
+#### Carriage and resistance profiles
 
 Carriage and its mechanisms are recorded for each person and bacterium. Microbiome disruption has one value for each person. The last row describes information that is shared by a whole region. The source files are [microbiome_store.rs](../../src/engine_v3/microbiome_store.rs) for carriage and [genotype.rs](../../src/engine_v3/genotype.rs) for mechanisms.
 
@@ -23959,11 +24006,11 @@ Carriage and its mechanisms are recorded for each person and bacterium. Microbio
 | Recent symptomatic CDI recovery | Last recovery day, held for up to 56 days after recovery. | The extra opportunity declines with elapsed time. A new symptomatic episode replaces the prior period. Further dates and exposure histories support reporting only. | [CDI follow-up](../../src/engine_v3/cdi.rs) |
 | Microbiome disruption | How strongly recent drugs have disturbed the person's normal bacteria (§3.3 and §6.3). | Starts at zero and is updated in step 7. It can remain after treatment has ended. | `AcquisitionPopulation.disruption` |
 | Planned changes in carriage | The days on which carriage is due to end, or to gain or lose a mechanism. | Planned in advance and planned again when circumstances change. An infection with the same bacterium interrupts the plan. A new plan starts on the day after the infection ends. | `microbiome_clearance_wheel`, `microbiome_resistance_wheel` |
-| Mechanisms in the infection | The full set of mechanisms, and those in the main strain. The full set determines resistance to each drug. The main strain supplies the profile for the library (§3.4). | Both are set when the episode begins. The full set can only grow during the episode. The main strain can gain mechanisms in step 10 and lose them in step 11. | `any_mask`, `majority_mask`, `profile` |
+| Mechanisms in the infection | The full set of mechanisms, and those in the main strain. The full set determines resistance to each drug. The main strain supplies the resistance profile for the local sample (§3.4). | Both are set when the episode begins. The full set can only grow during the episode. The main strain can gain mechanisms in step 10 and lose them in step 11. | `any_mask`, `majority_mask`, `profile` |
 | Mechanisms in carriage | The mechanisms of the carried bacteria. The infection keeps its own mechanisms when carriage ends. | Set when carriage begins. They can change in step 9, through exchange with an infection in step 10 and through gene transfer in step 12. | `mask_profile` |
 | Resistance to each drug | Worked out from the mechanisms, separately for the infection and for carriage (§7.2). Results follow the precision rules in Appendix C. | Changes with the mechanisms. A completed test result does not change with it. | `ResistanceGenotypeTable`, `CanonicalMicrobiomeGenotypeTable` |
-| Opening record | The main-strain profile of each active infection, with the bacterium, the person's current region and the care setting. | Made in step 1 and used in step 12. It is not kept for the next day. | `pre_rule_profile_observations` |
-| Library, archive and historical peaks | The library holds circulating profiles, and the archive holds profiles seen earlier. Both are kept for each region, care setting and bacterium. The peaks are the highest past shares of each mechanism in a region's community library. None of these shows which person was the source of an infection. | The library and archive are updated in step 12 (§3.4). The peaks are updated once a year (§7.8). | [profile_reservoir.rs](../../src/engine_v3/profile_reservoir.rs) |
+| Opening record | The resistance profile of the main strain of each active infection, with the bacterium, the person's current region and the care setting. | Made in step 1 and used in step 12. It is not kept for the next day. | `pre_rule_profile_observations` |
+| Local resistance profiles and their historical peaks | The library represents circulating resistance profiles. The archive preserves selected resistance profiles observed in the past. Both are specific to a region, care setting and bacterium. Each peak is the highest recorded proportion of sampled community resistance profiles carrying a particular mechanism for that organism in that region. These records do not identify who infected whom. | The library and archive are updated in step 12 (§3.4). The model checks the peaks once a year (§7.8). | [profile_reservoir.rs](../../src/engine_v3/profile_reservoir.rs) |
 
 #### Reporting state
 
@@ -23982,11 +24029,11 @@ These records are used only for the results. They never affect care or treatment
 | Courses on day five | Pairs of a current drug and an infection, active or fading, five days after the actual drug start. | This historical count can include exposure for another indication. The separate clinical failure check uses the treatment links, symptoms or sepsis, level and timing in §6.2. | `DailyBacteriaCount::DrugFailures`, `drug_failure_count_by_bacteria` |
 | Groups for the daily counts | For each person, the number of active infections, the number of these with resistance, and the syndrome under which the person is counted. The age groups in the results are 0–5, 6–14, 15–49, 50–79 and 80+ years. | Updated when one of these changes. | [`CurrentStatePersonTracker`](../../src/engine_v3/current_state.rs) |
 | Region and care setting at the start of the day | Some results use the current region and care setting from before the day's changes. Regional resistance uses the home region. | Noted when either one changes during the day. | `schema6_classification_tags` |
-| Daily totals | Counts of events, and of people or infections in each group. A total over all bacteria can exceed the number of people, because one person can have several infections. | Each worker counts its own people. The counts are added together for each day. | [`WorkerDailySummary`](../../src/engine_v3/daily_summary.rs) |
+| Daily totals | Counts of events, and of people or infections in each group. A total over all bacteria can exceed the number of people, because one person can have several infections. | Calculated each day across the whole population. | [Daily summary](../../src/engine_v3/daily_summary.rs) |
 
 <a name="course-observations"></a>
 
-**Episode observations for structural assessment.** The [clinical tracking code](../../src/engine_v3/genotype_epoch/course.rs) records history for analysis. It does not use these observations to change clinical decisions. `course_by_syndrome` in each [worker report](../../src/engine_v3/genotype_epoch.rs) groups the general episodes by primary syndrome. The two external conditions have no infection histories. Combine workers for the same run before calculating proportions.
+**Episode histories used for analysis.** The [clinical records](../../src/engine_v3/genotype_epoch/course.rs) described here do not influence care. The [clinical summary](../../src/engine_v3/genotype_epoch.rs) groups ordinary episodes by primary syndrome (`course_by_syndrome`). There are no individual infection histories for *H. pylori* or tuberculosis because the model represents only their treatment.
 
 | Observation | Counting convention |
 |---|---|
@@ -23995,7 +24042,7 @@ These records are used only for the results. They never affect care or treatment
 | Exposure | `first_antibiotic_day` records the first observed day on any current antibiotic during the episode. `antibiotic_days` counts such days, including the final day if exposed. `antibiotic_days_after_resolution` counts the subset on residual days. These measures include treatment for other indications. |
 | Outcomes | An episode ending in clearance counts in one group, using the highest category reached. Sepsis takes precedence over severe symptoms, then non-severe symptoms, then no symptoms. Infection-associated deaths and competing deaths are counted separately by infection record. Concurrent episodes can contribute more than once per person. |
 | Mild self-limiting illness | `nonsevere_without_antibiotic` counts cleared, symptomatic episodes that never became severe or septic and had no observed antibiotic exposure. Divide by the number of symptomatic episodes ending in clearance to describe that group. This statistic cannot identify which treated episodes would have resolved unaided. |
-| Follow-up | The symptom, exposure, consultation and recurrence totals in `CourseSummary` describe episodes ending in clearance. The `unresolved` count is a snapshot at the end of a run. Adding snapshots across successive intervals can count the same episode twice. |
+| Follow-up | The symptom, exposure, consultation and recurrence totals in `CourseSummary` describe episodes ending in clearance. The `unresolved` count counts ongoing episodes at the end of a run. Adding these counts across successive intervals can count the same episode twice. |
 | Sepsis endings | The clinical tallies describe transitions through recovery, infection clearance, fading and death. Two active spells separated by one clear day can contribute two clinical recoveries to a single counted episode. |
 
 ### D.3 Daily update rules
@@ -24033,14 +24080,14 @@ The tables use the step numbers of the day in [§1.1](#11-framework-structure). 
 | Rule | Step | Depends on | What happens | Program name |
 |---|---|---|---|---|
 | Chance of a new infection | 9 | The current region, age, hospital status, vaccination, calendar year and carriage before this step. For *C. difficile*, also microbiome disruption and the separate temporary post-recovery opportunity (§3). | A possible infection can arise. It becomes an episode only if the next rule does not prevent it. | [acquisition.rs](../../src/engine_v3/acquisition.rs): `infection_probability` |
-| Profile and prevention | 9 | The care setting, the library, carriage of the same bacterium and current drugs (§3.4 and §6.8). | The possible infection receives its mechanisms. Some can come from carriage, as it is after today's carriage changes. If current drugs prevent the infection, no episode begins and no new infection is counted. Otherwise the syndrome is drawn and the episode begins. | `apply_acquisition_events_internal` |
+| Resistance profile and prevention | 9 | The care setting, the local resistance profiles, carriage of the same bacterium and current drugs (§3.4 and §6.8). | The possible infection receives its mechanisms. Some can come from carriage, as it is after today's carriage changes. If current drugs prevent the infection, no episode begins and no new infection is counted. Otherwise the syndrome is drawn and the episode begins. | `apply_acquisition_events_internal` |
 | Carriage | 9 and 11 | For a new start: the current region, age, hospital status, vaccination, calendar year and microbiome disruption. For its end: how long it has lasted, and drugs (§4.4). For its mechanisms: drugs and hospital status (§8.2). | Carriage can begin, end, or gain or lose mechanisms. An infection with the same bacterium interrupts these changes until the day after it ends. When drugs end that infection in step 11, a separate chance decides whether carriage ends too. | [acquisition.rs](../../src/engine_v3/acquisition.rs): `microbiome_probability`. Main program: `progress_microbiomes`, `resume_carriage_after_infection_episode`, `clear_carriage_after_drug_assisted_resolution` |
 | Resistance and drug effect | 10 | The mechanisms in the infection and in carriage, the drugs in the body and the syndrome (§6, §7 and §8.2). | This applies to infections that began before today. Mechanisms can pass between infection and carriage, new ones can emerge, and mechanisms can spread to the main strain. A mechanism that emerges today can already spread today. The drug effect is calculated last. On the day an infection begins, the results can therefore count its exposure to drugs but not yet an effect. | `apply_activity` |
 | Testing | 11 | Today’s assessment, symptoms or sepsis, infection duration, availability, region, hospital status and immunodeficiency (§5). | New identification and AST initiation require an opportunity. A pending result can return without a new assessment. Evidence of blood involvement can become available. Treatment can first use new information tomorrow. | `identification_eligible`, `assess_blood_evidence`, `result_due`, `result_value` |
 | Immune response, level and symptoms | 11 | Current level, episode age, control state, propensity, primary syndrome, host factors, antibiotic activity and episode threshold (§4). | After the immune draw and reversion step the level changes. The model applies control or clearance, then updates blood involvement, symptoms and severity in continuing records. | `progress_infections`, `immune_probability`, `immune_event`, `update_blood` |
-| Observation of treatment and recovery | 4, 8, 10 and 11 | First onset, current drugs, applied activity, clinical flags and retained infection records. | A second clear day closes the prior episode at step 4. Death uses the pre-removal snapshot. Survivors have activity recorded before the step 11 clearance decision. | `observe_clinical_effective_therapy`, `reconcile_recovered_clinical_episodes`, `observe_clinical_death_day` |
+| Observation of treatment and recovery | 4, 8, 10 and 11 | First onset, current drugs, applied activity, clinical findings and continuing infections. | A second clear day closes the prior episode at step 4. For someone who dies, the model uses the observations immediately before death. Survivors have activity recorded before the step 11 clearance decision. | `observe_clinical_effective_therapy`, `reconcile_recovered_clinical_episodes`, `observe_clinical_death_day` |
 | Gene transfer | 12 | The bacteria present in the person, their mechanisms, current care and drugs (§9). | Mechanisms can pass to another bacterium in an infection or in carriage. A mechanism received today can be passed on from the next day. | `progress_hgt_uniform` |
-| End of the day | 12 | Follow-up checks and births that are due, and the opening record from step 1. | Follow-up is recorded, people are born, the library is refreshed and the results of the day are completed. | [full_output.rs](../../src/engine_v3/full_output.rs) writes the results described in Appendix C |
+| End of the day | 12 | Follow-up checks and births that are due, and the opening record from step 1. | Follow-up is recorded, people are born, the library of resistance profiles is updated and the results of the day are completed. | [full_output.rs](../../src/engine_v3/full_output.rs) writes the results described in Appendix C |
 
 ### D.4 Variable index
 
@@ -24049,7 +24096,7 @@ The labels below identify quantities used in the equations, calculations and rep
 | Variable or calculation | How the model represents it |
 |---|---|
 | `id` | The person's place in the whole simulated population. |
-| `age` | Age in days, worked out from a stored age and the days since then. |
+| `age` | Age in days, increasing by one each simulated day. |
 | `sex_at_birth`, `perceived_penicillin_allergy` | Sex and reported penicillin allergy. Neither changes. |
 | `region_living`, `region_cur_in`, `days_visiting` | Home region, current region and planned day of return. |
 | `hospital_status`, `days_hospitalized` | Hospital status and day of admission. The length of stay is worked out from that day. |
@@ -24067,7 +24114,7 @@ The labels below identify quantities used in the equations, calculations and rep
 | `presence_microbiome[b]`, `microbiome_disruption_level`, `date_microbiome_acquired[b]` | Carriage, microbiome disruption and the day on which carriage began. |
 | `microbiome_acquired_today[b]`, `microbiome_acquired_on_drug_today[b]`, `microbiome_cleared_today[b]`, `cleared_any_r_microbiome_categories[b][category]` | The beginning and end of carriage are counted each day. These values are not kept for each person. The field mapping shows which categories are always zero in the results. |
 | `vaccination_status[b]` | Vaccination for each person and bacterium. |
-| `infection_has_caused_symptoms[b]` | For current symptoms read the symptomatic flag. For any previous onset check whether `most_recent_symptom_onset_day` has been set. |
+| `infection_has_caused_symptoms[b]` | Current symptoms and a history of symptoms are separate observations. For any previous onset check whether `most_recent_symptom_onset_day` has been set. |
 | `test_identified_infection[b]`, `test_for_resistance[b]`, `resistance_test_initiated_day[b]` | Identification, whether the susceptibility result is ready, and the day of the order. An order is not yet a result. |
 | `cur_use_drug[d]`, `drug_use_context[d]`, `cur_level_drug[d]` | Current drugs, the reason for the course and the drug level. |
 | `date_drug_initiated[d]`, `date_drug_initiated_keep[d]`, `ever_taken_drug[d]` | The day of the latest start, for the current course and as a record of past use. The record remains after the drug has left the body. |
@@ -24098,7 +24145,7 @@ The labels below identify quantities used in the equations, calculations and rep
 | `sepsis_onset_probability[b]` | Worked out for each active infection without sepsis (§4.3). |
 | `antibiotic_initiation_probability`, `drug_cessation_probability[d]`, `drug_selection_score[d]` | Calculated for routine candidacy, stopping and drug choice. A routine start also requires an opportunity and an indication for a treatment decision (§6.1). |
 | `toxicity_death_probability`, `background_death_probability`, `non_sepsis_infection_death_probability`, `sepsis_death_probability`, `sepsis_recovery_probability[b]` | A separate chance for each cause of death (§10), and a chance of recovery for each septic infection of a survivor (§4.3). |
-| `microbiome_acquisition_probability[b]`, `local_profile_sampling_probability[b]`, `microbiome_clearance_probability[b]` | The chances that carriage begins or ends (§4.4), and that a profile comes from the local library or archive (§3.4). |
+| `microbiome_acquisition_probability[b]`, `local_profile_sampling_probability[b]`, `microbiome_clearance_probability[b]` | The chances that carriage begins or ends (§4.4), and that a resistance profile comes from the local library or archive (§3.4). |
 | `infection_acquisition_probability[b]`, `incoming_infection_mechanism_mask[b]`, `existing_therapy_prevention_probability[b]` | The chance of infection, the incoming mechanisms and the chance of prevention, all worked out in step 9 before an episode begins. |
 | `de_novo_emergence_probability[b,m]`, `minority_promotion_probability[b,m]`, `mechanism_reversion_probability[b,m]`, `hgt_probability[recipient_b,m]` | The chances that mechanisms emerge, spread to the main strain, are lost or are transferred (§7–§9). The changes are recorded, but the chances are not kept. |
 | `new_bacteria_level[b]`, `symptom_onset_probability[b]` | The new level and the chance of symptoms, both worked out in step 11. |

@@ -16,10 +16,10 @@ SETTINGS = {
     "format_version": "Version of the input file format that AMR and Job Runner read.",
     "population_size": "Number of people represented over the run, including future births.",
     "time_steps": "Number of simulated days from the start of 1930. Each year has 365 days.",
-    "base_seed": "Starting random seed. The random option chooses a fresh seed for each new run.",
-    "workers": "Number of workers sharing the population. The auto option uses the available CPU allocation.",
+    "base_seed": "Starting number for the sequence of random numbers. The random option selects a fresh starting number for each run.",
+    "workers": "Computing setting selected automatically for a standard run.",
     "immunosuppression_startup_seed_fraction": "Fraction used to assign immune suppression at initialisation, before choosing temporary or chronic status.",
-    "temporary_immunosuppression_onset_rate_per_day": "Temporary component of the daily onset probability. The two onset rates are added before the age-specific type draw.",
+    "temporary_immunosuppression_onset_rate_per_day": "Temporary component of the daily onset probability. The two onset rates are added before the age-dependent choice between temporary and chronic immunodeficiency.",
     "chronic_immunosuppression_onset_rate_per_day": "Chronic component of the daily onset probability. Age determines the chance that a new episode is chronic.",
     "temporary_immunosuppression_recovery_rate_per_day": "Daily probability of leaving temporary immune suppression.",
     "chronic_immunosuppression_recovery_rate_per_day": "Daily probability of leaving chronic immune suppression.",
@@ -65,7 +65,7 @@ SETTINGS = {
     "sepsis_death_log_odds_early_phase": "Extra death log-odds at sepsis onset. The effect tapers linearly during the early phase.",
     "sepsis_death_log_odds_immunosuppressed": "Sepsis death log-odds added during immune suppression.",
     "sepsis_death_log_odds_not_under_care": "Extra log-odds for sepsis death without a current care signal across the person’s septic episodes (§10.2).",
-    "sepsis_minimum_duration_days": "Minimum days with sepsis before a recovery draw for an infection that remains active.",
+    "sepsis_minimum_duration_days": "Minimum days with sepsis before recovery from sepsis is possible while the infection remains active.",
     "sepsis_recovery_base_log_odds_per_day": "Intercept for the daily chance that sepsis resolves in a surviving infection episode.",
     "sepsis_recovery_log_odds_bacteria_level": "Change in recovery log-odds per unit of the septic infection’s current level.",
     "sepsis_recovery_log_odds_immunosuppressed": "Sepsis recovery log-odds added during immune suppression.",
@@ -125,9 +125,9 @@ SETTINGS = {
     "antibiotic_clearance_log_odds_per_unit_activity": "Change in the log-odds of clearing carriage per unit of antibiotic activity.",
     "antibiotic_infection_prevention_efficacy": "Probability that one qualifying active course prevents an incoming infection from becoming established.",
     "bacteria_growth_immunodeficiency_multiplier": "Factor on the daily change in infection level in people with immune deficiency.",
-    "clearance_immunodeficient_log_odds": "Adjustment for immunodeficiency in the usual immune draw before control.",
-    "clearance_level_log_odds_per_unit": "Change in log-odds per level unit for the usual immune draw before control.",
-    "default_clearance_base_log_odds": "Intercept for the usual immune draw before control. An event can lead to control or complete clearance.",
+    "clearance_immunodeficient_log_odds": "Adjustment for immunodeficiency in the chance of an immune response before control is established.",
+    "clearance_level_log_odds_per_unit": "Change in log-odds per level unit for the chance of an immune response before control is established.",
+    "default_clearance_base_log_odds": "Baseline log-odds of an immune response before control is established. An event can lead to control or complete clearance.",
     "drug_activity_slow_clearance_multiplier": "Factor on the treatment response for an episode assigned a slow response.",
     "drug_activity_slow_clearance_probability": "Probability of a slow response when the model assigns a treatment response.",
     "drug_activity_to_bacteria_level_multiplier": "Converts combined antibiotic activity to a reduction in infection level before episode adjustments.",
@@ -144,18 +144,18 @@ SETTINGS = {
     "microbiome_majority_threshold": "Cut-off on the model resistance scale for classifying majority resistance in carriage.",
     "microbiome_resistance_transfer_probability_per_day": "Daily probability of exchange between an existing infection and carriage of the same organism.",
     "community_mechanism_reversion_multiplier": "Default factor on modelled resistance loss in the community.",
-    "community_profile_cache_retention": "Retention fraction for earlier observations when refreshing the community profile sample.",
-    "hospital_profile_cache_retention": "Retention fraction for earlier observations when refreshing the hospital profile sample.",
-    "hospital_resistance_prune_susceptible_percent": "Default percentage reduction in sampling weight for susceptible hospital profiles when resistant profiles are available.",
+    "community_profile_cache_retention": "Fraction of the community sample of resistance profiles retained at each update.",
+    "hospital_profile_cache_retention": "Fraction of the hospital sample of resistance profiles retained at each update.",
+    "hospital_resistance_prune_susceptible_percent": "Percentage reduction in the weight given to hospital strains without a recorded resistance mechanism when strains with a mechanism are available.",
     "run_pathway_hgt_multiplier": "Run-wide scaling factor for simulated horizontal gene transfer events.",
     "run_pathway_infection_de_novo_multiplier": "Run-wide factor on the emergence term in infection records.",
     "run_pathway_microbiome_acquisition_multiplier": "Run-wide factor used when assigning a resistance profile to newly acquired carriage.",
     "run_pathway_ratchet_enabled": "Switch for using recorded regional prevalence peaks in the non-human acquisition calculation.",
     "run_pathway_reversion_rate_multiplier": "Run-wide scaling factor for simulated resistance loss.",
     "carrier_resistance_inheritance_probability": "Probability of checking a new infection for resistance inherited from same-organism carriage.",
-    "local_mechanism_persistence_enabled": "Switch for including previously observed local profiles in the sampling calculation.",
-    "local_mechanism_persistence_max_sampling_probability": "Upper limit on the probability of drawing from retained local profiles.",
-    "local_mechanism_persistence_virtual_profile_mass": "Weight of the local archive in units of equivalent profile observations.",
+    "local_mechanism_persistence_enabled": "Whether to allow selection from the archive of local resistance profiles.",
+    "local_mechanism_persistence_max_sampling_probability": "Maximum probability of selecting a resistance profile from the local archive.",
+    "local_mechanism_persistence_virtual_profile_mass": "Weight given to the local archive, expressed as an equivalent number of observations of resistance profiles.",
     "majority_r_evolution_rate_per_day_when_drug_present": "Daily probability term for a recorded minority mechanism to become a majority during exposure.",
     "max_resistance_level": "Reference maximum used to normalise model resistance when calculating drug activity.",
     "mdr_tb_early_antibiotic_era_multiplier": "Factor on modelled MDR-TB acquisition probability from 1944 through 1965.",
@@ -260,14 +260,14 @@ for tier in ("moderate", "high", "very_high"):
 ORGANISM = {
     "acquisition_log_odds_baseline": "Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value.",
     "base_bacteria_level_change": "Daily change in infection level before host, syndrome and treatment adjustments.",
-    "community_human_reservoir_profile_probability": "Probability that a community infection draws its profile from the model’s human reservoir.",
+    "community_human_reservoir_profile_probability": "Probability that a community infection follows the route that samples resistance profiles from human infections.",
     "initial_infection_level": "Infection level assigned when a new episode begins.",
     "log_odds_hospital_acquired": "Adjustment to infection and carriage acquisition log-odds while in hospital.",
     "log_odds_microbiome_vs_infection": "Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists.",
     "max_level": "Upper bound on this organism’s simulated infection level.",
     "microbiome_clearance_probability_per_day": "Daily baseline probability that carriage of this organism ends.",
     "drug_cessation_probability": "Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors.",
-    "hospital_resistance_prune_susceptible_percent": "Percentage reduction in the weight of susceptible profiles in eligible hospital samples for this organism.",
+    "hospital_resistance_prune_susceptible_percent": "Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles.",
     "symptom_onset_base_log_odds": "Daily log-odds of symptom onset at the threshold level once the delay has elapsed.",
     "symptom_onset_threshold_level": "Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes.",
     "sepsis_baseline_log_odds": "Organism-specific daily sepsis onset intercept, replacing the general intercept.",
@@ -430,7 +430,7 @@ def describe(section: str, key: str, value: int | float | str) -> str:
         if key.endswith("_enhancement_multiplier"):
             return "Default contribution of this mechanism to the simulated resistance score where it applies."
         if "_enhancement_" in key:
-            return "Drug-class override for this mechanism’s contribution to the simulated resistance score (Appendix A.3)."
+            return "Class-specific value used in place of the default contribution of this mechanism to resistance (Appendix A.3)."
     elif group == "mechanism_reversion" and key.endswith("_reversion_rate"):
         return "Baseline daily loss term for the named mechanism in the model, before context adjustments."
     elif group.startswith("mechanisms_"):
@@ -438,7 +438,7 @@ def describe(section: str, key: str, value: int | float | str) -> str:
             return "Baseline coefficient in the model’s emergence calculation for this pair. The final event probability depends on context."
         match = re.search(r"_environmental_floor(?:_before_(\d{4}))?$", key)
         if match:
-            return f"Lower bound used for the non-human source in the profile model{period(match[1])}."
+            return f"Minimum probability of assigning this mechanism from an external source when selecting a resistance profile{period(match[1])}."
     elif group.startswith("hgt_from_") and key.startswith("hgt_prob_") and "_to_" in key:
         return "Base probability for this ordered pair in the model’s within-person transfer calculation (Section 9)."
     elif key in SETTINGS:
