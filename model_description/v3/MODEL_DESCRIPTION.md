@@ -1092,7 +1092,7 @@ For a treated episode, the default is to continue. A first consultation or new i
 | Ordinary non-severe community illness | ×0.10 on odds | Applies before drawing a routine candidate | Includes a symptomatic presentation without sepsis or a high-priority indication |
 | Hospitalised | +0.7 | About 2-fold higher odds | Inpatients have faster access to empiric treatment once infection is suspected |
 | Immunodeficiency | +0.2 | weak positive effect in isolation | Immunodeficiency alone is not usually a stand-alone treatment indication; symptoms, sepsis, test confirmation, and the constrained prophylaxis pool drive most starts |
-| No indication | −1.1 | Odds multiplier about 0.33 | Applies only in the absence of symptoms, sepsis and immunodeficiency. |
+| No indication | −0.85 | Odds multiplier about 0.43 | Applies only in the absence of symptoms, sepsis and immunodeficiency. |
 | Organism identified | +0.92 | Multiplies the candidate odds by about 2.5 | An active general episode must also have symptoms or sepsis. |
 | Already on an antibiotic | +0.18 | About 1.2 times the candidate odds | A separate check determines whether there is a clinical reason to change the current regimen. |
 
@@ -3058,7 +3058,7 @@ See: [§6.1 Treatment initiation](#61-treatment-initiation-deciding-to-start-ant
 | antibiotic_initiation_log_odds_sepsis | 9 |
 | antibiotic_initiation_multiplier_nonsevere_community | 0.1 |
 | antibiotic_initiation_log_odds_hospitalized | 0.7 |
-| antibiotic_initiation_log_odds_no_indication | -1.1 |
+| antibiotic_initiation_log_odds_no_indication | -0.85 |
 
 #### Drug Activity and Cessation
 
@@ -3379,30 +3379,30 @@ See: [§3.1 Community acquisition](#31-community-acquisition), [§4.2 Infection 
 
 | Bacteria | Baseline acquisition log-odds | Initial bacterial level | Daily change in level | Maximum level | Daily carriage clearance probability | Carriage vs infection log-odds adjustment | Daily probability of stopping treatment | Symptom onset threshold | Delay to symptoms (days) | Sepsis onset log-odds | Reversion rate without a mechanism (inactive) | Probability of sampling a human resistance profile in the community | Reduction in sampling weight for susceptible hospital strains (%) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| acinetobacter_baumannii | -17.6 | 0.01 | 0.55 | 5 | 0.1 | 7.6 | 0.0075 | 0.5 | 1 | -4 | 4e-4 | 0.3 | 75 |
+| acinetobacter_baumannii | -17.3 | 0.01 | 0.55 | 5 | 0.1 | 7.3 | 0.0075 | 0.5 | 1 | -4 | 4e-4 | 0.3 | 75 |
 | citrobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.08 | 9.8 | 0.0045 | 0.5 | 1 | -4.8 | 4e-4 | 0.35 | 65 |
 | enterobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.07 | 10.6 | 0.0045 | 0.5 | 1 | -1.3 | 4e-4 | 0.3 | 75 |
 | enterococcus_faecalis | -17.2 | 0.01 | 0.48 | 5 | 0.003 | 11 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.8 | 75 |
 | enterococcus_faecium | -17.5 | 0.01 | 0.48 | 5 | 0.008 | 8.5 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.8 | 75 |
 | escherichia_coli | -11.1 | 0.01 | 0.5 | 5 | 0.005 | 6.3 | 0.025 | 0.5 | 1 | -9 | 4e-4 | 0.75 | 50 |
-| klebsiella_pneumoniae | -14.5 | 0.01 | 0.52 | 5 | 0.03 | 7 | 0.0075 | 0.5 | 1 | -5 | 4e-4 | 0.45 | 75 |
+| klebsiella_pneumoniae | -14.3 | 0.01 | 0.52 | 5 | 0.03 | 6.8 | 0.0075 | 0.5 | 1 | -5 | 4e-4 | 0.45 | 75 |
 | morganella_spp. | -17.2 | 0.01 | 0.48 | 5 | 0.1 | 10 | 0.0045 | 0.5 | 1 | -5.9 | 4e-4 | 0.35 | 65 |
 | proteus_spp. | -16.1 | 0.01 | 0.5 | 5 | 0.08 | 8.5 | 0.0045 | 0.5 | 1 | -5 | 4e-4 | 0.35 | 65 |
 | serratia_spp. | -17.3 | 0.01 | 0.48 | 5 | 0.1 | 10 | 0.0045 | 0.5 | 1 | -1.5 | 4e-4 | 0.3 | 65 |
 | p_stuartii | -17.5 | 0.01 | 0.5 | 5 | 0.09 | 8.7 | 0.0045 | 0.75 | 1 | -10.5 | 4e-4 | 0.35 | 65 |
-| pseudomonas_aeruginosa | -15.6 | 0.01 | 0.55 | 5 | 0.12 | 7.3 | 0.0075 | 0.8 | 1 | -4 | 4e-4 | 0.3 | 75 |
+| pseudomonas_aeruginosa | -15.2 | 0.01 | 0.55 | 5 | 0.12 | 6.9 | 0.0075 | 0.8 | 1 | -4 | 4e-4 | 0.3 | 75 |
 | stenotrophomonas_maltophilia | -18 | 0.01 | 0.45 | 5 | 0.2 | 7 | 0.0045 | 0.9 | 2.5 | -6.1 | 4e-4 | 0.3 | 75 |
 | staphylococcus_aureus | -12.9 | 0.01 | 0.6 | 5 | 0.05 | 7.1 | 0.015 | 0.5 | 1 | -7.7 | 4e-4 | 0.8 | 65 |
 | staphylococcus_epidermidis | -16.7 | 0.01 | 0.35 | 4 | 0.002 | 13.5 | 0.0045 | 1 | 3 | -6.3 | 4e-4 | 0.5 | 65 |
-| streptococcus_pneumoniae | -12.4 | 0.01 | 0.6 | 5 | 0.05 | 7 | 0.015 | 0.5 | 1 | -9.3 | 4e-4 | 0.95 | 50 |
+| streptococcus_pneumoniae | -12.4 | 0.01 | 0.6 | 5 | 0.05 | 6.5 | 0.015 | 0.5 | 1 | -9.3 | 4e-4 | 0.95 | 50 |
 | salmonella_enterica_serovar_typhi | -17.3 | 0.01 | 0.45 | 5 | 0.003 | -8 | 0.0045 | 0.5 | 1 | -5.5 | 4e-4 | 0.95 | 20 |
 | salmonella_enterica_serovar_paratyphi_a | -16.1 | 0.01 | 0.45 | 5 | 0.15 | -1 | 0.0045 | 0.5 | 1 | -7.9 | 4e-4 | 0.75 | 20 |
 | invasive_non-typhoidal_salmonella_spp. | -17.1 | 0.01 | 0.5 | 5 | 0.12 | 3.2 | 0.0045 | 0.5 | 1 | -6.5 | 4e-4 | 0.3 | 65 |
-| shigella_spp. | -14.1 | 0.01 | 0.55 | 5 | 0.15 | -1.573 | 0.0045 | 0.5 | 1 | -27 | 4e-4 | 0.72 | 25 |
+| shigella_spp. | -14.1 | 0.01 | 0.55 | 5 | 0.15 | -1.573 | 0.0045 | 0.5 | 1 | -27 | 4e-4 | 0.6 | 25 |
 | neisseria_gonorrhoeae | -13.8 | 0.01 | 0.55 | 5 | 0.2 | 3 | 0.0045 | 0.5 | 1 | -50 | 4e-4 | 1 | 50 |
 | streptococcus_pyogenes | -14.4 | 0.01 | 0.7 | 5 | 0.08 | 8 | 0.015 | 0.5 | 1 | -4.5 | 4e-4 | 0.75 | 50 |
 | streptococcus_agalactiae | -15.9 | 0.01 | 0.52 | 5 | 0.06 | 10.2 | 0.015 | 0.5 | 1 | -2.1 | 4e-4 | 0.6 | 50 |
-| haemophilus_influenzae | -16.5 | 0.01 | 0.55 | 5 | 0.1 | 14 | 0.015 | 0.5 | 1 | -10 | 4e-4 | 0.65 | 50 |
+| haemophilus_influenzae | -16.2 | 0.01 | 0.55 | 5 | 0.1 | 12.3 | 0.015 | 0.5 | 1 | -10 | 4e-4 | 0.65 | 50 |
 | chlamydia_trachomatis | -13 | 0.01 | 0.25 | 5 | 0.2 | 4.2 | 0.007 | 0.8 | 1 | -17.1 | 4e-4 | 1 | 50 |
 | mycoplasma_genitalium | -12.1 | 0.01 | 0.28 | 5 | 0.18 | 4.7 | 0.0045 | 0.9 | 5 | -10.5 | 4e-4 | 1 | 50 |
 | vibrio_cholerae | -18.7 | 0.01 | 0.7 | 5 | 0.15 | 0.3 | 0.025 | 0.5 | 1 | -5 | 4e-4 | 0.3 | 50 |
@@ -3413,7 +3413,7 @@ See: [§3.1 Community acquisition](#31-community-acquisition), [§4.2 Infection 
 | campylobacter_jejuni | -12.1 | 0.01 | 0.52 | 5 | 0.12 | 1.415 | 0.015 | 0.5 | 1 | -19 | 4e-4 | 0.9 | 25 |
 | enterobacter_cloacae | -17.3 | 0.01 | 0.5 | 5 | 0.04 | 10.5 | 0.0045 | 0.5 | 1 | -2.2 | 4e-4 | 0.3 | 75 |
 | yersinia_enterocolitica | -16.6 | 0.01 | 0.45 | 5 | 0.25 | 5.5 | 0.0045 | 0.5 | 1 | -7.6 | 4e-4 | 0.3 | 50 |
-| moraxella_catarrhalis | -14.6 | 0.01 | 0.55 | 5 | 0.05 | 10.4 | 0.0045 | 2 | 1 | -12.5 | 4e-4 | 0.6 | 50 |
+| moraxella_catarrhalis | -14.6 | 0.01 | 0.55 | 5 | 0.05 | 9.2 | 0.0045 | 2 | 1 | -12.5 | 4e-4 | 0.6 | 50 |
 | treponema_pallidum | -12.7 | 0.01 | 0.18 | 5 | 0.35 | 5.5 | 0.0045 | 0.6 | 1 | -9.1 | 4e-4 | 1 | 50 |
 | bordetella_pertussis | -12.1 | 0.01 | 0.42 | 5 | 0.2 | 2.5 | 0.0075 | 0.5 | 1 | -6.5 | 4e-4 | 1 | 50 |
 | helicobacter_pylori | -13.2 | 0.01 | 0.2 | 5 | 0.001 | 6.65 | 0.005 | 1.5 | 30 | -500 | 4e-4 | 1 | 50 |
@@ -10339,7 +10339,7 @@ Starting a course, choosing a drug and assessing a response are separate decisio
 | `antibiotic_initiation_log_odds_already_on_drug` | `0.18` | Adjustment to initiation log-odds when a course is already active. |
 | `antibiotic_initiation_log_odds_hospitalized` | `0.7` | Adjustment to initiation log-odds in hospital. |
 | `antibiotic_initiation_log_odds_immunodeficiency` | `0.2` | Adjustment to initiation log-odds during immune deficiency. |
-| `antibiotic_initiation_log_odds_no_indication` | `-1.1` | Adjustment if ordinary symptoms, sepsis and immunodeficiency are all absent. |
+| `antibiotic_initiation_log_odds_no_indication` | `-0.85` | Adjustment if ordinary symptoms, sepsis and immunodeficiency are all absent. |
 | `antibiotic_initiation_log_odds_sepsis` | `9.0` | Sepsis term replacing the ordinary symptom and site terms for treatment initiation. |
 | `antibiotic_initiation_log_odds_symptomatic_infection` | `6.2` | Initiation log-odds contribution for symptoms in the absence of sepsis. |
 | `antibiotic_initiation_log_odds_test_identified` | `0.92` | Adjustment for identification relevant to the current treatment decision (§6.2). |
@@ -11826,7 +11826,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `acinetobacter_baumannii_acquisition_log_odds_baseline` | `-17.6` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `acinetobacter_baumannii_acquisition_log_odds_baseline` | `-17.3` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `acinetobacter_baumannii_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `acinetobacter_baumannii_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `acinetobacter_baumannii_community_mechanism_reversion_multiplier` | `3.0` | Organism-specific factor on modelled resistance loss in the community. |
@@ -11837,7 +11837,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `acinetobacter_baumannii_log_odds_elderly` | `1.5` | Replaces the default acquisition age term for the elderly group. |
 | `acinetobacter_baumannii_log_odds_hospital_acquired` | `5.6` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `acinetobacter_baumannii_log_odds_infant` | `0.5` | Replaces the default acquisition age term for the infant group. |
-| `acinetobacter_baumannii_log_odds_microbiome_vs_infection` | `7.6` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `acinetobacter_baumannii_log_odds_microbiome_vs_infection` | `7.3` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `acinetobacter_baumannii_log_odds_middle_age` | `0.8` | Replaces the default acquisition age term for the middle age group. |
 | `acinetobacter_baumannii_log_odds_preschool` | `-0.5` | Replaces the default acquisition age term for the preschool group. |
 | `acinetobacter_baumannii_log_odds_school` | `-0.8` | Replaces the default acquisition age term for the school group. |
@@ -12100,7 +12100,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `haemophilus_influenzae_acquisition_log_odds_baseline` | `-16.5` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `haemophilus_influenzae_acquisition_log_odds_baseline` | `-16.2` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `haemophilus_influenzae_africa_log_odds_infant` | `3.5` | Replaces the Africa acquisition age term for the infant group for this organism. |
 | `haemophilus_influenzae_africa_log_odds_preschool` | `2.5` | Replaces the Africa acquisition age term for the preschool group for this organism. |
 | `haemophilus_influenzae_africa_log_odds_school` | `1.5` | Replaces the Africa acquisition age term for the school group for this organism. |
@@ -12117,7 +12117,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `haemophilus_influenzae_log_odds_elderly` | `1.0` | Replaces the default acquisition age term for the elderly group. |
 | `haemophilus_influenzae_log_odds_hospital_acquired` | `3.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `haemophilus_influenzae_log_odds_infant` | `2.5` | Replaces the default acquisition age term for the infant group. |
-| `haemophilus_influenzae_log_odds_microbiome_vs_infection` | `14.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `haemophilus_influenzae_log_odds_microbiome_vs_infection` | `12.3` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `haemophilus_influenzae_log_odds_middle_age` | `-0.2` | Replaces the default acquisition age term for the middle age group. |
 | `haemophilus_influenzae_log_odds_preschool` | `1.5` | Replaces the default acquisition age term for the preschool group. |
 | `haemophilus_influenzae_log_odds_school` | `0.8` | Replaces the default acquisition age term for the school group. |
@@ -12180,7 +12180,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `klebsiella_pneumoniae_acquisition_log_odds_baseline` | `-14.5` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `klebsiella_pneumoniae_acquisition_log_odds_baseline` | `-14.3` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `klebsiella_pneumoniae_base_bacteria_level_change` | `0.52` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `klebsiella_pneumoniae_community_human_reservoir_profile_probability` | `0.45` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `klebsiella_pneumoniae_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
@@ -12188,7 +12188,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `klebsiella_pneumoniae_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `klebsiella_pneumoniae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `klebsiella_pneumoniae_log_odds_hospital_acquired` | `5.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
-| `klebsiella_pneumoniae_log_odds_microbiome_vs_infection` | `7.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `klebsiella_pneumoniae_log_odds_microbiome_vs_infection` | `6.8` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `klebsiella_pneumoniae_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `klebsiella_pneumoniae_microbiome_clearance_probability_per_day` | `0.03` | Daily baseline probability that carriage of this organism ends. |
 | `klebsiella_pneumoniae_sepsis_baseline_log_odds` | `-5.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
@@ -12267,7 +12267,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `moraxella_catarrhalis_log_odds_elderly` | `1.2` | Replaces the default acquisition age term for the elderly group. |
 | `moraxella_catarrhalis_log_odds_hospital_acquired` | `3.6` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `moraxella_catarrhalis_log_odds_infant` | `1.8` | Replaces the default acquisition age term for the infant group. |
-| `moraxella_catarrhalis_log_odds_microbiome_vs_infection` | `10.4` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `moraxella_catarrhalis_log_odds_microbiome_vs_infection` | `9.2` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `moraxella_catarrhalis_log_odds_middle_age` | `-0.3` | Replaces the default acquisition age term for the middle age group. |
 | `moraxella_catarrhalis_log_odds_preschool` | `1.0` | Replaces the default acquisition age term for the preschool group. |
 | `moraxella_catarrhalis_log_odds_school` | `0.3` | Replaces the default acquisition age term for the school group. |
@@ -12434,7 +12434,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `pseudomonas_aeruginosa_acquisition_log_odds_baseline` | `-15.6` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `pseudomonas_aeruginosa_acquisition_log_odds_baseline` | `-15.2` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `pseudomonas_aeruginosa_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `pseudomonas_aeruginosa_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `pseudomonas_aeruginosa_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
@@ -12442,7 +12442,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `pseudomonas_aeruginosa_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `pseudomonas_aeruginosa_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `pseudomonas_aeruginosa_log_odds_hospital_acquired` | `4.6` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
-| `pseudomonas_aeruginosa_log_odds_microbiome_vs_infection` | `7.3` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `pseudomonas_aeruginosa_log_odds_microbiome_vs_infection` | `6.9` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `pseudomonas_aeruginosa_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `pseudomonas_aeruginosa_microbiome_clearance_probability_per_day` | `0.12` | Daily baseline probability that carriage of this organism ends. |
 | `pseudomonas_aeruginosa_sepsis_baseline_log_odds` | `-4.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
@@ -12544,7 +12544,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `shigella_spp._asia_log_odds_school` | `2.2` | Replaces the Asia acquisition age term for the school group for this organism. |
 | `shigella_spp._asia_log_odds_young_adult` | `0.8` | Replaces the Asia acquisition age term for the young adult group for this organism. |
 | `shigella_spp._base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
-| `shigella_spp._community_human_reservoir_profile_probability` | `0.72` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
+| `shigella_spp._community_human_reservoir_profile_probability` | `0.60` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `shigella_spp._europe_log_odds_infant` | `-0.5` | Replaces the Europe acquisition age term for the infant group for this organism. |
 | `shigella_spp._europe_log_odds_middle_age` | `0.3` | Replaces the Europe acquisition age term for the middle age group for this organism. |
 | `shigella_spp._europe_log_odds_preschool` | `0.2` | Replaces the Europe acquisition age term for the preschool group for this organism. |
@@ -12666,7 +12666,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_pneumoniae_log_odds_elderly` | `1.2` | Replaces the default acquisition age term for the elderly group. |
 | `streptococcus_pneumoniae_log_odds_hospital_acquired` | `3.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `streptococcus_pneumoniae_log_odds_infant` | `1.7` | Replaces the default acquisition age term for the infant group. |
-| `streptococcus_pneumoniae_log_odds_microbiome_vs_infection` | `7.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `streptococcus_pneumoniae_log_odds_microbiome_vs_infection` | `6.5` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `streptococcus_pneumoniae_log_odds_middle_age` | `-0.1` | Replaces the default acquisition age term for the middle age group. |
 | `streptococcus_pneumoniae_log_odds_preschool` | `0.9` | Replaces the default acquisition age term for the preschool group. |
 | `streptococcus_pneumoniae_log_odds_school` | `0.2` | Replaces the default acquisition age term for the school group. |

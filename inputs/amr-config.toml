@@ -241,7 +241,7 @@ workers = "auto"
 "antibiotic_initiation_log_odds_already_on_drug" = 0.18
 "antibiotic_initiation_log_odds_hospitalized" = 0.7
 "antibiotic_initiation_log_odds_immunodeficiency" = 0.2
-"antibiotic_initiation_log_odds_no_indication" = -1.1
+"antibiotic_initiation_log_odds_no_indication" = -0.85
 # Sepsis replaces the ordinary symptom and site contributions.
 "antibiotic_initiation_log_odds_sepsis" = 9.0
 "antibiotic_initiation_log_odds_symptomatic_infection" = 6.2
@@ -1675,7 +1675,7 @@ workers = "auto"
 
 # Acinetobacter baumannii
 [parameters.organism_acinetobacter_baumannii]
-"acinetobacter_baumannii_acquisition_log_odds_baseline" = -17.6
+"acinetobacter_baumannii_acquisition_log_odds_baseline" = -17.3
 "acinetobacter_baumannii_base_bacteria_level_change" = 0.55
 "acinetobacter_baumannii_community_human_reservoir_profile_probability" = 0.3
 "acinetobacter_baumannii_community_mechanism_reversion_multiplier" = 3.0
@@ -1686,7 +1686,7 @@ workers = "auto"
 "acinetobacter_baumannii_log_odds_elderly" = 1.5
 "acinetobacter_baumannii_log_odds_hospital_acquired" = 5.6
 "acinetobacter_baumannii_log_odds_infant" = 0.5
-"acinetobacter_baumannii_log_odds_microbiome_vs_infection" = 7.6
+"acinetobacter_baumannii_log_odds_microbiome_vs_infection" = 7.3
 "acinetobacter_baumannii_log_odds_middle_age" = 0.8
 "acinetobacter_baumannii_log_odds_preschool" = -0.5
 "acinetobacter_baumannii_log_odds_school" = -0.8
@@ -1923,7 +1923,7 @@ workers = "auto"
 
 # Haemophilus influenzae
 [parameters.organism_haemophilus_influenzae]
-"haemophilus_influenzae_acquisition_log_odds_baseline" = -16.5
+"haemophilus_influenzae_acquisition_log_odds_baseline" = -16.2
 "haemophilus_influenzae_africa_log_odds_infant" = 3.5
 "haemophilus_influenzae_africa_log_odds_preschool" = 2.5
 "haemophilus_influenzae_africa_log_odds_school" = 1.5
@@ -1940,7 +1940,7 @@ workers = "auto"
 "haemophilus_influenzae_log_odds_elderly" = 1.0
 "haemophilus_influenzae_log_odds_hospital_acquired" = 3.0
 "haemophilus_influenzae_log_odds_infant" = 2.5
-"haemophilus_influenzae_log_odds_microbiome_vs_infection" = 14.0
+"haemophilus_influenzae_log_odds_microbiome_vs_infection" = 12.3
 "haemophilus_influenzae_log_odds_middle_age" = -0.2
 "haemophilus_influenzae_log_odds_preschool" = 1.5
 "haemophilus_influenzae_log_odds_school" = 0.8
@@ -1997,7 +1997,7 @@ workers = "auto"
 
 # Klebsiella pneumoniae
 [parameters.organism_klebsiella_pneumoniae]
-"klebsiella_pneumoniae_acquisition_log_odds_baseline" = -14.5
+"klebsiella_pneumoniae_acquisition_log_odds_baseline" = -14.3
 "klebsiella_pneumoniae_base_bacteria_level_change" = 0.52
 "klebsiella_pneumoniae_community_human_reservoir_profile_probability" = 0.45
 "klebsiella_pneumoniae_drug_cessation_probability" = 0.0075
@@ -2005,7 +2005,7 @@ workers = "auto"
 "klebsiella_pneumoniae_hospital_resistance_prune_susceptible_percent" = 75.0
 "klebsiella_pneumoniae_initial_infection_level" = 0.01
 "klebsiella_pneumoniae_log_odds_hospital_acquired" = 5.0
-"klebsiella_pneumoniae_log_odds_microbiome_vs_infection" = 7.0
+"klebsiella_pneumoniae_log_odds_microbiome_vs_infection" = 6.8
 "klebsiella_pneumoniae_max_level" = 5.0
 "klebsiella_pneumoniae_microbiome_clearance_probability_per_day" = 0.03
 "klebsiella_pneumoniae_sepsis_baseline_log_odds" = -5.0
@@ -2076,7 +2076,7 @@ workers = "auto"
 "moraxella_catarrhalis_log_odds_elderly" = 1.2
 "moraxella_catarrhalis_log_odds_hospital_acquired" = 3.6
 "moraxella_catarrhalis_log_odds_infant" = 1.8
-"moraxella_catarrhalis_log_odds_microbiome_vs_infection" = 10.4
+"moraxella_catarrhalis_log_odds_microbiome_vs_infection" = 9.2
 "moraxella_catarrhalis_log_odds_middle_age" = -0.3
 "moraxella_catarrhalis_log_odds_preschool" = 1.0
 "moraxella_catarrhalis_log_odds_school" = 0.3
@@ -2227,7 +2227,7 @@ workers = "auto"
 
 # Pseudomonas aeruginosa
 [parameters.organism_pseudomonas_aeruginosa]
-"pseudomonas_aeruginosa_acquisition_log_odds_baseline" = -15.6
+"pseudomonas_aeruginosa_acquisition_log_odds_baseline" = -15.2
 "pseudomonas_aeruginosa_base_bacteria_level_change" = 0.55
 "pseudomonas_aeruginosa_community_human_reservoir_profile_probability" = 0.3
 "pseudomonas_aeruginosa_drug_cessation_probability" = 0.0075
@@ -2235,7 +2235,7 @@ workers = "auto"
 "pseudomonas_aeruginosa_hospital_resistance_prune_susceptible_percent" = 75.0
 "pseudomonas_aeruginosa_initial_infection_level" = 0.01
 "pseudomonas_aeruginosa_log_odds_hospital_acquired" = 4.6
-"pseudomonas_aeruginosa_log_odds_microbiome_vs_infection" = 7.3
+"pseudomonas_aeruginosa_log_odds_microbiome_vs_infection" = 6.9
 "pseudomonas_aeruginosa_max_level" = 5.0
 "pseudomonas_aeruginosa_microbiome_clearance_probability_per_day" = 0.12
 "pseudomonas_aeruginosa_sepsis_baseline_log_odds" = -4.0
@@ -2329,7 +2329,7 @@ workers = "auto"
 "shigella_spp._asia_log_odds_school" = 2.2
 "shigella_spp._asia_log_odds_young_adult" = 0.8
 "shigella_spp._base_bacteria_level_change" = 0.55
-"shigella_spp._community_human_reservoir_profile_probability" = 0.72
+"shigella_spp._community_human_reservoir_profile_probability" = 0.60
 "shigella_spp._europe_log_odds_infant" = -0.5
 "shigella_spp._europe_log_odds_middle_age" = 0.3
 "shigella_spp._europe_log_odds_preschool" = 0.2
@@ -2442,7 +2442,7 @@ workers = "auto"
 "streptococcus_pneumoniae_log_odds_elderly" = 1.2
 "streptococcus_pneumoniae_log_odds_hospital_acquired" = 3.5
 "streptococcus_pneumoniae_log_odds_infant" = 1.7
-"streptococcus_pneumoniae_log_odds_microbiome_vs_infection" = 7.0
+"streptococcus_pneumoniae_log_odds_microbiome_vs_infection" = 6.5
 "streptococcus_pneumoniae_log_odds_middle_age" = -0.1
 "streptococcus_pneumoniae_log_odds_preschool" = 0.9
 "streptococcus_pneumoniae_log_odds_school" = 0.2
