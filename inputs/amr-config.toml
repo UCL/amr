@@ -1675,7 +1675,7 @@ workers = "auto"
 
 # Acinetobacter baumannii
 [parameters.organism_acinetobacter_baumannii]
-"acinetobacter_baumannii_acquisition_log_odds_baseline" = -18.0
+"acinetobacter_baumannii_acquisition_log_odds_baseline" = -17.6
 "acinetobacter_baumannii_base_bacteria_level_change" = 0.55
 "acinetobacter_baumannii_community_human_reservoir_profile_probability" = 0.3
 "acinetobacter_baumannii_community_mechanism_reversion_multiplier" = 3.0
@@ -1686,7 +1686,7 @@ workers = "auto"
 "acinetobacter_baumannii_log_odds_elderly" = 1.5
 "acinetobacter_baumannii_log_odds_hospital_acquired" = 5.6
 "acinetobacter_baumannii_log_odds_infant" = 0.5
-"acinetobacter_baumannii_log_odds_microbiome_vs_infection" = 8.0
+"acinetobacter_baumannii_log_odds_microbiome_vs_infection" = 7.6
 "acinetobacter_baumannii_log_odds_middle_age" = 0.8
 "acinetobacter_baumannii_log_odds_preschool" = -0.5
 "acinetobacter_baumannii_log_odds_school" = -0.8
@@ -1997,7 +1997,7 @@ workers = "auto"
 
 # Klebsiella pneumoniae
 [parameters.organism_klebsiella_pneumoniae]
-"klebsiella_pneumoniae_acquisition_log_odds_baseline" = -14.9
+"klebsiella_pneumoniae_acquisition_log_odds_baseline" = -14.5
 "klebsiella_pneumoniae_base_bacteria_level_change" = 0.52
 "klebsiella_pneumoniae_community_human_reservoir_profile_probability" = 0.45
 "klebsiella_pneumoniae_drug_cessation_probability" = 0.0075
@@ -2005,7 +2005,7 @@ workers = "auto"
 "klebsiella_pneumoniae_hospital_resistance_prune_susceptible_percent" = 75.0
 "klebsiella_pneumoniae_initial_infection_level" = 0.01
 "klebsiella_pneumoniae_log_odds_hospital_acquired" = 5.0
-"klebsiella_pneumoniae_log_odds_microbiome_vs_infection" = 7.4
+"klebsiella_pneumoniae_log_odds_microbiome_vs_infection" = 7.0
 "klebsiella_pneumoniae_max_level" = 5.0
 "klebsiella_pneumoniae_microbiome_clearance_probability_per_day" = 0.03
 "klebsiella_pneumoniae_sepsis_baseline_log_odds" = -5.0
@@ -2227,7 +2227,7 @@ workers = "auto"
 
 # Pseudomonas aeruginosa
 [parameters.organism_pseudomonas_aeruginosa]
-"pseudomonas_aeruginosa_acquisition_log_odds_baseline" = -16.0
+"pseudomonas_aeruginosa_acquisition_log_odds_baseline" = -15.6
 "pseudomonas_aeruginosa_base_bacteria_level_change" = 0.55
 "pseudomonas_aeruginosa_community_human_reservoir_profile_probability" = 0.3
 "pseudomonas_aeruginosa_drug_cessation_probability" = 0.0075
@@ -2235,7 +2235,7 @@ workers = "auto"
 "pseudomonas_aeruginosa_hospital_resistance_prune_susceptible_percent" = 75.0
 "pseudomonas_aeruginosa_initial_infection_level" = 0.01
 "pseudomonas_aeruginosa_log_odds_hospital_acquired" = 4.6
-"pseudomonas_aeruginosa_log_odds_microbiome_vs_infection" = 7.7
+"pseudomonas_aeruginosa_log_odds_microbiome_vs_infection" = 7.3
 "pseudomonas_aeruginosa_max_level" = 5.0
 "pseudomonas_aeruginosa_microbiome_clearance_probability_per_day" = 0.12
 "pseudomonas_aeruginosa_sepsis_baseline_log_odds" = -4.0
@@ -2451,7 +2451,7 @@ workers = "auto"
 "streptococcus_pneumoniae_max_level" = 5.0
 "streptococcus_pneumoniae_microbiome_clearance_probability_per_day" = 0.05
 "streptococcus_pneumoniae_pediatric_sepsis_log_odds" = 0.9  
-"streptococcus_pneumoniae_sepsis_baseline_log_odds" = -8.5
+"streptococcus_pneumoniae_sepsis_baseline_log_odds" = -9.3
 "streptococcus_pneumoniae_symptom_onset_base_log_odds" = 1.4
 "streptococcus_pneumoniae_symptom_onset_delay_days" = 1.0
 "streptococcus_pneumoniae_symptom_onset_threshold_level" = 0.5

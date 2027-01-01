@@ -2303,26 +2303,26 @@ The table below gives the intercepts for the **onset** rule in §4.3. They affec
 
 | Bacterium | Sepsis-onset baseline log-odds | Source of the baseline value |
 |-----------|-------------------------------:|----------------------|
-| *Acinetobacter baumannii* | -1.2 | Organism-specific value |
+| *Acinetobacter baumannii* | -4.0 | Organism-specific value |
 | *Citrobacter* spp. | -4.8 | Organism-specific value |
 | *Enterobacter* spp. | -1.3 | Organism-specific value |
 | *Enterococcus faecalis* | -0.8 | Organism-specific value |
 | *Enterococcus faecium* | -0.8 | Organism-specific value |
 | *Escherichia coli* | -9.0 | Organism-specific value |
-| *Klebsiella pneumoniae* | -5.5 | Organism-specific value |
+| *Klebsiella pneumoniae* | -5.0 | Organism-specific value |
 | *Morganella* spp. | -5.9 | Organism-specific value |
 | *Proteus* spp. | -5.0 | Organism-specific value |
 | *Serratia* spp. | -1.5 | Organism-specific value |
 | *Providencia stuartii* | -10.5 | Default for organisms without a specific value |
-| *Pseudomonas aeruginosa* | -1.3 | Organism-specific value |
+| *Pseudomonas aeruginosa* | -4.0 | Organism-specific value |
 | *Stenotrophomonas maltophilia* | -6.1 | Organism-specific value |
-| *Staphylococcus aureus* | -7.4 | Organism-specific value |
-| *Staphylococcus epidermidis* | -6.1 | Organism-specific value |
-| *Streptococcus pneumoniae* | -8.0 | Organism-specific value |
+| *Staphylococcus aureus* | -7.7 | Organism-specific value |
+| *Staphylococcus epidermidis* | -6.3 | Organism-specific value |
+| *Streptococcus pneumoniae* | -9.3 | Organism-specific value |
 | *Salmonella enterica* serovar Typhi | -5.5 | Organism-specific value |
 | *Salmonella enterica* serovar Paratyphi A | -7.9 | Organism-specific value |
 | Invasive non-typhoidal *Salmonella* spp. | -6.5 | Organism-specific value |
-| *Shigella* spp. | -24.0 | Organism-specific value |
+| *Shigella* spp. | -27.0 | Organism-specific value |
 | *Neisseria gonorrhoeae* | -50.0 | Applies only if disseminated. The ordinary local episode is excluded (§4.5). |
 | *Streptococcus pyogenes* | -4.5 | Organism-specific value |
 | *Streptococcus agalactiae* | -2.1 | Organism-specific value |
@@ -3379,22 +3379,22 @@ See: [§3.1 Community acquisition](#31-community-acquisition), [§4.2 Infection 
 
 | Bacteria | Baseline acquisition log-odds | Initial bacterial level | Daily change in level | Maximum level | Daily carriage clearance probability | Carriage vs infection log-odds adjustment | Daily probability of stopping treatment | Symptom onset threshold | Delay to symptoms (days) | Sepsis onset log-odds | Reversion rate without a mechanism (inactive) | Probability of sampling a human resistance profile in the community | Reduction in sampling weight for susceptible hospital strains (%) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| acinetobacter_baumannii | -18 | 0.01 | 0.55 | 5 | 0.1 | 8 | 0.0075 | 0.5 | 1 | -4 | 4e-4 | 0.3 | 75 |
+| acinetobacter_baumannii | -17.6 | 0.01 | 0.55 | 5 | 0.1 | 7.6 | 0.0075 | 0.5 | 1 | -4 | 4e-4 | 0.3 | 75 |
 | citrobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.08 | 9.8 | 0.0045 | 0.5 | 1 | -4.8 | 4e-4 | 0.35 | 65 |
 | enterobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.07 | 10.6 | 0.0045 | 0.5 | 1 | -1.3 | 4e-4 | 0.3 | 75 |
 | enterococcus_faecalis | -17.2 | 0.01 | 0.48 | 5 | 0.003 | 11 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.8 | 75 |
 | enterococcus_faecium | -17.5 | 0.01 | 0.48 | 5 | 0.008 | 8.5 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.8 | 75 |
 | escherichia_coli | -11.1 | 0.01 | 0.5 | 5 | 0.005 | 6.3 | 0.025 | 0.5 | 1 | -9 | 4e-4 | 0.75 | 50 |
-| klebsiella_pneumoniae | -14.9 | 0.01 | 0.52 | 5 | 0.03 | 7.4 | 0.0075 | 0.5 | 1 | -5 | 4e-4 | 0.45 | 75 |
+| klebsiella_pneumoniae | -14.5 | 0.01 | 0.52 | 5 | 0.03 | 7 | 0.0075 | 0.5 | 1 | -5 | 4e-4 | 0.45 | 75 |
 | morganella_spp. | -17.2 | 0.01 | 0.48 | 5 | 0.1 | 10 | 0.0045 | 0.5 | 1 | -5.9 | 4e-4 | 0.35 | 65 |
 | proteus_spp. | -16.1 | 0.01 | 0.5 | 5 | 0.08 | 8.5 | 0.0045 | 0.5 | 1 | -5 | 4e-4 | 0.35 | 65 |
 | serratia_spp. | -17.3 | 0.01 | 0.48 | 5 | 0.1 | 10 | 0.0045 | 0.5 | 1 | -1.5 | 4e-4 | 0.3 | 65 |
 | p_stuartii | -17.5 | 0.01 | 0.5 | 5 | 0.09 | 8.7 | 0.0045 | 0.75 | 1 | -10.5 | 4e-4 | 0.35 | 65 |
-| pseudomonas_aeruginosa | -16 | 0.01 | 0.55 | 5 | 0.12 | 7.7 | 0.0075 | 0.8 | 1 | -4 | 4e-4 | 0.3 | 75 |
+| pseudomonas_aeruginosa | -15.6 | 0.01 | 0.55 | 5 | 0.12 | 7.3 | 0.0075 | 0.8 | 1 | -4 | 4e-4 | 0.3 | 75 |
 | stenotrophomonas_maltophilia | -18 | 0.01 | 0.45 | 5 | 0.2 | 7 | 0.0045 | 0.9 | 2.5 | -6.1 | 4e-4 | 0.3 | 75 |
 | staphylococcus_aureus | -12.9 | 0.01 | 0.6 | 5 | 0.05 | 7.1 | 0.015 | 0.5 | 1 | -7.7 | 4e-4 | 0.8 | 65 |
 | staphylococcus_epidermidis | -16.7 | 0.01 | 0.35 | 4 | 0.002 | 13.5 | 0.0045 | 1 | 3 | -6.3 | 4e-4 | 0.5 | 65 |
-| streptococcus_pneumoniae | -12.4 | 0.01 | 0.6 | 5 | 0.05 | 7 | 0.015 | 0.5 | 1 | -8.5 | 4e-4 | 0.95 | 50 |
+| streptococcus_pneumoniae | -12.4 | 0.01 | 0.6 | 5 | 0.05 | 7 | 0.015 | 0.5 | 1 | -9.3 | 4e-4 | 0.95 | 50 |
 | salmonella_enterica_serovar_typhi | -17.3 | 0.01 | 0.45 | 5 | 0.003 | -8 | 0.0045 | 0.5 | 1 | -5.5 | 4e-4 | 0.95 | 20 |
 | salmonella_enterica_serovar_paratyphi_a | -16.1 | 0.01 | 0.45 | 5 | 0.15 | -1 | 0.0045 | 0.5 | 1 | -7.9 | 4e-4 | 0.75 | 20 |
 | invasive_non-typhoidal_salmonella_spp. | -17.1 | 0.01 | 0.5 | 5 | 0.12 | 3.2 | 0.0045 | 0.5 | 1 | -6.5 | 4e-4 | 0.3 | 65 |
@@ -11826,7 +11826,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `acinetobacter_baumannii_acquisition_log_odds_baseline` | `-18.0` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `acinetobacter_baumannii_acquisition_log_odds_baseline` | `-17.6` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `acinetobacter_baumannii_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `acinetobacter_baumannii_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `acinetobacter_baumannii_community_mechanism_reversion_multiplier` | `3.0` | Organism-specific factor on modelled resistance loss in the community. |
@@ -11837,7 +11837,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `acinetobacter_baumannii_log_odds_elderly` | `1.5` | Replaces the default acquisition age term for the elderly group. |
 | `acinetobacter_baumannii_log_odds_hospital_acquired` | `5.6` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `acinetobacter_baumannii_log_odds_infant` | `0.5` | Replaces the default acquisition age term for the infant group. |
-| `acinetobacter_baumannii_log_odds_microbiome_vs_infection` | `8.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `acinetobacter_baumannii_log_odds_microbiome_vs_infection` | `7.6` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `acinetobacter_baumannii_log_odds_middle_age` | `0.8` | Replaces the default acquisition age term for the middle age group. |
 | `acinetobacter_baumannii_log_odds_preschool` | `-0.5` | Replaces the default acquisition age term for the preschool group. |
 | `acinetobacter_baumannii_log_odds_school` | `-0.8` | Replaces the default acquisition age term for the school group. |
@@ -12180,7 +12180,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `klebsiella_pneumoniae_acquisition_log_odds_baseline` | `-14.9` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `klebsiella_pneumoniae_acquisition_log_odds_baseline` | `-14.5` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `klebsiella_pneumoniae_base_bacteria_level_change` | `0.52` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `klebsiella_pneumoniae_community_human_reservoir_profile_probability` | `0.45` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `klebsiella_pneumoniae_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
@@ -12188,7 +12188,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `klebsiella_pneumoniae_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `klebsiella_pneumoniae_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `klebsiella_pneumoniae_log_odds_hospital_acquired` | `5.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
-| `klebsiella_pneumoniae_log_odds_microbiome_vs_infection` | `7.4` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `klebsiella_pneumoniae_log_odds_microbiome_vs_infection` | `7.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `klebsiella_pneumoniae_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `klebsiella_pneumoniae_microbiome_clearance_probability_per_day` | `0.03` | Daily baseline probability that carriage of this organism ends. |
 | `klebsiella_pneumoniae_sepsis_baseline_log_odds` | `-5.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
@@ -12434,7 +12434,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `pseudomonas_aeruginosa_acquisition_log_odds_baseline` | `-16.0` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `pseudomonas_aeruginosa_acquisition_log_odds_baseline` | `-15.6` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `pseudomonas_aeruginosa_base_bacteria_level_change` | `0.55` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `pseudomonas_aeruginosa_community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `pseudomonas_aeruginosa_drug_cessation_probability` | `0.0075` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
@@ -12442,7 +12442,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `pseudomonas_aeruginosa_hospital_resistance_prune_susceptible_percent` | `75.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `pseudomonas_aeruginosa_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `pseudomonas_aeruginosa_log_odds_hospital_acquired` | `4.6` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
-| `pseudomonas_aeruginosa_log_odds_microbiome_vs_infection` | `7.7` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `pseudomonas_aeruginosa_log_odds_microbiome_vs_infection` | `7.3` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `pseudomonas_aeruginosa_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `pseudomonas_aeruginosa_microbiome_clearance_probability_per_day` | `0.12` | Daily baseline probability that carriage of this organism ends. |
 | `pseudomonas_aeruginosa_sepsis_baseline_log_odds` | `-4.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
@@ -12675,7 +12675,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `streptococcus_pneumoniae_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `streptococcus_pneumoniae_microbiome_clearance_probability_per_day` | `0.05` | Daily baseline probability that carriage of this organism ends. |
 | `streptococcus_pneumoniae_pediatric_sepsis_log_odds` | `0.9` | Extra sepsis onset log-odds for this organism after day 28 through age 18, added to the general age term. |
-| `streptococcus_pneumoniae_sepsis_baseline_log_odds` | `-8.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
+| `streptococcus_pneumoniae_sepsis_baseline_log_odds` | `-9.3` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `streptococcus_pneumoniae_symptom_onset_base_log_odds` | `1.4` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `streptococcus_pneumoniae_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `streptococcus_pneumoniae_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
