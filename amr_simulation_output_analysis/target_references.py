@@ -783,24 +783,3 @@ def source_notes(stem: str, *, table: bool = False, revised: bool = True,
                  if page == "13" else "Related evidence for interpretation and future comparisons")
         notes.append("<details><summary>" + label + "</summary>" + "".join(review) + "</details>")
     return notes
-
-
-def manual_section() -> str:
-    """The exact reference block tested against the committed manual."""
-    lines = [
-        "#### Sources by paper figure",
-        "",
-        "This list accompanies the HTML figure footnotes. The studies listed as review "
-        "evidence inform proposed comparisons only. They do not change the published "
-        "values in the frozen V3 input files. The register identifies judgement-based "
-        "entries and gaps in the older evidence. T2 denotes Supplementary Table S2.",
-        "",
-    ]
-    for pages, topic, description, keys in GROUPS:
-        refs = []
-        for key in keys.split():
-            title, url = SOURCES[key]
-            refs.append(f"[{title}]({url})")
-        labels = ", ".join(pages.split())
-        lines.append(f"- **{labels} · {topic}.** {description} " + " · ".join(refs))
-    return "\n".join(lines)

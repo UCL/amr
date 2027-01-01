@@ -8,10 +8,11 @@ or changes how the calibration summary is scored.
 
 The [Stage 5A(ii) review](calibration/v3/Stage_5A_ii.html) and [incidence
 register](calibration/v3/stage_5a_ii.json) separate symptomatic illness from
-acquisition. Section 12.1 of the V3 manual lists the sources alongside the
-corresponding paper figure numbers. For future targets update the reference
-groups in `amr_simulation_output_analysis/target_references.py` and refresh
-the manual block using its `manual_section()` function.
+acquisition. For new targets, update the sources and figure groups in
+`amr_simulation_output_analysis/target_references.py`. Edit the explanations in
+[manual section 12.1](../model_description/v3/MODEL_DESCRIPTION.md#sources-by-paper-figure)
+in context. Keep the figure groups and citations in the same order as the register.
+Check both with `python -m unittest amr_simulation_output_analysis.test_target_references`.
 
 Use after structural development. Record the commit, resolved settings, calendar window, run IDs and random seeds for every comparison. This is a work list. The comparisons below have been deferred.
 
