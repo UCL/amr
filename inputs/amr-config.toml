@@ -1389,7 +1389,7 @@ workers = "auto"
 
 # Syndrome 1 · Urinary tract / genitourinary
 [parameters.syndrome_01_urinary_tract]
-"syndrome_1_bacteria_growth_multiplier" = 1.0
+"syndrome_1_bacteria_growth_multiplier" = 0.70
 "syndrome_1_empiric_drug_amikacin_score" = 4.92
 "syndrome_1_empiric_drug_amoxicillin_clavulanate_score" = 7.7
 "syndrome_1_empiric_drug_amoxicillin_score" = 1.232
@@ -1561,7 +1561,7 @@ workers = "auto"
 
 # Syndrome 7 · Gastrointestinal
 [parameters.syndrome_07_gastrointestinal]
-"syndrome_7_bacteria_growth_multiplier" = 1.1
+"syndrome_7_bacteria_growth_multiplier" = 0.85
 # Provisional empirical GI mix when a decision to prescribe has already been made.
 "syndrome_7_empiric_drug_amoxicillin_clavulanate_score" = 1.0
 "syndrome_7_empiric_drug_amoxicillin_score" = 0.95
@@ -1675,7 +1675,7 @@ workers = "auto"
 
 # Acinetobacter baumannii
 [parameters.organism_acinetobacter_baumannii]
-"acinetobacter_baumannii_acquisition_log_odds_baseline" = -17.3
+"acinetobacter_baumannii_acquisition_log_odds_baseline" = -17.1
 "acinetobacter_baumannii_base_bacteria_level_change" = 0.55
 "acinetobacter_baumannii_community_human_reservoir_profile_probability" = 0.3
 "acinetobacter_baumannii_community_mechanism_reversion_multiplier" = 3.0
@@ -1686,7 +1686,7 @@ workers = "auto"
 "acinetobacter_baumannii_log_odds_elderly" = 1.5
 "acinetobacter_baumannii_log_odds_hospital_acquired" = 5.6
 "acinetobacter_baumannii_log_odds_infant" = 0.5
-"acinetobacter_baumannii_log_odds_microbiome_vs_infection" = 7.3
+"acinetobacter_baumannii_log_odds_microbiome_vs_infection" = 7.1
 "acinetobacter_baumannii_log_odds_middle_age" = 0.8
 "acinetobacter_baumannii_log_odds_preschool" = -0.5
 "acinetobacter_baumannii_log_odds_school" = -0.8
@@ -1900,7 +1900,7 @@ workers = "auto"
 
 # Escherichia coli
 [parameters.organism_escherichia_coli]
-"escherichia_coli_acquisition_log_odds_baseline" = -11.1
+"escherichia_coli_acquisition_log_odds_baseline" = -10.6
 "escherichia_coli_base_bacteria_level_change" = 0.5
 "escherichia_coli_community_human_reservoir_profile_probability" = 0.75
 "escherichia_coli_drug_cessation_probability" = 0.025
@@ -1909,7 +1909,7 @@ workers = "auto"
 "escherichia_coli_log_odds_elderly" = 0.9
 "escherichia_coli_log_odds_hospital_acquired" = 4.0
 "escherichia_coli_log_odds_infant" = 0.6
-"escherichia_coli_log_odds_microbiome_vs_infection" = 6.3
+"escherichia_coli_log_odds_microbiome_vs_infection" = 5.8
 "escherichia_coli_log_odds_middle_age" = 0.2
 "escherichia_coli_log_odds_preschool" = -0.1
 "escherichia_coli_log_odds_school" = -0.2
@@ -1982,13 +1982,13 @@ workers = "auto"
 
 # Invasive non-typhoidal salmonella spp.
 [parameters.organism_invasive_non_typhoidal_salmonella_spp]
-"invasive_non-typhoidal_salmonella_spp._acquisition_log_odds_baseline" = -17.1
+"invasive_non-typhoidal_salmonella_spp._acquisition_log_odds_baseline" = -18.35
 "invasive_non-typhoidal_salmonella_spp._base_bacteria_level_change" = 0.5
 "invasive_non-typhoidal_salmonella_spp._community_human_reservoir_profile_probability" = 0.3
 "invasive_non-typhoidal_salmonella_spp._hospital_resistance_prune_susceptible_percent" = 65.0
 "invasive_non-typhoidal_salmonella_spp._initial_infection_level" = 0.01
 "invasive_non-typhoidal_salmonella_spp._log_odds_hospital_acquired" = 3.5
-"invasive_non-typhoidal_salmonella_spp._log_odds_microbiome_vs_infection" = 3.2
+"invasive_non-typhoidal_salmonella_spp._log_odds_microbiome_vs_infection" = 4.45
 "invasive_non-typhoidal_salmonella_spp._max_level" = 5.0
 "invasive_non-typhoidal_salmonella_spp._microbiome_clearance_probability_per_day" = 0.12
 "invasive_non-typhoidal_salmonella_spp._sepsis_baseline_log_odds" = -6.5
@@ -1997,7 +1997,7 @@ workers = "auto"
 
 # Klebsiella pneumoniae
 [parameters.organism_klebsiella_pneumoniae]
-"klebsiella_pneumoniae_acquisition_log_odds_baseline" = -14.3
+"klebsiella_pneumoniae_acquisition_log_odds_baseline" = -14.15
 "klebsiella_pneumoniae_base_bacteria_level_change" = 0.52
 "klebsiella_pneumoniae_community_human_reservoir_profile_probability" = 0.45
 "klebsiella_pneumoniae_drug_cessation_probability" = 0.0075
@@ -2005,7 +2005,7 @@ workers = "auto"
 "klebsiella_pneumoniae_hospital_resistance_prune_susceptible_percent" = 75.0
 "klebsiella_pneumoniae_initial_infection_level" = 0.01
 "klebsiella_pneumoniae_log_odds_hospital_acquired" = 5.0
-"klebsiella_pneumoniae_log_odds_microbiome_vs_infection" = 6.8
+"klebsiella_pneumoniae_log_odds_microbiome_vs_infection" = 6.65
 "klebsiella_pneumoniae_max_level" = 5.0
 "klebsiella_pneumoniae_microbiome_clearance_probability_per_day" = 0.03
 "klebsiella_pneumoniae_sepsis_baseline_log_odds" = -5.0
@@ -2227,7 +2227,7 @@ workers = "auto"
 
 # Pseudomonas aeruginosa
 [parameters.organism_pseudomonas_aeruginosa]
-"pseudomonas_aeruginosa_acquisition_log_odds_baseline" = -15.2
+"pseudomonas_aeruginosa_acquisition_log_odds_baseline" = -15.0
 "pseudomonas_aeruginosa_base_bacteria_level_change" = 0.55
 "pseudomonas_aeruginosa_community_human_reservoir_profile_probability" = 0.3
 "pseudomonas_aeruginosa_drug_cessation_probability" = 0.0075
@@ -2235,7 +2235,7 @@ workers = "auto"
 "pseudomonas_aeruginosa_hospital_resistance_prune_susceptible_percent" = 75.0
 "pseudomonas_aeruginosa_initial_infection_level" = 0.01
 "pseudomonas_aeruginosa_log_odds_hospital_acquired" = 4.6
-"pseudomonas_aeruginosa_log_odds_microbiome_vs_infection" = 6.9
+"pseudomonas_aeruginosa_log_odds_microbiome_vs_infection" = 6.7
 "pseudomonas_aeruginosa_max_level" = 5.0
 "pseudomonas_aeruginosa_microbiome_clearance_probability_per_day" = 0.12
 "pseudomonas_aeruginosa_sepsis_baseline_log_odds" = -4.0
@@ -2468,7 +2468,7 @@ workers = "auto"
 "streptococcus_pyogenes_max_level" = 5.0
 "streptococcus_pyogenes_microbiome_clearance_probability_per_day" = 0.08
 "streptococcus_pyogenes_non_sepsis_infection_death_log_odds" = 1.0
-"streptococcus_pyogenes_sepsis_baseline_log_odds" = -4.5
+"streptococcus_pyogenes_sepsis_baseline_log_odds" = -6.0
 "streptococcus_pyogenes_symptom_onset_base_log_odds" = 0.85
 "streptococcus_pyogenes_symptom_onset_delay_days" = 1.0
 "streptococcus_pyogenes_symptom_onset_threshold_level" = 0.5
