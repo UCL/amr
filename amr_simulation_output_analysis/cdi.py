@@ -1,4 +1,4 @@
-"""Clinical CDI surveillance and drug exposure in the standard V3 snapshot."""
+"""Clinical CDI surveillance and drug exposure in the standard snapshot."""
 from typing import TextIO
 
 import pandas as pd
@@ -122,6 +122,6 @@ def write_summary(handle: TextIO, frame: pd.DataFrame):
             if i == 1:
                 line("  Individual drugs")
             if i == 1+len(DRUGS):
-                line("  Drug classes (V3 codes)")
+                line("  Drug classes (model codes)")
             if exposed or cases or i <= 0:
                 line(f"    {name:<36} {cases:>9,} {exposed:>16,} {_rate(cases,exposed):>13}")

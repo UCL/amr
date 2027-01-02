@@ -12,7 +12,7 @@ HALF_WIDTH = {"complete": 20, "partial": 30}
 GREYS = {"complete": "#969696", "partial": "#cecece"}
 
 # The v2 register supplies the <0.15 flags for the original drugs. Its
-# frozen axes predate nalidixic acid. These are its qualifying V3 organisms,
+# frozen axes predate nalidixic acid. These are its qualifying organisms,
 # checked against the complete TOML matrix in test_figure_2_references.py.
 NALIDIXIC = frozenset("""
     campylobacter_jejuni citrobacter_spp. enterobacter_cloacae enterobacter_spp.

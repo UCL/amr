@@ -2132,7 +2132,7 @@ def _comparison_drugs(table):
 
 
 def _f2_class_comparisons(runs: list[dict], mode: str, *, setting=False) -> pd.DataFrame:
-    """Use all eligible V3 infection-days for the main parts. Keep setting panels separate."""
+    """Use all eligible infection-days for the main parts. Keep setting panels separate."""
     reviewed = not setting and bool(runs) and all(
         run.get("meta", {}).get("summary_reference_set") == "amr.v3.summary.v2" for run in runs
     )
@@ -3466,7 +3466,7 @@ _DEATH_SHADES = {
 
 
 def _reference_ranges(agg):
-    """Use the supplied range register, or the verified V3 register on the worker."""
+    """Use the supplied range register, or the verified register on the worker."""
     register = agg.get("calibration_target_ranges")
     if register is None and agg.get("meta", {}).get("summary_reference_set") == "amr.v3.summary.v2":
         register = load_reference_ranges(load_report_inputs())

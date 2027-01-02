@@ -1,4 +1,4 @@
-"""Headline-scope death partitions from verified V3 Full rows or a versioned companion."""
+"""Headline-scope death partitions from verified Full CSV rows or a versioned companion."""
 
 from __future__ import annotations
 
@@ -233,7 +233,7 @@ def load_scoped_death_sidecar(
     chunk_size: int = 512,
     exact_full: bool = False,
 ) -> tuple[Optional[pd.DataFrame], Optional[str]]:
-    """Validate the companion and require exact cell agreement for verified native V3."""
+    """Validate the companion and require exact cell agreement for verified native output."""
 
     if simulation_csv_path is None:
         return None, "compatible Full artifact path is unknown"

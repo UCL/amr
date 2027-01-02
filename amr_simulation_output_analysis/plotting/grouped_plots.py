@@ -92,7 +92,7 @@ def create_grouped_plots(df, config=None, run_identifier: Optional[str] = None):
         rows = next(iter(policy_rows.values()))
         return _render_grouped_plots(df.loc[rows].reset_index(drop=True), config, run_identifier)
 
-    # Stacked areas require a single history. Keep the V1 policy folders
+    # Stacked areas require a single history. Keep the legacy policy folders
     # for these figures and overlay the other figures at the usual path.
     stacked = {5, 8, 9}
     enabled = {i for i in range(1, 13) if getattr(config, f"create_grouped_figure_{i}")}
@@ -463,7 +463,7 @@ def _draw(df, config, run_identifier, size, savefig, policy_rows=(), *, before_l
                 current_sepsis_col = f"{bacteria_name}_number_with_sepsis"
                 
                 if all(c in df.columns for c in [current_infected_col, current_sepsis_col]):
-                    # Keep the V1 proxy. End-of-day sepsis flags can include
+                    # Keep the legacy proxy. End-of-day sepsis flags can include
                     # fading infections absent from the active infection count.
                     difference = df[current_infected_col] - df[current_sepsis_col]
                     onset_ratio = safe_divide(df[col], difference.where(difference > 0))

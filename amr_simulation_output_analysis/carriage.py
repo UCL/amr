@@ -1,4 +1,4 @@
-"""Stage 5A(vi) reporting layer for V3 carriage and resistant carriage.
+"""Stage 5A(vi) reporting layer for carriage and resistant carriage.
 
 The historical v2 inputs remain immutable. The review changes the comparison
 points in the current summary. Ranges and S2 proxies never enter the score.
@@ -84,7 +84,7 @@ def reviewed_registry(frame):
         selected = mask & names.eq(organism)
         table.loc[selected, ["central_value", "plausible_lower", "plausible_upper"]] = np.array(points) / 100
         table.loc[selected, "range_method"] = "Stage 5A(vi) all-age judgement range"
-        table.loc[selected, "rationale"] = "See V3 model description section 12.1 and Figure 5."
+        table.loc[selected, "rationale"] = "See the AMR model description section 12.1 and Figure 5."
         table.loc[selected, "source_id"] = "carriage_review_5avi_v1"
         table.loc[selected, "last_reviewed"] = "2026-12-30"
         table.loc[selected, "target_set_version"] = "5Avi-v1"

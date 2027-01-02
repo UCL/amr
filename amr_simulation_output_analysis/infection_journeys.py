@@ -1,4 +1,4 @@
-"""Render a sampled AMR V3 infection journey CSV as a self-contained HTML file.
+"""Render a sampled AMR infection journey CSV as a self-contained HTML file.
 
 Run with Python 3.10 or later. No pandas, server or network access is needed.
 """
@@ -185,7 +185,10 @@ def load_journeys(source: Path) -> dict:
         schema = next((name for name, fields in DAY_FIELDS.items()
                        if reader.fieldnames == META + CASE + fields), None)
         if schema is None:
-            raise ValueError("expected an optional V3 journey CSV, not the aggregate summary or V1 log")
+            raise ValueError(
+                "Expected an infection journey CSV. Aggregate summaries and logs "
+                "from the earlier engine are unsupported."
+            )
         for line, raw in enumerate(reader, 2):
             try:
                 if None in raw or None in raw.values() or raw["schema"] != schema:

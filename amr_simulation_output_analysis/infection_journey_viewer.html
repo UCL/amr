@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Infection journeys · AMR V3</title>
+<title>Infection journeys · AMR</title>
 <style>
 :root{--ink:#142f43;--soft:#516778;--teal:#006e69;--edge:#d4e1e6;--navy:#103346;--paper:#fff;--sky:#e9f5f6}
 *{box-sizing:border-box}
@@ -69,7 +69,7 @@ details p{max-width:1050px;margin:12px 0}footer{margin:15px 0 25px;font-size:12p
 @media(max-width:760px){.bioHead .subtle{flex-basis:100%;order:3}.bioHead div:first-child{flex:1}.bioBody{padding:0 10px 10px}.bioHead{padding:9px}.bioBody .statbar{grid-template-columns:repeat(2,1fr)}}
 @media print{.bioHead{position:static;color:var(--navy);background:white}#model details[open]{display:block}#history button{display:block}#model .wideBox{overflow:visible}.bioBody td,.bioBody th{font-size:10px;padding:4px}#model{break-before:page}#model>details{break-inside:avoid}}
 </style></head>
-<body><header><div><div><div class="eyebrow">AMR &nbsp; / &nbsp; V3 &nbsp; · &nbsp; Clinical review</div><h1>Infection journeys</h1></div><p id="run"></p></div></header>
+<body><header><div><div><div class="eyebrow">AMR &nbsp; · &nbsp; Clinical review</div><h1>Infection journeys</h1></div><p id="run"></p></div></header>
 <main>
 <p class="panel callout" id="loading" role="status">Opening the saved journeys…</p>
 <div class="panel tools">
@@ -131,16 +131,16 @@ details p{max-width:1050px;margin:12px 0}footer{margin:15px 0 25px;font-size:12p
 </div>
 <details class="panel"><summary>How to read these journeys and their limits</summary>
 <p>Each journey follows one newly acquired simulated infection. Day 0 is its acquisition day. Every eligible episode has the same chance of selection within the requested window and optional filters. Short and unresolved infections are included. Filtering this sample changes which cases you see.</p>
-<p>From v3.3, admission shows the pathway that actually placed the person in hospital. It may relate to another illness. The assessment line distinguishes a scheduled review, current contact and access without a consultation. Deferral leaves the response check due if the illness and treatment continue. In v3.4 a late AST result appears on the day it arrives, including during follow-up. An antibiotic stopped on review after recovery is labelled separately.</p>
+<p>From journey format v3.3, admission shows the pathway that actually placed the person in hospital. It may relate to another illness. The assessment line distinguishes a scheduled review, current contact and access without a consultation. Deferral leaves the response check due if the illness and treatment continue. In format v3.4 a late AST result appears on the day it arrives, including during follow-up. An antibiotic stopped on review after recovery is labelled separately.</p>
 <p>The chart shows the level after the daily update, except on death days when the last available state precedes removal. Symptoms can resolve while bacteria remain. The onset threshold permits a symptom draw. Passing it does not guarantee symptoms. Severe symptoms require current symptoms and a level above the case threshold.</p>
 <p>Care and prescribing happen before the day's tests and level update. A new result can guide prescribing from the next day. AST means antimicrobial susceptibility testing. ID marks the first recorded identification. A plus sign marks a recorded course start. Recorded clinical evidence of blood involvement can outlast the biological event. An infection acquired today was absent during treatment selection. The review snapshot describes information available before the day's decisions, even when no prescription was made. An amber sepsis marker means sepsis was present before care but had resolved by observation.</p>
-<p>The current episode link records whether an antibiotic is being used for this infection. The original indication can differ if a drug was already being taken. Removing a link can leave treatment running for another reason. After clearance, follow-up shows person-level observations and any outstanding laboratory report. Follow-up cannot establish whether a later course treats a new episode. The older v3.1 logs lack indication and decision-time observations.</p>
+<p>The current episode link records whether an antibiotic is being used for this infection. The original indication can differ if a drug was already being taken. Removing a link can leave treatment running for another reason. After clearance, follow-up shows person-level observations and any outstanding laboratory report. Follow-up cannot establish whether a later course treats a new episode. The older logs in format v3.1 lack indication and decision-time observations.</p>
 <p>Antibiotics describe all current courses in the person, including those for other infections. Drug reduction is the contribution to this episode's level update. Residual drug may still act after a course stops. The model assigns the clearance route. Drug-assisted clearance alone cannot establish what would have happened without treatment.</p>
-<p>From v3.5 onwards, the three model-state sections explain exposure, resistance and the level update. The treatment assessment day is the earliest scheduled day, counted from acquisition. Illness, continued treatment and access determine whether the check takes place. A replacement can give the episode a different reference level and assessment day. A positive AST flag is a reported result from an earlier sample and may differ from current resistance. The immune draw and the transition to control are distinct events.</p>
+<p>From journey format v3.5 onwards, the three model-state sections explain exposure, resistance and the level update. The treatment assessment day is the earliest scheduled day, counted from acquisition. Illness, continued treatment and access determine whether the check takes place. A replacement can give the episode a different reference level and assessment day. A positive AST flag is a reported result from an earlier sample and may differ from current resistance. The immune draw and the transition to control are distinct events.</p>
 <p>On a clearance day the graph shows zero closing level. Sepsis, contact and test observations are taken before the record is removed. Fading episodes can regain activity. Follow-up covers up to seven days after complete clearance, with no further measurements of the original infection. A death is the person's recorded outcome and may have a different cause. Follow-up never merges a fresh infection into the old one.</p>
 <p>Reported positive drugs refer to the frozen AST panel with the model’s reporting errors. This is a simulation flag, not a clinical breakpoint interpretation. A result first available on the clearance day may appear here even when the aggregate cascade has already closed the episode.</p><p id="provenance"></p>
 </details>
-<footer>Simulated histories for research review · AMR V3 · Standalone file</footer>
+<footer>Simulated histories for research review · AMR · Standalone file</footer>
 </main>
 <script id="data" type="application/json">__JOURNEY_DATA__</script>
 <script>

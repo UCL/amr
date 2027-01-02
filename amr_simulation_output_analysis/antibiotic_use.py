@@ -33,7 +33,7 @@ WHO_CLASSES = {
 }
 
 # WHO AWaRe 2025 / WHO Antibiotics Portal. Fosfomycin has an oral UTI role.
-# V3 does not give a route for minocycline. Show its contribution separately.
+# The model does not give a route for minocycline. Show its contribution separately.
 AWARE = {
     "Access": """
         sulfanilamide penicillin_g ampicillin amoxicillin flucloxacillin

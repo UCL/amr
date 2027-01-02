@@ -1868,7 +1868,7 @@ def create_mean_mic_by_drug_plots(df: pd.DataFrame, config: PlotConfig) -> None:
         bacteria_names = bacteria_list_all
     
     # Read measured MIC sums only. A drug-selection score is a different
-    # quantity and its v3 compatibility fields contain no measurements.
+    # quantity and its compatibility fields contain no measurements.
     all_drugs_all = sorted({
         col.split('_sum_mic_', 1)[1] for col in df.columns if '_sum_mic_' in col
     })
@@ -5608,7 +5608,7 @@ def create_death_rate_by_bacteria_plots(config: PlotConfig, data_cache: DataCach
         if not death_rate.notna().any():
             logger.info("No finite rates for %s, skipping plot", bacteria)
             continue
-        # The v3 Full S75-S78 fields are compatibility zeros, not observations.
+        # The Full CSV S75-S78 fields are compatibility zeros, not observations.
         # Retain the all-zero skip while supporting historical non-zero series.
         if death_rate.max() == 0:
             logger.info("No non-zero death rates for %s, skipping plot", bacteria)

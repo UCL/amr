@@ -266,7 +266,7 @@ CROSS_RESISTANCE_CLASS_OVERRIDES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
 )
 
 def _consumption_classes(reference_classes: list[dict]) -> list[dict]:
-    """Keep V1 target keys and values intact while counting eligible V3 drugs."""
+    """Keep frozen target keys and values intact while counting eligible drugs."""
     classes = []
     for entry in reference_classes:
         drugs = [drug for drug in entry["drugs"] if drug not in TOPICAL_ONLY_DRUGS]
@@ -1704,7 +1704,7 @@ def _compute_population_scale(year_df: pd.DataFrame, world_population: Optional[
     return float(world_population / avg_population)
 
 
-# The V3 prescribing reserve flag overlaps the consumption classes. Keep this
+# The model's prescribing reserve flag overlaps the consumption classes. Keep this
 # order aligned with DRUG_RESERVE in src/engine_v3/treatment.rs.
 RESERVE_DRUG_SLUGS = (
     "meropenem", "meropenem_vaborbactam", "imipenem_c", "ertapenem",
@@ -4673,7 +4673,7 @@ def generate_calibration_summary(
                      "and review-informed plausible ranges have different meanings. See the paper figure notes.\n")
         if targets.references is not None:
             handle.write("The AMR model has not been scientifically calibrated.\n"
-                         "For complete V3 runs, see the Paper 1 calibration review at the end.\n")
+                         "For complete AMR runs, see the Paper 1 calibration review at the end.\n")
         handle.write(f"Simulation source CSV: {simulation_csv_path}\n")
         if targets.references is not None:
             handle.write(f"Summary reference set: {targets.references.definition}\n")
@@ -5264,9 +5264,10 @@ def generate_calibration_summary(
         )
         handle.write(
             "\n(6) Carriage prevalence uses closing carrier-days divided by living person-days.\n"
-            "    The Stage 5A(vi) comparisons are all-age judgements. See Figure 5 and the V3\n"
-            "    model description for ranges, sources and differences in sampling. Legionella\n"
-            "    has no numerical reference estimate. Four established STIs are reported separately.\n"
+            "    The Stage 5A(vi) comparisons are all-age judgements. See Figure 5 and the\n"
+            "    AMR model description for ranges, sources and differences in sampling.\n"
+            "    Legionella has no numerical reference estimate. Four established STIs are\n"
+            "    reported separately.\n"
             "    Any resistant carriage across species assumes independence. The estimate is\n"
             "    approximate because co-carriage is unknown. It is excluded from calibration.\n"
             "    Drug-specific resistance uses the previous day's closing carrier counts to\n"
@@ -5310,7 +5311,7 @@ def generate_calibration_summary(
             "     from the README. Fifteen former prevalence targets were withdrawn. Where\n"
             "     no value is assigned, the reference is missing. Three T. pallidum zeros\n"
             "     are explicit structural priors.\n"
-            "     V3 excludes topical-only retapamulin from drug use and resistance comparisons.\n"
+            "     Drug use and resistance comparisons exclude topical-only retapamulin.\n"
             "     Fusidic acid represents systemic use.\n"
             "     Inf sim (%) measures active-infection person-days with any_r > 0. Avg target\n"
             "     (%) is a conditional model-scale level among positives. Flags distinguish\n"

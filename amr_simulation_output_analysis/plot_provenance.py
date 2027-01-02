@@ -1,4 +1,4 @@
-"""Restrict native v3 plot inputs to fields collected or derived by that producer."""
+"""Restrict native plot inputs to fields collected or derived by that producer."""
 
 from __future__ import annotations
 

@@ -1,8 +1,8 @@
-"""Observation-only overlays for V3 reporting.
+"""Observation-only overlays for reporting.
 
 The seven historical overlay tables and four source-shaped files are
 generated or lack row-level provenance. See data/empirical/overlay_provenance_v1.csv
-in the original model distribution. V3 has no approved file-based observations.
+in the original model distribution. AMR has no approved file-based observations.
 """
 
 from __future__ import annotations

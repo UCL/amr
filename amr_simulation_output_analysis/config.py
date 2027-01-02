@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Settings for standalone plots and Job Runner analysis.
 
-The v3 Full CSV has 64,880 columns. The loader selects columns for grouped
+The Full CSV has 64,880 columns. The loader selects columns for grouped
 figures, calibration and the requested detail plots. Memory use depends on
 the chosen plots, row count and data types. A plot can be unavailable even
 when its compatibility columns exist in the CSV.
@@ -76,7 +76,7 @@ class PlotConfig:
     resistance_benchmark_bar_charts: bool = False
 
     # Empirical data display options
-    show_synthetic_fallback_data: bool = False  # Compatibility field. V3 does not generate overlays.
+    show_synthetic_fallback_data: bool = False  # Compatibility field. No overlays are generated.
     show_empirical_source_attribution: bool = True  # Whether to show data source info boxes
     
     # Individual plot controls - DISABLED since they're included in grouped figures
@@ -90,7 +90,7 @@ class PlotConfig:
     include_bacteria: Optional[List[str]] = None
     include_drugs: Optional[List[str]] = None
 
-    # Policy 0 is the v3 baseline. Set None to show all policies in an older CSV.
+    # Policy 0 is the baseline. Set None to show all policies in an older CSV.
     policies_to_plot: Optional[List[int]] = field(default_factory=lambda: [0, 1, 2, 3, 4])
 
     # Output settings
@@ -202,7 +202,7 @@ class PlotConfig:
 
 @dataclass
 class EmpiricalConfig:
-    """Historical overlay settings. V3 uses its verified data/v3 reference set."""
+    """Historical overlay settings. Reporting uses the verified data/v3 reference set."""
     
     enable_empirical_overlays: bool = True
     ecdc_data_path: Path = field(default_factory=lambda: Path("data/ecdc"))

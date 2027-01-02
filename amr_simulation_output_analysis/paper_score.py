@@ -1,4 +1,4 @@
-"""Fixed Stage 5B Paper 1 comparisons, evaluated separately for each V3 run.
+"""Fixed Stage 5B Paper 1 comparisons, evaluated separately for each run.
 
 The scoring inputs are small parsed snapshots. No fitting, sampling or
 simulation is performed. A missing endpoint never changes another weight.
@@ -178,7 +178,7 @@ def measurements(run):
     meta = run["meta"]
     if (not reviewed_targets.enabled(run) or meta.get("reference_manifest_sha256") != MANIFEST_SHA256
             or str(meta.get("target_year")) != "2025"):
-        raise Incomplete("Requires the verified V3 2022–2025 baseline snapshot.")
+        raise Incomplete("Requires the verified 2022–2025 baseline snapshot.")
     for field in ("episode_pathways", "antibiotic_use", "hospital_use", "carriage_review"):
         if not run.get(field):
             raise Incomplete("Missing snapshot section " + field)

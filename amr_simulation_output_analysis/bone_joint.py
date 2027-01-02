@@ -1,4 +1,4 @@
-"""Incident bone/joint episodes and attributed prescribing in the V3 Full window."""
+"""Incident bone/joint episodes and attributed prescribing in the Full output window."""
 
 from typing import TextIO
 

@@ -1,8 +1,8 @@
 """Compatibility entry points for the former integrated overlay loader.
 
 Source-shaped exports include generated rows. Aggregating them by source
-would discard row provenance and could invent confidence intervals. V3
-therefore uses the same observation policy for every public loader.
+would discard row provenance and could invent confidence intervals. All
+public loaders therefore use the same observation policy.
 """
 
 from pathlib import Path
@@ -15,7 +15,7 @@ from .data_loader import load_empirical_calibration_data
 
 
 class IntegratedEmpiricalLoader:
-    """Keep historical callers on the approved V3 overlay sources."""
+    """Keep historical callers on the approved overlay sources."""
 
     def __init__(self, data_dir: str = "data"):
         # Retain the constructor API. Passing a directory cannot authorize
