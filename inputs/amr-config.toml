@@ -1561,7 +1561,7 @@ workers = "auto"
 
 # Syndrome 7 · Gastrointestinal
 [parameters.syndrome_07_gastrointestinal]
-"syndrome_7_bacteria_growth_multiplier" = 0.85
+"syndrome_7_bacteria_growth_multiplier" = 0.80
 # Provisional empirical GI mix when a decision to prescribe has already been made.
 "syndrome_7_empiric_drug_amoxicillin_clavulanate_score" = 1.0
 "syndrome_7_empiric_drug_amoxicillin_score" = 0.95
@@ -1900,7 +1900,7 @@ workers = "auto"
 
 # Escherichia coli
 [parameters.organism_escherichia_coli]
-"escherichia_coli_acquisition_log_odds_baseline" = -10.6
+"escherichia_coli_acquisition_log_odds_baseline" = -10.45
 "escherichia_coli_base_bacteria_level_change" = 0.5
 "escherichia_coli_community_human_reservoir_profile_probability" = 0.75
 "escherichia_coli_drug_cessation_probability" = 0.025
@@ -1909,7 +1909,7 @@ workers = "auto"
 "escherichia_coli_log_odds_elderly" = 0.9
 "escherichia_coli_log_odds_hospital_acquired" = 4.0
 "escherichia_coli_log_odds_infant" = 0.6
-"escherichia_coli_log_odds_microbiome_vs_infection" = 5.8
+"escherichia_coli_log_odds_microbiome_vs_infection" = 5.65
 "escherichia_coli_log_odds_middle_age" = 0.2
 "escherichia_coli_log_odds_preschool" = -0.1
 "escherichia_coli_log_odds_school" = -0.2
@@ -1917,7 +1917,7 @@ workers = "auto"
 "escherichia_coli_max_level" = 5.0
 "escherichia_coli_microbiome_clearance_probability_per_day" = 0.005
 "escherichia_coli_neonatal_sepsis_log_odds" = 0.511
-"escherichia_coli_sepsis_baseline_log_odds" = -9.0
+"escherichia_coli_sepsis_baseline_log_odds" = -10.2
 "escherichia_coli_symptom_onset_delay_days" = 1.0
 "escherichia_coli_symptom_onset_threshold_level" = 0.5
 
@@ -1982,13 +1982,13 @@ workers = "auto"
 
 # Invasive non-typhoidal salmonella spp.
 [parameters.organism_invasive_non_typhoidal_salmonella_spp]
-"invasive_non-typhoidal_salmonella_spp._acquisition_log_odds_baseline" = -18.35
+"invasive_non-typhoidal_salmonella_spp._acquisition_log_odds_baseline" = -19.0
 "invasive_non-typhoidal_salmonella_spp._base_bacteria_level_change" = 0.5
 "invasive_non-typhoidal_salmonella_spp._community_human_reservoir_profile_probability" = 0.3
 "invasive_non-typhoidal_salmonella_spp._hospital_resistance_prune_susceptible_percent" = 65.0
 "invasive_non-typhoidal_salmonella_spp._initial_infection_level" = 0.01
 "invasive_non-typhoidal_salmonella_spp._log_odds_hospital_acquired" = 3.5
-"invasive_non-typhoidal_salmonella_spp._log_odds_microbiome_vs_infection" = 4.45
+"invasive_non-typhoidal_salmonella_spp._log_odds_microbiome_vs_infection" = 5.10
 "invasive_non-typhoidal_salmonella_spp._max_level" = 5.0
 "invasive_non-typhoidal_salmonella_spp._microbiome_clearance_probability_per_day" = 0.12
 "invasive_non-typhoidal_salmonella_spp._sepsis_baseline_log_odds" = -6.5
@@ -2458,17 +2458,17 @@ workers = "auto"
 
 # Streptococcus pyogenes
 [parameters.organism_streptococcus_pyogenes]
-"streptococcus_pyogenes_acquisition_log_odds_baseline" = -14.4
+"streptococcus_pyogenes_acquisition_log_odds_baseline" = -14.0
 "streptococcus_pyogenes_base_bacteria_level_change" = 0.7
 "streptococcus_pyogenes_community_human_reservoir_profile_probability" = 0.75
 "streptococcus_pyogenes_drug_cessation_probability" = 0.015
 "streptococcus_pyogenes_initial_infection_level" = 0.01
 "streptococcus_pyogenes_log_odds_hospital_acquired" = 3.5
-"streptococcus_pyogenes_log_odds_microbiome_vs_infection" = 8.0
+"streptococcus_pyogenes_log_odds_microbiome_vs_infection" = 7.30
 "streptococcus_pyogenes_max_level" = 5.0
 "streptococcus_pyogenes_microbiome_clearance_probability_per_day" = 0.08
 "streptococcus_pyogenes_non_sepsis_infection_death_log_odds" = 1.0
-"streptococcus_pyogenes_sepsis_baseline_log_odds" = -6.0
+"streptococcus_pyogenes_sepsis_baseline_log_odds" = -7.5
 "streptococcus_pyogenes_symptom_onset_base_log_odds" = 0.85
 "streptococcus_pyogenes_symptom_onset_delay_days" = 1.0
 "streptococcus_pyogenes_symptom_onset_threshold_level" = 0.5

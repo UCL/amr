@@ -727,7 +727,7 @@ Two different uses of the syndrome are particularly important for interpreting t
 | Bloodstream | ×16.0 | ×1.4 | Systemic toxicity and rapid incapacitation create a near-immediate treatment imperative |
 | Intra-abdominal | ×10.0 | ×1.15 | Severe pain and systemic upset usually drive prompt review even if progression is not as explosive as bacteraemia |
 | CNS | ×14.0 | ×1.3 | Severe headache, altered mental status, meningism, and neurological compromise should trigger urgent assessment |
-| GI | ×8.0 | ×0.85 | Diarrhoea, vomiting and abdominal pain can prompt care. The model assumes slower progression to allow for self-limiting illness. |
+| GI | ×8.0 | ×0.80 | Diarrhoea, vomiting and abdominal pain can prompt care. The model assumes slower progression to allow for self-limiting illness. |
 | Genital | ×12.0 | ×0.9 | Symptomatic urethritis, cervicitis, PID, and genital ulcer disease often prompt treatment, but asymptomatic infections must still first cross the symptom threshold |
 | Bone/joint | ×4.0 | ×0.85 | Important to treat once recognized, but many bone and joint infections are slower and less immediately explosive |
 | Other | ×4.0 | ×1.0 | Catch-all for clinically recognized infections that usually merit treatment but lack a more urgent syndrome-specific cue |
@@ -2308,7 +2308,7 @@ The table below gives the intercepts for the **onset** rule in §4.3. They affec
 | *Enterobacter* spp. | -1.3 | Organism-specific value |
 | *Enterococcus faecalis* | -0.8 | Organism-specific value |
 | *Enterococcus faecium* | -0.8 | Organism-specific value |
-| *Escherichia coli* | -9.0 | Organism-specific value |
+| *Escherichia coli* | -10.2 | Organism-specific value |
 | *Klebsiella pneumoniae* | -5.0 | Organism-specific value |
 | *Morganella* spp. | -5.9 | Organism-specific value |
 | *Proteus* spp. | -5.0 | Organism-specific value |
@@ -2324,7 +2324,7 @@ The table below gives the intercepts for the **onset** rule in §4.3. They affec
 | Invasive non-typhoidal *Salmonella* spp. | -6.5 | Organism-specific value |
 | *Shigella* spp. | -27.0 | Organism-specific value |
 | *Neisseria gonorrhoeae* | -50.0 | Applies only if disseminated. The ordinary local episode is excluded (§4.5). |
-| *Streptococcus pyogenes* | -6.0 | Organism-specific value |
+| *Streptococcus pyogenes* | -7.5 | Organism-specific value |
 | *Streptococcus agalactiae* | -2.1 | Organism-specific value |
 | *Haemophilus influenzae* | -10.0 | Organism-specific value |
 | *Chlamydia trachomatis* | -17.1 | Retained configuration value. Localised STI episodes do not enter this calculation (§4.5). |
@@ -3384,7 +3384,7 @@ See: [§3.1 Community acquisition](#31-community-acquisition), [§4.2 Infection 
 | enterobacter_spp. | -16.3 | 0.01 | 0.5 | 5 | 0.07 | 10.6 | 0.0045 | 0.5 | 1 | -1.3 | 4e-4 | 0.3 | 75 |
 | enterococcus_faecalis | -17.2 | 0.01 | 0.48 | 5 | 0.003 | 11 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.8 | 75 |
 | enterococcus_faecium | -17.5 | 0.01 | 0.48 | 5 | 0.008 | 8.5 | 0.0075 | 0.5 | 1 | -0.8 | 4e-4 | 0.8 | 75 |
-| escherichia_coli | -10.6 | 0.01 | 0.5 | 5 | 0.005 | 5.8 | 0.025 | 0.5 | 1 | -9 | 4e-4 | 0.75 | 50 |
+| escherichia_coli | -10.45 | 0.01 | 0.5 | 5 | 0.005 | 5.65 | 0.025 | 0.5 | 1 | -10.2 | 4e-4 | 0.75 | 50 |
 | klebsiella_pneumoniae | -14.15 | 0.01 | 0.52 | 5 | 0.03 | 6.65 | 0.0075 | 0.5 | 1 | -5 | 4e-4 | 0.45 | 75 |
 | morganella_spp. | -17.2 | 0.01 | 0.48 | 5 | 0.1 | 10 | 0.0045 | 0.5 | 1 | -5.9 | 4e-4 | 0.35 | 65 |
 | proteus_spp. | -16.1 | 0.01 | 0.5 | 5 | 0.08 | 8.5 | 0.0045 | 0.5 | 1 | -5 | 4e-4 | 0.35 | 65 |
@@ -3397,10 +3397,10 @@ See: [§3.1 Community acquisition](#31-community-acquisition), [§4.2 Infection 
 | streptococcus_pneumoniae | -12.4 | 0.01 | 0.6 | 5 | 0.05 | 6.5 | 0.015 | 0.5 | 1 | -9.3 | 4e-4 | 0.95 | 50 |
 | salmonella_enterica_serovar_typhi | -17.3 | 0.01 | 0.45 | 5 | 0.003 | -8 | 0.0045 | 0.5 | 1 | -5.5 | 4e-4 | 0.95 | 20 |
 | salmonella_enterica_serovar_paratyphi_a | -16.1 | 0.01 | 0.45 | 5 | 0.15 | -1 | 0.0045 | 0.5 | 1 | -7.9 | 4e-4 | 0.75 | 20 |
-| invasive_non-typhoidal_salmonella_spp. | -18.35 | 0.01 | 0.5 | 5 | 0.12 | 4.45 | 0.0045 | 0.5 | 1 | -6.5 | 4e-4 | 0.3 | 65 |
+| invasive_non-typhoidal_salmonella_spp. | -19 | 0.01 | 0.5 | 5 | 0.12 | 5.1 | 0.0045 | 0.5 | 1 | -6.5 | 4e-4 | 0.3 | 65 |
 | shigella_spp. | -14.1 | 0.01 | 0.55 | 5 | 0.15 | -1.573 | 0.0045 | 0.5 | 1 | -27 | 4e-4 | 0.6 | 25 |
 | neisseria_gonorrhoeae | -13.8 | 0.01 | 0.55 | 5 | 0.2 | 3 | 0.0045 | 0.5 | 1 | -50 | 4e-4 | 1 | 50 |
-| streptococcus_pyogenes | -14.4 | 0.01 | 0.7 | 5 | 0.08 | 8 | 0.015 | 0.5 | 1 | -6 | 4e-4 | 0.75 | 50 |
+| streptococcus_pyogenes | -14 | 0.01 | 0.7 | 5 | 0.08 | 7.3 | 0.015 | 0.5 | 1 | -7.5 | 4e-4 | 0.75 | 50 |
 | streptococcus_agalactiae | -15.9 | 0.01 | 0.52 | 5 | 0.06 | 10.2 | 0.015 | 0.5 | 1 | -2.1 | 4e-4 | 0.6 | 50 |
 | haemophilus_influenzae | -16.2 | 0.01 | 0.55 | 5 | 0.1 | 12.3 | 0.015 | 0.5 | 1 | -10 | 4e-4 | 0.65 | 50 |
 | chlamydia_trachomatis | -13 | 0.01 | 0.25 | 5 | 0.2 | 4.2 | 0.007 | 0.8 | 1 | -17.1 | 4e-4 | 1 | 50 |
@@ -11706,7 +11706,7 @@ Code 0 covers background prescribing. Codes 1–10 refer to the syndromes in [B.
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `syndrome_7_bacteria_growth_multiplier` | `0.85` | Factor on baseline growth at the primary site before immune control. |
+| `syndrome_7_bacteria_growth_multiplier` | `0.80` | Factor on baseline growth at the primary site before immune control. |
 | `syndrome_7_empiric_drug_amoxicillin_clavulanate_score` | `1.0` | Relative score for amoxicillin clavulanate in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_amoxicillin_score` | `0.95` | Relative score for amoxicillin in empirical treatment unless an earlier period applies. |
 | `syndrome_7_empiric_drug_ampicillin_score` | `0.85` | Relative score for ampicillin in empirical treatment unless an earlier period applies. |
@@ -12075,7 +12075,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `escherichia_coli_acquisition_log_odds_baseline` | `-10.6` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `escherichia_coli_acquisition_log_odds_baseline` | `-10.45` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `escherichia_coli_base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `escherichia_coli_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `escherichia_coli_drug_cessation_probability` | `0.025` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
@@ -12084,7 +12084,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `escherichia_coli_log_odds_elderly` | `0.9` | Replaces the default acquisition age term for the elderly group. |
 | `escherichia_coli_log_odds_hospital_acquired` | `4.0` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
 | `escherichia_coli_log_odds_infant` | `0.6` | Replaces the default acquisition age term for the infant group. |
-| `escherichia_coli_log_odds_microbiome_vs_infection` | `5.8` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `escherichia_coli_log_odds_microbiome_vs_infection` | `5.65` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `escherichia_coli_log_odds_middle_age` | `0.2` | Replaces the default acquisition age term for the middle age group. |
 | `escherichia_coli_log_odds_preschool` | `-0.1` | Replaces the default acquisition age term for the preschool group. |
 | `escherichia_coli_log_odds_school` | `-0.2` | Replaces the default acquisition age term for the school group. |
@@ -12092,7 +12092,7 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 | `escherichia_coli_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `escherichia_coli_microbiome_clearance_probability_per_day` | `0.005` | Daily baseline probability that carriage of this organism ends. |
 | `escherichia_coli_neonatal_sepsis_log_odds` | `0.511` | Extra sepsis onset log-odds for this organism through day 28, added to the general age term. |
-| `escherichia_coli_sepsis_baseline_log_odds` | `-9.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
+| `escherichia_coli_sepsis_baseline_log_odds` | `-10.2` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `escherichia_coli_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `escherichia_coli_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
 
@@ -12163,13 +12163,13 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `invasive_non-typhoidal_salmonella_spp._acquisition_log_odds_baseline` | `-18.35` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `invasive_non-typhoidal_salmonella_spp._acquisition_log_odds_baseline` | `-19.0` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `invasive_non-typhoidal_salmonella_spp._base_bacteria_level_change` | `0.5` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `invasive_non-typhoidal_salmonella_spp._community_human_reservoir_profile_probability` | `0.3` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `invasive_non-typhoidal_salmonella_spp._hospital_resistance_prune_susceptible_percent` | `65.0` | Reduction (%) in the weight given to hospital strains of this organism without a recorded resistance mechanism when sampling resistance profiles. |
 | `invasive_non-typhoidal_salmonella_spp._initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `invasive_non-typhoidal_salmonella_spp._log_odds_hospital_acquired` | `3.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
-| `invasive_non-typhoidal_salmonella_spp._log_odds_microbiome_vs_infection` | `4.45` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `invasive_non-typhoidal_salmonella_spp._log_odds_microbiome_vs_infection` | `5.10` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `invasive_non-typhoidal_salmonella_spp._max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `invasive_non-typhoidal_salmonella_spp._microbiome_clearance_probability_per_day` | `0.12` | Daily baseline probability that carriage of this organism ends. |
 | `invasive_non-typhoidal_salmonella_spp._sepsis_baseline_log_odds` | `-6.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
@@ -12684,17 +12684,17 @@ An organism-specific intercept replaces the corresponding default. Other terms c
 
 | Key | Configured value | Meaning |
 | --- | ---: | --- |
-| `streptococcus_pyogenes_acquisition_log_odds_baseline` | `-14.4` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
+| `streptococcus_pyogenes_acquisition_log_odds_baseline` | `-14.0` | Starting daily acquisition log-odds for this organism. The carriage calculation also starts from this value. |
 | `streptococcus_pyogenes_base_bacteria_level_change` | `0.7` | Daily change in infection level before host, syndrome and treatment adjustments. |
 | `streptococcus_pyogenes_community_human_reservoir_profile_probability` | `0.75` | Probability that a community infection follows the route that samples resistance profiles from human infections. |
 | `streptococcus_pyogenes_drug_cessation_probability` | `0.015` | Daily stopping probability for an identified, continuing clinical indication before regional and syndrome factors. |
 | `streptococcus_pyogenes_initial_infection_level` | `0.01` | Infection level assigned when a new episode begins. |
 | `streptococcus_pyogenes_log_odds_hospital_acquired` | `3.5` | Adjustment to infection and carriage acquisition log-odds while in hospital. |
-| `streptococcus_pyogenes_log_odds_microbiome_vs_infection` | `8.0` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
+| `streptococcus_pyogenes_log_odds_microbiome_vs_infection` | `7.30` | Carriage-specific offset to the shared acquisition log-odds where a carriage compartment exists. |
 | `streptococcus_pyogenes_max_level` | `5.0` | Upper bound on this organism’s simulated infection level. |
 | `streptococcus_pyogenes_microbiome_clearance_probability_per_day` | `0.08` | Daily baseline probability that carriage of this organism ends. |
 | `streptococcus_pyogenes_non_sepsis_infection_death_log_odds` | `1.0` | Organism adjustment added to the log-odds of infection death without sepsis. |
-| `streptococcus_pyogenes_sepsis_baseline_log_odds` | `-6.0` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
+| `streptococcus_pyogenes_sepsis_baseline_log_odds` | `-7.5` | Organism-specific daily sepsis onset intercept, replacing the general intercept. |
 | `streptococcus_pyogenes_symptom_onset_base_log_odds` | `0.85` | Daily log-odds of symptom onset at the threshold level once the delay has elapsed. |
 | `streptococcus_pyogenes_symptom_onset_delay_days` | `1.0` | Minimum infection duration before symptoms can start. The model counts 1 whole day. |
 | `streptococcus_pyogenes_symptom_onset_threshold_level` | `0.5` | Minimum level for symptom onset. Half this value sets the resolution threshold for general episodes. |
