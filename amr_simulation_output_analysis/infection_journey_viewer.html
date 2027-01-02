@@ -343,7 +343,10 @@ for(const c of cases){
     recurrence:a.filter((d,i)=>d.symptomatic&&!a[i-1]?.symptomatic).length>1};
   if(biology)for(const [key,match] of Object.entries(bioFocus))c.f[key]=a.some(match);
 }
-$("run").innerHTML="<strong>Run "+esc(meta.run_id)+" · "+cases.length+" journeys</strong><br>"+cal(meta.window_start)+" to "+cal(meta.window_end)+" · "+meta.eligible.toLocaleString()+" eligible episodes"+(meta.simulation_start>0?"<br>Fresh population at "+cal(meta.simulation_start):"");
+$("run").innerHTML="<strong>Run "+esc(meta.run_id)+" · "+cases.length+(cases.length===1?" journey":" journeys")+
+ "</strong><br>"+cal(meta.window_start)+" to "+cal(meta.window_end)+" · "+
+ meta.eligible.toLocaleString()+(meta.eligible===1?" eligible episode":" eligible episodes")+
+ (meta.simulation_start>0?"<br>Fresh population at "+cal(meta.simulation_start):"");
 $("provenance").textContent="Run "+meta.run_id+" · seed "+meta.seed+" · "+meta.workers+" worker(s) · sampling days "+meta.window_start+"–"+meta.window_end+" · schema "+meta.schema+" · maximum "+meta.maximum_days+" episode days · filter "+(meta.filter_bacterium==="all"?"all organisms":nice(meta.filter_bacterium))+" / "+(sites[meta.filter_syndrome]||"all sites")+". Dates use the model’s 365-day years.";
 fill("bug",[...new Set(cases.map(c=>c.label))].sort());
 fill("site",[...new Set(cases.map(c=>c.site))].sort());
